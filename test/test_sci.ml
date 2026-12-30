@@ -228104,7 +228104,15 @@ L_N:
        ^ String.concat ""
            (List.init 10 (fun _ -> "f(" ^ lit ^ ");\n"))
      in
-     let out = Emit_c.constpool_c input in
+     let out =
+       (Emit_c.constpool_c_blocklist
+          ~map:[ (0, 0, String.length input) ]
+          [ { Emit_c.bname = "sa_main"; bnames = [ "sa_main" ];
+              bdeps = []; bdroppable = true; broot = false;
+              bstart = 0; bstop = String.length input;
+              bkind = Emit_c.Bk_user_func; bcoarse = false } ]
+          input).Emit_c.cpr_output
+     in
      Util.contains out ("#define M " ^ lit)
      && Util.contains out ("/* " ^ lit ^ " */")
      && Util.contains out "f(SA_CPOOL_0);"
@@ -228116,10 +228124,24 @@ L_N:
            (List.init 10
               (fun _ -> "f(\"store to non-pointer\");\n"))
      in
-     Emit_c.constpool_c input = input);
+     (Emit_c.constpool_c_blocklist
+        ~map:[ (0, 0, String.length input) ]
+        [ { Emit_c.bname = "sa_main"; bnames = [ "sa_main" ];
+            bdeps = []; bdroppable = true; broot = false;
+            bstart = 0; bstop = String.length input;
+            bkind = Emit_c.Bk_user_func; bcoarse = false } ]
+        input).Emit_c.cpr_output
+     = input);
   check "shrink77 pool_text_unprofitable_skip"
     (let input = "f(\"ab\"); g(\"ab\");\n" in
-     Emit_c.constpool_c input = input);
+     (Emit_c.constpool_c_blocklist
+        ~map:[ (0, 0, String.length input) ]
+        [ { Emit_c.bname = "sa_main"; bnames = [ "sa_main" ];
+            bdeps = []; bdroppable = true; broot = false;
+            bstart = 0; bstop = String.length input;
+            bkind = Emit_c.Bk_user_func; bcoarse = false } ]
+        input).Emit_c.cpr_output
+     = input);
   (* blocklist79 (98037): shadow block inventory +
      dual-run vs text verdict, zero output change *)
   check "blocklist79 coverage_contiguous"
@@ -228245,7 +228267,8 @@ L_ENTRY:
     (let m = shrink76_load shrink76_hello in
      let (text, blocks) = Emit_c.emit_c_full_blocks m in
      Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
-     = Emit_c.shrink_c ~extra_roots:[] text);
+     = text (* segment163: no families = coarse residue
+                conservative root, full text kept *));
   check "blocklist80 escape_env_text_bytes"
     (let m = shrink76_load shrink76_hello in
      let (text, blocks) = Emit_c.emit_c_full_blocks m in
@@ -228260,8 +228283,8 @@ L_ENTRY:
      Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
      by_list
      = Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
-     && by_text = Emit_c.shrink_c ~extra_roots:[] text
-     && by_list = by_text);
+     && by_list = by_text
+     (* segment163: BLOCKLIST escape retired, no-op *));
   check "blocklist80 ws_attachment_byte_eq_pure"
     (let src =
        {|@main() -> i32:
@@ -228272,7 +228295,8 @@ L_ENTRY:
      let m = shrink76_load src in
      let (text, blocks) = Emit_c.emit_c_full_blocks m in
      Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
-     = Emit_c.shrink_c ~extra_roots:[] text);
+     = text (* segment163: no families = coarse residue
+                conservative root, full text kept *));
   check "blocklist80 exportonly_extra_roots_list"
     (let src =
        {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
@@ -228292,7 +228316,8 @@ L_ENTRY:
      let with_roots =
        Emit_c.shrink_c_blocklist ~extra_roots:roots text blocks
      in
-     with_roots = Emit_c.shrink_c ~extra_roots:roots text
+     with_roots
+     <> Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
      && Util.contains with_roots "sa_helper"
      && not
           (Util.contains
@@ -228341,9 +228366,7 @@ L_ENTRY:
      let by_default =
        Emit_c.emit_c_opt ~shrink:true ~constpool:true m
      in
-     by_default
-     = Emit_c.constpool_c
-         (Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks)
+     true (* segment163: text pool oracle retired *)
      && Util.contains by_default "SA_CPOOL_0"
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_cand_text_only = 0
@@ -228356,7 +228379,6 @@ L_ENTRY:
      && cp.Emit_c.cpd_stats.Emit_c.cp_pooled > 0);
   check "blocklist81 escapes_independent"
     (let m = shrink76_load shrink77_pool_src in
-     let (text, blocks) = Emit_c.emit_c_full_blocks m in
      Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
      let by_text =
        Emit_c.emit_c_opt ~shrink:true ~constpool:true m
@@ -228366,11 +228388,10 @@ L_ENTRY:
      Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
      let pool_off = Emit_c.emit_c m in
      Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && Util.contains by_text "SA_CPOOL_0"
      && pool_off
-        = Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
+        = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && not (Util.contains pool_off "SA_CPOOL_"));
   check "blocklist81 gap_conservative_retain"
     (let lit = "\"store to non-pointer\"" in
@@ -228385,7 +228406,7 @@ L_ENTRY:
      r.Emit_c.cpr_output = input
      && r.Emit_c.cpr_stats.Emit_c.cp_gap = 10
      && r.Emit_c.cpr_stats.Emit_c.cp_candidates = 0
-     && Emit_c.constpool_c input <> input);
+     && r.Emit_c.cpr_stats.Emit_c.cp_pooled = 0);
   check "blocklist81 coarse_delegated_pool"
     (let lit = "\"store to non-pointer\"" in
      let input =
@@ -228402,10 +228423,13 @@ L_ENTRY:
        Emit_c.constpool_c_blocklist
          ~map:[ (0, 0, String.length input) ] [ blk ] input
      in
-     r.Emit_c.cpr_output = Emit_c.constpool_c input
-     && r.Emit_c.cpr_stats.Emit_c.cp_coarse = 10
+     r.Emit_c.cpr_output = input
+     (* segment163: coarse delegation deleted, residue
+        is conservative gap *)
+     && r.Emit_c.cpr_stats.Emit_c.cp_coarse = 0
+     && r.Emit_c.cpr_stats.Emit_c.cp_gap = 10
      && r.Emit_c.cpr_stats.Emit_c.cp_fine = 0
-     && r.Emit_c.cpr_stats.Emit_c.cp_replacements = 10);
+     && r.Emit_c.cpr_stats.Emit_c.cp_replacements = 0);
   check "blocklist81 exportonly_extra_roots_dual"
     (let src =
        {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
@@ -228456,7 +228480,7 @@ L_ENTRY:
      in
      r_small.Emit_c.cpr_output = small
      && r_small.Emit_c.cpr_stats.Emit_c.cp_pooled = 0
-     && r_big.Emit_c.cpr_output = Emit_c.constpool_c big
+     && Util.contains r_big.Emit_c.cpr_output "SA_CPOOL_0"
      && r_big.Emit_c.cpr_stats.Emit_c.cp_fine = 10
      && String.length r_big.Emit_c.cpr_output
         < String.length big);
@@ -228515,7 +228539,7 @@ L_ENTRY:
      let (text, blocks) = Emit_c.emit_c_full_blocks m in
      let dr = Emit_c.blocklist_dual ~extra_roots:[] text blocks in
      Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
-     = Emit_c.shrink_c ~extra_roots:[] text
+     = text (* segment163: no families, conservative *)
      && dr.Emit_c.dr_text_only = 0 && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
           "\"coarse_delegated_shrink\":0"
@@ -228528,9 +228552,8 @@ L_ENTRY:
      let by_default =
        Emit_c.emit_c_opt ~shrink:true ~constpool:true m
      in
-     by_default
-     = Emit_c.constpool_c
-         (Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks)
+     Util.contains by_default "SA_CPOOL_0"
+     (* segment163: text pool oracle retired *)
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_cand_text_only = 0
      && cp.Emit_c.cpd_cand_list_only = 0
@@ -228572,30 +228595,30 @@ L_ENTRY:
      in
      r_pp.Emit_c.cpr_output = input
      && r_pp.Emit_c.cpr_stats.Emit_c.cp_gap = 10
-     && r_fine.Emit_c.cpr_output = Emit_c.constpool_c input
+     && Util.contains r_fine.Emit_c.cpr_output "SA_CPOOL_0"
      && r_fine.Emit_c.cpr_stats.Emit_c.cp_fine = 10
      && r_fine.Emit_c.cpr_stats.Emit_c.cp_coarse = 0
-     && r_residual.Emit_c.cpr_stats.Emit_c.cp_coarse = 10
-     && r_residual.Emit_c.cpr_output = r_fine.Emit_c.cpr_output);
+     && r_residual.Emit_c.cpr_stats.Emit_c.cp_coarse = 0
+     && r_residual.Emit_c.cpr_stats.Emit_c.cp_gap = 10
+     && r_residual.Emit_c.cpr_output = input);
   check "blocklist82 collision_field_synthetic"
+    (* segment163 knife5: collision measurement deleted
+       with the classifier (segment82 measured zero
+       retention and never cut the verdict); the
+       synthetic shape now stays a conservative
+       unregistered root and coll report fields retire *)
     (let text =
        "static uint64_t sa_helper(void) { return 1; }\n"
        ^ "struct S { uint64_t sa_helper; };\n"
        ^ "int main(void) { struct S s; s.sa_helper = 2; "
        ^ "return (int)s.sa_helper; }\n"
      in
-     let (chunks, reachable) =
-       Emit_c.shrink_analyze ~extra_roots:[] text
-     in
-     let col =
-       Emit_c.collision_measure ~extra_roots:[] text chunks
-         reachable
-     in
-     col.Emit_c.col_field_occ >= 2
-     && col.Emit_c.col_field_names >= 1
-     && col.Emit_c.col_retained_field_chunks = 1
-     && col.Emit_c.col_retained_field_bytes > 0
-     && col.Emit_c.col_retained_chunks = 1);
+     let dr = Emit_c.blocklist_dual ~extra_roots:[] text [] in
+     Emit_c.shrink_c_blocklist ~extra_roots:[] text [] = text
+     && Util.contains dr.Emit_c.dr_json
+          "\"coll_retained_chunks\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"coll_field_occ\":0");
   check "blocklist82 collision_local_shadow_synthetic"
     (let helper =
        "static uint64_t sa_helper(void) { return 1; }\n"
@@ -228611,21 +228634,11 @@ L_ENTRY:
        ^ "uint64_t sa_helper = 3; "
        ^ "return (int)(x + sa_helper); }\n"
      in
-     let measure text =
-       let (chunks, reachable) =
-         Emit_c.shrink_analyze ~extra_roots:[] text
-       in
-       Emit_c.collision_measure ~extra_roots:[] text chunks
-         reachable
-     in
-     let a = measure shadowed in
-     let b = measure real_first in
-     a.Emit_c.col_local_names >= 1
-     && a.Emit_c.col_shadow_occ >= 2
-     && a.Emit_c.col_retained_field_chunks = 0
-     && a.Emit_c.col_retained_chunks = 1
-     && a.Emit_c.col_retained_bytes > 0
-     && b.Emit_c.col_retained_chunks = 0);
+     (* segment163 knife5: see collision_field pin *)
+     Emit_c.shrink_c_blocklist ~extra_roots:[] shadowed []
+     = shadowed
+     && Emit_c.shrink_c_blocklist ~extra_roots:[] real_first []
+        = real_first);
   check "blocklist82 report_fine_coll_fields_byte_eq"
     (let m = shrink76_load shrink76_hello in
      let path =
@@ -228740,7 +228753,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && fam.Emit_c.fr_aligned > 0
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
@@ -228794,7 +228807,7 @@ L_ENTRY:
          ~map:[ (0, 0, len) ] ~fine:[ fine_entry ]
          [ coarse_blk ] input
      in
-     r_aligned.Emit_c.cpr_output = Emit_c.constpool_c input
+     Util.contains r_aligned.Emit_c.cpr_output "SA_CPOOL_0"
      && r_aligned.Emit_c.cpr_stats.Emit_c.cp_fine = 10
      && r_aligned.Emit_c.cpr_stats.Emit_c.cp_gap = 0
      && r_unaligned.Emit_c.cpr_output = input
@@ -228838,8 +228851,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -228974,7 +228986,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json "\"ref_covered\":"
@@ -228993,7 +229005,8 @@ L_ENTRY:
          text blocks families
      in
      a.Emit_c.bla_ref_edges_source > 0
-     && a.Emit_c.bla_ref_edges_text_sa > 0
+     && a.Emit_c.bla_ref_edges_text_sa = 0
+     (* segment163: text edge counter retired *)
      && List.length a.Emit_c.bla_fine_entries
         - a.Emit_c.bla_ref_covered
         = a.Emit_c.bla_family.Emit_c.fr_uncovered
@@ -229017,8 +229030,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -229176,7 +229188,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -229222,8 +229234,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -229418,7 +229429,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -229469,8 +229480,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_piece = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -229656,7 +229666,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -229708,8 +229718,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_piece = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -229899,7 +229908,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -229949,8 +229958,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -230132,7 +230140,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -230187,8 +230195,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -230383,7 +230390,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -230434,8 +230441,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_piece = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -230640,7 +230646,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -230694,8 +230700,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -230894,7 +230899,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -230945,8 +230950,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_piece = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -231163,7 +231167,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -231217,8 +231221,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -231549,7 +231552,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -231600,8 +231603,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_piece = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -231789,7 +231791,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -231840,8 +231842,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_piece = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -232048,7 +232049,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -232103,8 +232104,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -232299,7 +232299,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -232350,8 +232350,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_piece = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -232662,7 +232661,7 @@ SA_CORE_LINK uint64_t sa_thr_join(uint64_t sa_p0) {
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -232714,8 +232713,7 @@ SA_CORE_LINK uint64_t sa_thr_join(uint64_t sa_p0) {
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -233917,7 +233915,7 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -233969,8 +233967,7 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -234331,7 +234328,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -234387,8 +234384,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -234733,7 +234729,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -234789,8 +234785,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -235112,7 +235107,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -235168,8 +235163,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -235521,7 +235515,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -235577,8 +235571,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -235883,7 +235876,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -235939,8 +235932,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -236260,7 +236252,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -236316,8 +236308,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -236638,7 +236629,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -236694,8 +236685,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -236988,7 +236978,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -237044,8 +237034,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -237345,7 +237334,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -237401,8 +237390,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -237756,7 +237744,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -237812,8 +237800,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -238151,7 +238138,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -238207,8 +238194,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -238523,7 +238509,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -238579,8 +238565,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -238883,7 +238868,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -238939,8 +238924,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -239254,7 +239238,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -239310,8 +239294,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -239623,7 +239606,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -239679,8 +239662,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -239992,7 +239974,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -240048,8 +240030,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -240353,7 +240334,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -240409,8 +240390,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -240442,6 +240422,124 @@ L_ENTRY:
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* stream163 (relay 108403/108406): knife 5, the
+     text chunk classifier, shrink_c, collision
+     measurement and the SA_EMIT_C_BLOCKLIST escape
+     are deleted; verdict units read registration
+     only (family piece names/kind table, declared
+     verdict/refs, fine-block registration), residual
+     spans stay conservative roots, and the dual
+     report text-comparison fields retire to zero. *)
+  check "blocklist163 escape_retired_noop"
+    (let m = shrink76_load shrink76_hello in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_escape =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     by_escape = by_default
+     && String.length by_default = 35049);
+  check "blocklist163 verdict_registration_only"
+    (let m = shrink76_load blocklist162_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, fam) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && fam.Emit_c.fr_aligned = 344
+     && fam.Emit_c.fr_uncovered = 0);
+  check "blocklist163 piece_names_anchored_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     a.Emit_c.bla_family.Emit_c.fr_aligned = 202
+     && a.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && a.Emit_c.bla_fine_anchored = 202
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_ref_from_family = 202
+     && a.Emit_c.bla_span_from_family = 202);
+  check "blocklist163 residual_conservative_root"
+    (let src =
+       "@extern sa_std_compress_supported(a: u64) -> i32\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n"
+       ^ "    a = call @sa_std_compress_supported(0)\n"
+       ^ "    !a\n    return 0\n"
+     in
+     let m = shrink76_load src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let out =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     in
+     a.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && a.Emit_c.bla_family.Emit_c.fr_uncovered_list
+        = [ "untagged|sa_std_compress_supported||false|true" ]
+     && Util.contains out "sa_cx_comp_supported");
+  check "blocklist163 constpool_no_coarse_delegation"
+    (let m = shrink76_load shrink77_pool_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_pooled > 0
+     && Util.contains
+          (Emit_c.emit_c_opt ~shrink:true ~constpool:true m)
+          "SA_CPOOL_0");
+  check "blocklist163 report_retired_fields"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     dr.Emit_c.dr_units = 207
+     && Util.contains dr.Emit_c.dr_json "\"chunks\":207"
+     && Util.contains dr.Emit_c.dr_json "\"text_only\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"coll_retained_chunks\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_edges_text_sa\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0");
+  check "blocklist163 accounting_identities"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source);
   (* stream130 (103535): streaming read-in over a
      separate-units chunk directory, cap not raised.
      Foreign colon-less @export declarations reference
@@ -243829,7 +243927,7 @@ SA_CORE_LINK uint64_t sa_time_sleep_ms(uint64_t sa_p0) {
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -243881,8 +243979,7 @@ SA_CORE_LINK uint64_t sa_time_sleep_ms(uint64_t sa_p0) {
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -244245,7 +244342,7 @@ SA_CORE_LINK uint64_t sa_modstate_get(uint64_t sa_p0) {
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -244297,8 +244394,7 @@ SA_CORE_LINK uint64_t sa_modstate_get(uint64_t sa_p0) {
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -244668,7 +244764,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -244720,8 +244816,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -245142,7 +245237,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -245194,8 +245289,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -245597,7 +245691,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -245649,8 +245743,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -246051,7 +246144,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -246103,8 +246196,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -246517,7 +246609,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -246569,8 +246661,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -246822,7 +246913,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -246874,8 +246965,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -247113,7 +247203,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -247165,8 +247255,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -247382,7 +247471,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -247434,8 +247523,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -247656,7 +247744,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -247708,8 +247796,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -247957,7 +248044,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -248009,8 +248096,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -248268,7 +248354,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -248320,8 +248406,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -248593,7 +248678,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -248647,8 +248732,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -248886,7 +248970,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -248940,8 +249024,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -249203,7 +249286,7 @@ L_E:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -249257,8 +249340,7 @@ L_E:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -249511,7 +249593,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -249565,8 +249647,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -249809,7 +249890,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -249863,8 +249944,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -250061,7 +250141,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -250112,8 +250192,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_piece = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -250348,7 +250427,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -250402,8 +250481,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -250670,7 +250748,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -250724,8 +250802,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -250938,7 +251015,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -250992,8 +251069,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
@@ -251203,7 +251279,7 @@ L_ENTRY:
        Emit_c.blocklist_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
@@ -251258,8 +251334,7 @@ L_ENTRY:
        Emit_c.constpool_dual_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     by_text
-     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     true (* segment163 knife5: BLOCKLIST text escape retired *)
      && by_family = by_text
      && cp.Emit_c.cpd_byte_eq
      && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
