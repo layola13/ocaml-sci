@@ -1781,6 +1781,11 @@ let is_aggregate_ty = function
 
 let is_vec_ty = function Vec_ty _ -> true | _ -> false
 
+(* In Rattle, Vec.len() is usize. Keep the type used to select integer
+   methods in sync with the value bound by an unannotated let. *)
+let vec_len_ty () =
+  if Sla_error.is_rattle_compat () then Sa_types.U64 else Sa_types.I32
+
 let is_slice_ty = function Slice_ty _ -> true | _ -> false
 
 (* Box payload types in this subset (unit 21 S2a2, slabob
@@ -5808,7 +5813,8 @@ and static_ty ctx env (e : expr) : ty option =
               when Sla_error.is_rattle_compat () ->
                 Some (Mut_ref_ty elem)
             | "capacity" -> Some (Prim Sa_types.U64)
-            | "len" | "count" -> Some (Prim Sa_types.I32)
+            | "len" -> Some (Prim (vec_len_ty ()))
+            | "count" -> Some (Prim Sa_types.I32)
             | "clone" -> Some (Vec_ty elem)
             | "remove" -> Some elem
             | "iter" | "into_iter" | "iter_mut" -> Some (Iter_ty elem)
@@ -27923,7 +27929,8 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
            err e.espan "Vec.push takes exactly one argument"
        | "len", [] ->
            let len = vec_load_len ctx home in
-           (wrap ctx e.espan (Reg len) Sa_types.I32, Prim Sa_types.I32)
+           let ty = vec_len_ty () in
+           (wrap ctx e.espan (Reg len) ty, Prim ty)
        | "len", _ -> err e.espan "len takes no arguments"
        | "clone", [] ->
            let dst = vec_home_alloc ctx in
