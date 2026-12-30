@@ -68791,9 +68791,8 @@ let rexcex_body orig =
     end
   end
 
-(* O/G/D16-exn helpers (js161 audit, opt-in
-   checkpoint; SA_JS_OGEX=1 enables, default
-   off): assembled-output pass, outermost
+(* O/G/D16-exn helpers (js161 audit, default
+   on; SA_JS_OGEX=0 disables): assembled-output pass, outermost
    (after rexcex).  [$O(a,b,c,d);$(e);]
    (1,060 sites on connect) becomes
    [ac(a,b,c,d,e);], [$G(a,b,c,d,e);$(f);]
@@ -68815,8 +68814,8 @@ let rexcex_body orig =
    regex masked verbatim. *)
 let ogex =
   match Sys.getenv_opt "SA_JS_OGEX" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let ogex_body orig =
   if not ogex then orig
