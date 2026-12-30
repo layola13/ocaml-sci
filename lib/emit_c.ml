@@ -15720,6 +15720,25 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_st_idset_len" ], false)
       | "sa_idset_clear" when n >= 1 ->
           Some ([ "sa_cx_st_idset_clear" ], false)
+      (* segment168 (relay 108753/108859): the
+         sa_hmac_* whole family (5 names), the
+         segment164-167 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (hmac via the matching
+         sa_cx_cr_hmac_entry/hex helper, arity
+         guards mirror emit_core) *)
+      | "sa_hmac_sha1" when n >= 5 ->
+          Some ([ "sa_cx_cr_hmac_entry" ], false)
+      | "sa_hmac_sha256" when n >= 5 ->
+          Some ([ "sa_cx_cr_hmac_entry" ], false)
+      | "sa_hmac_sha512" when n >= 5 ->
+          Some ([ "sa_cx_cr_hmac_entry" ], false)
+      | "sa_hmac_sha1_hex" when n >= 7 ->
+          Some ([ "sa_cx_cr_hmac_hex" ], false)
+      | "sa_hmac_sha256_hex" when n >= 7 ->
+          Some ([ "sa_cx_cr_hmac_hex" ], false)
       | _ -> None
     in
     match arm with
