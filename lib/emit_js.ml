@@ -69136,8 +69136,8 @@ let ogex_body orig =
     end
   end
 
-(* Fallthrough-next round 2 (js162 audit, opt-in
-   checkpoint; SA_JS_FALLNEXT2=1 enables):
+(* Fallthrough-next round 2 (js162 audit, default
+   on; SA_JS_FALLNEXT2=0 disables):
    outermost assembled-output pass (after ogex).
    Later clusters created fresh
    [if(COND){_=N;break}REST case+N:] sites that
@@ -69179,8 +69179,8 @@ let ogex_body orig =
    review the stale-[_] argument. *)
 let fallnext2 =
   match Sys.getenv_opt "SA_JS_FALLNEXT2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let fallnext2_body orig =
   if not fallnext2 then orig
