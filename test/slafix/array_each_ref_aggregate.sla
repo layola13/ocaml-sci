@@ -1,0 +1,9 @@
+@rattle_compat;
+struct Pair { x: i64, y: i64 }
+fn main() -> i32 {
+    let a = [Pair { x: 1, y: 2 }, Pair { x: 3, y: 5 }, Pair { x: 8, y: 13 }];
+    let q = a.each_ref().map(|v| v.x + v.y);
+    if q[0] != 3 || q[1] != 8 || q[2] != 21 { return 1; }
+    if a[2].y != 13 { return 2; }
+    42
+}

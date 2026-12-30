@@ -11042,6 +11042,7 @@ and array_elem_stride ctx span elem =
   | Struct_ty name -> align_up (struct_layout ctx span name).sl_size 8
   | Enum_ty name -> align_up (enum_layout ctx span name).el_size 8
   | Slice_ty _ -> 16 (* unit 21 slice S2: ptr+len pair slot *)
+  | Ref_ty (Slice_ty _) | Mut_ref_ty (Slice_ty _) -> 16
   | Rc_ty _ -> 8 (* BC: handle slot *)
   | Ref_ty (Prim Sa_types.Ptr) -> 16 (* [&str] pair slot *)
   | Ref_ty _ -> 8 (* borrowed pointee pointer slot *)
@@ -30430,6 +30431,11 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
            let (home, _elem, _n) = lower_array_value ctx env recv in
            (match elem with
             | Ref_ty _ | Mut_ref_ty _ -> (Reg home, Array_ty (elem, n))
+            | Slice_ty _ ->
+                (* Ref<Slice> borrows a (ptr,len) value in the same
+                   two-word layout. Retain its pair array, not an
+                   array of pointers to the pair slots. *)
+                (Reg home, Array_ty (Ref_ty elem, n))
             | _ ->
                 let stride = array_elem_stride ctx e.espan elem in
                 let out = array_home ctx e.espan (Ref_ty elem) n in
@@ -30534,7 +30540,17 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
                 for i = 0 to n - 1 do
                   let addr = addr_of ctx home (i * stride) in
                   let tmp = "__sla_array_map_elem" in
-                  let env' = (tmp, (addr, elem, false)) :: env in
+                  let value =
+                    match elem with
+                    | Ref_ty (Slice_ty _ | Prim Sa_types.Ptr)
+                    | Mut_ref_ty (Slice_ty _) -> addr
+                    | Ref_ty _ | Mut_ref_ty _ ->
+                        let ptr = fresh_reg ctx in
+                        emit ctx (ptr ^ " = load " ^ addr ^ "+0 as ptr");
+                        ptr
+                    | _ -> addr
+                  in
+                  let env' = (tmp, (value, elem, false)) :: env in
                   let arg = { edesc = Ident tmp; espan = e.espan } in
                   let (opnd, ty) =
                     match f.edesc with

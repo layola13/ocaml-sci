@@ -1,0 +1,27 @@
+@rattle_compat;
+#[inline(never)]
+fn cut(p: &Vec<f32>, i: usize) -> &[f32] {
+    p.get(i..i+3).unwrap()
+}
+#[inline(never)]
+fn four(p: &Vec<f32>) -> [&[f32]; 4] {
+    [cut(p, 0), cut(p, 3), cut(p, 6), cut(p, 9)]
+}
+fn main() -> i32 {
+    let mut p = Vec::new();
+    for i in 0..12 { p.push(i as f32); }
+    let a = four(&p);
+    let q = a.each_ref().map(|v| v.span(0, 2));
+    let r = a.each_ref().each_ref().map(|v| v.span(1, 3));
+    for i in 0..4 {
+        if a[i].len() != 3 || q[i].len() != 2 || r[i].len() != 2 {
+            return 1;
+        }
+        if q[i][1] != (i * 3 + 1) as f32 || r[i][1] != (i * 3 + 2) as f32 {
+            return 2;
+        }
+    }
+    let ends = a.each_ref().map(|v| v.span(3, 3));
+    for i in 0..4 { if !ends[i].is_empty() { return 3; } }
+    42
+}
