@@ -228979,7 +228979,8 @@ L_ENTRY:
      && stale.Emit_c.bla_ref_fallback = 0
      && stale.Emit_c.bla_ref_from_family = 0
      && stale.Emit_c.bla_ref_group_missing = 0
-     && stale.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && stale.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && stale.Emit_c.bla_fine_derived = 1
      && fresh.Emit_c.bla_ref_covered = 0
      && fresh.Emit_c.bla_ref_fallback = 0
      && fresh.Emit_c.bla_ref_from_family = 0
@@ -229184,7 +229185,8 @@ L_ENTRY:
      missing.Emit_c.bla_span_missing = 0
      && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_from_family = 0
-     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && missing.Emit_c.bla_fine_derived = 1
      && exact.Emit_c.bla_span_exact = 1
      && exact.Emit_c.bla_span_from_family = 1
      && exact.Emit_c.bla_span_fallback = 0
@@ -248235,7 +248237,7 @@ L_ENTRY:
             ("nh_counter_shared", 2);
             ("std_last_error_shared", 2) ]
      && fam.Emit_c.fr_aligned = 825
-     && fam.Emit_c.fr_uncovered = 2
+     && fam.Emit_c.fr_uncovered = 1 (* segment163: multipart_free piece registered, file_close residual *)
      && fam.Emit_c.fr_named_aligned = 493
      && fam.Emit_c.fr_unnamed_aligned = 332
      && fam.Emit_c.fr_name_mismatch = 0
@@ -248261,8 +248263,8 @@ L_ENTRY:
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 827
-     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_fine_anchored = 825
+     && a.Emit_c.bla_fine_derived = 1
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
   check "blocklist111 fs_nh_std_decl_conditional"
@@ -248482,7 +248484,7 @@ L_ENTRY:
        let line = input_line ic in
        close_in ic;
        Util.contains line "\"fam_aligned\":825"
-       && Util.contains line "\"fam_uncovered\":2"
+       && Util.contains line "\"fam_uncovered\":1"
        && Util.contains line "\"ref_from_family\":825"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
