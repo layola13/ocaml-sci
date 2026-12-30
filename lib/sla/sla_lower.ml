@@ -19282,8 +19282,9 @@ and arg_carried_origins ctx env (p : param option) (arg : expr)
         | Some p, Ident n when
             (Hashtbl.mem ctx.readonly_vec_params n
              && (match p.pty with Slice_ty _ -> true | _ -> false))
-            || (match p.pty with Ref_ty (Vec_ty _) | Mut_ref_ty (Vec_ty _) -> true
-                | Vec_ty _ -> p.pref || p.pborrow | _ -> false) -> [n]
+            || (match p.pty with
+                | Ref_ty (Vec_ty (Prim _)) | Mut_ref_ty (Vec_ty (Prim _)) -> true
+                | Vec_ty (Prim _) -> p.pref || p.pborrow | _ -> false) -> [n]
         | _ -> []))
 
 (* The view origins a value stored at place [key] carries:
@@ -27815,8 +27816,11 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
                (resolve_borrow_place ctx place)
                (borrow_group_of ctx (place_root place));
              (* Vec-owned packed backing views point into this
-                buffer's spare bytes; reallocation frees them. *)
-             invalidate_view_origin ctx (place_root place)
+                buffer's spare bytes; reallocation frees them.
+                Backing only exists for Prim-element Vecs. *)
+             (match elem with
+              | Prim _ -> invalidate_view_origin ctx (place_root place)
+              | _ -> ())
          | None -> ());
       let (home, _elem) = lower_vec_value ctx env recv in
       (* Heap temp batch: fresh Vec receiver root; the
