@@ -65674,8 +65674,8 @@ let multidead_body orig =
   end
 
 (* Trailtrim + neg-const inline (js154 audit,
-   opt-in checkpoint; SA_JS_TRAILTRIM=1 enables,
-   default off): assembled-output pass, outermost
+   default on; SA_JS_TRAILTRIM=0 disables,
+   restoring the js153 default verbatim): assembled-output pass, outermost
    (after multidead).  Two transforms on
    [{let <names>; ...}] bodies:
    (1) trailtrim: when the declaration is all
@@ -65710,8 +65710,8 @@ let multidead_body orig =
    zero-occurrence and same-segment arguments. *)
 let trailtrim =
   match Sys.getenv_opt "SA_JS_TRAILTRIM" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let trailtrim_body orig =
   if not trailtrim then orig
