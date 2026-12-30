@@ -36379,7 +36379,8 @@ and lower_binary ctx env ~expected (e : expr) op a b =
               downgrade the rest to an explicit warning. *)
            let explicit x =
              match x.edesc with
-             | Ident _ -> true
+             | Ident n ->
+                 not (String.starts_with ~prefix:"__" n)
              | Int_lit (_, Some _) -> true
              | Unary (Neg, { edesc = Int_lit (_, Some _); _ }) ->
                  true

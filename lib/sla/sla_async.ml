@@ -8140,8 +8140,8 @@ fn __sla_chan_make(cap: u64) -> u64 {
     let rc = sa_sync_mutex_new(&h);
     if rc != 0 { panic(9401); };
     let buf: Vec<u64> = Vec::new();
-    let slots = if cap == 0 { 2 } else { cap * 2 };
-    let i: u64 = 0;
+    let slots: u64 = if cap == 0 { 2 } else { cap * 2 };
+    let i = 0 as u64;
     while i < slots {
         buf.push(0);
         i = i + 1;
