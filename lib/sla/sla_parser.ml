@@ -4134,6 +4134,60 @@ and desugar_ext_match sp scrut arms fallback =
         in
         let binds = bind_stmts_of pat value in
         let rest_block = { stmts = []; tail = Some (chain rest) } in
+        (* fn-size outlining: a guard that does not reference
+           this arm's binders folds into the condition
+           ([cond && guard], short-circuit keeps guard
+           evaluation behind the pattern test), so the rest
+           chain is lowered once.  The nested-if form below
+           lowers [rest] on both the cond-false and the
+           guard-false edge, which duplicates the whole rest
+           chain per guarded arm (bob lang__binop: 7 guarded
+           arms, fallback arm copied 128 times, 35687
+           instructions).  Binder extraction then happens
+           only on the taken edge, matching Rust guard
+           semantics.  Guards referencing binders keep the
+           nested form. *)
+        let binder_names =
+          List.filter_map
+            (fun (st : stmt) ->
+               match st.sdesc with
+               | Let (name, _, _) | Let_const (name, _, _) ->
+                   Some name
+               | _ -> None)
+            binds
+        in
+        let guard_free_of_binders g =
+          let unknown = ref false in
+          let rec go (e : expr) =
+            match e.edesc with
+            | Ident n -> List.mem n binder_names
+            | Binary (_, a, b) -> go a || go b
+            | Unary (_, a) | Deref a | Ref a | Ref_mut a
+            | Borrow a | Cast (a, _) | Try a | Some_ctor a
+            | Ok_ctor a | Err_ctor a | Await a
+            | Array_repeat (a, _) -> go a
+            | Call (_, args) | Assoc_call (_, _, args)
+            | Array_lit args | Generic_call (_, _, args) ->
+                List.exists go args
+            | Method_call (r, _, args) ->
+                go r || List.exists go args
+            | Field (b, _) -> go b
+            | Index (b, i) -> go b || go i
+            | Int_lit _ | Float_lit _ | String_lit _
+            | Bool_lit _ | None_ctor -> false
+            | _ ->
+                unknown := true;
+                false
+          in
+          (not (go g)) && not !unknown
+        in
+        let (cond, guard) =
+          match guard with
+          | Some g when guard_free_of_binders g ->
+              ( { edesc = Binary (And, cond, g); espan = sp },
+                None )
+          | _ -> (cond, guard)
+        in
         let then_block =
           match guard with
           | None ->

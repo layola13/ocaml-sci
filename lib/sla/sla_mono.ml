@@ -11908,6 +11908,387 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
       Sla_error.error s.sspan
         "defer survived desugar (internal error)"
 
+(* fn-size outlining: a long if-chain in tail position (the
+   extended-match desugar of a big [match k { .. }], bob
+   lang__Interp_op: 39 arms, 12185 SA instructions) outlines
+   each large arm body into a synthesized helper function.
+   The helper takes the arm's free variables as parameters
+   (scalars by value, [&]/[&mut] places and [&str] as borrow
+   parameters, [self] as an explicit [&mut]/[&] parameter)
+   and returns the enclosing function's return type, so
+   [return] and [?] inside an arm keep their meaning: the
+   caller tail-returns the helper result.  Conservative
+   gates: at least 8 chain arms, arm AST at least 60 nodes,
+   free variables only scalar/borrow/[&str] typed, no
+   assignment to a free variable, no arm-level
+   break/continue/defer/select.  Anything else stays
+   inline. *)
+let outline_chain_arms ctx subst (f : func_decl) resolved_params
+    self_ty ret_ty (body : block) : block =
+  let binder_names (pat : pattern) =
+    match pat.pdesc with
+    | PEnum (_, _, bs) | PSome bs | POk bs | PErr bs
+    | PGenericEnum (_, _, _, bs) ->
+        List.filter (fun b -> b <> "_") bs
+    | PWildcard | PNone -> []
+  in
+  (* (node count, free idents, bad flag) for a block; [bound]
+     holds names bound inside the arm. *)
+  let analyze (b : block) =
+    let nodes = ref 0 in
+    let free = ref [] in
+    let bad = ref false in
+    let note bound name =
+      if not (List.mem name bound) && not (List.mem name !free)
+      then free := name :: !free
+    in
+    let rec walk_block depth bound (b : block) =
+      let bound = List.fold_left (walk_stmt depth) bound b.stmts in
+      (match b.tail with
+       | Some e -> walk_expr depth bound e
+       | None -> ())
+    and walk_stmt depth bound (s : stmt) =
+      incr nodes;
+      match s.sdesc with
+      | Let (n, _, v) | Let_const (n, _, v) ->
+          walk_expr depth bound v;
+          n :: bound
+      | Place_assign (place, _, v) ->
+          (match place.edesc with
+           | Ident n when not (List.mem n bound) ->
+               bad := true
+           | _ -> ());
+          walk_expr depth bound place;
+          walk_expr depth bound v;
+          bound
+      | Nullish_assign (place, v) ->
+          (match place.edesc with
+           | Ident n when not (List.mem n bound) ->
+               bad := true
+           | _ -> ());
+          walk_expr depth bound place;
+          walk_expr depth bound v;
+          bound
+      | Return (Some e) ->
+          walk_expr depth bound e;
+          bound
+      | Return None | Expr_stmt _ -> (
+          (match s.sdesc with
+           | Expr_stmt e -> walk_expr depth bound e
+           | _ -> ());
+          bound)
+      | Block_stmt blk | Arena_block blk ->
+          walk_block depth bound blk;
+          bound
+      | While (c, blk) ->
+          walk_expr depth bound c;
+          walk_block (depth + 1) bound blk;
+          bound
+      | For (n, lo, hi, blk) ->
+          walk_expr depth bound lo;
+          walk_expr depth bound hi;
+          walk_block (depth + 1) (n :: bound) blk;
+          bound
+      | For_keys (n, recv, blk) ->
+          walk_expr depth bound recv;
+          walk_block (depth + 1) (n :: bound) blk;
+          bound
+      | Break | Continue ->
+          if depth = 0 then bad := true;
+          bound
+      | Defer _ | Select_stmt _ | Handle_fails _
+      | Using_stmt _ ->
+          bad := true;
+          bound
+    and walk_expr depth bound (e : expr) =
+      incr nodes;
+      match e.edesc with
+      | Ident name -> note bound name
+      | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+      | None_ctor -> ()
+      | Call (_, args) | Assoc_call (_, _, args)
+      | Array_lit args | Generic_call (_, _, args) ->
+          List.iter (walk_expr depth bound) args
+      | Binary (_, a, b) ->
+          walk_expr depth bound a;
+          walk_expr depth bound b
+      | Unary (_, a) | Deref a | Ref a | Ref_mut a
+      | Borrow a | Cast (a, _) | Try a | Some_ctor a
+      | Ok_ctor a | Err_ctor a | Await a
+      | Array_repeat (a, _) -> walk_expr depth bound a
+      | If_expr (c, t, el) ->
+          walk_expr depth bound c;
+          walk_block depth bound t;
+          (match el with
+           | Some blk -> walk_block depth bound blk
+           | None -> ())
+      | Index (a, b) ->
+          walk_expr depth bound a;
+          walk_expr depth bound b
+      | Struct_lit (_, fields, base) ->
+          List.iter (fun (_, v) -> walk_expr depth bound v) fields;
+          (match base with
+           | Some v -> walk_expr depth bound v
+           | None -> ())
+      | Enum_lit (_, _, fields) ->
+          List.iter (fun (_, v) -> walk_expr depth bound v) fields
+      | Field (a, _) -> walk_expr depth bound a
+      | Method_call (r, _, args) ->
+          walk_expr depth bound r;
+          List.iter (walk_expr depth bound) args
+      | Match_expr (scrut, arms) ->
+          walk_expr depth bound scrut;
+          List.iter
+            (fun (arm : match_arm) ->
+               let bound' = binder_names arm.pat @ bound in
+               (match arm.guard with
+                | Some g -> walk_expr depth bound' g
+                | None -> ());
+               walk_block depth bound' arm.body)
+            arms
+      | Switch_expr (scrut, cases) ->
+          walk_expr depth bound scrut;
+          List.iter (fun c -> walk_block depth bound c.sbody) cases
+      | Closure (ps, b) ->
+          walk_expr depth
+            (List.map (fun (p : closure_param) -> p.cpname) ps
+             @ bound)
+            b
+      | Apply (callee, args) ->
+          walk_expr depth bound callee;
+          List.iter (walk_expr depth bound) args
+      | Generic_struct_lit (_, _, fields, _) ->
+          List.iter (fun (_, v) -> walk_expr depth bound v) fields
+      | Generic_enum_lit (_, _, _, fields) ->
+          List.iter (fun (_, v) -> walk_expr depth bound v) fields
+      | Opt_chain (a, _, b) ->
+          walk_expr depth bound a;
+          walk_expr depth bound b
+      | Unsafe_expr blk -> walk_block depth bound blk
+      | Go_spawn (_, a) -> walk_expr depth bound a
+      | Nullish (a, b) ->
+          walk_expr depth bound a;
+          walk_expr depth bound b
+    in
+    walk_block 0 [] b;
+    (!nodes, List.rev !free, !bad)
+  in
+  (* Environment types at the tail: params, self, and locals
+     bound by preceding statements (annotation or inferred). *)
+  let env0 =
+    List.map (fun (p : param) -> (p.pname, p.pty)) resolved_params
+  in
+  let env0 =
+    match self_ty with
+    | Some t -> ("self", t) :: env0
+    | None -> env0
+  in
+  let env =
+    List.fold_left
+      (fun env (s : stmt) ->
+         match s.sdesc with
+         | Let (n, ann, v) | Let_const (n, ann, v) -> (
+             match ann with
+             | Some t -> (n, resolve_ty ctx subst s.sspan t) :: env
+             | None -> (
+                 match infer_ty ctx subst env v with
+                 | Some t -> (n, t) :: env
+                 | None -> env))
+         | _ -> env)
+      env0 body.stmts
+  in
+  let param_of_free name =
+    (* (helper param, call argument) or None to stay inline *)
+    match List.find_opt (fun (p : param) -> p.pname = name)
+            resolved_params with
+    | Some p ->
+        if p.pborrow then None
+        else if p.pref || p.pstr then
+          Some (p, { edesc = Ident name; espan = f.fspan })
+        else
+          (match p.pty with
+           | Prim _ | Raw_ptr ->
+               Some (p, { edesc = Ident name; espan = f.fspan })
+           | _ -> None)
+    | None -> (
+        if name = "self" then
+          match self_ty with
+          | Some t ->
+              (* Receiver kind is not recorded on the decl
+                 here; a [&mut self] receiver is the shape
+                 that needs outlining (bob Interp_op), and
+                 passing [&mut] where the arm only reads is
+                 still sound.  A by-value [self] arm that
+                 mutates fields would observe the caller's
+                 copy either way through the borrow. *)
+              Some
+                ( { pname = "self";
+                    pty = Mut_ref_ty t;
+                    pborrow = false;
+                    pref = true;
+                    pmut = true;
+                    pstr = false },
+                  { edesc = Ident "self"; espan = f.fspan } )
+          | None -> None
+        else
+          match List.assoc_opt name env with
+          | Some (Prim _ as t) ->
+              Some
+                ( { pname = name;
+                    pty = t;
+                    pborrow = false;
+                    pref = false;
+                    pmut = false;
+                    pstr = false },
+                  { edesc = Ident name; espan = f.fspan } )
+          | Some (Ref_ty _ as t) ->
+              Some
+                ( { pname = name;
+                    pty = t;
+                    pborrow = false;
+                    pref = true;
+                    pmut = false;
+                    pstr = false },
+                  { edesc = Ident name; espan = f.fspan } )
+          | Some (Mut_ref_ty _ as t) ->
+              Some
+                ( { pname = name;
+                    pty = t;
+                    pborrow = false;
+                    pref = true;
+                    pmut = true;
+                    pstr = false },
+                  { edesc = Ident name; espan = f.fspan } )
+          | _ -> None)
+  in
+  let rec collect_chain (e : expr) acc =
+    match e.edesc with
+    | If_expr (cond, then_b, Some else_b) -> (
+        match else_b with
+        | { stmts = []; tail = Some next } ->
+            collect_chain next ((cond, then_b) :: acc)
+        | _ -> (List.rev acc, Some else_b))
+    | _ -> (List.rev acc, None)
+  in
+  match body.tail with
+  | Some tail when f.ftparams = [] && not f.is_proto ->
+      let (arms, final_else) = collect_chain tail [] in
+      if List.length arms < 8 then body
+      else begin
+        let counter = ref 0 in
+        let outline_arm (cond, arm_body) =
+          let (nodes, free, bad) = analyze arm_body in
+          if bad || nodes < 60 then (cond, arm_body)
+          else
+            let params_args =
+              List.fold_left
+                (fun acc name ->
+                   match (acc, param_of_free name) with
+                   | Some l, Some pa -> Some (pa :: l)
+                   | _ -> None)
+                (Some []) free
+            in
+            match params_args with
+            | None -> (cond, arm_body)
+            | Some rev_pa ->
+                let pa = List.rev rev_pa in
+                incr counter;
+                let rec fresh_name n =
+                  let name =
+                    Printf.sprintf "%s__arm%d_%d" f.fname
+                      !counter n
+                  in
+                  if Hashtbl.mem ctx.inst_fns name
+                     || Hashtbl.mem ctx.fn_sigs name
+                  then fresh_name (n + 1)
+                  else name
+                in
+                let helper_name = fresh_name 0 in
+                let helper =
+                  { f with
+                    fname = helper_name;
+                    ftparams = [];
+                    params = List.map fst pa;
+                    ret_ty;
+                    body = arm_body;
+                    fpub = false;
+                    is_extern = false;
+                    is_proto = false;
+                    fno_mangle = false;
+                    is_variadic = false;
+                    va_name = None;
+                    fcaps = None;
+                    ffails = None;
+                    is_async = false }
+                in
+                Hashtbl.replace ctx.inst_fns helper_name helper;
+                Hashtbl.replace ctx.fn_sigs helper_name helper;
+                ( cond,
+                  { stmts = [];
+                    tail =
+                      Some
+                        { edesc =
+                            Call
+                              ( helper_name,
+                                List.map snd pa );
+                          espan = f.fspan } } )
+        in
+        let arms' = List.map outline_arm arms in
+        if !counter = 0 then body
+        else
+          let rec rebuild = function
+            | [] -> (
+                match final_else with
+                | Some b -> { edesc = If_expr (
+                      { edesc = Bool_lit true; espan = f.fspan },
+                      b, None); espan = f.fspan }
+                | None ->
+                    { edesc =
+                        Call
+                          ( "panic",
+                            [ { edesc =
+                                  String_lit
+                                    "non-exhaustive match";
+                                espan = f.fspan } ] );
+                      espan = f.fspan })
+            | [ (cond, arm_body) ] -> (
+                match final_else with
+                | Some else_b ->
+                    { edesc = If_expr (cond, arm_body, Some else_b);
+                      espan = f.fspan }
+                | None ->
+                    { edesc =
+                        If_expr
+                          ( cond,
+                            arm_body,
+                            Some
+                              { stmts = [];
+                                tail =
+                                  Some
+                                    { edesc =
+                                        Call
+                                          ( "panic",
+                                            [ { edesc =
+                                                  String_lit
+                                                    "non-exhaustive match";
+                                                espan = f.fspan }
+                                            ] );
+                                      espan = f.fspan } } );
+                      espan = f.fspan })
+            | (cond, arm_body) :: rest ->
+                { edesc =
+                    If_expr
+                      ( cond,
+                        arm_body,
+                        Some
+                          { stmts = [];
+                            tail = Some (rebuild rest) } );
+                  espan = f.fspan }
+          in
+          { body with tail = Some (rebuild arms') }
+      end
+  | _ -> body
+
 let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
   let resolved_params =
     List.map
@@ -12019,7 +12400,11 @@ let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
   in
   let body =
     if f.is_proto then f.body
-    else rewrite_block ctx subst env ~expected:(Some ret_ty) f.body
+    else
+      outline_chain_arms ctx subst f resolved_params self_ty
+        ret_ty
+        (rewrite_block ctx subst env ~expected:(Some ret_ty)
+           f.body)
   in
   ctx.cur_ret <- saved_ret;
   ctx.cur_dyn_ret <- saved_dyn_ret;

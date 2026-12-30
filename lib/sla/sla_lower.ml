@@ -335,6 +335,12 @@ type ctx = {
      [__sla_u64_len]/[__sla_i64_len],
      [__sla_write_u64]/[__sla_write_i64]/[__sla_write_bool]) *)
   mutable need_str_build : bool;
+  (* fn-size outlining: SIMD binary-op loop helpers,
+     name -> (elem, lanes, sa op, result elem) *)
+  simd_helpers :
+    (string, Sa_types.prim_type * int * string
+             * Sa_types.prim_type) Hashtbl.t;
+  mutable simd_helper_order : string list;
   (* float formatting through the sci runtime's
      [sa_fmt_f64_shortest_into] extern (unit 9) *)
   mutable need_fmt_f64 : bool;
@@ -32092,11 +32098,21 @@ and lower_computed_pieces ctx span pieces maxlen =
        | `Text s ->
            let dst = fresh_reg ctx in
            emit ctx ((dst) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
-           String.iteri
-             (fun i c ->
-                emit ctx
-                  ("store " ^ (dst) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
-             s;
+           (* fn-size outlining: long literal text copies from
+              the [@const] blob via [__sla_copy_bytes] instead
+              of one store per byte (words!/cat! error strings
+              in bob lang__Interp_op). *)
+           if String.length s > 8 then
+             emit ctx
+               ("call @__sla_copy_bytes(" ^ (dst) ^ ", "
+                ^ (string_const ctx s) ^ ", "
+                ^ string_of_int (String.length s) ^ ")")
+           else
+             String.iteri
+               (fun i c ->
+                  emit ctx
+                    ("store " ^ (dst) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
+               s;
            emit ctx ("!" ^ (dst));
            advance (string_of_int (String.length s))
        | `Arg (`Str (t, l)) ->
@@ -34915,6 +34931,47 @@ and simd_make ctx span name elem lanes lane_texts =
     lane_texts;
   (Reg home, Struct_ty name)
 
+(* fn-size outlining: one SIMD binary operation as a call to
+   a shared per-(type, op) lane-loop helper instead of
+   unrolling load/op/store per lane at every site (bob
+   render__touch f32x8: 5416 instructions).  Lane semantics
+   match [simd_load_lanes]/[simd_make]: f32 lanes compute in
+   f64 and round on store, integer lanes wrap on store. *)
+and simd_binary_outlined ctx env (e : expr) name elem lanes
+    sa_op result_name result_elem a b : operand * ty =
+  Sla_error.warn e.espan
+    (Printf.sprintf
+       "SIMD %s value is lowered as per-lane scalar \
+        operations (scalar fallback: no vector instruction; \
+        f32 lanes compute in f64 and round on store)"
+       name);
+  simd_ensure_layout ctx e.espan name elem lanes;
+  simd_ensure_layout ctx e.espan result_name result_elem lanes;
+  let helper =
+    "__sla_simd_" ^ name ^ "_" ^ sa_op
+  in
+  if not (Hashtbl.mem ctx.simd_helpers helper) then begin
+    Hashtbl.add ctx.simd_helpers helper
+      (elem, lanes, sa_op, result_elem);
+    ctx.simd_helper_order <- helper :: ctx.simd_helper_order
+  end;
+  let (oa, _) =
+    lower_expr ctx env ~expected:(Some (Struct_ty name)) a
+  in
+  let (ob, _) =
+    lower_expr ctx env ~expected:(Some (Struct_ty name)) b
+  in
+  let stride = elem_stride result_elem in
+  let home = fresh_reg ctx in
+  emit ctx
+    (home ^ " = stack_alloc "
+     ^ string_of_int (max 1 (lanes * stride)));
+  emit ctx
+    ("call @" ^ helper ^ "(" ^ home ^ ", "
+     ^ borrow_text (operand_text oa) ^ ", "
+     ^ borrow_text (operand_text ob) ^ ")");
+  (Reg home, Struct_ty result_name)
+
 and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
   let emit_op = u128_emit_op ctx in
   match
@@ -34925,16 +34982,20 @@ and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
     when mname = mname2 -> (
       match op with
       | Bit_and | Bit_or | Bit_xor ->
-          let la = simd_load_lanes ctx env a mname Sa_types.U8 lanes in
-          let lb = simd_load_lanes ctx env b mname Sa_types.U8 lanes in
           let sa_op =
             match op with
             | Bit_and -> "and"
             | Bit_or -> "or"
             | _ -> "xor"
           in
-          simd_make ctx e.espan mname Sa_types.U8 lanes
-            (List.map2 (fun x y -> emit_op sa_op x y) la lb)
+          if lanes >= 4 then
+            simd_binary_outlined ctx env e mname Sa_types.U8
+              lanes sa_op mname Sa_types.U8 a b
+          else
+            let la = simd_load_lanes ctx env a mname Sa_types.U8 lanes in
+            let lb = simd_load_lanes ctx env b mname Sa_types.U8 lanes in
+            simd_make ctx e.espan mname Sa_types.U8 lanes
+              (List.map2 (fun x y -> emit_op sa_op x y) la lb)
       | _ ->
           err e.espan
             "mask operator is not in the slabob SIMD subset \
@@ -34946,8 +35007,6 @@ and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
       with
       | Some (name, elem, lanes), Some (name2, _, _)
         when name = name2 ->
-          let la = simd_load_lanes ctx env a name elem lanes in
-          let lb = simd_load_lanes ctx env b name elem lanes in
           let is_float = elem = Sa_types.F32 || elem = Sa_types.F64 in
           (match op with
            | Eq | Ne | Lt | Le | Gt | Ge ->
@@ -34974,9 +35033,15 @@ and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
                    | Ge, false -> "uge"
                    | _ -> "eq"
                in
-               simd_make ctx e.espan (simd_mask_name name)
-                 Sa_types.U8 lanes
-                 (List.map2 (fun x y -> emit_op sa_op x y) la lb)
+               if lanes >= 4 then
+                 simd_binary_outlined ctx env e name elem lanes
+                   sa_op (simd_mask_name name) Sa_types.U8 a b
+               else
+                 let la = simd_load_lanes ctx env a name elem lanes in
+                 let lb = simd_load_lanes ctx env b name elem lanes in
+                 simd_make ctx e.espan (simd_mask_name name)
+                   Sa_types.U8 lanes
+                   (List.map2 (fun x y -> emit_op sa_op x y) la lb)
            | Add | Sub | Mul | Div | Rem | Bit_and | Bit_or
            | Bit_xor | Shl | Shr ->
                if is_float
@@ -35020,8 +35085,35 @@ and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
                        x n
                  | _ -> x
                in
-               simd_make ctx e.espan name elem lanes
-                 (List.map2 lane_op la lb)
+               if lanes >= 4 then
+                 let sa_op =
+                   match op with
+                   | Add -> if is_float then "fadd" else "add"
+                   | Sub -> if is_float then "fsub" else "sub"
+                   | Mul -> if is_float then "fmul" else "mul"
+                   | Div ->
+                       if is_float then "fdiv"
+                       else if is_signed_ty elem then "sdiv"
+                       else "udiv"
+                   | Rem ->
+                       if is_float then "frem"
+                       else if is_signed_ty elem then "srem"
+                       else "urem"
+                   | Bit_and -> "and"
+                   | Bit_or -> "or"
+                   | Bit_xor -> "xor"
+                   | Shl -> "shl"
+                   | Shr ->
+                       if is_signed_ty elem then "ashr" else "lshr"
+                   | _ -> "add"
+                 in
+                 simd_binary_outlined ctx env e name elem lanes
+                   sa_op name elem a b
+               else
+                 let la = simd_load_lanes ctx env a name elem lanes in
+                 let lb = simd_load_lanes ctx env b name elem lanes in
+                 simd_make ctx e.espan name elem lanes
+                   (List.map2 lane_op la lb)
            | _ ->
                err e.espan
                  "SIMD operator is not in the slabob subset \
@@ -36633,11 +36725,18 @@ and emit_str_nul ctx buf len_text =
 and copy_string_into ctx buf (text, len_text) =
   match Hashtbl.find_opt ctx.str_info text with
   | Some (_len, content) ->
-      String.iteri
-        (fun i c ->
-           emit ctx
-             ("store " ^ (buf) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
-        content;
+      (* fn-size outlining: long literal content copies from
+         the [@const] blob via [__sla_copy_bytes]. *)
+      if String.length content > 8 then
+        emit ctx
+          ("call @__sla_copy_bytes(" ^ (buf) ^ ", " ^ (text)
+           ^ ", " ^ string_of_int (String.length content) ^ ")")
+      else
+        String.iteri
+          (fun i c ->
+             emit ctx
+               ("store " ^ (buf) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
+          content;
       emit_str_nul ctx buf (string_of_int (String.length content))
   | None ->
       (* slabob bob-feed: a plain [src = text] alias moves the
@@ -46143,6 +46242,7 @@ let lower_program (prog : program) : string =
       canon_memo1 = None; canon_memo2 = None;
       need_print_i64 = false; need_print_u64 = false;
       need_print_bool = false; need_str_build = false;
+      simd_helpers = Hashtbl.create 16; simd_helper_order = [];
       need_fmt_f64 = false; need_math = []; loops = [];
       borrow_params = Hashtbl.create 8;
       ref_params = Hashtbl.create 8;
@@ -46861,6 +46961,60 @@ let lower_program (prog : program) : string =
          \ call @sa_print_bytes(%s, 5)\n\
          \ return\n\n"
          true_const false_const);
+  List.iter
+    (fun helper ->
+       let (elem, lanes, sa_op, result_elem) =
+         Hashtbl.find ctx.simd_helpers helper
+       in
+       let stride = elem_stride elem in
+       let rstride = elem_stride result_elem in
+       let bits = Sa_types.prim_type_bits elem in
+       Buffer.add_string head
+         (Printf.sprintf
+            "@%s(dst: ptr, &a: ptr, &b: ptr) -> void:\n\
+             L_ENTRY:\n\
+             \ i = 0 as u64\n\
+             \ L_SIMD_COND:\n\
+             \ done = eq i, %d\n\
+             \ br done -> L_SIMD_END, L_SIMD_BODY\n\
+             L_SIMD_BODY:\n\
+             \ off = mul i, %d\n\
+             \ pa = ptr_add a, off\n\
+             \ x0 = load pa+0 as %s\n\
+             \ !pa\n\
+             \ pb = ptr_add b, off\n\
+             \ y0 = load pb+0 as %s\n\
+             \ !pb\n\
+             %s%s%s\
+             \ roff = mul i, %d\n\
+             \ pd = ptr_add dst, roff\n\
+             \ store pd+0, %s as %s\n\
+             \ !pd\n\
+             \ i = add i, 1\n\
+             \ jmp L_SIMD_COND\n\
+             L_SIMD_END:\n\
+             \ return\n\n"
+            helper lanes stride (prim_name elem)
+            (prim_name elem)
+            (if elem = Sa_types.F32 then
+               " x = fpext x0 as f64\n y = fpext y0 as f64\n"
+             else "")
+            (let (xn, yn) =
+               if elem = Sa_types.F32 then ("x", "y")
+               else ("x0", "y0")
+             in
+             if sa_op = "shl" || sa_op = "ashr"
+                || sa_op = "lshr" then
+               Printf.sprintf " yn = and %s, %d\n r0 = %s %s, yn\n"
+                 yn (bits - 1) sa_op xn
+             else Printf.sprintf " r0 = %s %s, %s\n" sa_op xn yn)
+            (if result_elem = Sa_types.F32 then
+               " r = fptrunc r0 as f32\n"
+             else "")
+            rstride
+            (if result_elem = Sa_types.F32 then "r" else "r0")
+            (prim_name result_elem)))
+    (List.rev ctx.simd_helper_order);
   if ctx.need_str_build then
     Buffer.add_string head
       (Printf.sprintf
