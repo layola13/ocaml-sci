@@ -9252,6 +9252,16 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-157 batches stay
      cut during shadow *)
   let extern_core_last_cut = true in
+  (* segment159 (107679/108171): extern core-link
+     twenty-third batch (sa_unicode_normalize arm,
+     a largest remaining uncovered family, tied
+     1 entry/1 case/1 name of the 4, first in
+     classification order) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-158 batches stay
+     cut during shadow *)
+  let extern_core_unicode_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13506,6 +13516,13 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      prelude, no status arm; the largest
      remaining uncovered family of the 6
      (2 entries/2 cases).
+     segment159 (107679/108171): twenty-third
+     batch -- the sa_unicode_normalize corpus
+     entry (1 name), single-helper value, no
+     prelude, no status arm; a largest
+     remaining uncovered family of the 4
+     (1 entry/1 case, tied, first in
+     classification order).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14532,6 +14549,15 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_last_errno" ], false,
              extern_core_last_cut)
+      (* segment159 (107679/108171):
+         sa_unicode_normalize corpus entry,
+         single-helper value, no prelude, no
+         status arm (normalize via the unicode
+         helper) *)
+      | "sa_unicode_normalize" when n >= 5 ->
+          Some
+            ([ "sa_cx_unicode_normalize" ], false,
+             extern_core_unicode_cut)
       | _ -> None
     in
     match arm with
