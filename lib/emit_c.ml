@@ -15655,6 +15655,25 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          guard mirrors emit_core) *)
       | "sa_std_compress_supported" when n >= 1 ->
           Some ([ "sa_cx_comp_supported" ], false)
+      (* segment165 (relay 108687/108688): the
+         remaining 5 sa_std_compress_* arms, the
+         segment164 residual shape (core bodies
+         with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (compress via the matching
+         sa_cx_comp_* helper, arity guards mirror
+         emit_core) *)
+      | "sa_std_compress_encode" when n >= 4 ->
+          Some ([ "sa_cx_comp_encode" ], false)
+      | "sa_std_compress_decode" when n >= 4 ->
+          Some ([ "sa_cx_comp_decode" ], false)
+      | "sa_std_compress_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_comp_buffer_data" ], false)
+      | "sa_std_compress_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_comp_buffer_len" ], false)
+      | "sa_std_compress_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_comp_buffer_free" ], false)
       | _ -> None
     in
     match arm with
