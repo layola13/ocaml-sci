@@ -66236,8 +66236,9 @@ let trailtrim_body orig =
     end
   end
 
-(* Purejump redirect (js155 audit, opt-in
-   checkpoint; SA_JS_PUREJUMP=1 enables): a
+(* Purejump redirect (js155 audit, default
+   on; SA_JS_PUREJUMP=0 disables, restoring
+   the js154 default verbatim): a
    dispatch segment that is exactly
    [case+N:_=M;break;] (N > 1) is a pure jump:
    its label is deleted, keeping [_=M;break;]
@@ -66265,8 +66266,8 @@ let trailtrim_body orig =
    the fallthrough-tail and entry-pc arguments. *)
 let purejump =
   match Sys.getenv_opt "SA_JS_PUREJUMP" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let purejump_body orig =
   if not purejump then orig
