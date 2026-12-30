@@ -8657,6 +8657,8 @@ and ref_value_addr ctx env (place : expr) : string * ty =
                      Hashtbl.replace ctx.pair_writeback reg (p2, l2))
                   :: ctx.pending_writebacks;
                 (slot, ty)
+            | Prim Sa_types.Ptr when Hashtbl.mem ctx.str_pair_homes reg ->
+                (Hashtbl.find ctx.str_pair_homes reg, ty)
             | Prim Sa_types.Ptr ->
                 let (ptr, len) = string_operand ctx env place in
                 let slot = fresh_reg ctx in
@@ -13372,6 +13374,8 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                   :: ctx.pending_writebacks;
                 ignore elem;
                 slot
+            | Prim Sa_types.Ptr when Hashtbl.mem ctx.str_pair_homes reg ->
+                Hashtbl.find ctx.str_pair_homes reg
             | Prim Sa_types.Ptr ->
                 let (ptr, len) = string_operand ctx env inner in
                 let slot = fresh_reg ctx in
@@ -39647,6 +39651,12 @@ and collect_carried env (b : block) : string list =
         walk_block (n :: locals) b; locals
   and walk_expr locals (e : expr) =
     match e.edesc with
+    | Ref_mut ({ edesc = Ident n; _ } as place) ->
+        if not (List.mem n locals) && List.mem_assoc n env
+           && not (List.mem n !acc) then acc := n :: !acc;
+        walk_expr locals place
+    | Ref a | Ref_mut a | Borrow a | Cast (a, _) | Deref a ->
+        walk_expr locals a
     | If_expr (c, t, el) ->
         walk_expr locals c;
         walk_block locals t;
@@ -39687,8 +39697,6 @@ and collect_carried env (b : block) : string list =
           body
     | Apply (callee, args) ->
         walk_expr locals callee; List.iter (walk_expr locals) args
-    | Borrow inner -> walk_expr locals inner
-    | Cast (e', _) -> walk_expr locals e'
     | _ -> ()
   in
   walk_block [] b;
