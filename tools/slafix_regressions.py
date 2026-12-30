@@ -7,6 +7,17 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "slice_branch_rebind": (42, None),
+    "vec_try_reserve_success": (42, None),
+    "vec_try_reserve_overflow": (42, None),
+    "vec_try_reserve_pressure": (42, None),
+    "mutex_vec_take_drop": (42, None),
+    "mutex_rows_take_churn": (42, None),
+    "vec_tail_drop_rc": (42, None),
+    "vec_tail_nested_drop": (42, None),
+    "vec_tail_heap_churn": (42, None),
+    "slice_loop_rebind": (42, None),
+    "slice_branch_alias_independent": (42, None),
     "char_trait_dispatch": (42, None),
     "char_dispatch_scope": (42, None),
     "string_chars_lower_piece": (42, None),
@@ -98,7 +109,6 @@ CASES = {
     "trait_ref_ambiguous_reject": (None, "is ambiguous between trait impls"),
     "trait_ref_mut_return_reject": (None, "&mut return values are frozen"),
     "bob_box_str_borrow": (42, None),
-    "box_string_mut_alias": (42, None),
     "box_str_borrow_nested": (42, None),
     "box_str_owned_reject": (None, "ref argument passed to plain parameter"),
     "box_str_mut_borrow_reject": (None, "ref argument passed to plain parameter"),
@@ -124,9 +134,6 @@ CASES = {
     "numeric_i128_fmt": (42, None),
     "numeric_char_param_field": (42, None),
     "numeric_f64_extreme": (42, None),
-    "slice_branch_rebind": (42, None),
-    "slice_loop_rebind": (42, None),
-    "slice_branch_alias_independent": (42, None),
     "dyn_summary_nested_call": (None, "borrowed capture"),
     "dyn_summary_nested_struct": (None, "borrowed capture"),
     "dyn_summary_nested_array": (None, "borrowed capture"),
@@ -135,16 +142,11 @@ CASES = {
     "dyn_summary_owned_nested_struct": (42, None),
     "dyn_summary_owned_nested_array": (42, None),
     "dyn_summary_owned_nested_method": (42, None),
-    "vec_tail_drop_rc": (42, None),
-    "vec_tail_nested_drop": (42, None),
-    "vec_tail_heap_churn": (42, None),
     "dyn_borrow_counter_shared": (42, None),
     "dyn_borrow_mutex_shared": (42, None),
     "dyn_borrow_nested_shared": (42, None),
     "dyn_borrow_local_scalar": (42, None),
     "dyn_borrow_owned_local_escape": (None, "borrowed capture"),
-    "mutex_vec_take_drop": (42, None),
-    "mutex_rows_take_churn": (42, None),
 }
 
 

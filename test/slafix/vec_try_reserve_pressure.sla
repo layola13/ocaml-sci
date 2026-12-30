@@ -1,0 +1,26 @@
+@rattle_compat;
+fn main() -> i32 {
+    // Five 48MiB allocator classes remain live in the unchanged 256MiB heap.
+    let a: Vec<i64> = Vec::with_capacity(1 << 22);
+    let b: Vec<i64> = Vec::with_capacity(1 << 22);
+    let c: Vec<i64> = Vec::with_capacity(1 << 22);
+    let d: Vec<i64> = Vec::with_capacity(1 << 22);
+    let e: Vec<i64> = Vec::with_capacity(1 << 22);
+    let mut v: Vec<i64> = Vec::new();
+    v.push(42);
+    let cap = v.capacity();
+    if v.len() != 1 { return 1; }
+    if v[0] != 42 { return 2; }
+    if v.try_reserve_exact(1 << 21).is_ok() { return 3; }
+    if v.capacity() != cap { return 4; }
+    if v.len() != 1 { return 5; }
+    if v[0] != 42 { return 6; }
+    if v.try_reserve(1 << 21).is_ok() { return 7; }
+    if v.capacity() != cap { return 8; }
+    if v.len() != 1 { return 9; }
+    if v[0] != 42 { return 10; }
+    if a.capacity()+b.capacity()+c.capacity()+d.capacity()+e.capacity() != 5 * (1 << 22) { return 4; }
+    v.push(7);
+    if v[1] != 7 { return 11; }
+    42
+}

@@ -1,0 +1,16 @@
+@rattle_compat;
+fn main() -> i32 {
+    let mut v: Vec<i64> = Vec::new();
+    v.push(42);
+    if v.try_reserve_exact(1 << 22).is_err() { return 1; }
+    if v.capacity() != (1 << 22) + 1 { return 2; }
+    let cap = v.capacity();
+    if v.try_reserve(0).is_err() || v.capacity() != cap { return 3; }
+    v.push(7);
+    if v.len() != 2 || v[0] != 42 || v[1] != 7 { return 4; }
+    let mut small: Vec<i64> = Vec::new();
+    if small.try_reserve(10).is_err() || small.capacity() < 10 { return 5; }
+    small.push(42);
+    if small[0] != 42 { return 6; }
+    42
+}

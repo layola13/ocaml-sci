@@ -1,0 +1,15 @@
+@rattle_compat;
+fn main() -> i32 {
+    let probe = Rc::new(42);
+    {
+        let mut v: Vec<Rc<i32>> = Vec::new();
+        v.push(probe.clone());
+        let cap = v.capacity();
+        if v.try_reserve_exact(1 << 60).is_ok() { return 1; }
+        if v.try_reserve(u64::MAX).is_ok() { return 2; }
+        if v.len() != 1 || *v[0] != 42 || v.capacity() != cap { return 3; }
+        if probe.strong_count() != 2 { return 4; }
+    }
+    if probe.strong_count() != 1 { return 5; }
+    42
+}

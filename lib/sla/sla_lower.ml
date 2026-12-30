@@ -228,6 +228,7 @@ type ctx = {
      extern declared in the SA head when the program does not
      already declare/define it. *)
   mutable need_mem_free_extern : bool;
+  mutable need_malloc_extern : bool;
   mutable need_str_free_extern : bool;
   mutable need_str_retain_extern : bool;
   (* Heap temp batch: fresh temporary roots (field/element
@@ -13818,12 +13819,16 @@ and vec_elem_stride ctx span elem =
 
 (* Keep bytes/8 spare bytes for readonly u8 packed views. It shares
    the allocation root, so move/copy/drop retain the ordinary Vec ownership. *)
-and vec_buffer_alloc ctx root bytes =
+and vec_buffer_alloc ?(fallible = false) ctx root bytes =
   let size = fresh_reg ctx in
   emit ctx (size ^ " = udiv " ^ bytes ^ ", 8");
   emit ctx (size ^ " = add " ^ size ^ ", " ^ bytes);
   emit ctx (size ^ " = add " ^ size ^ ", 8");
-  emit ctx (root ^ " = alloc " ^ size)
+  if fallible then begin
+    ctx.need_malloc_extern <- true;
+    emit ctx (root ^ " = call @malloc(" ^ size ^ ")")
+  end else
+    emit ctx (root ^ " = alloc " ^ size)
 
 and vec_home_alloc ctx =
   let home = fresh_reg ctx in
@@ -13871,23 +13876,36 @@ and vec_home_alloc_cap ctx stride cap_text =
    elements move verbatim (word copy), the old buffer is
    freed through a fresh home load like the push grow.  A
    reserve already covered by the capacity is a no-op.
-   slabob r9j: [exact] ([reserve_exact] /
-   [try_reserve_exact], bob render.rt:5394) grows to
-   exactly len+additional instead.  [bounded] (the
-   exact/try forms) caps the reserved buffer at
-   32MiB: bob reserves [1 << 26] [u8] elements, which
-   at the 8-byte slot stride is a 512MiB buffer --
-   past the whole SA heap arena -- where Rattle's
-   packed [u8] buffer is 64MiB.  The capacity word
-   stays honest (it reports the buffer actually
-   allocated, so [capacity()] may read less than
-   requested after a huge reservation) and pushes
-   grow on demand past it; the call-site warning
-   names the downgrade. *)
-and vec_reserve_gen ctx home stride add_text ~exact ~bounded =
+   [exact] grows to len+additional. [bounded] retains the legacy
+   reserve_exact 32MiB downgrade only. Fallible forms are uncapped:
+   nullable malloc failure or size overflow leaves the home untouched
+   and sets [failure], so callers can construct Err. *)
+and vec_reserve_gen ?failure ctx home stride add_text ~exact ~bounded =
+  let l_fail = fresh_label ctx "VRES_FAIL" in
+  let l_done = fresh_label ctx "VRES_DONE" in
+  let maxcap =
+    Int64.div
+      (Int64.mul (Int64.div (Int64.sub Int64.max_int 8L) 9L) 8L)
+      (Int64.of_int stride)
+    |> Int64.to_string
+  in
+  Option.iter (fun status -> emit ctx (status ^ " = 0 as u64")) failure;
   let len = vec_load_len ctx home in
   let need = fresh_reg ctx in
   emit ctx ((need) ^ " = add " ^ (len) ^ ", " ^ (add_text));
+  (match failure with
+   | None -> ()
+   | Some _ ->
+       let wrapped = fresh_reg ctx in
+       let oversized = fresh_reg ctx in
+       let invalid = fresh_reg ctx in
+       emit ctx (wrapped ^ " = ult " ^ need ^ ", " ^ len);
+       emit ctx (oversized ^ " = ugt " ^ need ^ ", " ^ maxcap);
+       emit ctx (invalid ^ " = or " ^ wrapped ^ ", " ^ oversized);
+       let l_valid = fresh_label ctx "VRES_VALID" in
+       emit_terminator ctx
+         ("br " ^ invalid ^ " -> " ^ l_fail ^ ", " ^ l_valid);
+       emit_label ctx l_valid);
   if bounded then begin
     let limit = max 4 (33554432 / stride) in
     let over = fresh_reg ctx in
@@ -13906,7 +13924,6 @@ and vec_reserve_gen ctx home stride add_text ~exact ~bounded =
   end;
   let l_cond = fresh_label ctx "VRES_COND" in
   let l_body = fresh_label ctx "VRES_BODY" in
-  let l_done = fresh_label ctx "VRES_DONE" in
   emit_label ctx l_cond;
   let cap = vec_load_cap ctx home in
   let more = fresh_reg ctx in
@@ -13941,15 +13958,37 @@ and vec_reserve_gen ctx home stride add_text ~exact ~bounded =
   emit_terminator ctx
     ("br " ^ (short) ^ " -> " ^ (l_setneed) ^ ", " ^ (l_alloc));
   emit_label ctx l_setneed;
-  emit ctx ((newcap) ^ " = " ^ (need));
+  emit ctx ((newcap) ^ " = add " ^ (need) ^ ", 0");
   emit_terminator ctx ("jmp " ^ (l_alloc));
   emit_label ctx l_alloc;
+  (match failure with
+   | None -> ()
+   | Some _ ->
+       let oversized = fresh_reg ctx in
+       let l_exact = fresh_label ctx "VRES_LIMIT" in
+       let l_bytes = fresh_label ctx "VRES_BYTES" in
+       emit ctx (oversized ^ " = ugt " ^ newcap ^ ", " ^ maxcap);
+       emit_terminator ctx
+         ("br " ^ oversized ^ " -> " ^ l_exact ^ ", " ^ l_bytes);
+       emit_label ctx l_exact;
+       emit ctx (newcap ^ " = add " ^ need ^ ", 0");
+       emit_terminator ctx ("jmp " ^ l_bytes);
+       emit_label ctx l_bytes);
   let bytes = fresh_reg ctx in
   emit ctx
     ((bytes) ^ " = mul " ^ (newcap) ^ ", "
      ^ string_of_int (stride));
   let newbuf = fresh_reg ctx in
-  vec_buffer_alloc ctx newbuf bytes;
+  vec_buffer_alloc ~fallible:(Option.is_some failure) ctx newbuf bytes;
+  (match failure with
+   | None -> ()
+   | Some _ ->
+       let null = fresh_reg ctx in
+       let l_copy = fresh_label ctx "VRES_COPY" in
+       emit ctx (null ^ " = eq " ^ newbuf ^ ", 0");
+       emit_terminator ctx
+         ("br " ^ null ^ " -> " ^ l_fail ^ ", " ^ l_copy);
+       emit_label ctx l_copy);
   let oldbuf = vec_load_buf ctx home in
   let nbytes = fresh_reg ctx in
   emit ctx
@@ -13968,6 +14007,12 @@ and vec_reserve_gen ctx home stride add_text ~exact ~bounded =
   emit ctx ("store " ^ (home) ^ "+16, " ^ (newcap) ^ " as u64");
   emit ctx ("store " ^ (home) ^ "+24, 0 as u64");
   emit_terminator ctx ("jmp " ^ (l_cond));
+  (match failure with
+   | None -> ()
+   | Some status ->
+       emit_label ctx l_fail;
+       emit ctx (status ^ " = 1 as u64");
+       emit_terminator ctx ("jmp " ^ l_done));
   emit_label ctx l_done
 
 and vec_reserve ctx home stride add_text =
@@ -28401,18 +28446,9 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
          [ arg ]
          when mname = "reserve" || mname = "reserve_exact"
               || Sla_error.is_rattle_compat () ->
-           (* slabob r9j: [try_reserve_exact(n)] on a
-              temporary (bob render.rt:5394
-              [Vec::<u8>::new().try_reserve_exact(1 << 26)])
-              really reserves the capacity -- that heap
-              traffic is the point of the bob call -- and
-              yields [Ok(())].  The exact forms grow to
-              exactly len+additional, bounded to a 32MiB
-              buffer (see [vec_reserve_gen]: at the
-              8-byte slot stride bob's reservation alone
-              would exceed the SA heap arena); allocation
-              failure aborts instead of returning [Err].
-              Hence the downgrade warning. *)
+           (* Fallible reserve preserves the old home on failure.
+              Use the existing nullable allocator, never fatal alloc.
+              Try forms return Err instead of a capped success. *)
            let exact =
              mname = "reserve_exact"
              || mname = "try_reserve_exact"
@@ -28421,21 +28457,39 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
              mname = "try_reserve"
              || mname = "try_reserve_exact"
            in
-           if exact || is_try then
+           (* pick6收尾: Vec<u8> try_reserve_exact keeps the
+              slabob r9j bounded downgrade (bob reserves
+              1<<26 u8 = 512MiB at slot stride, past the SA
+              heap arena): capped to a 32MiB buffer, Ok,
+              warning.  Other element types use the expert
+              fallible form: overflow/malloc failure is Err
+              with the payload preserved. *)
+           let bounded_u8 =
+             exact && is_try && elem = Prim Sa_types.U8
+           in
+           if bounded_u8 then
              Sla_error.warn e.espan
                (Printf.sprintf
                   "%s really reserves the capacity in the \
                    slabob subset, bounded to a 32MiB buffer \
                    (a larger reservation is capped and \
                    capacity() may report less than \
-                   requested; pushes grow on demand)%s"
-                  mname
-                  (if is_try then
-                     ", and allocation failure aborts \
-                      instead of returning Err \
-                      (TryReserveError payload modelled as \
-                      a u64 word)"
-                   else ""));
+                   requested; pushes grow on demand; \
+                   TryReserveError payload modelled as a \
+                   u64 word)"
+                  mname)
+           else if is_try then
+             Sla_error.warn e.espan
+               "TryReserveError payload is modelled as a u64 word (downgrade)"
+           else if exact then
+             Sla_error.warn e.espan
+               (Printf.sprintf
+                  "%s really reserves the capacity in the \
+                   slabob subset, bounded to a 32MiB buffer \
+                   (a larger reservation is capped and \
+                   capacity() may report less than \
+                   requested; pushes grow on demand)"
+                  mname);
            let (kopnd, kty) =
              lower_expr ctx env ~expected:(Some (Prim Sa_types.U64))
                arg
@@ -28444,9 +28498,10 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
              coerce ctx arg.espan kopnd kty (Prim Sa_types.U64)
            in
            let kreg = fst (ptr_reg_of ctx kopnd) in
-           vec_reserve_gen ctx home
+           let failure = if is_try then Some (fresh_reg ctx) else None in
+           vec_reserve_gen ?failure ctx home
              (vec_elem_stride ctx e.espan elem) kreg ~exact
-             ~bounded:(exact || is_try);
+             ~bounded:(exact && (not is_try || bounded_u8));
            if is_try then begin
              let rname =
                res_enum_name (Prim Sa_types.I64)
@@ -28458,10 +28513,20 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
                  (fun (n, _, _, _) -> n = "Ok")
                  rel.el_variants
              in
+             let (_, err_disc, _, _) =
+               List.find (fun (n, _, _, _) -> n = "Err") rel.el_variants
+             in
              let result_home = aggregate_alloc ctx rel.el_size in
+             let status = Option.get failure in
+             let disc = fresh_reg ctx in
              emit ctx
-               (Printf.sprintf "store %s+0, %Ld as i64"
-                  result_home ok_disc);
+               (Printf.sprintf "%s = mul %s, %Ld" disc status
+                  (Int64.sub err_disc ok_disc));
+             emit ctx
+               (Printf.sprintf "%s = add %s, %Ld" disc disc ok_disc);
+             emit ctx
+               (Printf.sprintf "store %s+0, %s as i64" result_home disc);
+             emit ctx ("store " ^ result_home ^ "+8, " ^ status ^ " as u64");
              (Reg result_home, Enum_ty rname)
            end else
              (Imm "0", Prim Sa_types.Void)
@@ -47213,7 +47278,7 @@ let lower_program (prog : program) : string =
     in_return = false; loop_frames = [];
       need_print_extern = false; bt_spawn_entries = [];
       bt_need_thr_join = false; dyn_vt_entries = [];
-      need_mem_free_extern = false;
+      need_mem_free_extern = false; need_malloc_extern = false;
       need_str_free_extern = false; need_str_retain_extern = false;
       pending_temp_roots = [];
       packed_slice_copies = []; packed_copy_homes = [];
@@ -47717,6 +47782,8 @@ let lower_program (prog : program) : string =
   then
     Buffer.add_string head
       "@extern sa_mem_free(ptr: ptr) -> void\n\n";
+  if ctx.need_malloc_extern && not (Hashtbl.mem ctx.sigs "malloc") then
+    Buffer.add_string head "@extern malloc(size: u64) -> ptr\n\n";
   if ctx.need_str_free_extern && not (Hashtbl.mem ctx.sigs "__sla_str_free")
   then
     Buffer.add_string head
