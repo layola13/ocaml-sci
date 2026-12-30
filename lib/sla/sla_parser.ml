@@ -2984,7 +2984,41 @@ and parse_primary st =
                     espan = sp })
            end
        | Sla_lexer.Symbol Sla_lexer.L_brace
-         when Hashtbl.mem st.struct_names name || name = "Self" ->
+         when Hashtbl.mem st.struct_names name || name = "Self"
+              || (st.rattle_compat
+                  (* Fang rt face (epoch105): a struct literal
+                     whose type is declared in another module
+                     ([press: Press { ahead, aside }] nested in
+                     a field init, Fang worldserver main) is
+                     recognised by capitalised name plus the
+                     same field-init lookahead the qualified
+                     form uses, so a following block is never
+                     swallowed; resolution downstream stays
+                     loud for a genuinely unknown type. *)
+                  && String.length name > 0
+                  && name.[0] >= 'A' && name.[0] <= 'Z'
+                  && not
+                       (String.for_all
+                          (fun c ->
+                             (c >= 'A' && c <= 'Z')
+                             || (c >= '0' && c <= '9') || c = '_')
+                          name)
+                  && (let peek off =
+                        st.toks.(
+                          min (st.pos + off)
+                            (Array.length st.toks - 1))
+                          .Sla_lexer.kind
+                      in
+                      match (peek 2, peek 3) with
+                      | Sla_lexer.Symbol Sla_lexer.R_brace, _ -> true
+                      | Sla_lexer.Symbol Sla_lexer.Ellipsis, _ -> true
+                      | Sla_lexer.Symbol Sla_lexer.Range, _ -> true
+                      | Sla_lexer.Ident _,
+                        Sla_lexer.Symbol
+                          ( Sla_lexer.Colon | Sla_lexer.Comma
+                          | Sla_lexer.R_brace ) ->
+                          true
+                      | _ -> false)) ->
            advance st;
            let (fields, update) = parse_field_inits st ~allow_update:true in
            { edesc = Struct_lit (name, fields, update); espan = sp }
@@ -6877,6 +6911,62 @@ let parse_tparams st =
       tps
   | _ -> []
 
+(* Fang rt face (epoch105): proof-only contract clauses
+   between a signature and its body are skipped, never
+   proved.  The plain unnamed form ([ensures { ... }]) was
+   already skipped for free fns (Ident token) and methods
+   (Ident/Keyword, one clause); Rattle sources also stack
+   several clauses and name them ([requires { .. }
+   ensures whole { .. } ensures only { .. }], FangEngine
+   .rt: 816 clauses, 631 named).  The named / stacked /
+   Keyword-on-free-fn forms are rattle-compat only, so the
+   native accept surface is unchanged; every skipped
+   clause warns with its span (proof omitted, not silent). *)
+let skip_contract_clauses ?(keyword_ok = false) ?(stacked_ok = false) st =
+  let rec go first =
+    let clause_tok =
+      match kind st with
+      | Sla_lexer.Ident (("ensures" | "requires") as c) -> Some (c, false)
+      | Sla_lexer.Keyword (("ensures" | "requires") as c) -> Some (c, true)
+      | _ -> None
+    in
+    match clause_tok with
+    | None -> ()
+    | Some (clause, is_keyword) ->
+        let peek1 =
+          st.toks.(min (st.pos + 1) (Array.length st.toks - 1))
+            .Sla_lexer.kind
+        in
+        let named =
+          match peek1 with Sla_lexer.Ident _ -> true | _ -> false
+        in
+        if (not st.rattle_compat)
+           && (named || (not first && not stacked_ok)
+               || (is_keyword && not keyword_ok))
+        then ()
+        else begin
+          Sla_error.warn (span st)
+            (Printf.sprintf
+               "%s contract clause is skipped; proofs are not \
+                checked (proof omitted)"
+               clause);
+          advance st;
+          if named then advance st;
+          expect_sym st Sla_lexer.L_brace "'{' after contract clause";
+          let depth = ref 1 in
+          while !depth > 0 do
+            (match kind st with
+             | Sla_lexer.Eof -> err st "unterminated contract clause"
+             | Sla_lexer.Symbol Sla_lexer.L_brace -> incr depth
+             | Sla_lexer.Symbol Sla_lexer.R_brace -> decr depth
+             | _ -> ());
+            advance st
+          done;
+          go false
+        end
+  in
+  go true
+
 let parse_func ?(fcaps = None) ?(ffails = None) ?(is_pub = false) ?(fno_mangle = false) st ~is_extern ?(is_async = false) () =
   let sp = span st in
   expect_kw st "fn";
@@ -6905,28 +6995,6 @@ let parse_func ?(fcaps = None) ?(ffails = None) ?(is_pub = false) ?(fno_mangle =
   in
   let ret_borrow_origin = st.slice_origin in
   st.slice_origin <- None;
-  let rec skip_contracts () =
-    match kind st with
-    | Sla_lexer.Ident (("ensures" | "requires") as clause) ->
-        Sla_error.warn (span st)
-          (Printf.sprintf
-             "%s contract clause is skipped; proofs are not \
-              checked (proof omitted)"
-             clause);
-        advance st;
-        expect_sym st Sla_lexer.L_brace "'{' after contract clause";
-        let depth = ref 1 in
-        while !depth > 0 do
-          (match kind st with
-           | Sla_lexer.Eof -> err st "unterminated contract clause"
-           | Sla_lexer.Symbol Sla_lexer.L_brace -> incr depth
-           | Sla_lexer.Symbol Sla_lexer.R_brace -> decr depth
-           | _ -> ());
-          advance st
-        done;
-        skip_contracts ()
-    | _ -> ()
-  in
   (* demo-88: [where T: Bound, ...] clause (bob uses 0;
      SLA document surface): bounds are dropped like
      [<T: Bound>] bounds, which downstream never checks. *)
@@ -6955,7 +7023,7 @@ let parse_func ?(fcaps = None) ?(ffails = None) ?(is_pub = false) ?(fno_mangle =
        in
        skip ()
    | _ -> ());
-  skip_contracts ();
+  skip_contract_clauses ~stacked_ok:true st;
   let result =
     match kind st with
     | Sla_lexer.Symbol Sla_lexer.L_brace ->
@@ -7067,6 +7135,29 @@ let parse_aggregate_decl st is_union =
   let rec loop () =
     match kind st with
     | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
+    | (Sla_lexer.Ident "ghost" | Sla_lexer.Keyword "ghost")
+      when st.rattle_compat ->
+        (* Fang rt face (epoch105): proof-only struct field
+           [ghost name: { proof },] is skipped, never proved;
+           warning carries the span (not silent). *)
+        Sla_error.warn (span st)
+          "ghost field is skipped; proofs are not checked \
+           (proof omitted)";
+        advance st;
+        ignore (expect_ident st "a ghost field name");
+        expect_sym st Sla_lexer.Colon "':' after ghost field name";
+        expect_sym st Sla_lexer.L_brace "'{' after ghost field";
+        let depth = ref 1 in
+        while !depth > 0 do
+          (match kind st with
+           | Sla_lexer.Eof -> err st "unterminated ghost field"
+           | Sla_lexer.Symbol Sla_lexer.L_brace -> incr depth
+           | Sla_lexer.Symbol Sla_lexer.R_brace -> decr depth
+           | _ -> ());
+          advance st
+        done;
+        ignore (accept_sym st Sla_lexer.Comma);
+        loop ()
     | _ ->
         ignore (accept_kw st "pub");
         let fname = expect_ident st "a field name" in
@@ -7398,29 +7489,7 @@ let parse_method ?(trait_ctx = false) ?(proto_ok = false) st =
        in
        skip ()
    | _ -> ());
-  (* slabob R6: proof-only [ensures { ... }] / [requires
-     { ... }] clauses (math.rt Put::put) are skipped;
-     proofs are out of scope for this frontend. *)
-  (match kind st with
-   | Sla_lexer.Ident (("ensures" | "requires") as clause)
-   | Sla_lexer.Keyword (("ensures" | "requires") as clause) ->
-       Sla_error.warn (span st)
-         (Printf.sprintf
-            "%s contract clause is skipped; proofs are not \
-             checked (proof omitted)"
-            clause);
-       advance st;
-       expect_sym st Sla_lexer.L_brace "'{' after ensures/requires";
-       let depth = ref 1 in
-       while !depth > 0 do
-         (match kind st with
-          | Sla_lexer.Eof -> err st "unterminated ensures clause"
-          | Sla_lexer.Symbol Sla_lexer.L_brace -> incr depth
-          | Sla_lexer.Symbol Sla_lexer.R_brace -> decr depth
-          | _ -> ());
-         advance st
-       done
-   | _ -> ());
+  skip_contract_clauses ~keyword_ok:true st;
   let saved_async = st.in_async in
   st.in_async <- is_async;
   let body =

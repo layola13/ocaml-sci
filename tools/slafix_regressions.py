@@ -7,6 +7,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "fang_contract_ghost": (42, None),
     "slice_branch_rebind": (42, None),
     "vec_try_reserve_success": (42, None),
     "vec_try_reserve_overflow": (42, None),

@@ -1,0 +1,25 @@
+@rattle_compat;
+struct Line {
+    left: u32,
+    ghost small: { left ≤ 240 },
+    ghost saved: { left ≤ 8192 },
+}
+fn below(n: u32) -> u32
+    requires { 0 < n }
+    ensures whole { result < n }
+    ensures only { result < n }
+{
+    n - 1
+}
+impl Line {
+    fn room(&self) -> u32
+        requires { self.left ≤ 240 }
+        ensures short { result ≤ 240 }
+    {
+        self.left
+    }
+}
+fn main() -> i64 {
+    let line = Line { left: 41 };
+    (below(2) + line.room()) as i64
+}
