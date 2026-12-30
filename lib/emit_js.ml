@@ -70897,6 +70897,271 @@ let outer2_body orig =
     end
   end
 
+(* Call-paren (js167 audit, default off opt-in;
+   SA_JS_CALLPAREN=1 enables): assembled-output
+   pass, outermost after outer2.  Later clusters
+   leave [if((f(simple-args))OP)] shapes where the
+   parentheses around a plain identifier call are
+   redundant: a call binds tighter than every
+   binary/ternary operator, so
+   [if((f(a,b))!=0)] -> [if(f(a,b)!=0)] is
+   precedence-identical, evaluation order and
+   count unchanged.  Callee is a plain identifier
+   (keywords excluded), arguments are
+   identifier/number/comma only (no nested calls,
+   assignments, or operators inside), and the
+   character after the redundant close paren is
+   an operator character.  Measured on js166
+   connect (A/B default off vs
+   SA_JS_CALLPAREN=1): 1580 sites,
+   -3160/-272/-78 three-negative, connect
+   1959630 -> 1956470, node rc0 stdout
+   identical; red probe 1580 -> 0 residual.
+   (ASCII-only sim counted 1438 sites
+   -2876/-238/-66; unicode callees account
+   for the rest.)  The earlier
+   js167 candidate outer-rerun3 measured
+   zero-change in two compositions and was
+   vetoed; rename reported to muse first
+   (relay 108777).  Guards: dynamic surface /
+   [with(] abort, template literal abort,
+   strings/comments/regex masked verbatim,
+   [if] not preceded by an identifier character,
+   at least 30 sites.  Please BEAR review. *)
+let callparen =
+  match Sys.getenv_opt "SA_JS_CALLPAREN" with
+  | Some "1" -> true
+  | _ -> false
+
+let callparen_body orig =
+  if not callparen then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      if pos + ls > String.length str then false
+      else begin
+        let ok = ref true in
+        let k = ref 0 in
+        while !ok && !k < ls do
+          if str.[pos + !k] <> sub.[!k] then ok := false;
+          incr k
+        done;
+        !ok
+      end
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis[" || contains s "with("
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let callee_keywords =
+          [ "if"; "while"; "for"; "switch"; "catch";
+            "function"; "return"; "new"; "typeof";
+            "delete"; "void"; "in"; "instanceof";
+            "of"; "else"; "do"; "yield"; "await" ]
+        in
+        let is_op c =
+          c = '<' || c = '>' || c = '=' || c = '!'
+          || c = '&' || c = '|' || c = '?' || c = ':'
+          || c = '+' || c = '-' || c = '*' || c = '/'
+          || c = '%'
+        in
+        let edits = ref [] in
+        let sites = ref 0 in
+        let i = ref 0 in
+        while !i < n do
+          let matched = ref false in
+          if
+            !i + 6 <= n
+            && starts_with_at m !i "if(("
+            && (!i = 0 || not (is_ident m.[!i - 1]))
+            && is_ident m.[!i + 4]
+            && not (is_digit m.[!i + 4])
+          then begin
+            let cs = !i + 4 in
+            let ce = ref cs in
+            while !ce < n && is_ident m.[!ce] do
+              incr ce
+            done;
+            let callee = String.sub m cs (!ce - cs) in
+            if
+              !ce < n && m.[!ce] = '('
+              && not (List.mem callee callee_keywords)
+            then begin
+              let ae = ref (!ce + 1) in
+              let simple = ref true in
+              while !ae < n && m.[!ae] <> ')' do
+                let ch = m.[!ae] in
+                if not (is_ident ch || ch = ',') then
+                  simple := false;
+                incr ae
+              done;
+              if
+                !simple && !ae + 2 < n
+                && m.[!ae] = ')' && m.[!ae + 1] = ')'
+                && is_op m.[!ae + 2]
+              then begin
+                edits :=
+                  ( !i, !ae + 2 - !i,
+                    "if("
+                    ^ String.sub s cs (!ae + 1 - cs) )
+                  :: !edits;
+                incr sites;
+                i := !ae + 2;
+                matched := true
+              end
+            end
+          end;
+          if not !matched then incr i
+        done;
+        if !sites < 30 then orig
+        else begin
+          let sorted =
+            List.sort
+              (fun (a, _, _) (b, _, _) -> compare a b)
+              !edits
+          in
+          let out = Buffer.create n in
+          let last = ref 0 in
+          List.iter
+            (fun (pos, len, repl) ->
+              if pos >= !last then begin
+                Buffer.add_substring out s !last
+                  (pos - !last);
+                Buffer.add_string out repl;
+                last := pos + len
+              end)
+            sorted;
+          Buffer.add_substring out s !last (n - !last);
+          Buffer.contents out
+        end
+      end
+    end
+  end
+
 let strip1_body orig =
   if not dispatch_strip1 then orig
   else
@@ -71298,7 +71563,7 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  outer2_body (exnf6_body
+  callparen_body (outer2_body (exnf6_body
     (semi_brace4_body
     (exnmerge_body
     (rerun_body
@@ -71332,4 +71597,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))))))))))))))))))))))))))))))))
+    ^ join_body body)))))))))))))))))))))))))))))))))
