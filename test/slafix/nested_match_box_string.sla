@@ -1,0 +1,36 @@
+@rattle_compat;
+enum Value { Str(Box<String>), Sym(Box<String>), Num(i64) }
+fn st(s: &str) -> String { String::from(s) }
+fn record(v: Option<&Value>, out: &mut Vec<(String, usize)>) -> i32 {
+    let path = match v {
+        Some(Value::Str(s)) => st(s),
+        Some(Value::Sym(s)) => st(s),
+        _ => return 9,
+    };
+    out.push((path, 1));
+    42
+}
+fn check(src: &str) -> i32 {
+    let first = Value::Str(Box::new(st(src)));
+    let second = Value::Sym(Box::new(st(src)));
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for i in 0..3 {
+        if record(Some(&first), &mut out) != 42 { return 1; }
+        if record(Some(&second), &mut out) != 42 { return 2; }
+    }
+    if record(None, &mut out) != 9 { return 3; }
+    if out.len() != 6 { return 4; }
+    for (path, line) in &out {
+        if path.len() != src.len() || !str_eq(path, src) { return 5; }
+        if *line != 1 { return 6; }
+    }
+    42
+}
+fn main() -> i32 {
+    let mut s = String::new();
+    s.push_str("/tmp/");
+    s.push_str("cube.glb");
+    if check(&s) != 42 { return 1; }
+    if check("") != 42 { return 2; }
+    42
+}

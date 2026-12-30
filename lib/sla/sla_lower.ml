@@ -10755,8 +10755,16 @@ and string_operand ctx env (e : expr) : string * string =
                ^ "+0 as ptr");
             base
         | _ ->
-            let (addr, _pointee) = deref_pointer ctx env e in
-            addr
+            let (addr, pointee) = deref_pointer ctx env e in
+            (match pointee with
+             | Some (Box_ty (Prim Sa_types.Ptr))
+             | Some (Refcell_ty (Prim Sa_types.Ptr)) ->
+                 (* Borrowed owner bindings keep the handle slot,
+                    not the inline String pair in its allocation. *)
+                 let base = fresh_reg ctx in
+                 emit ctx (base ^ " = load " ^ addr ^ "+0 as ptr");
+                 base
+             | _ -> addr)
       in
       let p = fresh_reg ctx in
       emit ctx ((p) ^ " = load " ^ (addr) ^ "+0 as ptr");
