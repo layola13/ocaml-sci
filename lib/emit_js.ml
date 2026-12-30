@@ -68448,8 +68448,8 @@ let retinline_body orig =
   end
 
 (* R-exn + C-exn helpers + newline-default
-   (js160 audit, opt-in checkpoint;
-   SA_JS_REXCEX=1 enables): assembled-output
+   (js160 audit, default on;
+   SA_JS_REXCEX=0 disables): assembled-output
    pass, outermost (after retinline).
    [$R(a,b,c);$(d);] (3,577 sites on connect)
    becomes [aa(a,b,c,d);] and
@@ -68473,8 +68473,8 @@ let retinline_body orig =
    Please BEAR review the ASI argument. *)
 let rexcex =
   match Sys.getenv_opt "SA_JS_REXCEX" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let rexcex_body orig =
   if not rexcex then orig
