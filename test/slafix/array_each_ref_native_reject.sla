@@ -1,0 +1,5 @@
+fn main() -> i32 {
+    let a = [1i32, 2i32];
+    let q = a.each_ref();
+    q.len() as i32
+}

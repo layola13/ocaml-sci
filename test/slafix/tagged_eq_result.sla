@@ -1,0 +1,17 @@
+@rattle_compat;
+fn main() -> i32 {
+    let x = 7i64;
+    let y = 9i64;
+    let ok: Result<&i64, Option<&i64>> = Ok(&x);
+    let ok_same: Result<&i64, Option<&i64>> = Ok(&x);
+    let ok_other: Result<&i64, Option<&i64>> = Ok(&y);
+    let err: Result<&i64, Option<&i64>> = Err(None);
+    let err_some: Result<&i64, Option<&i64>> = Err(Some(&x));
+    if ok != ok_same || ok == ok_other { return 1; }
+    if ok == err || err == ok || err == err_some || err_some == err { return 2; }
+    if err != err || err_some != err_some { return 3; }
+    let wrapped: Option<Result<&i64, Option<&i64>>> = Some(ok);
+    let wrapped_err: Option<Result<&i64, Option<&i64>>> = Some(err);
+    if wrapped == wrapped_err || wrapped != wrapped { return 4; }
+    42
+}

@@ -1,0 +1,14 @@
+@rattle_compat;
+enum Value { Text(RefCell<String>), Empty }
+fn st(s: &str) -> String { String::from(s) }
+fn read(v: Option<&Value>) -> String {
+    match v { Some(Value::Text(s)) => st(s), _ => st("") }
+}
+fn main() -> i32 {
+    let value = Value::Text(RefCell::new(st("path.glb")));
+    for i in 0..3 {
+        if !str_eq(read(Some(&value)), "path.glb") { return 1; }
+    }
+    if !read(None).is_empty() { return 2; }
+    42
+}

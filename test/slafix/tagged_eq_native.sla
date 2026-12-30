@@ -1,0 +1,9 @@
+fn main() -> i32 {
+    let n: Option<i32> = None;
+    let x: Option<i32> = Some(7);
+    if n == x || x == n || n != n || x != Some(7) || x == Some(9) { return 1; }
+    let a: Result<i32, bool> = Ok(7);
+    let b: Result<i32, bool> = Err(true);
+    if a == b || b == a || a != Ok(7) || b != Err(true) || b == Err(false) { return 2; }
+    42
+}

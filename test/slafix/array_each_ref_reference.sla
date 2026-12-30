@@ -1,0 +1,10 @@
+@rattle_compat;
+fn main() -> i32 {
+    let x = 3i64;
+    let y = 7i64;
+    let z = 11i64;
+    let a = [&x, &y, &z];
+    let q = a.each_ref().each_ref().map(|v| *v + 1);
+    if q[0] != 4 || q[1] != 8 || q[2] != 12 { return 1; }
+    42
+}

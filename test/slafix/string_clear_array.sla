@@ -1,0 +1,15 @@
+@rattle_compat;
+struct State { lists: [String; 2], tail: usize }
+fn clear(s: &mut State) { s.lists[0].clear(); s.lists[1].clear(); }
+fn main() -> i32 {
+    let mut s = State { lists: [String::from("first"), String::from("second")], tail: 99 };
+    for i in 0..3 {
+        clear(&mut s);
+        if s.lists[0].len() != 0 || s.lists[1].len() != 0 { return 1; }
+        s.lists[0].push_str("a");
+        s.lists[1].push_str("b");
+        if !str_eq(&s.lists[0], "a") || !str_eq(&s.lists[1], "b") { return 2; }
+        if s.tail != 99 { return 3; }
+    }
+    42
+}

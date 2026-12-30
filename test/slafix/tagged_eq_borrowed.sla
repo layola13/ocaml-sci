@@ -1,0 +1,17 @@
+@rattle_compat;
+fn main() -> i32 {
+    let empty = "";
+    let space = " ";
+    let letter = "a";
+    if empty.as_bytes().get(0) == Some(&b' ') { return 1; }
+    if Some(&b' ') == empty.as_bytes().get(0) { return 2; }
+    if empty.as_bytes().get(0) != empty.as_bytes().get(1) { return 3; }
+    if space.as_bytes().get(0) != Some(&b' ') { return 4; }
+    if letter.as_bytes().get(0) == Some(&b' ') { return 5; }
+    let mut n = 0;
+    for i in 0..2 {
+        if space.as_bytes().get(i) == Some(&b' ') { n += 1; }
+    }
+    if n != 1 { return 6; }
+    42
+}

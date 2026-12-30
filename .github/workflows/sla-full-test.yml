@@ -80,6 +80,14 @@ jobs:
           to_vec_large_packed to_vec_packed_snapshot
           rc_box_payload_transfer rc_refcell_payload_transfer rc_box_payload_moved
           array_map_growing_result array_map_widening_primitive
+          array_each_ref_slice_pair array_each_ref_primitive
+          array_each_ref_aggregate array_each_ref_reference array_each_ref_native_reject
+          simd_float_select simd_float_select_compat simd_float_select_bits
+          tagged_eq_borrowed tagged_eq_nested tagged_eq_result tagged_eq_native
+          nested_match_box_string box_string_ref_slot nested_match_refcell_string
+          string_clear_array string_truncate_field string_clear_native_reject
+          ref_scope_owned_box ref_scope_owned_box_compat ref_shadow_result_box_string
+          ref_shadow_outer_restore ref_shadow_box_string_native_reject
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

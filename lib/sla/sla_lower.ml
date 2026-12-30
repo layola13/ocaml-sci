@@ -10751,8 +10751,16 @@ and string_operand ctx env (e : expr) : string * string =
                ^ "+0 as ptr");
             base
         | _ ->
-            let (addr, _pointee) = deref_pointer ctx env e in
-            addr
+            let (addr, pointee) = deref_pointer ctx env e in
+            (match pointee with
+             | Some (Box_ty (Prim Sa_types.Ptr))
+             | Some (Refcell_ty (Prim Sa_types.Ptr)) ->
+                 (* Borrowed owner bindings keep the handle slot,
+                    not the inline String pair in its allocation. *)
+                 let base = fresh_reg ctx in
+                 emit ctx (base ^ " = load " ^ addr ^ "+0 as ptr");
+                 base
+             | _ -> addr)
       in
       let p = fresh_reg ctx in
       emit ctx ((p) ^ " = load " ^ (addr) ^ "+0 as ptr");
@@ -11038,6 +11046,7 @@ and array_elem_stride ctx span elem =
   | Struct_ty name -> align_up (struct_layout ctx span name).sl_size 8
   | Enum_ty name -> align_up (enum_layout ctx span name).el_size 8
   | Slice_ty _ -> 16 (* unit 21 slice S2: ptr+len pair slot *)
+  | Ref_ty (Slice_ty _) | Mut_ref_ty (Slice_ty _) -> 16
   | Rc_ty _ -> 8 (* BC: handle slot *)
   | Ref_ty (Prim Sa_types.Ptr) -> 16 (* [&str] pair slot *)
   | Ref_ty _ -> 8 (* borrowed pointee pointer slot *)
@@ -18721,11 +18730,19 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
         sl.sl_fields;
       acc
   | Enum_ty ename ->
-      err span
-        (Printf.sprintf
-           "Vec<%s> equality is not in the sla unit 8 subset \
-            (enum elements compare through match)"
-           ename)
+      (match opt_payload_ty ctx ename, res_payloads_ty ctx ename with
+       | Some payload, _ ->
+           tagged_content_eq ctx span a_addr b_addr ename
+             [ ("Some", Some payload); ("None", None) ]
+       | _, Some (ok_ty, err_ty) ->
+           tagged_content_eq ctx span a_addr b_addr ename
+             [ ("Ok", Some ok_ty); ("Err", Some err_ty) ]
+       | _ ->
+           err span
+             (Printf.sprintf
+                "Vec<%s> equality is not in the sla unit 8 subset \
+                 (enum elements compare through match)"
+                ename))
   | Array_ty (inner, n) ->
       (* slabob r9r: fixed-array content equality, element
          by element at the array stride (a struct field
@@ -30448,6 +30465,11 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
            let (home, _elem, _n) = lower_array_value ctx env recv in
            (match elem with
             | Ref_ty _ | Mut_ref_ty _ -> (Reg home, Array_ty (elem, n))
+            | Slice_ty _ ->
+                (* Ref<Slice> borrows a (ptr,len) value in the same
+                   two-word layout. Retain its pair array, not an
+                   array of pointers to the pair slots. *)
+                (Reg home, Array_ty (Ref_ty elem, n))
             | _ ->
                 let stride = array_elem_stride ctx e.espan elem in
                 let out = array_home ctx e.espan (Ref_ty elem) n in
@@ -30552,7 +30574,17 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
                 for i = 0 to n - 1 do
                   let addr = addr_of ctx home (i * stride) in
                   let tmp = "__sla_array_map_elem" in
-                  let env' = (tmp, (addr, elem, false)) :: env in
+                  let value =
+                    match elem with
+                    | Ref_ty (Slice_ty _ | Prim Sa_types.Ptr)
+                    | Mut_ref_ty (Slice_ty _) -> addr
+                    | Ref_ty _ | Mut_ref_ty _ ->
+                        let ptr = fresh_reg ctx in
+                        emit ctx (ptr ^ " = load " ^ addr ^ "+0 as ptr");
+                        ptr
+                    | _ -> addr
+                  in
+                  let env' = (tmp, (value, elem, false)) :: env in
                   let arg = { edesc = Ident tmp; espan = e.espan } in
                   let (opnd, ty) =
                     match f.edesc with
@@ -30694,10 +30726,23 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
            emit ctx (cur ^ " = load " ^ home ^ "+8 as u64");
            let lt = fresh_reg ctx in
            emit ctx (lt ^ " = ult " ^ nreg ^ ", " ^ cur);
+           (* Keep the length explicitly numeric. Untyped select
+              operands can be flattened as string constants, writing
+              a rodata address into the pair's length slot. *)
+           let len_home = fresh_reg ctx in
+           emit ctx (len_home ^ " = stack_alloc 8");
+           emit ctx ("store " ^ len_home ^ "+0, " ^ cur ^ " as u64");
+           let l_shorten = fresh_label ctx "STR_TRUNCATE" in
+           let l_done = fresh_label ctx "STR_TRUNCATE_END" in
+           emit_terminator ctx
+             ("br " ^ lt ^ " -> " ^ l_shorten ^ ", " ^ l_done);
+           emit_label ctx l_shorten;
+           emit ctx ("store " ^ len_home ^ "+0, " ^ nreg ^ " as u64");
+           emit_terminator ctx ("jmp " ^ l_done);
+           emit_label ctx l_done;
            let newlen = fresh_reg ctx in
            emit ctx
-             (newlen ^ " = select " ^ lt ^ ", " ^ nreg ^ ", "
-              ^ cur);
+             (newlen ^ " = load " ^ len_home ^ "+0 as u64");
            emit ctx
              ("store " ^ home ^ "+8, " ^ newlen ^ " as u64");
            (* slabob bob-feed: [self.lists[0].clear()] (bob
@@ -36217,20 +36262,21 @@ and lower_simd_method ctx env (e : expr) recv mname args
             if is_float then begin
               (* branch select: bit select would corrupt NaN
                  payloads / -0.0 through integer ops *)
-              let result = fresh_reg ctx in
-              emit ctx (result ^ " = 0.0 as f64");
+              let slot = aggregate_alloc ctx 8 in
               let l_t = fresh_label ctx "SIMD_SEL_T" in
               let l_e = fresh_label ctx "SIMD_SEL_E" in
               let l_end = fresh_label ctx "SIMD_SEL_END" in
               emit_terminator ctx
                 ("br " ^ m ^ " -> " ^ l_t ^ ", " ^ l_e);
               emit_label ctx l_t;
-              emit ctx (result ^ " = " ^ x);
+              emit ctx ("store " ^ slot ^ "+0, " ^ x ^ " as f64");
               emit_terminator ctx ("jmp " ^ l_end);
               emit_label ctx l_e;
-              emit ctx (result ^ " = " ^ y);
+              emit ctx ("store " ^ slot ^ "+0, " ^ y ^ " as f64");
               emit_terminator ctx ("jmp " ^ l_end);
               emit_label ctx l_end;
+              let result = fresh_reg ctx in
+              emit ctx (result ^ " = load " ^ slot ^ "+0 as f64");
               result
             end else u128_select ctx m x y
           in
@@ -36612,17 +36658,58 @@ and lower_simd_assoc ctx env (e : expr) tname mname args
    [vec_elem_eq] (a [&u8] payload compares the pointee).
    A bare [None]/[Some(..)] side adopts the other side's
    Option type. *)
+and tagged_content_eq ctx span ha hb ename variants =
+  let el = enum_layout ctx span ename in
+  let tag home =
+    let r = fresh_reg ctx in
+    emit ctx (r ^ " = load " ^ home ^ "+0 as i64");
+    r
+  in
+  let ta = tag ha in
+  let tb = tag hb in
+  let same = fresh_reg ctx in
+  emit ctx (same ^ " = eq " ^ ta ^ ", " ^ tb);
+  let slot = aggregate_alloc ctx 8 in
+  emit ctx ("store " ^ slot ^ "+0, 0 as i1");
+  let l_same = fresh_label ctx "TAG_EQ_SAME" in
+  let l_end = fresh_label ctx "TAG_EQ_END" in
+  emit_terminator ctx ("br " ^ same ^ " -> " ^ l_same ^ ", " ^ l_end);
+  emit_label ctx l_same;
+  List.iter
+    (fun (name, payload) ->
+       let (_, disc, fields, _) =
+         List.find (fun (n, _, _, _) -> n = name) el.el_variants
+       in
+       let active = fresh_reg ctx in
+       emit ctx (active ^ " = eq " ^ ta ^ ", " ^ Int64.to_string disc);
+       let l_hit = fresh_label ctx "TAG_EQ_PAYLOAD" in
+       let l_next = fresh_label ctx "TAG_EQ_NEXT" in
+       emit_terminator ctx ("br " ^ active ^ " -> " ^ l_hit ^ ", " ^ l_next);
+       emit_label ctx l_hit;
+       let equal =
+         match payload with
+         | None -> "1"
+         | Some ty ->
+             let off = match fields with [ (_, _, off) ] -> off | _ -> 8 in
+             vec_elem_eq ctx span (addr_of ctx ha off) (addr_of ctx hb off) ty
+       in
+       emit ctx ("store " ^ slot ^ "+0, " ^ equal ^ " as i1");
+       emit_terminator ctx ("jmp " ^ l_end);
+       emit_label ctx l_next)
+    variants;
+  emit_terminator ctx ("jmp " ^ l_end);
+  emit_label ctx l_end;
+  let result = fresh_reg ctx in
+  emit ctx (result ^ " = load " ^ slot ^ "+0 as i1");
+  result
+
 and lower_option_eq ctx env (e : expr) op a b ename payload
     : operand * ty =
   let el = enum_layout ctx e.espan ename in
   let variant name =
     List.find (fun (n, _, _, _) -> n = name) el.el_variants
   in
-  let (_, some_disc, some_fields, _) = variant "Some" in
   let (_, none_disc, _, _) = variant "None" in
-  let payload_off =
-    match some_fields with [ (_, _, off) ] -> off | _ -> 8
-  in
   let home_of (x : expr) =
     match x.edesc with
     | None_ctor ->
@@ -36641,63 +36728,13 @@ and lower_option_eq ctx env (e : expr) op a b ename payload
   in
   let ha = home_of a in
   let hb = home_of b in
-  let tag home =
-    let r = fresh_reg ctx in
-    emit ctx (r ^ " = load " ^ home ^ "+0 as i64");
-    r
-  in
-  let ta = tag ha in
-  let tb = tag hb in
+  let result = tagged_content_eq ctx e.espan ha hb ename
+      [ ("Some", Some payload); ("None", None) ] in
   let emit_op name x y =
     let r = fresh_reg ctx in
     emit ctx (r ^ " = " ^ name ^ " " ^ x ^ ", " ^ y);
     r
   in
-  let tag_eq = emit_op "eq" ta tb in
-  let is_some = emit_op "eq" ta (Int64.to_string some_disc) in
-  let pa = addr_of ctx ha payload_off in
-  let pb = addr_of ctx hb payload_off in
-  let payload_eq =
-    match payload with
-    | Enum_ty pn when opt_payload_ty ctx pn <> None ->
-        (* nested Option payload: recurse on the homes *)
-        let inner_payload = Option.get (opt_payload_ty ctx pn) in
-        let fake =
-          { edesc = Ident "__sla_opt_eq_inner"; espan = e.espan }
-        in
-        ignore fake;
-        (* homes are already materialised; compare through a
-           synthetic equality on tag+payload of the inner
-           enum by reusing this helper's shape inline *)
-        let iel = enum_layout ctx e.espan pn in
-        let ivariant name =
-          List.find (fun (n, _, _, _) -> n = name) iel.el_variants
-        in
-        let (_, isome_disc, isome_fields, _) = ivariant "Some" in
-        let ioff =
-          match isome_fields with [ (_, _, off) ] -> off | _ -> 8
-        in
-        let ita = tag pa in
-        let itb = tag pb in
-        let itag_eq = emit_op "eq" ita itb in
-        let iis_some =
-          emit_op "eq" ita (Int64.to_string isome_disc)
-        in
-        let ipa = addr_of ctx pa ioff in
-        let ipb = addr_of ctx pb ioff in
-        let ipayload_eq =
-          vec_elem_eq ctx e.espan ipa ipb inner_payload
-        in
-        let inot_some = emit_op "eq" iis_some "0" in
-        let isome_eq = emit_op "and" iis_some ipayload_eq in
-        let iinner = emit_op "or" inot_some isome_eq in
-        emit_op "and" itag_eq iinner
-    | _ -> vec_elem_eq ctx e.espan pa pb payload
-  in
-  let not_some = emit_op "eq" is_some "0" in
-  let some_eq = emit_op "and" is_some payload_eq in
-  let inner = emit_op "or" not_some some_eq in
-  let result = emit_op "and" tag_eq inner in
   if op = Eq then (Reg result, Prim Sa_types.I1)
   else
     let r = emit_op "eq" result "0" in
@@ -36708,15 +36745,6 @@ and lower_result_eq ctx env (e : expr) op a b ename
   (* [r == Err(true)] (bob csg.rt near_or_moved): tag
      equality plus the matching variant payload content
      equality, like [lower_option_eq]. *)
-  let el = enum_layout ctx e.espan ename in
-  let variant name =
-    List.find (fun (n, _, _, _) -> n = name) el.el_variants
-  in
-  let (_, ok_disc, ok_fields, _) = variant "Ok" in
-  let (_, _err_disc, err_fields, _) = variant "Err" in
-  let off_of fields =
-    match fields with [ (_, _, off) ] -> off | _ -> 8
-  in
   let home_of (x : expr) =
     match x.edesc with
     | Ok_ctor v ->
@@ -36739,32 +36767,8 @@ and lower_result_eq ctx env (e : expr) op a b ename
     emit ctx (r ^ " = " ^ name ^ " " ^ x ^ ", " ^ y);
     r
   in
-  let tag home =
-    let r = fresh_reg ctx in
-    emit ctx (r ^ " = load " ^ home ^ "+0 as i64");
-    r
-  in
-  let ta = tag ha in
-  let tb = tag hb in
-  let tag_eq = emit_op "eq" ta tb in
-  let is_ok = emit_op "eq" ta (Int64.to_string ok_disc) in
-  let ok_eq =
-    vec_elem_eq ctx e.espan
-      (addr_of ctx ha (off_of ok_fields))
-      (addr_of ctx hb (off_of ok_fields))
-      ok_ty
-  in
-  let err_eq =
-    vec_elem_eq ctx e.espan
-      (addr_of ctx ha (off_of err_fields))
-      (addr_of ctx hb (off_of err_fields))
-      err_ty
-  in
-  let not_ok = emit_op "eq" is_ok "0" in
-  let ok_side = emit_op "and" is_ok ok_eq in
-  let err_side = emit_op "and" not_ok err_eq in
-  let payload_eq = emit_op "or" ok_side err_side in
-  let result = emit_op "and" tag_eq payload_eq in
+  let result = tagged_content_eq ctx e.espan ha hb ename
+      [ ("Ok", Some ok_ty); ("Err", Some err_ty) ] in
   if op = Eq then (Reg result, Prim Sa_types.I1)
   else
     let r = emit_op "eq" result "0" in
@@ -38274,6 +38278,7 @@ and lower_block_into ctx env (b : block) result =
   let saved_chars = Hashtbl.copy ctx.char_vars in
   let saved_views = ctx.view_origins in
   let saved_moved = Hashtbl.copy ctx.place_moved in
+  let saved_ref_params = Hashtbl.copy ctx.ref_params in
   let (env', _ret) = lower_stmts_gen ctx env b.stmts true in
   (match b.tail with
    | Some tail when result <> `Void ->
@@ -38662,6 +38667,7 @@ and lower_block_into ctx env (b : block) result =
       ctx.packed_mut_views
     @ saved_packed;
   restore_table ctx.char_vars saved_chars;
+  restore_table ctx.ref_params saved_ref_params;
   ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack
 
 (* A block diverges when control never falls through to whatever
@@ -39019,6 +39025,9 @@ and bind_payload_field ?(transfer = false) ctx env span home fty off bname =
      across combinator calls; a previous call's move mark
      must not reject this binding. *)
   clear_place ctx bname;
+  (* A payload binder shadows a same-named reference, but only
+     its own slot metadata may determine whether it is borrowed. *)
+  Hashtbl.remove ctx.ref_params bname;
   if
     ctx.match_borrow_depth > 0 && Sla_error.is_rattle_compat ()
     && (match fty with
@@ -39382,12 +39391,14 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
   let l_end = fresh_label ctx "MATCH_END" in
   let place_pre_match = place_snapshot ctx in
   let place_arms = ref [] in
+  let ref_params_pre_match = Hashtbl.copy ctx.ref_params in
   let scrut_borrowed = match_scrut_is_borrowed ctx env scrut in
   if scrut_borrowed then
     ctx.match_borrow_depth <- ctx.match_borrow_depth + 1;
   List.iter
     (fun (arm : match_arm) ->
        place_restore ctx place_pre_match;
+       restore_table ctx.ref_params ref_params_pre_match;
        let l_body = fresh_label ctx "MATCH_ARM" in
        let l_next = fresh_label ctx "MATCH_NEXT" in
        (match arm.pat.pdesc with
@@ -39498,6 +39509,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
     arms;
   if scrut_borrowed then
     ctx.match_borrow_depth <- ctx.match_borrow_depth - 1;
+  restore_table ctx.ref_params ref_params_pre_match;
   place_merge ctx place_pre_match !place_arms;
   (* Exhaustiveness makes the fallthrough unreachable; panic
      loudly rather than inventing a result if a tag ever
@@ -40855,6 +40867,7 @@ and lower_stmts_gen ctx env stmts keep_views =
   let saved_immutable = ctx.immutable_locals in
   let saved_mut_slice = ctx.mutable_slice_locals in
   let saved_chars = Hashtbl.copy ctx.char_vars in
+  let saved_ref_params = Hashtbl.copy ctx.ref_params in
   ctx.borrow_write_stack <-
     compute_borrow_writes ctx stmts None :: ctx.borrow_write_stack;
   let finish result =
@@ -40887,7 +40900,8 @@ and lower_stmts_gen ctx env stmts keep_views =
     ctx.mutable_slice_locals <- saved_mut_slice;
     if not keep_views then begin
       ctx.view_origins <- saved_views;
-      restore_table ctx.char_vars saved_chars
+      restore_table ctx.char_vars saved_chars;
+      restore_table ctx.ref_params saved_ref_params
     end;
     result
   in
@@ -41364,6 +41378,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
             (Reg (str_view_home ctx env value), t)
         | _ -> lower_expr ctx env ~expected:ann value
       in
+      (* Evaluate the initializer under the outer binding, then
+         replace its name-level borrow identity. Reference lets
+         register their own identity below; slot metadata remains
+         attached to the distinct generated register. *)
+      (match value.edesc with
+       | Ident src when Hashtbl.mem ctx.ref_params src -> ()
+       | _ -> Hashtbl.remove ctx.ref_params name);
       (* slabob bob-feed: a shadowing [let f = Vec::new()]
          inside a block where [why = &mut f.why] borrows the
          outer [f] (bob cli.rt load_mesh) -- rename the
