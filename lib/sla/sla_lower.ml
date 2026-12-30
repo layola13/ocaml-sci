@@ -8464,6 +8464,9 @@ and deref_pointer ctx env (e : expr) : string * ty option =
   | Deref inner
     when (match inner.edesc with
           | Ident name -> Hashtbl.mem ctx.ref_params name
+              && (match static_ty ctx env inner with
+                  | Some (Rc_ty _ | Box_ty _ | Refcell_ty _) -> false
+                  | _ -> true)
           | _ -> false) ->
       (* [*part] where [part] is a borrow binding: the env
          reg already carries the pointee home. *)

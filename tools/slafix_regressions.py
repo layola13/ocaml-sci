@@ -15,6 +15,7 @@ CASES = {
     "dyn_borrow_struct": (None, "borrowed capture"),
     "dyn_borrow_local": (42, None),
     "dyn_borrowed_method_receiver": (42, None),
+    "borrowed_arc_box_field": (42, None),
     "dyn_owned_escape": (42, None),
     "update_box_rc": (42, None),
     "extend_slice_param": (42, None),

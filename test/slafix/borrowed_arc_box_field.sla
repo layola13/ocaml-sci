@@ -1,0 +1,11 @@
+@rattle_compat;
+struct Item { value: i32 }
+struct Pair { name: String, item: Arc<Box<Item>> }
+fn read(item: &Item) -> i32 { item.value }
+fn borrow(item: &Arc<Box<Item>>) -> i32 { read(&***item) }
+fn main() -> i32 {
+    let mut pairs: Vec<Pair> = Vec::new();
+    pairs.push(Pair { name: "item", item: Arc::new(Box::new(Item { value: 42 })) });
+    for pair in &pairs { return borrow(&pair.item); }
+    return 0;
+}
