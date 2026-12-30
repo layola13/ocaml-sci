@@ -41216,29 +41216,15 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                   ("let '" ^ (name) ^ "' annotated "
                    ^ ty_name (Slice_ty elem)
                    ^ " but value has type " ^ ty_name ty))
-        | Some ((Ref_ty (Prim Sa_types.Ptr) | Mut_ref_ty (Prim Sa_types.Ptr)) as t)
-          when Sla_error.is_rattle_compat ()
-               && (match ty with
-                   | Ref_ty (Box_ty (Prim Sa_types.Ptr))
-                   | Mut_ref_ty (Box_ty (Prim Sa_types.Ptr)) ->
-                       true
-                   | _ -> false) ->
-            (* [&Box<String>] bound as [&str] ([Quoted(&e, ..)]
-               field fill, bob cli.rt): materialise the pair
-               slot the [&str] binding reads through. *)
-            let (text, len_text) = string_operand ctx env value in
-            let slot = fresh_reg ctx in
-            emit ctx (slot ^ " = stack_alloc 16");
-            emit ctx ("store " ^ slot ^ "+0, " ^ text ^ " as ptr");
-            emit ctx
-              ("store " ^ slot ^ "+8, " ^ len_text ^ " as u64");
-            (Reg slot, t)
         | Some ((Ref_ty t | Mut_ref_ty t) as ann_ty)
           when Sla_error.is_rattle_compat ()
                && (match ty with
                    | Ref_ty (Box_ty t2) | Mut_ref_ty (Box_ty t2) ->
                        t2 = t
                    | _ -> false) ->
+            (* The box base is also the String pair's home. A temporary
+               copy here loses writes through the alias and evaluates
+               the borrowed place twice. *)
             let home = fresh_reg ctx in
             emit ctx
               (Printf.sprintf "%s = load %s+0 as ptr" home

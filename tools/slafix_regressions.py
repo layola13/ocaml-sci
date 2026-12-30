@@ -95,6 +95,7 @@ CASES = {
     "trait_ref_ambiguous_reject": (None, "is ambiguous between trait impls"),
     "trait_ref_mut_return_reject": (None, "&mut return values are frozen"),
     "bob_box_str_borrow": (42, None),
+    "box_string_mut_alias": (42, None),
     "box_str_borrow_nested": (42, None),
     "box_str_owned_reject": (None, "ref argument passed to plain parameter"),
     "box_str_mut_borrow_reject": (None, "ref argument passed to plain parameter"),

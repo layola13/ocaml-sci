@@ -1,0 +1,10 @@
+@rattle_compat;
+fn append(out: &mut String) { out.push_str("-tail"); }
+fn check(s: &str) -> bool { str_eq(s, "head-tail-tail") }
+fn main() -> i32 {
+    let mut s = Box::new(String::from("head"));
+    let out: &mut String = &mut s;
+    append(out);
+    append(out);
+    if check(&s) { 42 } else { 1 }
+}
