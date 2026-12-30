@@ -9272,6 +9272,16 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-159 batches stay
      cut during shadow *)
   let extern_core_fs_cut = true in
+  (* segment161 (107679/108237): extern core-link
+     twenty-fifth batch (sa_std_close arm, a
+     largest remaining uncovered family, tied
+     1 entry/1 case/1 name of the 2, first in
+     classification order) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-160 batches stay
+     cut during shadow *)
+  let extern_core_close_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13540,6 +13550,13 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      remaining uncovered family of the 3
      (1 entry/1 case, tied, first in
      classification order).
+     segment161 (107679/108237): twenty-fifth
+     batch -- the sa_std_close corpus entry
+     (1 name), single-helper value, no
+     prelude, no status arm; a largest
+     remaining uncovered family of the 2
+     (1 entry/1 case, tied, first in
+     classification order).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14584,6 +14601,14 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_fs_canonicalize" ], false,
              extern_core_fs_cut)
+      (* segment161 (107679/108237):
+         sa_std_close corpus entry, single-helper
+         value, no prelude, no status arm (close
+         via the fs helper) *)
+      | "sa_std_close" when n >= 1 ->
+          Some
+            ([ "sa_cx_fs_std_close" ], false,
+             extern_core_close_cut)
       | _ -> None
     in
     match arm with
