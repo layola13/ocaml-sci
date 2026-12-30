@@ -1,0 +1,30 @@
+@rattle_compat;
+struct V3 { x: f64, y: f64, z: f64 }
+#[inline(never)]
+fn mapped(vs: Vec<V3>, ts: Vec<[u32; 3]>) -> i32 {
+    let mut near = Vec::new();
+    for _ in 0..vs.len() { near.push(false); }
+    let mut i = 0;
+    let mut any = false;
+    let good = true;
+    for _ in 0..ts.len() {
+        if let (Some(t), true) = (ts.get(i), good) {
+            let [a, b, c] = t.map(|j| *vs.at(j as usize));
+            if a.x != 0.0 || b.x != 1.0 || c.x != 2.0 || c.z != 42.0 {
+                return 1;
+            }
+            near[0] = true;
+            any = true;
+        }
+        i += 1;
+    }
+    if !any || !near[0] || vs.len() != 4 || ts.len() != 8 { return 2; }
+    42
+}
+fn main() -> i32 {
+    let mut vs = Vec::new();
+    for i in 0..4 { vs.push(V3 { x: i as f64, y: 11.0, z: 42.0 }); }
+    let mut ts: Vec<[u32; 3]> = Vec::new();
+    for _ in 0..8 { ts.push([0u32, 1u32, 2u32]); }
+    mapped(vs, ts)
+}

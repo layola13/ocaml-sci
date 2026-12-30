@@ -1,0 +1,15 @@
+@rattle_compat;
+#[inline(never)]
+fn mapped(ts: Vec<[u32; 3]>) -> i32 {
+    for t in &ts {
+        let [a, b, c] = t.map(|i| i as f64 + 0.5);
+        if a != 4.5 || b != 5.5 || c != 6.5 { return 1; }
+    }
+    if ts[0][2] != 6u32 { return 2; }
+    42
+}
+fn main() -> i32 {
+    let mut ts: Vec<[u32; 3]> = Vec::new();
+    ts.push([4u32, 5u32, 6u32]);
+    mapped(ts)
+}

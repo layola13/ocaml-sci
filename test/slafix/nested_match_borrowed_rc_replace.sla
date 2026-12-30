@@ -1,0 +1,23 @@
+@rattle_compat;
+enum Value { Mesh(Arc<i32>), None }
+#[inline(never)]
+fn take(pos: &mut Vec<Value>) -> i32 {
+    if let Some(Value::Mesh(m)) = pos.get_mut(0) {
+        let old = std::mem::replace(m, Arc::new(7));
+        return *old;
+    }
+    1
+}
+fn main() -> i32 {
+    let probe = Arc::new(42);
+    {
+        let mut pos = Vec::new();
+        pos.push(Value::Mesh(probe.clone()));
+        if probe.strong_count() != 2 { return 2; }
+        if take(&mut pos) != 42 { return 3; }
+        if probe.strong_count() != 1 { return 4; }
+        if take(&mut pos) != 7 { return 5; }
+    }
+    if probe.strong_count() != 1 { return 6; }
+    42
+}

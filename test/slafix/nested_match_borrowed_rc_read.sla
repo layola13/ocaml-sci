@@ -1,0 +1,22 @@
+@rattle_compat;
+enum Value { Item(Rc<i32>), None }
+#[inline(never)]
+fn read(pos: &Vec<Value>, probe: &Rc<i32>) -> i32 {
+    for _ in 0..8 {
+        if let Some(Value::Item(m)) = pos.get(0) {
+            if m.strong_count() != 2 || *m != 42 { return 1; }
+        } else { return 2; }
+        if probe.strong_count() != 2 { return 3; }
+    }
+    42
+}
+fn main() -> i32 {
+    let probe = Rc::new(42);
+    {
+        let mut pos = Vec::new();
+        pos.push(Value::Item(probe.clone()));
+        if read(&pos, &probe) != 42 { return 4; }
+    }
+    if probe.strong_count() != 1 { return 5; }
+    42
+}

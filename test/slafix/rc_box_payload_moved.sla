@@ -1,0 +1,6 @@
+@rattle_compat;
+fn main() -> i32 {
+    let b = Box::new(42);
+    let h = Arc::new(b);
+    *b
+}
