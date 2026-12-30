@@ -15697,6 +15697,29 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_st_bbuf_clear" ], false)
       | "sa_bytes_buffer_free" when n >= 1 ->
           Some ([ "sa_cx_st_bbuf_free" ], false)
+      (* segment167 (relay 108753/108800): the
+         sa_idset_* whole family (7 names), the
+         segment164-166 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (id set via the matching
+         sa_cx_st_idset_* helper, arity guards
+         mirror emit_core) *)
+      | "sa_idset_new" when n >= 1 ->
+          Some ([ "sa_cx_st_idset_new" ], false)
+      | "sa_idset_free" when n >= 1 ->
+          Some ([ "sa_cx_st_idset_free" ], false)
+      | "sa_idset_add" when n >= 2 ->
+          Some ([ "sa_cx_st_idset_add" ], false)
+      | "sa_idset_has" when n >= 3 ->
+          Some ([ "sa_cx_st_idset_has" ], false)
+      | "sa_idset_remove" when n >= 2 ->
+          Some ([ "sa_cx_st_idset_remove" ], false)
+      | "sa_idset_len" when n >= 2 ->
+          Some ([ "sa_cx_st_idset_len" ], false)
+      | "sa_idset_clear" when n >= 1 ->
+          Some ([ "sa_cx_st_idset_clear" ], false)
       | _ -> None
     in
     match arm with
