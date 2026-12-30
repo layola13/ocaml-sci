@@ -12491,7 +12491,7 @@ let outline_chain_arms ctx subst (f : func_decl) resolved_params
       end
   | _ -> body
 
-let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
+let rewrite_func ctx subst ?self_ty ?(self_kind = No_self) (f : func_decl) : func_decl =
   let resolved_params =
     List.map
       (fun (p : param) ->
@@ -12585,6 +12585,10 @@ let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
            Some (p.pname, p.pmut)
          else None)
       resolved_params;
+  (match self_ty, self_kind with
+   | Some _, (Self_ref | Self_mut) ->
+       ctx.borrow_params := ("self", self_kind = Self_mut) :: !(ctx.borrow_params)
+   | _ -> ());
   let saved_closure_env = !(ctx.closure_env) in
   ctx.closure_env := [];
   let env =
@@ -13348,7 +13352,7 @@ let monomorphize (prog : program) : program =
        in
        ignore
          (if kind <> No_self then
-            rewrite_func vctx subst ~self_ty m
+            rewrite_func vctx subst ~self_ty ~self_kind:kind m
           else rewrite_func vctx subst m))
     vctx.gmethods;
   process_fn_queue vctx
@@ -13403,7 +13407,7 @@ let monomorphize (prog : program) : program =
                     else
                       Some
                         ( (if has_self <> No_self then
-                             rewrite_func ctx [] ~self_ty m
+                             rewrite_func ctx [] ~self_ty ~self_kind:has_self m
                            else rewrite_func ctx [] m),
                           has_self ))
                  im.imethods
@@ -13473,7 +13477,7 @@ let monomorphize (prog : program) : program =
                 else
                   Some
                     ( (if has_self <> No_self then
-                         rewrite_func ctx subst ~self_ty m
+                         rewrite_func ctx subst ~self_ty ~self_kind:has_self m
                        else rewrite_func ctx subst m),
                       has_self ))
              im.imethods
@@ -13490,7 +13494,7 @@ let monomorphize (prog : program) : program =
       in
       let decl =
         if kind <> No_self then
-          rewrite_func ctx subst ~self_ty template
+          rewrite_func ctx subst ~self_ty ~self_kind:kind template
         else rewrite_func ctx subst template
       in
       let decl =

@@ -1,0 +1,10 @@
+@rattle_compat;
+struct Reader { value: Rc<i32> }
+fn invoke(f: &dyn Fn() -> i32) -> i32 { f() }
+impl Reader {
+    fn read(&self) -> i32 { invoke(|| Rc::strong_count(&self.value) as i32) }
+}
+fn main() -> i32 {
+    let reader = Reader { value: Rc::new(42) };
+    return reader.read() + 41;
+}
