@@ -13136,7 +13136,7 @@ function __ed_verify_bytes(crypto, pk, msg, sig) {
   return true;
 }
 function __ecdsa_p256_verify(pk, msg, mlen, sig, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
   $w($t(out), "u32", 0);
   mlen = $t(mlen);
   if ($t(pk) === 0 || $t(sig) === 0 || mlen < 0
@@ -13152,7 +13152,7 @@ function __ecdsa_p256_verify(pk, msg, mlen, sig, out) {
   } catch (e) { return 1; }
 }
 function __ecdsa_p256_verify_prehashed(pk, digest, sig, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
   $w($t(out), "u32", 0);
   if ($t(pk) === 0 || $t(digest) === 0
       || $t(sig) === 0) return 1;
@@ -13209,7 +13209,7 @@ function __ed25519_sign(seed, msg, mlen, out) {
   } catch (e) { return 1; }
 }
 function __ed25519_verify(pk, msg, mlen, sig, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
   $w($t(out), "u32", 0);
   mlen = $t(mlen);
   if ($t(pk) === 0 || $t(sig) === 0 || mlen < 0
@@ -13297,7 +13297,9 @@ function __ecdsa_sig_raw_to_der(raw, out, cap, outlen) {
   try { der = __ecdsa_raw_to_der(__bytes(raw, 64)); }
   catch (e) { return 1; }
   if (!der) return 1;
-  if ($t(outlen) === 0) return 1;
+  if ($t(outlen) === 0 || !__io_dest_ok(outlen, 8)) return 1;
+  if (der.length <= $t(cap) && $t(out) !== 0
+      && !__io_dest_ok(out, der.length)) return 1;
   $w($t(outlen), "u64", der.length);
   if (der.length > $t(cap)) return 9;
   if ($t(out) === 0) return 1;
@@ -13323,7 +13325,9 @@ function __x509_parts(cert) {
   return { validity: kids[3], subject: kids[4], spki: kids[5] };
 }
 function __x509_write_out(out, cap, outlen, data) {
-  if ($t(outlen) === 0) return 1;
+  if ($t(outlen) === 0 || !__io_dest_ok(outlen, 8)) return 1;
+  if (data.length <= $t(cap) && $t(out) !== 0
+      && !__io_dest_ok(out, data.length)) return 1;
   $w($t(outlen), "u64", data.length);
   if (data.length > $t(cap)) return 9;
   if ($t(out) === 0) return 1;
@@ -13417,7 +13421,8 @@ function __x509_field(kind, cert, clen, out, cap, outlen) {
   } catch (e) { return 1; }
 }
 function __x509_public_key(cert, clen, out, cap, outlen, outAlgo) {
-  if ($t(outAlgo) === 0) return 1;
+  if ($t(outAlgo) === 0 || !__io_dest_ok(outAlgo, 4)
+      || $t(outlen) === 0 || !__io_dest_ok(outlen, 8)) return 1;
   clen = $t(clen);
   if (clen < 0 || (clen > 0 && $t(cert) === 0)) return 1;
   try {
@@ -13440,7 +13445,8 @@ function __x509_public_key(cert, clen, out, cap, outlen, outAlgo) {
   } catch (e) { return 1; }
 }
 function __x509_validity(cert, clen, outNb, outNa) {
-  if ($t(outNb) === 0 || $t(outNa) === 0) return 1;
+  if ($t(outNb) === 0 || $t(outNa) === 0
+      || !__io_dest_ok(outNb, 8) || !__io_dest_ok(outNa, 8)) return 1;
   clen = $t(clen);
   if (clen < 0 || (clen > 0 && $t(cert) === 0)) return 1;
   try {
@@ -13460,7 +13466,7 @@ function __x509_validity(cert, clen, outNb, outNa) {
    for the label, blank and ':' header lines skipped, strict
    multiple-of-4 base64 (negative lengths read as empty). */
 function __pem_decode(pem, pemLen, label, labelLen, out, cap, outlen) {
-  if ($t(outlen) === 0) return 1;
+  if ($t(outlen) === 0 || !__io_dest_ok(outlen, 8)) return 1;
   try {
     const latin1 = (ptr, len) => {
       const b = __crypto_bytes(ptr, len);
@@ -13647,7 +13653,7 @@ function __rsa_b64url_dec(raw) {
 }
 function __rsa_pkcs1_verify(key, klen, alg, digest, dlen, sig, slen,
                             outValid) {
-  if ($t(outValid) === 0) return 1;
+  if ($t(outValid) === 0 || !__io_dest_ok(outValid, 4)) return 1;
   $w($t(outValid), "u32", 0);
   klen = $t(klen); dlen = $t(dlen); slen = $t(slen);
   if (klen < 0 || dlen < 0 || slen < 0
@@ -13691,7 +13697,7 @@ function __rsa_pkcs1_sign(key, klen, alg, digest, dlen, out, cap, outlen) {
 }
 function __rsa_oaep_decrypt(key, klen, label, llen, ct, clen, out, cap,
                             outlen) {
-  if ($t(outlen) === 0) return 1;
+  if ($t(outlen) === 0 || !__io_dest_ok(outlen, 8)) return 1;
   $w($t(outlen), "u64", 0);
   klen = $t(klen); llen = $t(llen); clen = $t(clen);
   if (klen < 0 || llen < 0 || clen < 0
@@ -13744,7 +13750,9 @@ function __rsa_oaep_decrypt(key, klen, label, llen, ct, clen, out, cap,
 }
 function __rsa_generate_keypair(bits, pubOut, pubCap, pubLen, privOut,
                                 privCap, privLen) {
-  if ($t(pubLen) === 0 || $t(privLen) === 0) return 1;
+  if ($t(pubLen) === 0 || $t(privLen) === 0
+      || !__io_dest_ok(pubLen, 8) || !__io_dest_ok(privLen, 8))
+    return 1;
   $w($t(pubLen), "u64", 0);
   $w($t(privLen), "u64", 0);
   bits = $t(bits);
@@ -13762,6 +13770,8 @@ function __rsa_generate_keypair(bits, pubOut, pubCap, pubLen, privOut,
     if (spki.length > $t(pubCap)
         || pkcs8.length > $t(privCap)) return 9;
     if ($t(pubOut) === 0 || $t(privOut) === 0) return 1;
+    if (!__io_dest_ok(pubOut, spki.length)
+        || !__io_dest_ok(privOut, pkcs8.length)) return 1;
     __crypto_write(pubOut, spki);
     __crypto_write(privOut, pkcs8);
     return 0;
@@ -13817,7 +13827,7 @@ function __keyring_set(col, colLen, key, keyLen, secret, secretLen) {
   return 8;
 }
 function __keyring_get(key, keyLen, out, cap, outLen) {
-  if ($t(outLen) === 0) return 1;
+  if ($t(outLen) === 0 || !__io_dest_ok(outLen, 8)) return 1;
   $w($t(outLen), "u64", 0);
   if ($t(key) === 0 || $t(keyLen) === 0) return 1;
   return 8;
@@ -14007,7 +14017,7 @@ function __keyring_set_c(col, colLen, key, keyLen, secret, secretLen) {
   } catch (e) { return 6; }
 }
 function __keyring_get_c(key, keyLen, out, cap, outLen) {
-  if ($t(outLen) === 0) return 1;
+  if ($t(outLen) === 0 || !__io_dest_ok(outLen, 8)) return 1;
   $w($t(outLen), "u64", 0);
   if ($t(key) === 0 || $t(keyLen) === 0) return 1;
   let r;
@@ -14018,6 +14028,8 @@ function __keyring_get_c(key, keyLen, out, cap, outLen) {
   if (!r) return 8;
   if (r.status !== 0) return r.status;
   const secret = Buffer.from(r.secret || "", "base64");
+  if (secret.length <= $t(cap) && $t(out) !== 0
+      && !__io_dest_ok(out, secret.length)) return 1;
   $w($t(outLen), "u64", secret.length);
   if (secret.length > $t(cap)) return 9;
   if ($t(out) === 0) return 1;
