@@ -57,6 +57,7 @@ type registry = {
   pub_fields : (string, (string, string) Hashtbl.t) Hashtbl.t;
   field_type_override : (string, string) Hashtbl.t;
   structdestr_ref_lines : (int, unit) Hashtbl.t;
+  structdestr_mut_lines : (int, unit) Hashtbl.t;
   (* warnings to report (derive stripped etc.), file:line text *)
   notes : string list ref;
   (* lines containing [as usize] / [as isize]: the AST prim
@@ -234,6 +235,7 @@ let make_registry () =
     pub_fields = Hashtbl.create 16;
     field_type_override = Hashtbl.create 8;
     structdestr_ref_lines = Hashtbl.create 8;
+    structdestr_mut_lines = Hashtbl.create 8;
     notes = ref [];
     macro_items = ref [];
     fn_proto = Hashtbl.create 16;
@@ -1973,6 +1975,12 @@ and let_ty_str (s : stmt) name ty =
     if
       String.length name > 4
       && String.sub name (String.length name - 4) 4 = "_ann"
+      && (let rec contains pos =
+            pos + 7 <= String.length text
+            && (String.sub text pos 7 = ", &mut "
+                || contains (pos + 1))
+          in
+          contains 0)
     then
       let rec go i =
         if i + 1 >= String.length text then text
@@ -2435,6 +2443,17 @@ and block_str ind (b : block) : string =
           match init.edesc with
           | Ref_mut _ -> "&mut "
           | Deref _ -> "*&"
+          | Ident _ ->
+              (match !current_registry with
+               | Some reg
+                 when List.exists
+                        (fun dl ->
+                           Hashtbl.mem
+                             reg.structdestr_mut_lines
+                             (sdestr_span.line + dl))
+                        [ 0; 1; 2; 3; 4; 5; 6 ] ->
+                   "&mut "
+               | _ -> "&")
           | _ -> "&"
         in
         let rec collect acc = function

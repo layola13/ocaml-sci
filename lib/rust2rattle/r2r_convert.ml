@@ -4339,6 +4339,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
        with [water: &Whitewater]): field binds take
        references *)
     let ref_param_names = Hashtbl.create 16 in
+    let ref_mut_param_names = Hashtbl.create 16 in
     let skip_ws j =
       let rec go k =
         if
@@ -4362,8 +4363,14 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
             && not (j + 1 < n && s.[j + 1] = ':')
           then begin
             let k = skip_ws (j + 1) in
-            if k < n && s.[k] = '&' then
-              Hashtbl.replace ref_param_names word ()
+            if k < n && s.[k] = '&' then begin
+              Hashtbl.replace ref_param_names word ();
+              let m = skip_ws (k + 1) in
+              if
+                m + 3 <= n && String.sub s m 3 = "mut"
+              then
+                Hashtbl.replace ref_mut_param_names word ()
+            end
           end;
           scan_ref_params stop
         end else scan_ref_params (i + 1)
@@ -4377,10 +4384,15 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
           if j < n && s.[j] = '=' then begin
             let k = skip_ws (j + 1) in
             let word, _stop = ident_at s k in
-            if Hashtbl.mem ref_param_names word then
+            if Hashtbl.mem ref_param_names word then begin
               Hashtbl.replace
                 reg.R2r_print.structdestr_ref_lines
-                (line_of i) ()
+                (line_of i) ();
+              if Hashtbl.mem ref_mut_param_names word then
+                Hashtbl.replace
+                  reg.R2r_print.structdestr_mut_lines
+                  (line_of i) ()
+            end
           end
         end;
         scan_structdestr_ref (i + 1)
