@@ -1,0 +1,20 @@
+trait Tag { fn tag(self) -> i32; }
+impl Tag for char { fn tag(self) -> i32 { 1 } }
+impl Tag for u32 { fn tag(self) -> i32 { 2 } }
+struct Num { n: i32 }
+fn main() -> i32 {
+    let c = 65u32;
+    { let c = 'A'; if c.tag() != 1 { return 1; } }
+    if c.tag() != 2 { return 2; }
+    for i in 0..2 { let c = 'A'; if c.tag() != 1 { return 3; } }
+    let mut i = 0;
+    while i < 2 { let c = 'A'; i += 1; if c.tag() != 1 { return 4; } }
+    let n = Num { n: 42 };
+    { let view = &n; if view.n != 42 { return 5; } }
+    for i in 0..2 { let view = &n; if view.n != 42 { return 6; } }
+    arena { let c = 'A'; if c.tag() != 1 { return 8; } }
+    let m = HashMap::new();
+    m.insert("key", 42);
+    for k in m.keys() { let c = 'A'; if c.tag() != 1 { return 9; } }
+    if c.tag() == 2 { 42 } else { 7 }
+}

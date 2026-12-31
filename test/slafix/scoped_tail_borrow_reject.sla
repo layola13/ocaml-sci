@@ -1,0 +1,8 @@
+fn main() -> i32 {
+    let mut n = 42;
+    {
+        let view = &mut n;
+        if n == 42 { return 1; }
+    }
+    42
+}

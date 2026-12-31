@@ -9763,7 +9763,7 @@ and release_owned_locals ctx env ~except =
     env
 
 (* Loop-exit release (unit 21 S4b-3): loop bodies lower
-   through [lower_stmts] directly, so the block-exit release
+   through [lower_scoped_stmts], so the block-exit release
    in [lower_block_into] never runs for body locals; without
    this, an owned local declared in a loop body (a Vec
    buffer, a Box block) leaked once per iteration.  Release
@@ -40853,7 +40853,8 @@ and arena_check ctx env (b : block) =
   ignore root_ty;
   walk_block env ~capture:false b
 
-and lower_stmts ctx env stmts = lower_stmts_gen ctx env stmts false
+and lower_scoped_stmts ?cleanup ctx env (b : block) =
+  lower_stmts_gen ~tail:b.tail ?cleanup ctx env b.stmts false
 
 (* [keep_views]: the function-body block keeps its view
    registry live for the tail-value escape check that runs
@@ -40861,7 +40862,7 @@ and lower_stmts ctx env stmts = lower_stmts_gen ctx env stmts false
    see the origins its pushes/arguments registered);
    nested blocks restore, so inner bindings do not leak
    origins onto same-named outer places. *)
-and lower_stmts_gen ctx env stmts keep_views =
+and lower_stmts_gen ?(tail = None) ?cleanup ctx env stmts keep_views =
   (* unit 21 S3a: local borrows are scoped to this block and
      the block's written-through map is live while it lowers *)
   let saved_borrows = ctx.active_borrows in
@@ -40871,7 +40872,7 @@ and lower_stmts_gen ctx env stmts keep_views =
   let saved_chars = Hashtbl.copy ctx.char_vars in
   let saved_ref_params = Hashtbl.copy ctx.ref_params in
   ctx.borrow_write_stack <-
-    compute_borrow_writes ctx stmts None :: ctx.borrow_write_stack;
+    compute_borrow_writes ctx stmts tail :: ctx.borrow_write_stack;
   let finish result =
     let (env', _ret) = result in
     List.iter
@@ -40896,6 +40897,8 @@ and lower_stmts_gen ctx env stmts keep_views =
                     ctx.cur_fname key origin)
            end)
         ctx.view_origins;
+    (* Cleanup consumes the same lexical identities as the tail. *)
+    Option.iter (fun release -> release env') cleanup;
     ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack;
     ctx.active_borrows <- saved_borrows;
     ctx.immutable_locals <- saved_immutable;
@@ -40908,8 +40911,15 @@ and lower_stmts_gen ctx env stmts keep_views =
     result
   in
   finish
-    (let () = () in
-     lower_stmts_body ctx env stmts)
+    (let (env', diverged) = lower_stmts_body ctx env stmts in
+     (* The lexical tail is still inside this scope: character and
+        reference identities, borrow origins and mutability must
+        remain live until it has been lowered. *)
+     if not diverged then
+       (match tail with
+        | Some t -> ignore (lower_expr ctx env' ~expected:None t)
+        | None -> ());
+     (env', diverged || ctx.diverged))
 
 (* Heap temp batch: drain temporary roots registered while
    lowering one statement.  Only for statement shapes whose
@@ -43482,12 +43492,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       let carried = collect_carried env b in
       let env = pin_carried_strings ctx (pin_env env carried) carried in
       let saved_packed = ctx.packed_mut_views in
-      let (env', _diverged) = lower_stmts ctx env b.stmts in
-      (match b.tail with
-       | Some t ->
-           let (_opnd, _ty) = lower_expr ctx env' ~expected:None t in
-           ()
-       | None -> ());
+      let (_env', _diverged) = lower_scoped_stmts ctx env b in
       ctx.packed_mut_views <- saved_packed;
       (env, block_diverges ctx env b)
   | Block_stmt b ->
@@ -43497,19 +43502,17 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       let carried = collect_carried env b in
       let env = pin_carried_strings ctx (pin_env env carried) carried in
       let saved_packed = ctx.packed_mut_views in
-      let (env', _diverged) = lower_stmts ctx env b.stmts in
-      (match b.tail with
-       | Some t ->
-           let (_opnd, _ty) = lower_expr ctx env' ~expected:None t in
-           ()
-       | None -> ());
-      ctx.packed_mut_views <- saved_packed;
       (* Heap temp batch: block-local bindings die at the
          block edge (for-in synthetic collection included);
          a diverged block released on its return/break edge. *)
-      if not ctx.diverged then
-        release_owned_locals ctx (added_bindings env env')
-          ~except:[];
+      let (_env', _diverged) =
+        lower_scoped_stmts ctx env b
+          ~cleanup:(fun env' ->
+            if not ctx.diverged then
+              release_owned_locals ctx (added_bindings env env')
+                ~except:[])
+      in
+      ctx.packed_mut_views <- saved_packed;
       (env, block_diverges ctx env b)
   | While (cond, body) ->
       let carried = collect_carried env body in
@@ -43530,17 +43533,15 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       let place_pre_loop = place_snapshot ctx in
       loop_frame_push ctx env';
       let saved_packed = ctx.packed_mut_views in
-      let (env'', _diverged) = lower_stmts ctx env' body.stmts in
-      (match body.tail with
-       | Some t ->
-           let (_opnd, _ty) = lower_expr ctx env'' ~expected:None t in
-           ()
-       | None -> ());
-      ctx.packed_mut_views <- saved_packed;
       (* unit 21 S4b-3: body locals die at the iteration
          edge; release them before the back edge (a diverged
          body already released on its return/break edge). *)
-      if not ctx.diverged then release_loop_locals ctx env'';
+      let (_env'', _diverged) =
+        lower_scoped_stmts ctx env' body
+          ~cleanup:(fun env'' ->
+            if not ctx.diverged then release_loop_locals ctx env'')
+      in
+      ctx.packed_mut_views <- saved_packed;
       loop_frame_pop ctx;
       let place_body = place_snapshot ctx in
       place_merge ctx place_pre_loop [ (place_body, false) ];
@@ -43597,16 +43598,14 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       let place_pre_loop = place_snapshot ctx in
       loop_frame_push ctx env';
       let saved_packed = ctx.packed_mut_views in
-      let (env'', _diverged) = lower_stmts ctx body_env body.stmts in
-      (match body.tail with
-       | Some t ->
-           let (_opnd, _ty) = lower_expr ctx env'' ~expected:None t in
-           ()
-       | None -> ());
-      ctx.packed_mut_views <- saved_packed;
       (* unit 21 S4b-3: release body locals at the iteration
          edge, before the step. *)
-      if not ctx.diverged then release_loop_locals ctx env'';
+      let (_env'', _diverged) =
+        lower_scoped_stmts ctx body_env body
+          ~cleanup:(fun env'' ->
+            if not ctx.diverged then release_loop_locals ctx env'')
+      in
+      ctx.packed_mut_views <- saved_packed;
       loop_frame_pop ctx;
       let place_body = place_snapshot ctx in
       place_merge ctx place_pre_loop [ (place_body, false) ];
@@ -43738,15 +43737,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          iteration. *)
       let was_borrow_param = Hashtbl.mem ctx.borrow_params name in
       if key = Str_key then Hashtbl.replace ctx.borrow_params name ();
-      let (env'', _diverged) = lower_stmts ctx body_env body.stmts in
-      (match body.tail with
-       | Some t ->
-           let (_opnd, _ty) = lower_expr ctx env'' ~expected:None t in
-           ()
-       | None -> ());
+      let (_env'', _diverged) =
+        lower_scoped_stmts ctx body_env body
+          ~cleanup:(fun env'' ->
+            if not ctx.diverged then release_loop_locals ctx env'')
+      in
       if key = Str_key && not was_borrow_param then
         Hashtbl.remove ctx.borrow_params name;
-      if not ctx.diverged then release_loop_locals ctx env'';
       loop_frame_pop ctx;
       let place_body = place_snapshot ctx in
       place_merge ctx place_pre_loop [ (place_body, false) ];
@@ -45447,14 +45444,12 @@ let lower_test ctx (t : test_decl) =
   Buffer.add_string ctx.out
     ("@test \"" ^ (escaped) ^ "\"() -> void:\n");
   emit_label ctx "L_ENTRY";
-  let (env', diverged) = lower_stmts ctx [] t.tbody.stmts in
-  (match t.tbody.tail with
-   | Some e ->
-       let (_opnd, _ty) = lower_expr ctx env' ~expected:None e in
-       ()
-   | None -> ());
+  let (_env', diverged) =
+    lower_scoped_stmts ctx [] t.tbody
+      ~cleanup:(fun env' ->
+        if not ctx.diverged then release_owned_locals ctx env' ~except:[])
+  in
   if not diverged then begin
-    release_owned_locals ctx env' ~except:[];
     emit_terminator ctx "return"
   end;
   Buffer.add_char ctx.out '\n'
