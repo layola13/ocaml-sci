@@ -1247,6 +1247,27 @@ let rec expr_str ind prec (e : expr) : string =
               n > 3 && String.sub lexeme (n - 3) 3 = "u32"
             then lexeme
             else lexeme ^ "u32"))
+  | Binary
+      ( Shr,
+        { edesc = Cast ({ edesc = Ident name; _ }, ty); _ },
+        { edesc = Int_lit (lexeme, _); _ } )
+    when (ty = Prim Sa_types.I32 || ty = Prim Sa_types.I64)
+         && int_of_string_opt lexeme <> None ->
+      let n = int_of_string lexeme in
+      (* Rattle zero-extends a same-width unsigned->signed
+         cast in a following shift (runtime), so
+         [(x as i32) >> 23] is logical; restore arithmetic
+         shift by subtracting the sign contribution *)
+      let bits = if ty = Prim Sa_types.I32 then 32 else 64 in
+      let ty_name = if bits = 32 then "i32" else "i64" in
+      let sign_bit =
+        if bits = 32 then "2147483648" else "9223372036854775808"
+      in
+      wrap 8
+        (Printf.sprintf
+           "((%s >> %d) as %s - if %s >= %s { %d } else { 0 })"
+           name n ty_name name sign_bit
+           (1 lsl (bits - n)))
   | Binary (op, a, b) ->
       let p = binop_prec op in
       let left_prec =
