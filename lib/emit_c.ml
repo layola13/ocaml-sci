@@ -15833,6 +15833,36 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_tk_chan_close" ], false)
       | "sa_chan_select" when n >= 8 ->
           Some ([ "sa_cx_tk_chan_select" ], false)
+      (* segment173 (user release 2026-12-31 18:30):
+         the sa_idmap_* whole family (10 names),
+         the segment164-172 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (sa_idmap via the matching
+         sa_cx_st_idmap_new/free/set/set_u64/get/
+         get_u64/has/remove/len/clear helper,
+         arity guards mirror emit_core) *)
+      | "sa_idmap_new" when n >= 1 ->
+          Some ([ "sa_cx_st_idmap_new" ], false)
+      | "sa_idmap_free" when n >= 1 ->
+          Some ([ "sa_cx_st_idmap_free" ], false)
+      | "sa_idmap_set" when n >= 4 ->
+          Some ([ "sa_cx_st_idmap_set" ], false)
+      | "sa_idmap_set_u64" when n >= 3 ->
+          Some ([ "sa_cx_st_idmap_set_u64" ], false)
+      | "sa_idmap_get" when n >= 5 ->
+          Some ([ "sa_cx_st_idmap_get" ], false)
+      | "sa_idmap_get_u64" when n >= 3 ->
+          Some ([ "sa_cx_st_idmap_get_u64" ], false)
+      | "sa_idmap_has" when n >= 3 ->
+          Some ([ "sa_cx_st_idmap_has" ], false)
+      | "sa_idmap_remove" when n >= 2 ->
+          Some ([ "sa_cx_st_idmap_remove" ], false)
+      | "sa_idmap_len" when n >= 2 ->
+          Some ([ "sa_cx_st_idmap_len" ], false)
+      | "sa_idmap_clear" when n >= 1 ->
+          Some ([ "sa_cx_st_idmap_clear" ], false)
       | _ -> None
     in
     match arm with
