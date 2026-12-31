@@ -1,0 +1,260 @@
+{
+ "load_start": [
+  0.88232421875,
+  3.341796875,
+  3.19384765625
+ ],
+ "split_sart_s": {
+  "runs_ms": [
+   45913.2,
+   35020.7,
+   30315.1,
+   44369.2,
+   36669.0
+  ],
+  "median_ms": 36669.0,
+  "rc": 0,
+  "out_size": 1725729,
+  "out_sha256_16": "feca8d7603128977"
+ },
+ "split_ocaml_s": {
+  "runs_ms": [
+   491.4,
+   548.0,
+   462.0,
+   429.8,
+   332.9
+  ],
+  "median_ms": 462.0,
+  "rc": 0,
+  "out_size": 1433990,
+  "out_sha256_16": "c12db868686b2c10"
+ },
+ "split_rattle_reuse": {
+  "runs_ms": [
+   180.1,
+   188.2,
+   50.3,
+   194.8,
+   112.7
+  ],
+  "median_ms": 180.1,
+  "rc": 0,
+  "out_size": 121376,
+  "out_sha256_16": "e07a1b60ba26ecdb"
+ },
+ "split_rattle_nostd": {
+  "runs_ms": [
+   177.4,
+   193.8,
+   36.2,
+   136.4,
+   72.6
+  ],
+  "median_ms": 136.4,
+  "rc": 0,
+  "out_size": 121376,
+  "out_sha256_16": "e07a1b60ba26ecdb"
+ },
+ "split_ocaml_emitobj_ld": {
+  "runs_ms": [
+   391.1,
+   403.9,
+   463.6
+  ],
+  "median_ms": 403.9,
+  "rc": 0,
+  "out_size": 348096,
+  "out_sha256_16": "addb3342adc8dba3",
+  "compile_median_ms": 396.4,
+  "ld_median_ms": 7.6
+ },
+ "split_sart_emitobj_ld": {
+  "runs_ms": [
+   14.8
+  ],
+  "median_ms": 14.8,
+  "rc": 2,
+  "out_size": 348096,
+  "out_sha256_16": "addb3342adc8dba3",
+  "compile_median_ms": 8.0,
+  "ld_median_ms": 6.8
+ },
+ "run_split_sart": {
+  "asld_rc": 0,
+  "run_rc": 0,
+  "exe_size": 409576
+ },
+ "run_split_ocaml": {
+  "asld_rc": 0,
+  "run_rc": 0,
+  "exe_size": 344040
+ },
+ "run_split_rattle": {
+  "run_rc": 0,
+  "exe_size": 121376
+ },
+ "split_ocaml_check": {
+  "runs_ms": [
+   181.8,
+   178.5,
+   145.3,
+   211.7,
+   177.1
+  ],
+  "median_ms": 178.5,
+  "rc": 0
+ },
+ "split_sart_check": {
+  "runs_ms": [
+   30868.9
+  ],
+  "median_ms": 30868.9,
+  "rc": 0
+ },
+ "scale200_sart_s": {
+  "runs_ms": [
+   312.4
+  ],
+  "median_ms": 312.4,
+  "rc": 0
+ },
+ "scale200_ocaml_s": {
+  "runs_ms": [
+   45.4,
+   40.1,
+   39.1
+  ],
+  "median_ms": 40.1,
+  "rc": 0
+ },
+ "scale200_rattle_reuse": {
+  "runs_ms": [
+   75.9,
+   18.9,
+   20.4
+  ],
+  "median_ms": 20.4,
+  "rc": 0
+ },
+ "scale500_sart_s": {
+  "runs_ms": [
+   1873.0
+  ],
+  "median_ms": 1873.0,
+  "rc": 0
+ },
+ "scale500_ocaml_s": {
+  "runs_ms": [
+   69.7,
+   75.9,
+   81.0
+  ],
+  "median_ms": 75.9,
+  "rc": 0
+ },
+ "scale500_rattle_reuse": {
+  "runs_ms": [
+   28.0,
+   26.9,
+   24.9
+  ],
+  "median_ms": 26.9,
+  "rc": 0
+ },
+ "scale1000_sart_s": {
+  "runs_ms": [
+   7298.1
+  ],
+  "median_ms": 7298.1,
+  "rc": 0
+ },
+ "scale1000_ocaml_s": {
+  "runs_ms": [
+   147.9,
+   122.3,
+   123.5
+  ],
+  "median_ms": 123.5,
+  "rc": 0
+ },
+ "scale1000_rattle_reuse": {
+  "runs_ms": [
+   33.5,
+   32.0,
+   37.7
+  ],
+  "median_ms": 33.5,
+  "rc": 0
+ },
+ "orig_ocaml_s_flags": {
+  "runs_ms": [
+   400.3,
+   258.4,
+   226.5,
+   232.5,
+   233.1
+  ],
+  "median_ms": 233.1,
+  "rc": 0,
+  "out_size": 1631445,
+  "out_sha256_16": "9f1ff1e098377d87"
+ },
+ "orig_ocaml_reject_default": {
+  "runs_ms": [
+   112.5,
+   174.0,
+   151.1
+  ],
+  "median_ms": 151.1,
+  "rc": 1
+ },
+ "orig_rattle_reuse": {
+  "runs_ms": [
+   80.9,
+   92.8,
+   107.3,
+   91.5,
+   99.6
+  ],
+  "median_ms": 92.8,
+  "rc": 0,
+  "out_size": 120688,
+  "out_sha256_16": "f1afc5d032d42934"
+ },
+ "orig_rattle_nostd": {
+  "runs_ms": [
+   98.7,
+   40.8,
+   61.5,
+   41.5,
+   57.6
+  ],
+  "median_ms": 57.6,
+  "rc": 0,
+  "out_size": 120688,
+  "out_sha256_16": "f1afc5d032d42934"
+ },
+ "orig_rattle_reuse_O3": {
+  "runs_ms": [
+   72.4,
+   40.7,
+   70.7
+  ],
+  "median_ms": 70.7,
+  "rc": 1
+ },
+ "orig_sart_default": {
+  "runs_ms": [
+   30234.7
+  ],
+  "median_ms": 30234.7,
+  "rc": -4,
+  "stderr_tail": "error[FnSizeLimitExceeded-1063]: /home/hatch/workspace/bear-ocaml/sart-round7-20261231/thread7/work/big2000.sa:40002: fn-size-guard: error: function 'main' has 14007 instructions (limit 5000; effective thresholds warn=2000/error=5000)\n  hint: split the function into smaller units, or replace mechanical repetition with a loop or a shared helper\n"
+ },
+ "load_end": [
+  2.08837890625,
+  2.97705078125,
+  3.11376953125
+ ]
+}

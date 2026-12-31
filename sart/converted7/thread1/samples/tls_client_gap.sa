@@ -1,0 +1,13 @@
+// round7 thread1: tls client inner gate (gap) + ecdsa pfx (batch7)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_tls_client_supported() -> i64
+@extern sa_std_tls_client_connect(a: i64, b: i64) -> i64
+@const OK_MSG = utf8:"tls ok\n"
+@main() -> i32:
+L_ENTRY:
+    x = call @sa_std_tls_client_supported()
+    y = call @sa_std_tls_client_connect(0, 0)
+    !x
+    !y
+    call @sa_print_bytes(&OK_MSG, 7)
+    return 0

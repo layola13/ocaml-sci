@@ -1,0 +1,8 @@
+// round7 self-written stub-loop trigger: non-builtin extern declared
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern my_unknown_extern_xyz(a: i64) -> i64
+@const OK_MSG = utf8:"stub ok\n"
+@main() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&OK_MSG, 8)
+    return 0

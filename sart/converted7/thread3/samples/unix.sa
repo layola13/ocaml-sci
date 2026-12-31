@@ -1,0 +1,359 @@
+
+// self-written round7: unix fork/exec/spawn/waitpid/pipe/stat/lockf
+@extern sa_unix_fork() -> i64
+@extern sa_unix_exit(code: i64) -> i64
+@extern sa_unix_execve(&p: ptr, plen: u64, &a: ptr, argc: u64, &e: ptr, envc: u64) -> i64
+@extern sa_unix_spawn(&p: ptr, plen: u64, &a: ptr, argc: u64, &e: ptr, envc: u64, &cfg: ptr) -> i64
+@extern sa_unix_waitpid(pid: i64, &out: ptr, opts: i64) -> i64
+@extern sa_unix_kill(pid: i64, sig: i64) -> i64
+@extern sa_unix_setsid() -> i64
+@extern sa_unix_setpgid(pid: i64, pgid: i64) -> i64
+@extern sa_unix_getpgid(pid: i64) -> i64
+@extern sa_unix_getsid(pid: i64) -> i64
+@extern sa_unix_lockf(fd: i64, cmd: i64, len: i64) -> i64
+@extern sa_pipe(&out: ptr, flags: i64) -> i64
+@extern sa_dup2(oldfd: i64, newfd: i64, flags: i64) -> i64
+@extern sa_fcntl(fd: i64, cmd: i64, arg: i64) -> i64
+@extern sa_umask(mode: i64) -> i64
+@extern sa_stat(&p: ptr, plen: u64, &out: ptr) -> i64
+@extern sa_lstat(&p: ptr, plen: u64, &out: ptr) -> i64
+@extern sa_fstat(fd: i64, &out: ptr) -> i64
+@extern sa_access(&p: ptr, plen: u64, mode: i64) -> i64
+@extern sa_chmod(&p: ptr, plen: u64, mode: i64) -> i64
+@extern sa_fchmod(fd: i64, mode: i64) -> i64
+@extern sa_fd_write(fd: i64, &d: ptr, dlen: u64) -> i64
+@extern sa_fd_read(fd: i64, &b: ptr, cap: u64) -> i64
+@extern sa_fd_close(fd: i64) -> i64
+@extern sa_fs_file_open(&p: ptr, plen: u64, flags: i64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_write_file(&p: ptr, plen: u64, &d: ptr, dlen: u64) -> i64
+@extern sa_std_fs_read_file(&p: ptr, plen: u64, maxb: u64, &out: ptr) -> i64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_last_errno() -> i64
+@const TRUE = utf8:"/bin/true"
+@const TRUENAME = utf8:"true"
+@const ECHO = utf8:"/bin/echo"
+@const HI = utf8:"spawned"
+@const MISS = utf8:"/no-such-prog-xyz"
+@const PATHKV = utf8:"PATH=/usr/bin:/bin"
+@const FOOKV = utf8:"FOO=bar"
+@const P1 = utf8:"work/u.txt"
+@const POUT = utf8:"work/out.txt"
+@const DATA = utf8:"unixdata"
+@const CHILD = utf8:"child"
+@main() -> i32:
+L_ENTRY:
+    slot = alloc 8
+    buf = alloc 256
+    r = call @sa_fs_write_file(&P1, 10, &DATA, 8)
+    call @pi(r)
+    old = call @sa_umask(18)
+    call @pi(old)
+    r = call @sa_umask(old)
+    call @pi(r)
+    !old
+    r = call @sa_access(&P1, 10, 0)
+    call @pi(r)
+    r = call @sa_access(&P1, 10, 4)
+    call @pi(r)
+    r = call @sa_chmod(&P1, 10, 384)
+    call @pi(r)
+    r = call @sa_stat(&P1, 10, &buf)
+    call @pi(r)
+    v = load buf+48 as i64
+    call @pi(v)
+    v = load buf+24 as u32
+    m = and v, 61440
+    call @pi(m)
+    !m
+    m = and v, 511
+    call @pi(m)
+    !m
+    !v
+    r = call @sa_lstat(&P1, 10, &buf)
+    call @pi(r)
+    v = load buf+48 as i64
+    call @pi(v)
+    !v
+    h = call @sa_fs_file_open(&P1, 10, 1)
+    raw = sub h, 1000000
+    r = call @sa_fstat(raw, &buf)
+    call @pi(r)
+    v = load buf+48 as i64
+    call @pi(v)
+    !v
+    r = call @sa_fchmod(raw, 420)
+    call @pi(r)
+    r = call @sa_unix_lockf(raw, 2, 0)
+    call @pi(r)
+    r = call @sa_unix_lockf(raw, 3, 0)
+    call @pi(r)
+    r = call @sa_unix_lockf(raw, 5, 0)
+    call @pi(r)
+    r = call @sa_unix_lockf(raw, 4, 0)
+    call @pi(r)
+    r = call @sa_unix_lockf(raw, 0, 0)
+    call @pi(r)
+    r = call @sa_unix_lockf(raw, 9, 0)
+    call @pi(r)
+    r = call @sa_fcntl(raw, 3, 0)
+    ok = sge r, 0
+    call @pi(ok)
+    r = call @sa_fcntl(raw, 0, 10)
+    ok = sge r, 10
+    call @pi(ok)
+    r = call @sa_fd_close(r)
+    call @pi(r)
+    r = call @sa_fcntl(raw, 99, 0)
+    call @pi(r)
+    r = call @sa_dup2(raw, raw, 524288)
+    eqv = eq r, raw
+    call @pi(eqv)
+    !eqv
+    r = call @sa_dup2(raw, raw, 7)
+    call @pi(r)
+    r = call @sa_fs_file_close(h)
+    call @pi(r)
+    !h
+    !raw
+    fds = alloc 8
+    store fds+0, 0 as u64
+    r = call @sa_pipe(&fds, 524288)
+    call @pi(r)
+    rfd = load fds+0 as i32
+    wfd = load fds+4 as i32
+    ok = sge rfd, 3
+    call @pi(ok)
+    n = call @sa_fd_write(wfd, &DATA, 8)
+    call @pi(n)
+    n = call @sa_fd_read(rfd, &buf, 8)
+    call @pi(n)
+    call @ps(&buf, 8)
+    r = call @sa_fd_close(rfd)
+    call @pi(r)
+    r = call @sa_fd_close(wfd)
+    call @pi(r)
+    !rfd
+    !wfd
+    r = call @sa_pipe(&fds, 3)
+    call @pi(r)
+    v = load fds+0 as u32
+    call @pi(v)
+    !v
+    !fds
+    me = call @sa_std_process_id()
+    r = call @sa_unix_getpgid(0)
+    ok = sge r, 1
+    call @pi(ok)
+    r = call @sa_unix_getsid(0)
+    ok = sge r, 1
+    call @pi(ok)
+    r = call @sa_unix_getpgid(999999)
+    call @pi(r)
+    r = call @sa_unix_kill(me, 0)
+    call @pi(r)
+    r = call @sa_unix_kill(999999, 0)
+    call @pi(r)
+    !me
+    argv = alloc 32
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    envp = alloc 32
+    store envp+0, &PATHKV as ptr
+    store envp+8, 18 as u64
+    store envp+16, &FOOKV as ptr
+    store envp+24, 7 as u64
+    cfg = alloc 64
+    memset cfg, 0, 64
+    store cfg+0, -1 as i32
+    store cfg+4, -1 as i32
+    store cfg+8, -1 as i32
+    pid = call @sa_unix_spawn(&TRUE, 9, &argv, 1, &envp, 2, &cfg)
+    ok = sge pid, 2
+    call @pi(ok)
+    r = call @sa_unix_waitpid(pid, &slot, 0)
+    eqv = eq r, pid
+    call @pi(eqv)
+    !eqv
+    st = load slot+0 as i32
+    call @pi(st)
+    !st
+    !pid
+    store cfg+12, 8 as u32
+    pid = call @sa_unix_spawn(&TRUENAME, 4, &argv, 1, &envp, 2, &cfg)
+    ok = sge pid, 2
+    call @pi(ok)
+    r = call @sa_unix_waitpid(pid, &slot, 0)
+    !r
+    st = load slot+0 as i32
+    call @pi(st)
+    !st
+    !pid
+    store cfg+12, 0 as u32
+    r = call @sa_unix_spawn(&MISS, 17, &argv, 1, &envp, 2, &cfg)
+    call @pi(r)
+    e = call @sa_last_errno()
+    call @pi(e)
+    !e
+    store cfg+12, 16 as u32
+    pid = call @sa_unix_spawn(&MISS, 17, &argv, 1, &envp, 2, &cfg)
+    ok = sge pid, 2
+    call @pi(ok)
+    r = call @sa_unix_waitpid(pid, &slot, 0)
+    !r
+    st = load slot+0 as i32
+    call @pi(st)
+    !st
+    !pid
+    store cfg+12, 0 as u32
+    h = call @sa_fs_file_open(&POUT, 12, 7)
+    raw = sub h, 1000000
+    store cfg+4, raw as i32
+    store argv+0, &ECHO as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HI as ptr
+    store argv+24, 7 as u64
+    pid = call @sa_unix_spawn(&ECHO, 9, &argv, 2, &envp, 2, &cfg)
+    ok = sge pid, 2
+    call @pi(ok)
+    r = call @sa_unix_waitpid(pid, &slot, 0)
+    !r
+    st = load slot+0 as i32
+    call @pi(st)
+    !st
+    !pid
+    r = call @sa_fs_file_close(h)
+    call @pi(r)
+    !h
+    !raw
+    r = call @sa_std_fs_read_file(&POUT, 12, 100, &slot)
+    call @pi(r)
+    fh = load slot+0 as u64
+    p = call @sa_fmt_buffer_data(fh)
+    ln = call @sa_fmt_buffer_len(fh)
+    call @ps(&p, ln)
+    !p
+    r = call @sa_fmt_buffer_free(fh)
+    !r
+    !fh
+    store cfg+4, -1 as i32
+    store cfg+36, 1 as u32
+    r = call @sa_unix_spawn(&TRUE, 9, &argv, 1, &envp, 2, &cfg)
+    call @pi(r)
+    store cfg+36, 0 as u32
+    pid = call @sa_unix_fork()
+    ischild = eq pid, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    !ischild
+    !pid
+    call @ps(&CHILD, 5)
+    r = call @sa_unix_setsid()
+    ok = sge r, 2
+    call @pi(ok)
+    call @pn()
+    r = call @sa_unix_exit(7)
+    !r
+    return 99
+L_PARENT:
+    !ischild
+    r = call @sa_unix_waitpid(pid, &slot, 0)
+    eqv = eq r, pid
+    call @pi(eqv)
+    !eqv
+    !pid
+    st = load slot+0 as i32
+    call @pi(st)
+    !st
+    r = call @sa_unix_setpgid(0, 0)
+    call @pi(r)
+    pid = call @sa_unix_fork()
+    ischild = eq pid, 0
+    br ischild -> L_CHILD2, L_PARENT2
+L_CHILD2:
+    !ischild
+    !pid
+    store argv+0, &TRUE as ptr
+    store argv+8, 9 as u64
+    r = call @sa_unix_execve(&TRUE, 9, &argv, 1, &envp, 2)
+    call @pi(r)
+    call @pn()
+    r = call @sa_unix_exit(5)
+    !r
+    return 99
+L_PARENT2:
+    !ischild
+    r = call @sa_unix_waitpid(pid, &slot, 0)
+    !r
+    !pid
+    st = load slot+0 as i32
+    call @pi(st)
+    !st
+    pid = call @sa_unix_fork()
+    ischild = eq pid, 0
+    br ischild -> L_CHILD3, L_PARENT3
+L_CHILD3:
+    !ischild
+    !pid
+    r = call @sa_unix_execve(&MISS, 17, &argv, 1, &envp, 2)
+    call @pi(r)
+    call @pn()
+    r = call @sa_unix_exit(6)
+    !r
+    return 99
+L_PARENT3:
+    !ischild
+    r = call @sa_unix_waitpid(pid, &slot, 0)
+    !r
+    !pid
+    st = load slot+0 as i32
+    call @pi(st)
+    !st
+    r = call @sa_unix_waitpid(-1, &slot, 1)
+    call @pi(r)
+    r = call @sa_unix_waitpid(0, &slot, 99)
+    call @pi(r)
+    !ok
+    !argv
+    !envp
+    !cfg
+    !buf
+    !slot
+    call @pn()
+    return 0
+
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@const SP = utf8:" "
+@const NL = utf8:"\n"
+@pi(v: i64) -> void:
+L_ENTRY:
+    h = call @sa_fmt_i64(v, 10)
+    !v
+    p = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    call @sa_print_bytes(&p, n)
+    !p
+    !n
+    call @sa_print_bytes(&SP, 1)
+    r = call @sa_fmt_buffer_free(h)
+    !r
+    !h
+    return
+@pn() -> void:
+L_ENTRY:
+    call @sa_print_bytes(&NL, 1)
+    return
+@ps(&p: ptr, len: u64) -> void:
+L_ENTRY:
+    call @sa_print_bytes(&p, len)
+    !p
+    !len
+    call @sa_print_bytes(&SP, 1)
+    return

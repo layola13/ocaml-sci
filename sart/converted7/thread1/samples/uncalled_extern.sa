@@ -1,0 +1,10 @@
+// round7 thread1: uncalled extern decls still open mega/gap/batch7 gates (default DCE does not prune)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_netx_init() -> i64
+@extern sa_std_dtls_server_accept(a: i64, b: i64) -> i64
+@extern sa_pg_connect(a: i64, b: i64) -> i64
+@const OK_MSG = utf8:"u ok\n"
+@main() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&OK_MSG, 5)
+    return 0

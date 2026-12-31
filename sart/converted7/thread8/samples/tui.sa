@@ -1,0 +1,13 @@
+// round7 self-written tui trigger (batch7 tui + tail tui slots)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_tui_create() -> i64
+@extern sa_std_tui_supported() -> i64
+@const OK_MSG = utf8:"tui ok\n"
+@main() -> i32:
+L_ENTRY:
+    x = call @sa_std_tui_create()
+    y = call @sa_std_tui_supported()
+    !x
+    !y
+    call @sa_print_bytes(&OK_MSG, 7)
+    return 0

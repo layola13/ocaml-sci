@@ -1,0 +1,25 @@
+// round7 self-written sa_math x87 trigger (fchs/f2xm1/fscale/frndint/fsin/fcos)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_math_sin(x: f64) -> f64
+@extern sa_math_cos(x: f64) -> f64
+@extern sa_math_exp(x: f64) -> f64
+@extern sa_math_log(x: f64) -> f64
+@extern sa_math_pow(x: f64, y: f64) -> f64
+@extern sa_math_atan2(x: f64, y: f64) -> f64
+@const OK_MSG = utf8:"math ok\n"
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_math_sin(1.0)
+    b = call @sa_math_cos(1.0)
+    c = call @sa_math_exp(1.0)
+    d = call @sa_math_log(2.0)
+    e = call @sa_math_pow(2.0, 3.0)
+    f = call @sa_math_atan2(1.0, 2.0)
+    !a
+    !b
+    !c
+    !d
+    !e
+    !f
+    call @sa_print_bytes(&OK_MSG, 8)
+    return 0

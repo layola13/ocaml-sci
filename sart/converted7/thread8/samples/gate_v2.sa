@@ -1,0 +1,10 @@
+// round6 thread5: gate_http_server_v2 name alone (mega disjunct in batch4-6)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_http_server_v2() -> i64
+@const OK_MSG = utf8:"v2 ok\n"
+@main() -> i32:
+L_ENTRY:
+    x = call @sa_http_server_v2()
+    !x
+    call @sa_print_bytes(&OK_MSG, 6)
+    return 0

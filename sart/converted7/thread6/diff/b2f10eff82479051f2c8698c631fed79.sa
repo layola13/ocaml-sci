@@ -1,0 +1,80 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out_written: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out_event: ptr) -> i32
+@const HI = utf8:"Hi"
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    olen = alloc 8
+    ev = alloc 32
+    defc = 4294967295 as u64
+    r = call @sa_std_tui_create(10, 3, &slot)
+    !r
+    h = load slot+0 as i64
+    r = call @sa_std_tui_enter(h)
+    !r
+    r = call @sa_std_tui_write_text(h, 0, 0, &HI, 2, 16711680, defc, 1, &olen)
+    !r
+    r = call @sa_std_tui_flush(h)
+    !r
+    r = call @sa_std_tui_poll_event(h, -1, &ev)
+    !r
+    kind = load ev+0 as u32
+    code = load ev+4 as u32
+    ex = load ev+8 as u32
+    ey = load ev+12 as u32
+    r = call @sa_std_tui_poll_event(h, -1, &ev)
+    !r
+    kind2 = load ev+0 as u32
+    code2 = load ev+4 as u32
+    r = call @sa_std_tui_leave(h)
+    !r
+    r = call @sa_std_tui_destroy(h)
+    !r
+    !h
+    !defc
+    a1 = eq kind, 2
+    a2 = eq code, 1
+    a3 = eq ex, 9
+    a4 = eq ey, 4
+    a5 = eq kind2, 1
+    a6 = eq code2, 97
+    s1 = add a1, a2
+    s2 = add a3, a4
+    s3 = add a5, a6
+    s4 = add s1, s2
+    s5 = add s4, s3
+    !a1
+    !a2
+    !a3
+    !a4
+    !a5
+    !a6
+    !kind
+    !code
+    !ex
+    !ey
+    !kind2
+    !code2
+    !s1
+    !s2
+    !s3
+    !s4
+    ok = eq s5, 6
+    !s5
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

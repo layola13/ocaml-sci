@@ -1,0 +1,461 @@
+// round6 thread2 prelude helpers (tui_needed/stub loop/ECDSA fe/q/
+// quic/ts generators) verbatim except owned-String Sig adaptation
+// (name: String) and word_in spliced in; Sig kind/fid added to
+// prelude Sig for the stub loop.
+    pub fn word_in(raw: &str, name: &str) -> bool {
+        let bytes = raw.as_bytes();
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            while i < bytes.len() && (bytes[i] == 32 || bytes[i] == 10) { i += 1; }
+            let start = i;
+            while i < bytes.len() && bytes[i] != 32 && bytes[i] != 10 { i += 1; }
+            if i > start && &raw[start..i] == name { return true; }
+        }
+        false
+    }
+
+
+    // tui_needed capture (src 9689..9692): any sig (body or not)
+    // named sa_std_tui_* longer than 11 bytes, except *_supported.
+    pub fn tui_needed(env: &Env) -> bool {
+        let mut i: usize = 0;
+        while i < env.sigs.len() {
+            let n = &env.sigs[i].name;
+            if n.len() > 11 && starts_with(n, "sa_std_tui_")
+                && n.as_str() != "sa_std_tui_supported" { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // sanitize (src 76..95): keep [A-Za-z0-9_.], else '_' per byte.
+    pub fn sanitize(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = String::from("");
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+                || (c >= 48 && c <= 57) || c == 95 || c == 46 {
+                out.push(c as char);
+            } else {
+                out.push('_');
+            }
+            i += 1;
+        }
+        out
+    }
+
+    // fn_label (src 140..149, crate_namespace=None arm).
+    pub fn fn_label(s: &Sig) -> String {
+        if s.kind == 3 { format!("_sa_test_{}", s.fid) }
+        else { format!("sa_f_{}", sanitize(&s.name)) }
+    }
+
+    pub fn is_builtin(name: &str) -> bool {
+        // builtin_extern_set (src 6797..6816) over
+        // BUILTIN_EXTERNS_RAW (src 6289..6795, external const).
+        word_in(BUILTIN_EXTERNS_RAW, name)
+    }
+
+    // Stub loop (src 145455..145492): loud exit-99 stubs for every
+    // export_decl and every non-builtin extern not defined here;
+    // skipped entirely in runtime mode. The OCaml lazy builtin-set
+    // forcing is a compile-cost detail, not observable output.
+    pub fn emit_stub_loop(buf: &mut String, env: &Env) {
+        if env.runtime_mode { return; }
+        let mut i: usize = 0;
+        while i < env.sigs.len() {
+            let fsig = &env.sigs[i];
+            let is_export_decl = fsig.kind == 2;
+            let is_extern = fsig.kind == 1;
+            if (is_export_decl || (is_extern && !is_builtin(&fsig.name)))
+                && !defined(env, &fsig.name) {
+                if is_export_decl {
+                    e(buf, &format!("# ocaml-sci stub for cross-unit @export {}: exits 99 (link a real runtime to replace)", fsig.name));
+                    e(buf, &format!("{}:", fn_label(fsig)));
+                } else {
+                    e(buf, &format!("# ocaml-sci stub for extern {}: exits 99 (link a real runtime to replace)", fsig.name));
+                    e(buf, &format!("{}:", sanitize(&fsig.name)));
+                }
+                e(buf, "    mov edi, 99");
+                e(buf, "    mov eax, 231");
+                e(buf, "    syscall");
+                e(buf, "    ud2");
+            }
+            i += 1;
+        }
+    }
+
+    // ---- ECDSA P-256 fe_* emitter helpers (src 127474..127506) ----
+    pub fn sl(n: i64) -> String { format!("[rsp+{}]", n) }
+
+    pub fn fe_call(buf: &mut String, routine: &str, dst: i64,
+                   a: &str, b: &str) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, &format!("    lea rsi, {}", a));
+        e(buf, &format!("    lea rdx, {}", b));
+        e(buf, &format!("    call {}", routine));
+    }
+    pub fn fe_mul(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Lp_mulmod", dst, a, b);
+    }
+    pub fn fe_add(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Lp_addmod", dst, a, b);
+    }
+    pub fn fe_sub(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Lp_submod", dst, a, b);
+    }
+    pub fn fe_mul_n(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Ln_mulmod", dst, a, b);
+    }
+    pub fn fe_sub_n(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Ln_submod", dst, a, b);
+    }
+    pub fn fe_pow(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Lp_powmod", dst, a, b);
+    }
+    pub fn fe_pow_n(buf: &mut String, dst: i64, a: &str, b: &str) {
+        fe_call(buf, ".Ln_powmod", dst, a, b);
+    }
+    pub fn copy_bytes(buf: &mut String, dst: i64, src: &str, len: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, &format!("    lea rsi, {}", src));
+        e(buf, &format!("    mov ecx, {}", len));
+        e(buf, "    cld");
+        e(buf, "    rep movsb");
+    }
+    pub fn zero_bytes(buf: &mut String, dst: i64, len: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, "    xor eax, eax");
+        e(buf, &format!("    mov ecx, {}", len));
+        e(buf, "    cld");
+        e(buf, "    rep stosb");
+    }
+    pub fn is_zero(buf: &mut String, n: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", n));
+        e(buf, "    call .Lp_iszero");
+        e(buf, "    test eax, eax");
+    }
+
+    // ---- ECDSA P-384 q* emitter helpers (src 127916..127937) ----
+    pub fn qsl(n: i64) -> String { format!("[rsp+{}]", n) }
+
+    pub fn qcall(buf: &mut String, routine: &str, dst: i64,
+                 a: &str, b: &str) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, &format!("    lea rsi, {}", a));
+        e(buf, &format!("    lea rdx, {}", b));
+        e(buf, &format!("    call {}", routine));
+    }
+    pub fn qmul(buf: &mut String, dst: i64, a: &str, b: &str) {
+        qcall(buf, ".Lq_mulmod_p", dst, a, b);
+    }
+    pub fn qadd(buf: &mut String, dst: i64, a: &str, b: &str) {
+        qcall(buf, ".Lq_addmod_p", dst, a, b);
+    }
+    pub fn qsub(buf: &mut String, dst: i64, a: &str, b: &str) {
+        qcall(buf, ".Lq_submod_p", dst, a, b);
+    }
+    pub fn qcopy(buf: &mut String, dst: i64, src: &str, len: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, &format!("    lea rsi, {}", src));
+        e(buf, &format!("    mov ecx, {}", len));
+        e(buf, "    cld");
+        e(buf, "    rep movsb");
+    }
+    pub fn qzero(buf: &mut String, dst: i64, len: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", dst));
+        e(buf, "    xor eax, eax");
+        e(buf, &format!("    mov ecx, {}", len));
+        e(buf, "    cld");
+        e(buf, "    rep stosb");
+    }
+    pub fn qiszero(buf: &mut String, n: i64) {
+        e(buf, &format!("    lea rdi, [rsp+{}]", n));
+        e(buf, "    call .Lq_iszero");
+        e(buf, "    test eax, eax");
+    }
+
+    // ---- dyn_loader/quic_h3 sym helpers (manual patterns) ----
+    // dyn_loader_asm.ml 576..578 and quic_h3_asm.ml 18..20 (identical).
+    pub fn quic_sym(buf: &mut String, idx: i64) {
+        e(buf, "    lea rax, [rip + sa_quic_syms]");
+        e(buf, &format!("    call qword ptr [rax+{}]", idx * 8));
+    }
+
+    // dyn_loader_asm.ml 3701..3704: one e, embedded newline.
+    pub fn ts_fn(buf: &mut String, idx: i64) {
+        e(buf, &format!("    lea rax, [rip + sa_ts_state]\n    call qword ptr [rax+{}]", 88 + idx * 8));
+    }
+
+    // dyn_loader_asm.ml 4579..4590 node_stack_call.
+    pub fn ts_node_stack_call(buf: &mut String, idx: i64) {
+        e(buf, "    sub rsp, 32");
+        e(buf, "    lea rsi, [rbx+8]");
+        e(buf, "    mov rdi, rsp");
+        e(buf, "    mov ecx, 32");
+        e(buf, "    cld");
+        e(buf, "    rep movsb");
+        e(buf, &format!("    lea rax, [rip + sa_ts_state]\n    call qword ptr [rax+{}]", 88 + idx * 8));
+        e(buf, "    add rsp, 32");
+    }
+
+    // String.escaped (dyn_loader esc): \" \\ \n \r \t, other
+    // non-printable as \ddd decimal.
+    pub fn escaped(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = String::from("");
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c == 34 { out.push_str("\\\""); }
+            else if c == 92 { out.push_str("\\\\"); }
+            else if c == 10 { out.push_str("\\n"); }
+            else if c == 13 { out.push_str("\\r"); }
+            else if c == 9 { out.push_str("\\t"); }
+            else if c >= 32 && c <= 126 { out.push(c as char); }
+            else {
+                let v = c as i64;
+                out.push('\\');
+                out.push(((48 + v / 100) as u8) as char);
+                out.push(((48 + (v / 10) % 10) as u8) as char);
+                out.push(((48 + v % 10) as u8) as char);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    pub fn count_words(raw: &str) -> i64 {
+        let bytes = raw.as_bytes();
+        let mut cnt: i64 = 0;
+        let mut i: usize = 0;
+        let mut in_word: bool = false;
+        while i < bytes.len() {
+            if bytes[i] == 32 || bytes[i] == 10 { in_word = false; }
+            else if !in_word { in_word = true; cnt += 1; }
+            i += 1;
+        }
+        cnt
+    }
+
+    pub fn word_at(raw: &str, want: i64) -> &str {
+        let bytes = raw.as_bytes();
+        let mut idx: i64 = 0;
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            while i < bytes.len() && (bytes[i] == 32 || bytes[i] == 10) { i += 1; }
+            let start = i;
+            while i < bytes.len() && bytes[i] != 32 && bytes[i] != 10 { i += 1; }
+            if i > start {
+                if idx == want { return &raw[start..i]; }
+                idx += 1;
+            }
+        }
+        ""
+    }
+
+    pub fn count_lines(raw: &str) -> i64 {
+        let bytes = raw.as_bytes();
+        let mut cnt: i64 = 1;
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            if bytes[i] == 10 { cnt += 1; }
+            i += 1;
+        }
+        cnt
+    }
+
+    pub fn line_at(raw: &str, want: i64) -> &str {
+        let bytes = raw.as_bytes();
+        let mut idx: i64 = 0;
+        let mut start: usize = 0;
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            if bytes[i] == 10 {
+                if idx == want { return &raw[start..i]; }
+                idx += 1;
+                start = i + 1;
+            }
+            i += 1;
+        }
+        if idx == want { return &raw[start..bytes.len()]; }
+        ""
+    }
+
+    // Quic symbol/lib tables (dyn_loader_asm.ml 3656..3681 manual
+    // pattern over QUIC_LIBS_RAW 528..532: per line soname apt sym...).
+    pub fn emit_quic_tables(buf: &mut String) {
+        let nlibs = count_lines(QUIC_LIBS_RAW);
+        let mut sym_index: i64 = 0;
+        let mut li: i64 = 0;
+        while li < nlibs {
+            let line = line_at(QUIC_LIBS_RAW, li);
+            let soname = word_at(line, 0);
+            let apt = word_at(line, 1);
+            e(buf, &format!(".Lqdyn_lib{}_name: .asciz \"{}\"", li, escaped(soname)));
+            e(buf, &format!(".Lqdyn_lib{}_apt: .asciz \"{}\"", li, escaped(apt)));
+            let nw = count_words(line);
+            let mut k: i64 = 2;
+            while k < nw {
+                e(buf, &format!(".Lqdyn_sym{}: .asciz \"{}\"", sym_index, escaped(word_at(line, k))));
+                sym_index += 1;
+                k += 1;
+            }
+            li += 1;
+        }
+        e(buf, "    .section .data.rel.ro");
+        e(buf, "    .p2align 3");
+        e(buf, ".Lqdyn_lib_table:");
+        let mut first: i64 = 0;
+        li = 0;
+        while li < nlibs {
+            let line = line_at(QUIC_LIBS_RAW, li);
+            let nsyms = count_words(line) - 2;
+            e(buf, &format!("    .quad .Lqdyn_lib{}_name, .Lqdyn_lib{}_apt, {}, {}", li, li, first, nsyms));
+            first += nsyms;
+            li += 1;
+        }
+        e(buf, ".Lqdyn_sym_table:");
+        let mut i: i64 = 0;
+        while i < sym_index {
+            e(buf, &format!("    .quad .Lqdyn_sym{}", i));
+            i += 1;
+        }
+        e(buf, "    .text");
+    }
+
+    // Ts symbol tables (dyn_loader_asm.ml 5734..5743 manual pattern
+    // over TS_SYMBOLS_RAW 3695..3696).
+    pub fn emit_ts_tables(buf: &mut String) {
+        let n = count_words(TS_SYMBOLS_RAW);
+        let mut i: i64 = 0;
+        while i < n {
+            e(buf, &format!(".Ltsdyn_sym{}: .asciz \"{}\"", i, escaped(word_at(TS_SYMBOLS_RAW, i))));
+            i += 1;
+        }
+        e(buf, "    .section .data.rel.ro");
+        e(buf, "    .p2align 3");
+        e(buf, ".Ltsdyn_sym_table:");
+        i = 0;
+        while i < n {
+            e(buf, &format!("    .quad .Ltsdyn_sym{}", i));
+            i += 1;
+        }
+        e(buf, "    .text");
+    }
+
+    // Ts generated node readers (dyn_loader_asm.ml 4790..4824).
+    pub fn ts_gen_count(buf: &mut String, name: &str, idx: i64, normalize: bool) {
+        e(buf, &format!("{}:", name));
+        e(buf, "    test rsi, rsi");
+        e(buf, "    jz .Ltsdyn_inv");
+        e(buf, "    mov dword ptr [rsi], 0");
+        e(buf, "    push rbx");
+        e(buf, "    push r12");
+        e(buf, "    push r13");
+        e(buf, "    mov r12, rsi");
+        e(buf, "    mov esi, 56");
+        e(buf, "    mov edx, 48");
+        e(buf, "    call .Ltsdyn_find");
+        e(buf, "    test rax, rax");
+        e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
+        e(buf, "    mov rbx, rax");
+        ts_node_stack_call(buf, idx);
+        if normalize {
+            e(buf, "    test eax, eax");
+            e(buf, &format!("    jz .Ltsdyn_{}_store", name));
+            e(buf, "    mov eax, 1");
+            e(buf, &format!(".Ltsdyn_{}_store:", name));
+        }
+        e(buf, "    mov [r12], eax");
+        e(buf, "    xor eax, eax");
+        e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
+        e(buf, &format!(".Ltsdyn_{}_handle:", name));
+        e(buf, "    mov eax, 2");
+        e(buf, &format!(".Ltsdyn_{}_out:", name));
+        e(buf, "    pop r13");
+        e(buf, "    pop r12");
+        e(buf, "    pop rbx");
+        e(buf, "    ret");
+    }
+
+    // Ts generated range/point readers (dyn_loader_asm.ml 4831..4877).
+    pub fn ts_gen_range(buf: &mut String, name: &str, idx_a: i64, idx_b: i64, point: bool) {
+        e(buf, &format!("{}:", name));
+        e(buf, "    test rsi, rsi");
+        e(buf, "    jz .Ltsdyn_inv");
+        e(buf, "    test rdx, rdx");
+        e(buf, "    jz .Ltsdyn_inv");
+        e(buf, "    mov dword ptr [rsi], 0");
+        e(buf, "    mov dword ptr [rdx], 0");
+        e(buf, "    push rbx");
+        e(buf, "    push r12");
+        e(buf, "    push r13");
+        e(buf, "    push r14");
+        e(buf, "    push r15");
+        e(buf, "    mov r12, rsi");
+        e(buf, "    mov r13, rdx");
+        e(buf, "    mov esi, 56");
+        e(buf, "    mov edx, 48");
+        e(buf, "    call .Ltsdyn_find");
+        e(buf, "    test rax, rax");
+        e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
+        e(buf, "    mov rbx, rax");
+        if point {
+            ts_node_stack_call(buf, idx_a);
+            e(buf, "    mov [r12], eax");
+            e(buf, "    shr rax, 32");
+            e(buf, "    mov [r13], eax");
+        } else {
+            ts_node_stack_call(buf, idx_a);
+            e(buf, "    mov [r12], eax");
+            ts_node_stack_call(buf, idx_b);
+            e(buf, "    mov [r13], eax");
+        }
+        e(buf, "    xor eax, eax");
+        e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
+        e(buf, &format!(".Ltsdyn_{}_handle:", name));
+        e(buf, "    mov eax, 2");
+        e(buf, &format!(".Ltsdyn_{}_out:", name));
+        e(buf, "    pop r15");
+        e(buf, "    pop r14");
+        e(buf, "    pop r13");
+        e(buf, "    pop r12");
+        e(buf, "    pop rbx");
+        e(buf, "    ret");
+    }
+
+    // Ts generated query count readers (dyn_loader_asm.ml 5314..5344).
+    pub fn ts_gen_query(buf: &mut String, name: &str, off: i64) {
+        e(buf, &format!("{}:", name));
+        e(buf, "    test rsi, rsi");
+        e(buf, "    jz .Ltsdyn_inv");
+        e(buf, "    mov dword ptr [rsi], 0");
+        e(buf, "    push rbx");
+        e(buf, "    push r12");
+        e(buf, "    push r13");
+        e(buf, "    mov r12, rsi");
+        e(buf, "    mov esi, 64");
+        e(buf, "    mov edx, 16");
+        e(buf, "    call .Ltsdyn_find");
+        e(buf, "    test rax, rax");
+        e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
+        e(buf, "    mov rdi, [rax+8]");
+        e(buf, "    lea rax, [rip + sa_ts_state]");
+        e(buf, &format!("    call qword ptr [rax+{}]", off));
+        e(buf, "    mov [r12], eax");
+        e(buf, "    xor eax, eax");
+        e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
+        e(buf, &format!(".Ltsdyn_{}_handle:", name));
+        e(buf, "    mov eax, 2");
+        e(buf, &format!(".Ltsdyn_{}_out:", name));
+        e(buf, "    pop r13");
+        e(buf, "    pop r12");
+        e(buf, "    pop rbx");
+        e(buf, "    ret");
+    }
+
+    //@@EXTERNAL@@ (round4 thread8 generated.rt verbatim)
+    //@@BATCH7@@ (tools/transform.py inserts templates + emit_batch7)

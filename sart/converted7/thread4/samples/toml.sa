@@ -1,0 +1,605 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_f64_shortest(v: f64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@extern sa_toml_parse(&p: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(h: u64) -> i64
+@extern sa_toml_last_error(op: ptr, ol: ptr) -> i64
+@extern sa_toml_kind(h: u64, &p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_toml_get_string(h: u64, &p: ptr, plen: u64, op: ptr, ol: ptr) -> i64
+@extern sa_toml_get_datetime(h: u64, &p: ptr, plen: u64, op: ptr, ol: ptr) -> i64
+@extern sa_toml_get_i64(h: u64, &p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_toml_get_f64(h: u64, &p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_toml_get_bool(h: u64, &p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_toml_array_len(h: u64, &p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_toml_table_len(h: u64, &p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_toml_array_get_string(h: u64, &p: ptr, plen: u64, idx: i64, op: ptr, ol: ptr) -> i64
+@extern sa_toml_array_get_i64(h: u64, &p: ptr, plen: u64, idx: i64, out: ptr) -> i64
+@extern sa_toml_table_key_at(h: u64, &p: ptr, plen: u64, idx: i64, op: ptr, ol: ptr) -> i64
+@extern sa_toml_set_string(h: u64, &p: ptr, plen: u64, &d: ptr, dlen: u64) -> i64
+@extern sa_toml_set_datetime(h: u64, &p: ptr, plen: u64, &d: ptr, dlen: u64) -> i64
+@extern sa_toml_array_push_string(h: u64, &p: ptr, plen: u64, &d: ptr, dlen: u64) -> i64
+@extern sa_toml_array_push_datetime(h: u64, &p: ptr, plen: u64, &d: ptr, dlen: u64) -> i64
+@extern sa_toml_set_i64(h: u64, &p: ptr, plen: u64, v: i64) -> i64
+@extern sa_toml_set_f64(h: u64, &p: ptr, plen: u64, v: f64) -> i64
+@extern sa_toml_set_bool(h: u64, &p: ptr, plen: u64, v: i64) -> i64
+@extern sa_toml_array_push_i64(h: u64, &p: ptr, plen: u64, v: i64) -> i64
+@extern sa_toml_array_push_f64(h: u64, &p: ptr, plen: u64, v: f64) -> i64
+@extern sa_toml_array_push_bool(h: u64, &p: ptr, plen: u64, v: i64) -> i64
+@extern sa_toml_set_table(h: u64, &p: ptr, plen: u64) -> i64
+@extern sa_toml_array_push_table(h: u64, &p: ptr, plen: u64) -> i64
+@extern sa_toml_remove(h: u64, &p: ptr, plen: u64) -> i64
+@extern sa_toml_stringify(h: u64, op: ptr, ol: ptr) -> i64
+@const DOC = utf8:"# comment\ntitle = \"bear \\\"T\\\"\\n\"\ncount = 1_000\nhexv = 0xFF\noctv = 0o17\nbinv = 0b101\nratio = 3.25\nexpv = 1e3\nflag = true\nwhen = 1979-05-27T07:32:00Z\nday = 1979-05-27\nclock = 07:32:00.5\nspaced = 1979-05-27 07:32:00\ntags = [\"a\", \"b\",\n  \"c\",]\nnums = [1, 2, 3]\npoint = {x = 1, y = 2}\nlit = 'C:\\path'\nmulti = \"\"\"\nline1\nline2\"\"\"\na.b.c = 9\n\"quoted key\" = 5\n[owner]\nname = \"tom\"\nage = 42\n[owner.addr]\ncity = \"x\"\n[[items]]\nname = \"first\"\nqty = 1\n[[items]]\nname = \"second\"\nqty = 2\n"
+@const BAD = utf8:"x = 1\nx = 2\n"
+@const BAD2 = utf8:"x = 01\n"
+@const BAD3 = utf8:"[t]\ny = 1\n[t]\nz = 2\n"
+@const P_EMPTY = utf8:""
+@const P_TITLE = utf8:"title"
+@const P_COUNT = utf8:"count"
+@const P_HEX = utf8:"hexv"
+@const P_RATIO = utf8:"ratio"
+@const P_FLAG = utf8:"flag"
+@const P_WHEN = utf8:"when"
+@const P_DAY = utf8:"day"
+@const P_TAGS = utf8:"tags"
+@const P_NUMS = utf8:"nums"
+@const P_POINT = utf8:"point"
+@const P_POINT_X = utf8:"point.x"
+@const P_OWNER = utf8:"owner"
+@const P_OWNER_NAME = utf8:"owner.name"
+@const P_ABC = utf8:"a.b.c"
+@const P_QK = utf8:"\"quoted key\""
+@const P_ITEMS = utf8:"items"
+@const P_ITEM0 = utf8:"items.0.name"
+@const P_MISS = utf8:"missing"
+@const P_MULTI = utf8:"multi"
+@const P_LIT = utf8:"lit"
+@const P_SPACED = utf8:"spaced"
+@const P_CLOCK = utf8:"clock"
+@const P_NEW_DEEP = utf8:"new.deep.value"
+@const P_NEWARR = utf8:"newarr"
+@const P_ITEM2_NAME = utf8:"items.2.name"
+@const P_WHEN2 = utf8:"when2"
+@const P_RATIO2 = utf8:"ratio2"
+@const P_FLAG2 = utf8:"flag2"
+@const V_WORD = utf8:"word"
+@const V_DT = utf8:"2020-01-02T03:04:05Z"
+@const NL = utf8:"\n"
+
+@show_i(v: i64) -> void:
+L_ENTRY:
+    fh = call @sa_fmt_i64(v, 10)
+    !v
+    fp = call @sa_fmt_buffer_data(fh)
+    fl = call @sa_fmt_buffer_len(fh)
+    call @sa_print_bytes(&fp, fl)
+    !fp
+    !fl
+    call @sa_print_bytes(&NL, 1)
+    fr = call @sa_fmt_buffer_free(fh)
+    !fr
+    !fh
+    return
+@show_f(v: f64) -> void:
+L_ENTRY:
+    fh = call @sa_fmt_f64_shortest(v)
+    !v
+    fp = call @sa_fmt_buffer_data(fh)
+    fl = call @sa_fmt_buffer_len(fh)
+    call @sa_print_bytes(&fp, fl)
+    !fp
+    !fl
+    call @sa_print_bytes(&NL, 1)
+    fr = call @sa_fmt_buffer_free(fh)
+    !fr
+    !fh
+    return
+@show_s(p: ptr, len: u64) -> void:
+L_ENTRY:
+    call @sa_print_bytes(&p, len)
+    !p
+    !len
+    call @sa_print_bytes(&NL, 1)
+    return
+
+@main() -> i32:
+L_ENTRY:
+    v1 = call @sa_toml_parse(&DOC, 470)
+    call @show_i(v1)
+    v2 = stack_alloc 8
+    store v2+0, 0 as i64
+    v3 = call @sa_toml_kind(v1, &P_EMPTY, 0, v2)
+    call @show_i(v3)
+    !v3
+    v4 = load v2+0 as u32
+    call @show_i(v4)
+    !v2
+    v5 = stack_alloc 8
+    store v5+0, 0 as i64
+    v6 = call @sa_toml_kind(v1, &P_TITLE, 5, v5)
+    call @show_i(v6)
+    !v6
+    v7 = load v5+0 as u32
+    call @show_i(v7)
+    !v5
+    v8 = stack_alloc 8
+    store v8+0, 0 as i64
+    v9 = call @sa_toml_kind(v1, &P_COUNT, 5, v8)
+    call @show_i(v9)
+    !v9
+    v10 = load v8+0 as u32
+    call @show_i(v10)
+    !v8
+    v11 = stack_alloc 8
+    store v11+0, 0 as i64
+    v12 = call @sa_toml_kind(v1, &P_RATIO, 5, v11)
+    call @show_i(v12)
+    !v12
+    v13 = load v11+0 as u32
+    call @show_i(v13)
+    !v11
+    v14 = stack_alloc 8
+    store v14+0, 0 as i64
+    v15 = call @sa_toml_kind(v1, &P_FLAG, 4, v14)
+    call @show_i(v15)
+    !v15
+    v16 = load v14+0 as u32
+    call @show_i(v16)
+    !v14
+    v17 = stack_alloc 8
+    store v17+0, 0 as i64
+    v18 = call @sa_toml_kind(v1, &P_WHEN, 4, v17)
+    call @show_i(v18)
+    !v18
+    v19 = load v17+0 as u32
+    call @show_i(v19)
+    !v17
+    v20 = stack_alloc 8
+    store v20+0, 0 as i64
+    v21 = call @sa_toml_kind(v1, &P_TAGS, 4, v20)
+    call @show_i(v21)
+    !v21
+    v22 = load v20+0 as u32
+    call @show_i(v22)
+    !v20
+    v23 = stack_alloc 8
+    store v23+0, 0 as i64
+    v24 = call @sa_toml_kind(v1, &P_POINT, 5, v23)
+    call @show_i(v24)
+    !v24
+    v25 = load v23+0 as u32
+    call @show_i(v25)
+    !v23
+    v26 = stack_alloc 8
+    store v26+0, 0 as i64
+    v27 = call @sa_toml_kind(v1, &P_OWNER, 5, v26)
+    call @show_i(v27)
+    !v27
+    v28 = load v26+0 as u32
+    call @show_i(v28)
+    !v26
+    v29 = stack_alloc 8
+    store v29+0, 0 as i64
+    v30 = call @sa_toml_kind(v1, &P_MISS, 7, v29)
+    call @show_i(v30)
+    !v30
+    v31 = load v29+0 as u32
+    call @show_i(v31)
+    !v29
+    v32 = stack_alloc 8
+    v33 = stack_alloc 8
+    store v32+0, 0 as i64
+    store v33+0, 0 as i64
+    v34 = call @sa_toml_get_string(v1, &P_TITLE, 5, v32, v33)
+    call @show_i(v34)
+    !v34
+    v35 = load v32+0 as ptr
+    v36 = load v33+0 as u64
+    call @show_s(v35, v36)
+    !v35
+    !v36
+    !v32
+    !v33
+    v37 = stack_alloc 8
+    v38 = stack_alloc 8
+    store v37+0, 0 as i64
+    store v38+0, 0 as i64
+    v39 = call @sa_toml_get_string(v1, &P_MULTI, 5, v37, v38)
+    call @show_i(v39)
+    !v39
+    v40 = load v37+0 as ptr
+    v41 = load v38+0 as u64
+    call @show_s(v40, v41)
+    !v40
+    !v41
+    !v37
+    !v38
+    v42 = stack_alloc 8
+    v43 = stack_alloc 8
+    store v42+0, 0 as i64
+    store v43+0, 0 as i64
+    v44 = call @sa_toml_get_string(v1, &P_LIT, 3, v42, v43)
+    call @show_i(v44)
+    !v44
+    v45 = load v42+0 as ptr
+    v46 = load v43+0 as u64
+    call @show_s(v45, v46)
+    !v45
+    !v46
+    !v42
+    !v43
+    v47 = stack_alloc 8
+    v48 = stack_alloc 8
+    store v47+0, 0 as i64
+    store v48+0, 0 as i64
+    v49 = call @sa_toml_get_datetime(v1, &P_WHEN, 4, v47, v48)
+    call @show_i(v49)
+    !v49
+    v50 = load v47+0 as ptr
+    v51 = load v48+0 as u64
+    call @show_s(v50, v51)
+    !v50
+    !v51
+    !v47
+    !v48
+    v52 = stack_alloc 8
+    v53 = stack_alloc 8
+    store v52+0, 0 as i64
+    store v53+0, 0 as i64
+    v54 = call @sa_toml_get_datetime(v1, &P_SPACED, 6, v52, v53)
+    call @show_i(v54)
+    !v54
+    v55 = load v52+0 as ptr
+    v56 = load v53+0 as u64
+    call @show_s(v55, v56)
+    !v55
+    !v56
+    !v52
+    !v53
+    v57 = stack_alloc 8
+    v58 = stack_alloc 8
+    store v57+0, 0 as i64
+    store v58+0, 0 as i64
+    v59 = call @sa_toml_get_datetime(v1, &P_CLOCK, 5, v57, v58)
+    call @show_i(v59)
+    !v59
+    v60 = load v57+0 as ptr
+    v61 = load v58+0 as u64
+    call @show_s(v60, v61)
+    !v60
+    !v61
+    !v57
+    !v58
+    v62 = stack_alloc 8
+    store v62+0, 0 as i64
+    v63 = call @sa_toml_get_i64(v1, &P_COUNT, 5, v62)
+    call @show_i(v63)
+    !v63
+    v64 = load v62+0 as u64
+    call @show_i(v64)
+    !v62
+    v65 = stack_alloc 8
+    store v65+0, 0 as i64
+    v66 = call @sa_toml_get_i64(v1, &P_HEX, 4, v65)
+    call @show_i(v66)
+    !v66
+    v67 = load v65+0 as u64
+    call @show_i(v67)
+    !v65
+    v68 = stack_alloc 8
+    store v68+0, 0 as i64
+    v69 = call @sa_toml_get_i64(v1, &P_ABC, 5, v68)
+    call @show_i(v69)
+    !v69
+    v70 = load v68+0 as u64
+    call @show_i(v70)
+    !v68
+    v71 = stack_alloc 8
+    store v71+0, 0 as i64
+    v72 = call @sa_toml_get_i64(v1, &P_QK, 12, v71)
+    call @show_i(v72)
+    !v72
+    v73 = load v71+0 as u64
+    call @show_i(v73)
+    !v71
+    v74 = stack_alloc 8
+    store v74+0, 0 as i64
+    v75 = call @sa_toml_get_i64(v1, &P_POINT_X, 7, v74)
+    call @show_i(v75)
+    !v75
+    v76 = load v74+0 as u64
+    call @show_i(v76)
+    !v74
+    v77 = stack_alloc 8
+    store v77+0, 0 as i64
+    v78 = call @sa_toml_get_f64(v1, &P_RATIO, 5, v77)
+    call @show_i(v78)
+    !v78
+    v79 = load v77+0 as f64
+    call @show_f(v79)
+    !v77
+    v80 = stack_alloc 8
+    store v80+0, 0 as i64
+    v81 = call @sa_toml_get_bool(v1, &P_FLAG, 4, v80)
+    call @show_i(v81)
+    !v81
+    v82 = load v80+0 as u32
+    call @show_i(v82)
+    !v80
+    v83 = stack_alloc 8
+    store v83+0, 0 as i64
+    v84 = call @sa_toml_get_i64(v1, &P_TITLE, 5, v83)
+    call @show_i(v84)
+    !v84
+    v85 = load v83+0 as u64
+    call @show_i(v85)
+    !v83
+    v86 = stack_alloc 8
+    store v86+0, 0 as i64
+    v87 = call @sa_toml_array_len(v1, &P_TAGS, 4, v86)
+    call @show_i(v87)
+    !v87
+    v88 = load v86+0 as u64
+    call @show_i(v88)
+    !v86
+    v89 = stack_alloc 8
+    store v89+0, 0 as i64
+    v90 = call @sa_toml_table_len(v1, &P_EMPTY, 0, v89)
+    call @show_i(v90)
+    !v90
+    v91 = load v89+0 as u64
+    call @show_i(v91)
+    !v89
+    v92 = stack_alloc 8
+    store v92+0, 0 as i64
+    v93 = call @sa_toml_table_len(v1, &P_OWNER, 5, v92)
+    call @show_i(v93)
+    !v93
+    v94 = load v92+0 as u64
+    call @show_i(v94)
+    !v92
+    v95 = stack_alloc 8
+    v96 = stack_alloc 8
+    store v95+0, 0 as i64
+    store v96+0, 0 as i64
+    v97 = call @sa_toml_array_get_string(v1, &P_TAGS, 4, 1, v95, v96)
+    call @show_i(v97)
+    !v97
+    v98 = load v95+0 as ptr
+    v99 = load v96+0 as u64
+    call @show_s(v98, v99)
+    !v98
+    !v99
+    !v95
+    !v96
+    v100 = stack_alloc 8
+    store v100+0, 0 as i64
+    v101 = call @sa_toml_array_get_i64(v1, &P_NUMS, 4, 2, v100)
+    call @show_i(v101)
+    !v101
+    v102 = load v100+0 as u64
+    call @show_i(v102)
+    !v100
+    v103 = stack_alloc 8
+    store v103+0, 0 as i64
+    v104 = call @sa_toml_array_get_i64(v1, &P_NUMS, 4, 9, v103)
+    call @show_i(v104)
+    !v104
+    v105 = load v103+0 as u64
+    call @show_i(v105)
+    !v103
+    v106 = stack_alloc 8
+    v107 = stack_alloc 8
+    store v106+0, 0 as i64
+    store v107+0, 0 as i64
+    v108 = call @sa_toml_table_key_at(v1, &P_OWNER, 5, 0, v106, v107)
+    call @show_i(v108)
+    !v108
+    v109 = load v106+0 as ptr
+    v110 = load v107+0 as u64
+    call @show_s(v109, v110)
+    !v109
+    !v110
+    !v106
+    !v107
+    v111 = stack_alloc 8
+    v112 = stack_alloc 8
+    store v111+0, 0 as i64
+    store v112+0, 0 as i64
+    v113 = call @sa_toml_table_key_at(v1, &P_EMPTY, 0, 0, v111, v112)
+    call @show_i(v113)
+    !v113
+    v114 = load v111+0 as ptr
+    v115 = load v112+0 as u64
+    call @show_s(v114, v115)
+    !v114
+    !v115
+    !v111
+    !v112
+    v116 = stack_alloc 8
+    v117 = stack_alloc 8
+    store v116+0, 0 as i64
+    store v117+0, 0 as i64
+    v118 = call @sa_toml_get_string(v1, &P_ITEM0, 12, v116, v117)
+    call @show_i(v118)
+    !v118
+    v119 = load v116+0 as ptr
+    v120 = load v117+0 as u64
+    call @show_s(v119, v120)
+    !v119
+    !v120
+    !v116
+    !v117
+    v121 = stack_alloc 8
+    store v121+0, 0 as i64
+    v122 = call @sa_toml_array_len(v1, &P_ITEMS, 5, v121)
+    call @show_i(v122)
+    !v122
+    v123 = load v121+0 as u64
+    call @show_i(v123)
+    !v121
+    v124 = call @sa_toml_set_string(v1, &P_NEW_DEEP, 14, &V_WORD, 4)
+    call @show_i(v124)
+    !v124
+    v125 = call @sa_toml_set_i64(v1, &P_COUNT, 5, 7)
+    call @show_i(v125)
+    !v125
+    v126 = call @sa_toml_set_f64(v1, &P_RATIO2, 6, 0.5)
+    call @show_i(v126)
+    !v126
+    v127 = call @sa_toml_set_bool(v1, &P_FLAG2, 5, 0)
+    call @show_i(v127)
+    !v127
+    v128 = call @sa_toml_set_datetime(v1, &P_WHEN2, 5, &V_DT, 20)
+    call @show_i(v128)
+    !v128
+    v129 = call @sa_toml_array_push_string(v1, &P_TAGS, 4, &V_WORD, 4)
+    call @show_i(v129)
+    !v129
+    v130 = call @sa_toml_array_push_i64(v1, &P_NUMS, 4, 4)
+    call @show_i(v130)
+    !v130
+    v131 = call @sa_toml_array_push_f64(v1, &P_NEWARR, 6, 1.25)
+    call @show_i(v131)
+    !v131
+    v132 = call @sa_toml_array_push_bool(v1, &P_NEWARR, 6, 1)
+    call @show_i(v132)
+    !v132
+    v133 = call @sa_toml_array_push_datetime(v1, &P_NEWARR, 6, &V_DT, 20)
+    call @show_i(v133)
+    !v133
+    v134 = call @sa_toml_array_push_string(v1, &P_TITLE, 5, &V_WORD, 4)
+    call @show_i(v134)
+    !v134
+    v135 = call @sa_toml_set_table(v1, &P_OWNER, 5)
+    call @show_i(v135)
+    !v135
+    v136 = call @sa_toml_array_push_table(v1, &P_ITEMS, 5)
+    call @show_i(v136)
+    !v136
+    v137 = call @sa_toml_set_string(v1, &P_ITEM2_NAME, 12, &V_WORD, 4)
+    call @show_i(v137)
+    !v137
+    v138 = call @sa_toml_remove(v1, &P_FLAG2, 5)
+    call @show_i(v138)
+    !v138
+    v139 = call @sa_toml_remove(v1, &P_MISS, 7)
+    call @show_i(v139)
+    !v139
+    v140 = call @sa_toml_remove(v1, &P_NUMS, 4)
+    call @show_i(v140)
+    !v140
+    v141 = stack_alloc 8
+    v142 = stack_alloc 8
+    store v141+0, 0 as i64
+    store v142+0, 0 as i64
+    v143 = call @sa_toml_stringify(v1, v141, v142)
+    call @show_i(v143)
+    !v143
+    v144 = load v141+0 as ptr
+    v145 = load v142+0 as u64
+    call @show_s(v144, v145)
+    !v144
+    !v145
+    !v141
+    !v142
+    v146 = call @sa_toml_parse(&BAD, 12)
+    call @show_i(v146)
+    !v146
+    v147 = stack_alloc 8
+    v148 = stack_alloc 8
+    store v147+0, 0 as i64
+    store v148+0, 0 as i64
+    v149 = call @sa_toml_last_error(v147, v148)
+    call @show_i(v149)
+    !v149
+    v150 = load v147+0 as ptr
+    v151 = load v148+0 as u64
+    call @show_s(v150, v151)
+    !v150
+    !v151
+    !v147
+    !v148
+    v152 = call @sa_toml_parse(&BAD2, 7)
+    call @show_i(v152)
+    !v152
+    v153 = stack_alloc 8
+    v154 = stack_alloc 8
+    store v153+0, 0 as i64
+    store v154+0, 0 as i64
+    v155 = call @sa_toml_last_error(v153, v154)
+    call @show_i(v155)
+    !v155
+    v156 = load v153+0 as ptr
+    v157 = load v154+0 as u64
+    call @show_s(v156, v157)
+    !v156
+    !v157
+    !v153
+    !v154
+    v158 = call @sa_toml_parse(&BAD3, 20)
+    call @show_i(v158)
+    !v158
+    v159 = stack_alloc 8
+    v160 = stack_alloc 8
+    store v159+0, 0 as i64
+    store v160+0, 0 as i64
+    v161 = call @sa_toml_last_error(v159, v160)
+    call @show_i(v161)
+    !v161
+    v162 = load v159+0 as ptr
+    v163 = load v160+0 as u64
+    call @show_s(v162, v163)
+    !v162
+    !v163
+    !v159
+    !v160
+    v164 = call @sa_toml_new()
+    call @show_i(v164)
+    v165 = call @sa_toml_set_string(v164, &P_TITLE, 5, &V_WORD, 4)
+    call @show_i(v165)
+    !v165
+    v166 = stack_alloc 8
+    v167 = stack_alloc 8
+    store v166+0, 0 as i64
+    store v167+0, 0 as i64
+    v168 = call @sa_toml_stringify(v164, v166, v167)
+    call @show_i(v168)
+    !v168
+    v169 = load v166+0 as ptr
+    v170 = load v167+0 as u64
+    call @show_s(v169, v170)
+    !v169
+    !v170
+    !v166
+    !v167
+    v171 = stack_alloc 8
+    v172 = stack_alloc 8
+    store v171+0, 0 as i64
+    store v172+0, 0 as i64
+    v173 = call @sa_toml_last_error(v171, v172)
+    call @show_i(v173)
+    !v173
+    v174 = load v171+0 as ptr
+    v175 = load v172+0 as u64
+    call @show_s(v174, v175)
+    !v174
+    !v175
+    !v171
+    !v172
+    v176 = call @sa_toml_free(v164)
+    call @show_i(v176)
+    !v176
+    v177 = call @sa_toml_free(v164)
+    call @show_i(v177)
+    !v177
+    v178 = call @sa_toml_free(v1)
+    call @show_i(v178)
+    !v178
+    !v164
+    !v1
+    return 0

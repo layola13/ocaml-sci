@@ -1,0 +1,228 @@
+// self-written round7: tcp/udp loopback + addr handles + opts
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(&h: ptr, hlen: u64, port: u64, out: ptr, bound: ptr) -> i64
+@extern sa_std_net_tcp_connect(&h: ptr, hlen: u64, port: u64, out: ptr) -> i64
+@extern sa_std_net_tcp_accept_addr(lh: u64, out: ptr, addr: ptr) -> i64
+@extern sa_net_tcp_stream_write_all(sh: u64, &d: ptr, len: u64) -> i64!
+@extern sa_net_tcp_stream_read_exact(sh: u64, &d: ptr, len: u64) -> i64!
+@extern sa_std_net_tcp_stream_peek(sh: u64, &d: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_std_net_tcp_stream_read(sh: u64, &d: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_net_addr_host(ah: u64) -> ptr
+@extern sa_net_addr_host_len(ah: u64) -> u64
+@extern sa_net_addr_port(ah: u64) -> u64
+@extern sa_net_addr_family(ah: u64) -> u64
+@extern sa_net_addr_free(ah: u64) -> i64!
+@extern sa_std_net_addr_format(ah: u64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_std_net_tcp_stream_set_nodelay(sh: u64, v: u64) -> i64
+@extern sa_std_net_tcp_stream_nodelay(sh: u64, out: ptr) -> i64
+@extern sa_net_tcp_stream_shutdown(sh: u64, how: u64) -> i64
+@extern sa_net_tcp_stream_close(sh: u64) -> i64!
+@extern sa_net_tcp_listener_close(lh: u64) -> i64!
+@extern sa_std_net_udp_bind(&h: ptr, hlen: u64, port: u64, out: ptr) -> i64
+@extern sa_std_net_udp_local_addr(sh: u64, out: ptr) -> i64
+@extern sa_std_net_udp_send_to(sh: u64, &d: ptr, len: u64, &h: ptr, hlen: u64, port: u64, outlen: ptr) -> i64
+@extern sa_std_net_udp_peek_from(sh: u64, &d: ptr, cap: u64, outlen: ptr, addr: ptr) -> i64
+@extern sa_std_net_udp_recv_from(sh: u64, &d: ptr, cap: u64, outlen: ptr, addr: ptr) -> i64
+@extern sa_std_net_udp_connect(sh: u64, &h: ptr, hlen: u64, port: u64) -> i64
+@extern sa_net_udp_send(sh: u64, &d: ptr, len: u64) -> i64
+@extern sa_net_udp_recv(sh: u64, &d: ptr, cap: u64) -> i64
+@extern sa_net_udp_close(sh: u64) -> i64
+@extern sa_std_net_udp_set_nonblocking(sh: u64, v: u64) -> i64
+@extern sa_std_net_to_socket_addr_first(&h: ptr, hlen: u64, port: u64, out: ptr) -> i64
+@extern sa_std_net_to_socket_addr_list(&h: ptr, hlen: u64, port: u64, out: ptr) -> i64
+@extern sa_std_net_addr_list_remaining(lh: u64, out: ptr) -> i64
+@extern sa_std_net_addr_list_next(lh: u64, has: ptr, addr: ptr) -> i64
+@extern sa_std_net_addr_list_free(lh: u64) -> i64
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@const LOOP = utf8:"127.0.0.1"
+@const LOCALHOST = utf8:"localhost"
+@const PING = utf8:"ping"
+@const PONG = utf8:"pong"
+@const UDPMSG = utf8:"udp!"
+@const NL = utf8:"\n"
+@main() -> i32!:
+L_ENTRY:
+    buf = alloc 256
+    outp = alloc 8
+    boundp = alloc 8
+    addrp = alloc 8
+    lenp = alloc 8
+    acc = 0
+    r = call @sa_std_net_tcp_listen(&LOOP, 9, 0, outp, boundp)
+    acc = add acc, r
+    lh = load outp+0 as u64
+    bound = load boundp+0 as u32
+    r = call @sa_std_net_tcp_connect(&LOOP, 9, bound, outp)
+    acc = add acc, r
+    !bound
+    ch = load outp+0 as u64
+    r = call @sa_std_net_tcp_accept_addr(lh, outp, addrp)
+    acc = add acc, r
+    sh = load outp+0 as u64
+    ah = load addrp+0 as u64
+    hp = call @sa_net_addr_host(ah)
+    hl = call @sa_net_addr_host_len(ah)
+    call @sa_print_bytes(&hp, hl)
+    !hp
+    !hl
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_net_addr_free(ah)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    !ah
+    r = call @sa_net_tcp_stream_write_all(ch, &PING, 4)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    r = call @sa_std_net_tcp_stream_peek(sh, &buf, 64, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    acc = add acc, ln
+    !ln
+    call @sa_print_bytes(&buf, 4)
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_net_tcp_stream_read_exact(sh, &buf, 4)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    call @sa_print_bytes(&buf, 4)
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_std_net_tcp_stream_set_nodelay(sh, 1)
+    acc = add acc, r
+    r = call @sa_std_net_tcp_stream_nodelay(sh, lenp)
+    acc = add acc, r
+    nd = load lenp+0 as u64
+    acc = add acc, nd
+    !nd
+    r = call @sa_net_tcp_stream_write_all(sh, &PONG, 4)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    r = call @sa_std_net_tcp_stream_read(ch, &buf, 64, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    acc = add acc, ln
+    !ln
+    call @sa_print_bytes(&buf, 4)
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_net_tcp_stream_shutdown(ch, 2)
+    acc = add acc, r
+    r = call @sa_net_tcp_stream_close(ch)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    !ch
+    r = call @sa_net_tcp_stream_close(sh)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    !sh
+    r = call @sa_net_tcp_listener_close(lh)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    !lh
+    r = call @sa_std_net_udp_bind(&LOOP, 9, 0, outp)
+    acc = add acc, r
+    uh = load outp+0 as u64
+    r = call @sa_std_net_udp_local_addr(uh, outp)
+    acc = add acc, r
+    ah = load outp+0 as u64
+    uport = call @sa_net_addr_port(ah)
+    r = call @sa_net_addr_free(ah)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    !ah
+    r = call @sa_std_net_udp_send_to(uh, &UDPMSG, 4, &LOOP, 9, uport, lenp)
+    acc = add acc, r
+    !r
+    r = call @sa_std_net_udp_set_nonblocking(uh, 1)
+    acc = add acc, r
+    r = call @sa_std_net_udp_peek_from(uh, &buf, 64, lenp, addrp)
+    acc = add acc, r
+    r = call @sa_std_net_udp_recv_from(uh, &buf, 64, lenp, addrp)
+    acc = add acc, r
+    r = call @sa_std_net_udp_connect(uh, &LOOP, 9, uport)
+    acc = add acc, r
+    !uport
+    n = call @sa_net_udp_send(uh, &UDPMSG, 4)
+    acc = add acc, n
+    !n
+    n = call @sa_net_udp_recv(uh, &buf, 64)
+    acc = add acc, n
+    !n
+    r = call @sa_net_udp_close(uh)
+    acc = add acc, r
+    !uh
+    r = call @sa_std_net_to_socket_addr_first(&LOCALHOST, 9, 80, outp)
+    acc = add acc, r
+    ah = load outp+0 as u64
+    fam = call @sa_net_addr_family(ah)
+    acc = add acc, fam
+    !fam
+    hp = call @sa_net_addr_host(ah)
+    hl = call @sa_net_addr_host_len(ah)
+    call @sa_print_bytes(&hp, hl)
+    !hp
+    !hl
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_net_addr_free(ah)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    !ah
+    r = call @sa_std_net_to_socket_addr_list(&LOOP, 9, 443, outp)
+    acc = add acc, r
+    listh = load outp+0 as u64
+    r = call @sa_std_net_addr_list_remaining(listh, lenp)
+    acc = add acc, r
+    rem = load lenp+0 as u64
+    acc = add acc, rem
+    !rem
+    r = call @sa_std_net_addr_list_next(listh, lenp, addrp)
+    acc = add acc, r
+    has = load lenp+0 as u64
+    acc = add acc, has
+    !has
+    ah = load addrp+0 as u64
+    r = call @sa_std_net_addr_format(ah, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_net_addr_free(ah)
+    rv = ? r
+    acc = add acc, rv
+    !rv
+    !ah
+    r = call @sa_std_net_addr_list_free(listh)
+    acc = add acc, r
+    !listh
+    fh = call @sa_fmt_i64(acc, 10)
+    fp = call @sa_fmt_buffer_data(fh)
+    fl = call @sa_fmt_buffer_len(fh)
+    call @sa_print_bytes(&fp, fl)
+    !fp
+    !fl
+    !fh
+    call @sa_print_bytes(&NL, 1)
+    !r
+    !buf
+    !outp
+    !boundp
+    !addrp
+    !lenp
+    ok = eq acc, 47
+    !acc
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1

@@ -1,0 +1,54 @@
+@const HOST = utf8:"127.0.0.1"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_print_bytes(msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    store slot+0, 99 as i64
+    r = call @sa_std_ssh_supported(&slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_ssh_client_connect(&HOST, 9, 44651, &slot)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_ssh_client_connect(&HOST, 9, 44651, &slot)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_ssh_client_connect(&HOST, 9, 44651, &slot)
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    !slot
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(ERR_MSG, 4)
+    return 1

@@ -1,0 +1,164 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_keyring_available() -> u32
+@extern sa_keyring_set(&col: ptr, col_len: u64, &key: ptr, key_len: u64, &secret: ptr, secret_len: u64) -> i32
+@extern sa_keyring_get(&key: ptr, key_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_keyring_remove(&key: ptr, key_len: u64) -> i32
+@const PW = utf8:"secret"
+@const PW2 = utf8:"pw"
+@const KEY = utf8:"k1"
+@const MISS = utf8:"zz"
+@const BOOM = utf8:"boom"
+@const COL = utf8:"session"
+@const BADCOL = utf8:"badcol"
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    buf = stack_alloc 128
+    slot = stack_alloc 8
+    v = call @sa_keyring_available()
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_set(&COL, 7, &KEY, 2, &PW, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_get(&KEY, 2, &buf, 128, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u8
+    c = call @chk(v, 115)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+5 as u8
+    c = call @chk(v, 116)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_get(&MISS, 2, &buf, 128, &slot)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_get(&KEY, 2, &buf, 3, &slot)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as u64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_set(&COL, 0, &MISS, 2, &PW2, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_set(&COL, 7, &BOOM, 4, &PW, 6)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_get(&BOOM, 4, &buf, 128, &slot)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_remove(&BOOM, 4)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_set(&BADCOL, 6, &KEY, 2, &PW, 6)
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_remove(&KEY, 2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_remove(&KEY, 2)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_remove(&KEY, 0)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_set(&COL, 7, &KEY, 0, &PW, 6)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_keyring_set(&COL, 7, &KEY, 2, &PW, 6)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    neg = sub 0, 1
+    v = call @sa_keyring_get(&KEY, 2, &buf, neg, &slot)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    !neg
+    store slot+0, 0 as i64
+    zp = load slot+0 as ptr
+    v = call @sa_keyring_set(&zp, 3, &KEY, 2, &PW, 6)
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    !zp
+    ok = eq cnt, 23
+    !cnt
+    !buf
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1

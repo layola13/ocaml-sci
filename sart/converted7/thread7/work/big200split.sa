@@ -1,0 +1,5436 @@
+@f0(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 0
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 0
+    !w
+    return r
+
+@f1(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 1
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 1
+    !w
+    return r
+
+@f2(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 2
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 2
+    !w
+    return r
+
+@f3(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 3
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 3
+    !w
+    return r
+
+@f4(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 4
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 4
+    !w
+    return r
+
+@f5(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 5
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 5
+    !w
+    return r
+
+@f6(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 6
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 6
+    !w
+    return r
+
+@f7(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 7
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 7
+    !w
+    return r
+
+@f8(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 8
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 8
+    !w
+    return r
+
+@f9(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 9
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 9
+    !w
+    return r
+
+@f10(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 10
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 10
+    !w
+    return r
+
+@f11(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 11
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 11
+    !w
+    return r
+
+@f12(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 12
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 12
+    !w
+    return r
+
+@f13(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 13
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 13
+    !w
+    return r
+
+@f14(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 14
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 14
+    !w
+    return r
+
+@f15(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 15
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 15
+    !w
+    return r
+
+@f16(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 16
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 16
+    !w
+    return r
+
+@f17(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 17
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 17
+    !w
+    return r
+
+@f18(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 18
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 18
+    !w
+    return r
+
+@f19(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 19
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 19
+    !w
+    return r
+
+@f20(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 20
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 20
+    !w
+    return r
+
+@f21(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 21
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 21
+    !w
+    return r
+
+@f22(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 22
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 22
+    !w
+    return r
+
+@f23(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 23
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 23
+    !w
+    return r
+
+@f24(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 24
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 24
+    !w
+    return r
+
+@f25(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 25
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 25
+    !w
+    return r
+
+@f26(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 26
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 26
+    !w
+    return r
+
+@f27(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 27
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 27
+    !w
+    return r
+
+@f28(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 28
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 28
+    !w
+    return r
+
+@f29(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 29
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 29
+    !w
+    return r
+
+@f30(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 30
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 30
+    !w
+    return r
+
+@f31(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 31
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 31
+    !w
+    return r
+
+@f32(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 32
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 32
+    !w
+    return r
+
+@f33(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 33
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 33
+    !w
+    return r
+
+@f34(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 34
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 34
+    !w
+    return r
+
+@f35(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 35
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 35
+    !w
+    return r
+
+@f36(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 36
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 36
+    !w
+    return r
+
+@f37(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 37
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 37
+    !w
+    return r
+
+@f38(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 38
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 38
+    !w
+    return r
+
+@f39(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 39
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 39
+    !w
+    return r
+
+@f40(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 40
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 40
+    !w
+    return r
+
+@f41(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 41
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 41
+    !w
+    return r
+
+@f42(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 42
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 42
+    !w
+    return r
+
+@f43(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 43
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 43
+    !w
+    return r
+
+@f44(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 44
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 44
+    !w
+    return r
+
+@f45(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 45
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 45
+    !w
+    return r
+
+@f46(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 46
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 46
+    !w
+    return r
+
+@f47(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 47
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 47
+    !w
+    return r
+
+@f48(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 48
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 48
+    !w
+    return r
+
+@f49(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 49
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 49
+    !w
+    return r
+
+@f50(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 50
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 50
+    !w
+    return r
+
+@f51(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 51
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 51
+    !w
+    return r
+
+@f52(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 52
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 52
+    !w
+    return r
+
+@f53(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 53
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 53
+    !w
+    return r
+
+@f54(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 54
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 54
+    !w
+    return r
+
+@f55(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 55
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 55
+    !w
+    return r
+
+@f56(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 56
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 56
+    !w
+    return r
+
+@f57(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 57
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 57
+    !w
+    return r
+
+@f58(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 58
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 58
+    !w
+    return r
+
+@f59(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 59
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 59
+    !w
+    return r
+
+@f60(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 60
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 60
+    !w
+    return r
+
+@f61(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 61
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 61
+    !w
+    return r
+
+@f62(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 62
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 62
+    !w
+    return r
+
+@f63(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 63
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 63
+    !w
+    return r
+
+@f64(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 64
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 64
+    !w
+    return r
+
+@f65(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 65
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 65
+    !w
+    return r
+
+@f66(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 66
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 66
+    !w
+    return r
+
+@f67(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 67
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 67
+    !w
+    return r
+
+@f68(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 68
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 68
+    !w
+    return r
+
+@f69(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 69
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 69
+    !w
+    return r
+
+@f70(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 70
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 70
+    !w
+    return r
+
+@f71(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 71
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 71
+    !w
+    return r
+
+@f72(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 72
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 72
+    !w
+    return r
+
+@f73(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 73
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 73
+    !w
+    return r
+
+@f74(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 74
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 74
+    !w
+    return r
+
+@f75(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 75
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 75
+    !w
+    return r
+
+@f76(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 76
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 76
+    !w
+    return r
+
+@f77(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 77
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 77
+    !w
+    return r
+
+@f78(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 78
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 78
+    !w
+    return r
+
+@f79(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 79
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 79
+    !w
+    return r
+
+@f80(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 80
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 80
+    !w
+    return r
+
+@f81(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 81
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 81
+    !w
+    return r
+
+@f82(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 82
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 82
+    !w
+    return r
+
+@f83(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 83
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 83
+    !w
+    return r
+
+@f84(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 84
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 84
+    !w
+    return r
+
+@f85(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 85
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 85
+    !w
+    return r
+
+@f86(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 86
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 86
+    !w
+    return r
+
+@f87(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 87
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 87
+    !w
+    return r
+
+@f88(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 88
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 88
+    !w
+    return r
+
+@f89(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 89
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 89
+    !w
+    return r
+
+@f90(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 90
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 90
+    !w
+    return r
+
+@f91(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 91
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 91
+    !w
+    return r
+
+@f92(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 92
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 92
+    !w
+    return r
+
+@f93(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 93
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 93
+    !w
+    return r
+
+@f94(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 94
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 94
+    !w
+    return r
+
+@f95(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 95
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 95
+    !w
+    return r
+
+@f96(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 96
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 96
+    !w
+    return r
+
+@f97(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 97
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 97
+    !w
+    return r
+
+@f98(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 98
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 98
+    !w
+    return r
+
+@f99(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 99
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 99
+    !w
+    return r
+
+@f100(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 100
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 100
+    !w
+    return r
+
+@f101(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 101
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 101
+    !w
+    return r
+
+@f102(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 102
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 102
+    !w
+    return r
+
+@f103(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 103
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 103
+    !w
+    return r
+
+@f104(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 104
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 104
+    !w
+    return r
+
+@f105(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 105
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 105
+    !w
+    return r
+
+@f106(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 106
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 106
+    !w
+    return r
+
+@f107(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 107
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 107
+    !w
+    return r
+
+@f108(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 108
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 108
+    !w
+    return r
+
+@f109(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 109
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 109
+    !w
+    return r
+
+@f110(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 110
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 110
+    !w
+    return r
+
+@f111(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 111
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 111
+    !w
+    return r
+
+@f112(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 112
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 112
+    !w
+    return r
+
+@f113(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 113
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 113
+    !w
+    return r
+
+@f114(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 114
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 114
+    !w
+    return r
+
+@f115(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 115
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 115
+    !w
+    return r
+
+@f116(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 116
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 116
+    !w
+    return r
+
+@f117(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 117
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 117
+    !w
+    return r
+
+@f118(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 118
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 118
+    !w
+    return r
+
+@f119(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 119
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 119
+    !w
+    return r
+
+@f120(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 120
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 120
+    !w
+    return r
+
+@f121(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 121
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 121
+    !w
+    return r
+
+@f122(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 122
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 122
+    !w
+    return r
+
+@f123(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 123
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 123
+    !w
+    return r
+
+@f124(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 124
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 124
+    !w
+    return r
+
+@f125(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 125
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 125
+    !w
+    return r
+
+@f126(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 126
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 126
+    !w
+    return r
+
+@f127(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 127
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 127
+    !w
+    return r
+
+@f128(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 128
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 128
+    !w
+    return r
+
+@f129(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 129
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 129
+    !w
+    return r
+
+@f130(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 130
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 130
+    !w
+    return r
+
+@f131(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 131
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 131
+    !w
+    return r
+
+@f132(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 132
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 132
+    !w
+    return r
+
+@f133(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 133
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 133
+    !w
+    return r
+
+@f134(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 134
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 134
+    !w
+    return r
+
+@f135(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 135
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 135
+    !w
+    return r
+
+@f136(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 136
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 136
+    !w
+    return r
+
+@f137(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 137
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 137
+    !w
+    return r
+
+@f138(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 138
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 138
+    !w
+    return r
+
+@f139(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 139
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 139
+    !w
+    return r
+
+@f140(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 140
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 140
+    !w
+    return r
+
+@f141(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 141
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 141
+    !w
+    return r
+
+@f142(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 142
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 142
+    !w
+    return r
+
+@f143(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 143
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 143
+    !w
+    return r
+
+@f144(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 144
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 144
+    !w
+    return r
+
+@f145(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 145
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 145
+    !w
+    return r
+
+@f146(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 146
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 146
+    !w
+    return r
+
+@f147(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 147
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 147
+    !w
+    return r
+
+@f148(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 148
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 148
+    !w
+    return r
+
+@f149(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 149
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 149
+    !w
+    return r
+
+@f150(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 150
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 150
+    !w
+    return r
+
+@f151(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 151
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 151
+    !w
+    return r
+
+@f152(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 152
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 152
+    !w
+    return r
+
+@f153(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 153
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 153
+    !w
+    return r
+
+@f154(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 154
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 154
+    !w
+    return r
+
+@f155(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 155
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 155
+    !w
+    return r
+
+@f156(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 156
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 156
+    !w
+    return r
+
+@f157(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 157
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 157
+    !w
+    return r
+
+@f158(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 158
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 158
+    !w
+    return r
+
+@f159(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 159
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 159
+    !w
+    return r
+
+@f160(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 160
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 160
+    !w
+    return r
+
+@f161(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 161
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 161
+    !w
+    return r
+
+@f162(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 162
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 162
+    !w
+    return r
+
+@f163(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 163
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 163
+    !w
+    return r
+
+@f164(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 164
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 164
+    !w
+    return r
+
+@f165(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 165
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 165
+    !w
+    return r
+
+@f166(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 166
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 166
+    !w
+    return r
+
+@f167(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 167
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 167
+    !w
+    return r
+
+@f168(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 168
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 168
+    !w
+    return r
+
+@f169(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 169
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 169
+    !w
+    return r
+
+@f170(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 170
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 170
+    !w
+    return r
+
+@f171(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 171
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 171
+    !w
+    return r
+
+@f172(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 172
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 172
+    !w
+    return r
+
+@f173(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 173
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 173
+    !w
+    return r
+
+@f174(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 174
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 174
+    !w
+    return r
+
+@f175(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 175
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 175
+    !w
+    return r
+
+@f176(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 176
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 176
+    !w
+    return r
+
+@f177(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 177
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 177
+    !w
+    return r
+
+@f178(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 178
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 178
+    !w
+    return r
+
+@f179(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 179
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 179
+    !w
+    return r
+
+@f180(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 180
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 180
+    !w
+    return r
+
+@f181(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 181
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 181
+    !w
+    return r
+
+@f182(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 182
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 182
+    !w
+    return r
+
+@f183(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 183
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 183
+    !w
+    return r
+
+@f184(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 184
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 184
+    !w
+    return r
+
+@f185(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 185
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 185
+    !w
+    return r
+
+@f186(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 186
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 186
+    !w
+    return r
+
+@f187(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 187
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 187
+    !w
+    return r
+
+@f188(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 188
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 188
+    !w
+    return r
+
+@f189(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 189
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 189
+    !w
+    return r
+
+@f190(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 190
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 190
+    !w
+    return r
+
+@f191(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 191
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 191
+    !w
+    return r
+
+@f192(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 192
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 192
+    !w
+    return r
+
+@f193(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 193
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 193
+    !w
+    return r
+
+@f194(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 194
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 194
+    !w
+    return r
+
+@f195(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 195
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 195
+    !w
+    return r
+
+@f196(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 196
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 196
+    !w
+    return r
+
+@f197(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 197
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 197
+    !w
+    return r
+
+@f198(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 198
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 198
+    !w
+    return r
+
+@f199(x: i64) -> i64:
+L_ENTRY:
+    t = mul x, 3
+    a = add t, 199
+    !t
+    !x
+    u = shl a, 7
+    b = xor a, u
+    !u
+    !a
+    v = ashr b, 3
+    c = add b, v
+    !v
+    !b
+    w = mul c, 5
+    !c
+    r = sub w, 199
+    !w
+    return r
+
+@g0() -> i64:
+L_ENTRY:
+    s_slot = stack_alloc 8
+    store s_slot+0, 0 as i64
+    v0 = call @f0(0)
+    s0 = load s_slot+0 as i64
+    n0 = add s0, v0
+    store s_slot+0, n0 as i64
+    !v0
+    !s0
+    !n0
+    v1 = call @f1(1)
+    s1 = load s_slot+0 as i64
+    n1 = add s1, v1
+    store s_slot+0, n1 as i64
+    !v1
+    !s1
+    !n1
+    v2 = call @f2(2)
+    s2 = load s_slot+0 as i64
+    n2 = add s2, v2
+    store s_slot+0, n2 as i64
+    !v2
+    !s2
+    !n2
+    v3 = call @f3(3)
+    s3 = load s_slot+0 as i64
+    n3 = add s3, v3
+    store s_slot+0, n3 as i64
+    !v3
+    !s3
+    !n3
+    v4 = call @f4(4)
+    s4 = load s_slot+0 as i64
+    n4 = add s4, v4
+    store s_slot+0, n4 as i64
+    !v4
+    !s4
+    !n4
+    v5 = call @f5(5)
+    s5 = load s_slot+0 as i64
+    n5 = add s5, v5
+    store s_slot+0, n5 as i64
+    !v5
+    !s5
+    !n5
+    v6 = call @f6(6)
+    s6 = load s_slot+0 as i64
+    n6 = add s6, v6
+    store s_slot+0, n6 as i64
+    !v6
+    !s6
+    !n6
+    v7 = call @f7(7)
+    s7 = load s_slot+0 as i64
+    n7 = add s7, v7
+    store s_slot+0, n7 as i64
+    !v7
+    !s7
+    !n7
+    v8 = call @f8(8)
+    s8 = load s_slot+0 as i64
+    n8 = add s8, v8
+    store s_slot+0, n8 as i64
+    !v8
+    !s8
+    !n8
+    v9 = call @f9(9)
+    s9 = load s_slot+0 as i64
+    n9 = add s9, v9
+    store s_slot+0, n9 as i64
+    !v9
+    !s9
+    !n9
+    v10 = call @f10(10)
+    s10 = load s_slot+0 as i64
+    n10 = add s10, v10
+    store s_slot+0, n10 as i64
+    !v10
+    !s10
+    !n10
+    v11 = call @f11(11)
+    s11 = load s_slot+0 as i64
+    n11 = add s11, v11
+    store s_slot+0, n11 as i64
+    !v11
+    !s11
+    !n11
+    v12 = call @f12(12)
+    s12 = load s_slot+0 as i64
+    n12 = add s12, v12
+    store s_slot+0, n12 as i64
+    !v12
+    !s12
+    !n12
+    v13 = call @f13(13)
+    s13 = load s_slot+0 as i64
+    n13 = add s13, v13
+    store s_slot+0, n13 as i64
+    !v13
+    !s13
+    !n13
+    v14 = call @f14(14)
+    s14 = load s_slot+0 as i64
+    n14 = add s14, v14
+    store s_slot+0, n14 as i64
+    !v14
+    !s14
+    !n14
+    v15 = call @f15(15)
+    s15 = load s_slot+0 as i64
+    n15 = add s15, v15
+    store s_slot+0, n15 as i64
+    !v15
+    !s15
+    !n15
+    v16 = call @f16(16)
+    s16 = load s_slot+0 as i64
+    n16 = add s16, v16
+    store s_slot+0, n16 as i64
+    !v16
+    !s16
+    !n16
+    v17 = call @f17(17)
+    s17 = load s_slot+0 as i64
+    n17 = add s17, v17
+    store s_slot+0, n17 as i64
+    !v17
+    !s17
+    !n17
+    v18 = call @f18(18)
+    s18 = load s_slot+0 as i64
+    n18 = add s18, v18
+    store s_slot+0, n18 as i64
+    !v18
+    !s18
+    !n18
+    v19 = call @f19(19)
+    s19 = load s_slot+0 as i64
+    n19 = add s19, v19
+    store s_slot+0, n19 as i64
+    !v19
+    !s19
+    !n19
+    v20 = call @f20(20)
+    s20 = load s_slot+0 as i64
+    n20 = add s20, v20
+    store s_slot+0, n20 as i64
+    !v20
+    !s20
+    !n20
+    v21 = call @f21(21)
+    s21 = load s_slot+0 as i64
+    n21 = add s21, v21
+    store s_slot+0, n21 as i64
+    !v21
+    !s21
+    !n21
+    v22 = call @f22(22)
+    s22 = load s_slot+0 as i64
+    n22 = add s22, v22
+    store s_slot+0, n22 as i64
+    !v22
+    !s22
+    !n22
+    v23 = call @f23(23)
+    s23 = load s_slot+0 as i64
+    n23 = add s23, v23
+    store s_slot+0, n23 as i64
+    !v23
+    !s23
+    !n23
+    v24 = call @f24(24)
+    s24 = load s_slot+0 as i64
+    n24 = add s24, v24
+    store s_slot+0, n24 as i64
+    !v24
+    !s24
+    !n24
+    v25 = call @f25(25)
+    s25 = load s_slot+0 as i64
+    n25 = add s25, v25
+    store s_slot+0, n25 as i64
+    !v25
+    !s25
+    !n25
+    v26 = call @f26(26)
+    s26 = load s_slot+0 as i64
+    n26 = add s26, v26
+    store s_slot+0, n26 as i64
+    !v26
+    !s26
+    !n26
+    v27 = call @f27(27)
+    s27 = load s_slot+0 as i64
+    n27 = add s27, v27
+    store s_slot+0, n27 as i64
+    !v27
+    !s27
+    !n27
+    v28 = call @f28(28)
+    s28 = load s_slot+0 as i64
+    n28 = add s28, v28
+    store s_slot+0, n28 as i64
+    !v28
+    !s28
+    !n28
+    v29 = call @f29(29)
+    s29 = load s_slot+0 as i64
+    n29 = add s29, v29
+    store s_slot+0, n29 as i64
+    !v29
+    !s29
+    !n29
+    v30 = call @f30(30)
+    s30 = load s_slot+0 as i64
+    n30 = add s30, v30
+    store s_slot+0, n30 as i64
+    !v30
+    !s30
+    !n30
+    v31 = call @f31(31)
+    s31 = load s_slot+0 as i64
+    n31 = add s31, v31
+    store s_slot+0, n31 as i64
+    !v31
+    !s31
+    !n31
+    v32 = call @f32(32)
+    s32 = load s_slot+0 as i64
+    n32 = add s32, v32
+    store s_slot+0, n32 as i64
+    !v32
+    !s32
+    !n32
+    v33 = call @f33(33)
+    s33 = load s_slot+0 as i64
+    n33 = add s33, v33
+    store s_slot+0, n33 as i64
+    !v33
+    !s33
+    !n33
+    v34 = call @f34(34)
+    s34 = load s_slot+0 as i64
+    n34 = add s34, v34
+    store s_slot+0, n34 as i64
+    !v34
+    !s34
+    !n34
+    v35 = call @f35(35)
+    s35 = load s_slot+0 as i64
+    n35 = add s35, v35
+    store s_slot+0, n35 as i64
+    !v35
+    !s35
+    !n35
+    v36 = call @f36(36)
+    s36 = load s_slot+0 as i64
+    n36 = add s36, v36
+    store s_slot+0, n36 as i64
+    !v36
+    !s36
+    !n36
+    v37 = call @f37(37)
+    s37 = load s_slot+0 as i64
+    n37 = add s37, v37
+    store s_slot+0, n37 as i64
+    !v37
+    !s37
+    !n37
+    v38 = call @f38(38)
+    s38 = load s_slot+0 as i64
+    n38 = add s38, v38
+    store s_slot+0, n38 as i64
+    !v38
+    !s38
+    !n38
+    v39 = call @f39(39)
+    s39 = load s_slot+0 as i64
+    n39 = add s39, v39
+    store s_slot+0, n39 as i64
+    !v39
+    !s39
+    !n39
+    v40 = call @f40(40)
+    s40 = load s_slot+0 as i64
+    n40 = add s40, v40
+    store s_slot+0, n40 as i64
+    !v40
+    !s40
+    !n40
+    v41 = call @f41(41)
+    s41 = load s_slot+0 as i64
+    n41 = add s41, v41
+    store s_slot+0, n41 as i64
+    !v41
+    !s41
+    !n41
+    v42 = call @f42(42)
+    s42 = load s_slot+0 as i64
+    n42 = add s42, v42
+    store s_slot+0, n42 as i64
+    !v42
+    !s42
+    !n42
+    v43 = call @f43(43)
+    s43 = load s_slot+0 as i64
+    n43 = add s43, v43
+    store s_slot+0, n43 as i64
+    !v43
+    !s43
+    !n43
+    v44 = call @f44(44)
+    s44 = load s_slot+0 as i64
+    n44 = add s44, v44
+    store s_slot+0, n44 as i64
+    !v44
+    !s44
+    !n44
+    v45 = call @f45(45)
+    s45 = load s_slot+0 as i64
+    n45 = add s45, v45
+    store s_slot+0, n45 as i64
+    !v45
+    !s45
+    !n45
+    v46 = call @f46(46)
+    s46 = load s_slot+0 as i64
+    n46 = add s46, v46
+    store s_slot+0, n46 as i64
+    !v46
+    !s46
+    !n46
+    v47 = call @f47(47)
+    s47 = load s_slot+0 as i64
+    n47 = add s47, v47
+    store s_slot+0, n47 as i64
+    !v47
+    !s47
+    !n47
+    v48 = call @f48(48)
+    s48 = load s_slot+0 as i64
+    n48 = add s48, v48
+    store s_slot+0, n48 as i64
+    !v48
+    !s48
+    !n48
+    v49 = call @f49(49)
+    s49 = load s_slot+0 as i64
+    n49 = add s49, v49
+    store s_slot+0, n49 as i64
+    !v49
+    !s49
+    !n49
+    v50 = call @f50(50)
+    s50 = load s_slot+0 as i64
+    n50 = add s50, v50
+    store s_slot+0, n50 as i64
+    !v50
+    !s50
+    !n50
+    v51 = call @f51(51)
+    s51 = load s_slot+0 as i64
+    n51 = add s51, v51
+    store s_slot+0, n51 as i64
+    !v51
+    !s51
+    !n51
+    v52 = call @f52(52)
+    s52 = load s_slot+0 as i64
+    n52 = add s52, v52
+    store s_slot+0, n52 as i64
+    !v52
+    !s52
+    !n52
+    v53 = call @f53(53)
+    s53 = load s_slot+0 as i64
+    n53 = add s53, v53
+    store s_slot+0, n53 as i64
+    !v53
+    !s53
+    !n53
+    v54 = call @f54(54)
+    s54 = load s_slot+0 as i64
+    n54 = add s54, v54
+    store s_slot+0, n54 as i64
+    !v54
+    !s54
+    !n54
+    v55 = call @f55(55)
+    s55 = load s_slot+0 as i64
+    n55 = add s55, v55
+    store s_slot+0, n55 as i64
+    !v55
+    !s55
+    !n55
+    v56 = call @f56(56)
+    s56 = load s_slot+0 as i64
+    n56 = add s56, v56
+    store s_slot+0, n56 as i64
+    !v56
+    !s56
+    !n56
+    v57 = call @f57(57)
+    s57 = load s_slot+0 as i64
+    n57 = add s57, v57
+    store s_slot+0, n57 as i64
+    !v57
+    !s57
+    !n57
+    v58 = call @f58(58)
+    s58 = load s_slot+0 as i64
+    n58 = add s58, v58
+    store s_slot+0, n58 as i64
+    !v58
+    !s58
+    !n58
+    v59 = call @f59(59)
+    s59 = load s_slot+0 as i64
+    n59 = add s59, v59
+    store s_slot+0, n59 as i64
+    !v59
+    !s59
+    !n59
+    v60 = call @f60(60)
+    s60 = load s_slot+0 as i64
+    n60 = add s60, v60
+    store s_slot+0, n60 as i64
+    !v60
+    !s60
+    !n60
+    v61 = call @f61(61)
+    s61 = load s_slot+0 as i64
+    n61 = add s61, v61
+    store s_slot+0, n61 as i64
+    !v61
+    !s61
+    !n61
+    v62 = call @f62(62)
+    s62 = load s_slot+0 as i64
+    n62 = add s62, v62
+    store s_slot+0, n62 as i64
+    !v62
+    !s62
+    !n62
+    v63 = call @f63(63)
+    s63 = load s_slot+0 as i64
+    n63 = add s63, v63
+    store s_slot+0, n63 as i64
+    !v63
+    !s63
+    !n63
+    v64 = call @f64(64)
+    s64 = load s_slot+0 as i64
+    n64 = add s64, v64
+    store s_slot+0, n64 as i64
+    !v64
+    !s64
+    !n64
+    v65 = call @f65(65)
+    s65 = load s_slot+0 as i64
+    n65 = add s65, v65
+    store s_slot+0, n65 as i64
+    !v65
+    !s65
+    !n65
+    v66 = call @f66(66)
+    s66 = load s_slot+0 as i64
+    n66 = add s66, v66
+    store s_slot+0, n66 as i64
+    !v66
+    !s66
+    !n66
+    v67 = call @f67(67)
+    s67 = load s_slot+0 as i64
+    n67 = add s67, v67
+    store s_slot+0, n67 as i64
+    !v67
+    !s67
+    !n67
+    v68 = call @f68(68)
+    s68 = load s_slot+0 as i64
+    n68 = add s68, v68
+    store s_slot+0, n68 as i64
+    !v68
+    !s68
+    !n68
+    v69 = call @f69(69)
+    s69 = load s_slot+0 as i64
+    n69 = add s69, v69
+    store s_slot+0, n69 as i64
+    !v69
+    !s69
+    !n69
+    v70 = call @f70(70)
+    s70 = load s_slot+0 as i64
+    n70 = add s70, v70
+    store s_slot+0, n70 as i64
+    !v70
+    !s70
+    !n70
+    v71 = call @f71(71)
+    s71 = load s_slot+0 as i64
+    n71 = add s71, v71
+    store s_slot+0, n71 as i64
+    !v71
+    !s71
+    !n71
+    v72 = call @f72(72)
+    s72 = load s_slot+0 as i64
+    n72 = add s72, v72
+    store s_slot+0, n72 as i64
+    !v72
+    !s72
+    !n72
+    v73 = call @f73(73)
+    s73 = load s_slot+0 as i64
+    n73 = add s73, v73
+    store s_slot+0, n73 as i64
+    !v73
+    !s73
+    !n73
+    v74 = call @f74(74)
+    s74 = load s_slot+0 as i64
+    n74 = add s74, v74
+    store s_slot+0, n74 as i64
+    !v74
+    !s74
+    !n74
+    v75 = call @f75(75)
+    s75 = load s_slot+0 as i64
+    n75 = add s75, v75
+    store s_slot+0, n75 as i64
+    !v75
+    !s75
+    !n75
+    v76 = call @f76(76)
+    s76 = load s_slot+0 as i64
+    n76 = add s76, v76
+    store s_slot+0, n76 as i64
+    !v76
+    !s76
+    !n76
+    v77 = call @f77(77)
+    s77 = load s_slot+0 as i64
+    n77 = add s77, v77
+    store s_slot+0, n77 as i64
+    !v77
+    !s77
+    !n77
+    v78 = call @f78(78)
+    s78 = load s_slot+0 as i64
+    n78 = add s78, v78
+    store s_slot+0, n78 as i64
+    !v78
+    !s78
+    !n78
+    v79 = call @f79(79)
+    s79 = load s_slot+0 as i64
+    n79 = add s79, v79
+    store s_slot+0, n79 as i64
+    !v79
+    !s79
+    !n79
+    v80 = call @f80(80)
+    s80 = load s_slot+0 as i64
+    n80 = add s80, v80
+    store s_slot+0, n80 as i64
+    !v80
+    !s80
+    !n80
+    v81 = call @f81(81)
+    s81 = load s_slot+0 as i64
+    n81 = add s81, v81
+    store s_slot+0, n81 as i64
+    !v81
+    !s81
+    !n81
+    v82 = call @f82(82)
+    s82 = load s_slot+0 as i64
+    n82 = add s82, v82
+    store s_slot+0, n82 as i64
+    !v82
+    !s82
+    !n82
+    v83 = call @f83(83)
+    s83 = load s_slot+0 as i64
+    n83 = add s83, v83
+    store s_slot+0, n83 as i64
+    !v83
+    !s83
+    !n83
+    v84 = call @f84(84)
+    s84 = load s_slot+0 as i64
+    n84 = add s84, v84
+    store s_slot+0, n84 as i64
+    !v84
+    !s84
+    !n84
+    v85 = call @f85(85)
+    s85 = load s_slot+0 as i64
+    n85 = add s85, v85
+    store s_slot+0, n85 as i64
+    !v85
+    !s85
+    !n85
+    v86 = call @f86(86)
+    s86 = load s_slot+0 as i64
+    n86 = add s86, v86
+    store s_slot+0, n86 as i64
+    !v86
+    !s86
+    !n86
+    v87 = call @f87(87)
+    s87 = load s_slot+0 as i64
+    n87 = add s87, v87
+    store s_slot+0, n87 as i64
+    !v87
+    !s87
+    !n87
+    v88 = call @f88(88)
+    s88 = load s_slot+0 as i64
+    n88 = add s88, v88
+    store s_slot+0, n88 as i64
+    !v88
+    !s88
+    !n88
+    v89 = call @f89(89)
+    s89 = load s_slot+0 as i64
+    n89 = add s89, v89
+    store s_slot+0, n89 as i64
+    !v89
+    !s89
+    !n89
+    v90 = call @f90(90)
+    s90 = load s_slot+0 as i64
+    n90 = add s90, v90
+    store s_slot+0, n90 as i64
+    !v90
+    !s90
+    !n90
+    v91 = call @f91(91)
+    s91 = load s_slot+0 as i64
+    n91 = add s91, v91
+    store s_slot+0, n91 as i64
+    !v91
+    !s91
+    !n91
+    v92 = call @f92(92)
+    s92 = load s_slot+0 as i64
+    n92 = add s92, v92
+    store s_slot+0, n92 as i64
+    !v92
+    !s92
+    !n92
+    v93 = call @f93(93)
+    s93 = load s_slot+0 as i64
+    n93 = add s93, v93
+    store s_slot+0, n93 as i64
+    !v93
+    !s93
+    !n93
+    v94 = call @f94(94)
+    s94 = load s_slot+0 as i64
+    n94 = add s94, v94
+    store s_slot+0, n94 as i64
+    !v94
+    !s94
+    !n94
+    v95 = call @f95(95)
+    s95 = load s_slot+0 as i64
+    n95 = add s95, v95
+    store s_slot+0, n95 as i64
+    !v95
+    !s95
+    !n95
+    v96 = call @f96(96)
+    s96 = load s_slot+0 as i64
+    n96 = add s96, v96
+    store s_slot+0, n96 as i64
+    !v96
+    !s96
+    !n96
+    v97 = call @f97(97)
+    s97 = load s_slot+0 as i64
+    n97 = add s97, v97
+    store s_slot+0, n97 as i64
+    !v97
+    !s97
+    !n97
+    v98 = call @f98(98)
+    s98 = load s_slot+0 as i64
+    n98 = add s98, v98
+    store s_slot+0, n98 as i64
+    !v98
+    !s98
+    !n98
+    v99 = call @f99(99)
+    s99 = load s_slot+0 as i64
+    n99 = add s99, v99
+    store s_slot+0, n99 as i64
+    !v99
+    !s99
+    !n99
+    s = load s_slot+0 as i64
+    return s
+
+@g1() -> i64:
+L_ENTRY:
+    s_slot = stack_alloc 8
+    store s_slot+0, 0 as i64
+    v0 = call @f100(100)
+    s0 = load s_slot+0 as i64
+    n0 = add s0, v0
+    store s_slot+0, n0 as i64
+    !v0
+    !s0
+    !n0
+    v1 = call @f101(101)
+    s1 = load s_slot+0 as i64
+    n1 = add s1, v1
+    store s_slot+0, n1 as i64
+    !v1
+    !s1
+    !n1
+    v2 = call @f102(102)
+    s2 = load s_slot+0 as i64
+    n2 = add s2, v2
+    store s_slot+0, n2 as i64
+    !v2
+    !s2
+    !n2
+    v3 = call @f103(103)
+    s3 = load s_slot+0 as i64
+    n3 = add s3, v3
+    store s_slot+0, n3 as i64
+    !v3
+    !s3
+    !n3
+    v4 = call @f104(104)
+    s4 = load s_slot+0 as i64
+    n4 = add s4, v4
+    store s_slot+0, n4 as i64
+    !v4
+    !s4
+    !n4
+    v5 = call @f105(105)
+    s5 = load s_slot+0 as i64
+    n5 = add s5, v5
+    store s_slot+0, n5 as i64
+    !v5
+    !s5
+    !n5
+    v6 = call @f106(106)
+    s6 = load s_slot+0 as i64
+    n6 = add s6, v6
+    store s_slot+0, n6 as i64
+    !v6
+    !s6
+    !n6
+    v7 = call @f107(107)
+    s7 = load s_slot+0 as i64
+    n7 = add s7, v7
+    store s_slot+0, n7 as i64
+    !v7
+    !s7
+    !n7
+    v8 = call @f108(108)
+    s8 = load s_slot+0 as i64
+    n8 = add s8, v8
+    store s_slot+0, n8 as i64
+    !v8
+    !s8
+    !n8
+    v9 = call @f109(109)
+    s9 = load s_slot+0 as i64
+    n9 = add s9, v9
+    store s_slot+0, n9 as i64
+    !v9
+    !s9
+    !n9
+    v10 = call @f110(110)
+    s10 = load s_slot+0 as i64
+    n10 = add s10, v10
+    store s_slot+0, n10 as i64
+    !v10
+    !s10
+    !n10
+    v11 = call @f111(111)
+    s11 = load s_slot+0 as i64
+    n11 = add s11, v11
+    store s_slot+0, n11 as i64
+    !v11
+    !s11
+    !n11
+    v12 = call @f112(112)
+    s12 = load s_slot+0 as i64
+    n12 = add s12, v12
+    store s_slot+0, n12 as i64
+    !v12
+    !s12
+    !n12
+    v13 = call @f113(113)
+    s13 = load s_slot+0 as i64
+    n13 = add s13, v13
+    store s_slot+0, n13 as i64
+    !v13
+    !s13
+    !n13
+    v14 = call @f114(114)
+    s14 = load s_slot+0 as i64
+    n14 = add s14, v14
+    store s_slot+0, n14 as i64
+    !v14
+    !s14
+    !n14
+    v15 = call @f115(115)
+    s15 = load s_slot+0 as i64
+    n15 = add s15, v15
+    store s_slot+0, n15 as i64
+    !v15
+    !s15
+    !n15
+    v16 = call @f116(116)
+    s16 = load s_slot+0 as i64
+    n16 = add s16, v16
+    store s_slot+0, n16 as i64
+    !v16
+    !s16
+    !n16
+    v17 = call @f117(117)
+    s17 = load s_slot+0 as i64
+    n17 = add s17, v17
+    store s_slot+0, n17 as i64
+    !v17
+    !s17
+    !n17
+    v18 = call @f118(118)
+    s18 = load s_slot+0 as i64
+    n18 = add s18, v18
+    store s_slot+0, n18 as i64
+    !v18
+    !s18
+    !n18
+    v19 = call @f119(119)
+    s19 = load s_slot+0 as i64
+    n19 = add s19, v19
+    store s_slot+0, n19 as i64
+    !v19
+    !s19
+    !n19
+    v20 = call @f120(120)
+    s20 = load s_slot+0 as i64
+    n20 = add s20, v20
+    store s_slot+0, n20 as i64
+    !v20
+    !s20
+    !n20
+    v21 = call @f121(121)
+    s21 = load s_slot+0 as i64
+    n21 = add s21, v21
+    store s_slot+0, n21 as i64
+    !v21
+    !s21
+    !n21
+    v22 = call @f122(122)
+    s22 = load s_slot+0 as i64
+    n22 = add s22, v22
+    store s_slot+0, n22 as i64
+    !v22
+    !s22
+    !n22
+    v23 = call @f123(123)
+    s23 = load s_slot+0 as i64
+    n23 = add s23, v23
+    store s_slot+0, n23 as i64
+    !v23
+    !s23
+    !n23
+    v24 = call @f124(124)
+    s24 = load s_slot+0 as i64
+    n24 = add s24, v24
+    store s_slot+0, n24 as i64
+    !v24
+    !s24
+    !n24
+    v25 = call @f125(125)
+    s25 = load s_slot+0 as i64
+    n25 = add s25, v25
+    store s_slot+0, n25 as i64
+    !v25
+    !s25
+    !n25
+    v26 = call @f126(126)
+    s26 = load s_slot+0 as i64
+    n26 = add s26, v26
+    store s_slot+0, n26 as i64
+    !v26
+    !s26
+    !n26
+    v27 = call @f127(127)
+    s27 = load s_slot+0 as i64
+    n27 = add s27, v27
+    store s_slot+0, n27 as i64
+    !v27
+    !s27
+    !n27
+    v28 = call @f128(128)
+    s28 = load s_slot+0 as i64
+    n28 = add s28, v28
+    store s_slot+0, n28 as i64
+    !v28
+    !s28
+    !n28
+    v29 = call @f129(129)
+    s29 = load s_slot+0 as i64
+    n29 = add s29, v29
+    store s_slot+0, n29 as i64
+    !v29
+    !s29
+    !n29
+    v30 = call @f130(130)
+    s30 = load s_slot+0 as i64
+    n30 = add s30, v30
+    store s_slot+0, n30 as i64
+    !v30
+    !s30
+    !n30
+    v31 = call @f131(131)
+    s31 = load s_slot+0 as i64
+    n31 = add s31, v31
+    store s_slot+0, n31 as i64
+    !v31
+    !s31
+    !n31
+    v32 = call @f132(132)
+    s32 = load s_slot+0 as i64
+    n32 = add s32, v32
+    store s_slot+0, n32 as i64
+    !v32
+    !s32
+    !n32
+    v33 = call @f133(133)
+    s33 = load s_slot+0 as i64
+    n33 = add s33, v33
+    store s_slot+0, n33 as i64
+    !v33
+    !s33
+    !n33
+    v34 = call @f134(134)
+    s34 = load s_slot+0 as i64
+    n34 = add s34, v34
+    store s_slot+0, n34 as i64
+    !v34
+    !s34
+    !n34
+    v35 = call @f135(135)
+    s35 = load s_slot+0 as i64
+    n35 = add s35, v35
+    store s_slot+0, n35 as i64
+    !v35
+    !s35
+    !n35
+    v36 = call @f136(136)
+    s36 = load s_slot+0 as i64
+    n36 = add s36, v36
+    store s_slot+0, n36 as i64
+    !v36
+    !s36
+    !n36
+    v37 = call @f137(137)
+    s37 = load s_slot+0 as i64
+    n37 = add s37, v37
+    store s_slot+0, n37 as i64
+    !v37
+    !s37
+    !n37
+    v38 = call @f138(138)
+    s38 = load s_slot+0 as i64
+    n38 = add s38, v38
+    store s_slot+0, n38 as i64
+    !v38
+    !s38
+    !n38
+    v39 = call @f139(139)
+    s39 = load s_slot+0 as i64
+    n39 = add s39, v39
+    store s_slot+0, n39 as i64
+    !v39
+    !s39
+    !n39
+    v40 = call @f140(140)
+    s40 = load s_slot+0 as i64
+    n40 = add s40, v40
+    store s_slot+0, n40 as i64
+    !v40
+    !s40
+    !n40
+    v41 = call @f141(141)
+    s41 = load s_slot+0 as i64
+    n41 = add s41, v41
+    store s_slot+0, n41 as i64
+    !v41
+    !s41
+    !n41
+    v42 = call @f142(142)
+    s42 = load s_slot+0 as i64
+    n42 = add s42, v42
+    store s_slot+0, n42 as i64
+    !v42
+    !s42
+    !n42
+    v43 = call @f143(143)
+    s43 = load s_slot+0 as i64
+    n43 = add s43, v43
+    store s_slot+0, n43 as i64
+    !v43
+    !s43
+    !n43
+    v44 = call @f144(144)
+    s44 = load s_slot+0 as i64
+    n44 = add s44, v44
+    store s_slot+0, n44 as i64
+    !v44
+    !s44
+    !n44
+    v45 = call @f145(145)
+    s45 = load s_slot+0 as i64
+    n45 = add s45, v45
+    store s_slot+0, n45 as i64
+    !v45
+    !s45
+    !n45
+    v46 = call @f146(146)
+    s46 = load s_slot+0 as i64
+    n46 = add s46, v46
+    store s_slot+0, n46 as i64
+    !v46
+    !s46
+    !n46
+    v47 = call @f147(147)
+    s47 = load s_slot+0 as i64
+    n47 = add s47, v47
+    store s_slot+0, n47 as i64
+    !v47
+    !s47
+    !n47
+    v48 = call @f148(148)
+    s48 = load s_slot+0 as i64
+    n48 = add s48, v48
+    store s_slot+0, n48 as i64
+    !v48
+    !s48
+    !n48
+    v49 = call @f149(149)
+    s49 = load s_slot+0 as i64
+    n49 = add s49, v49
+    store s_slot+0, n49 as i64
+    !v49
+    !s49
+    !n49
+    v50 = call @f150(150)
+    s50 = load s_slot+0 as i64
+    n50 = add s50, v50
+    store s_slot+0, n50 as i64
+    !v50
+    !s50
+    !n50
+    v51 = call @f151(151)
+    s51 = load s_slot+0 as i64
+    n51 = add s51, v51
+    store s_slot+0, n51 as i64
+    !v51
+    !s51
+    !n51
+    v52 = call @f152(152)
+    s52 = load s_slot+0 as i64
+    n52 = add s52, v52
+    store s_slot+0, n52 as i64
+    !v52
+    !s52
+    !n52
+    v53 = call @f153(153)
+    s53 = load s_slot+0 as i64
+    n53 = add s53, v53
+    store s_slot+0, n53 as i64
+    !v53
+    !s53
+    !n53
+    v54 = call @f154(154)
+    s54 = load s_slot+0 as i64
+    n54 = add s54, v54
+    store s_slot+0, n54 as i64
+    !v54
+    !s54
+    !n54
+    v55 = call @f155(155)
+    s55 = load s_slot+0 as i64
+    n55 = add s55, v55
+    store s_slot+0, n55 as i64
+    !v55
+    !s55
+    !n55
+    v56 = call @f156(156)
+    s56 = load s_slot+0 as i64
+    n56 = add s56, v56
+    store s_slot+0, n56 as i64
+    !v56
+    !s56
+    !n56
+    v57 = call @f157(157)
+    s57 = load s_slot+0 as i64
+    n57 = add s57, v57
+    store s_slot+0, n57 as i64
+    !v57
+    !s57
+    !n57
+    v58 = call @f158(158)
+    s58 = load s_slot+0 as i64
+    n58 = add s58, v58
+    store s_slot+0, n58 as i64
+    !v58
+    !s58
+    !n58
+    v59 = call @f159(159)
+    s59 = load s_slot+0 as i64
+    n59 = add s59, v59
+    store s_slot+0, n59 as i64
+    !v59
+    !s59
+    !n59
+    v60 = call @f160(160)
+    s60 = load s_slot+0 as i64
+    n60 = add s60, v60
+    store s_slot+0, n60 as i64
+    !v60
+    !s60
+    !n60
+    v61 = call @f161(161)
+    s61 = load s_slot+0 as i64
+    n61 = add s61, v61
+    store s_slot+0, n61 as i64
+    !v61
+    !s61
+    !n61
+    v62 = call @f162(162)
+    s62 = load s_slot+0 as i64
+    n62 = add s62, v62
+    store s_slot+0, n62 as i64
+    !v62
+    !s62
+    !n62
+    v63 = call @f163(163)
+    s63 = load s_slot+0 as i64
+    n63 = add s63, v63
+    store s_slot+0, n63 as i64
+    !v63
+    !s63
+    !n63
+    v64 = call @f164(164)
+    s64 = load s_slot+0 as i64
+    n64 = add s64, v64
+    store s_slot+0, n64 as i64
+    !v64
+    !s64
+    !n64
+    v65 = call @f165(165)
+    s65 = load s_slot+0 as i64
+    n65 = add s65, v65
+    store s_slot+0, n65 as i64
+    !v65
+    !s65
+    !n65
+    v66 = call @f166(166)
+    s66 = load s_slot+0 as i64
+    n66 = add s66, v66
+    store s_slot+0, n66 as i64
+    !v66
+    !s66
+    !n66
+    v67 = call @f167(167)
+    s67 = load s_slot+0 as i64
+    n67 = add s67, v67
+    store s_slot+0, n67 as i64
+    !v67
+    !s67
+    !n67
+    v68 = call @f168(168)
+    s68 = load s_slot+0 as i64
+    n68 = add s68, v68
+    store s_slot+0, n68 as i64
+    !v68
+    !s68
+    !n68
+    v69 = call @f169(169)
+    s69 = load s_slot+0 as i64
+    n69 = add s69, v69
+    store s_slot+0, n69 as i64
+    !v69
+    !s69
+    !n69
+    v70 = call @f170(170)
+    s70 = load s_slot+0 as i64
+    n70 = add s70, v70
+    store s_slot+0, n70 as i64
+    !v70
+    !s70
+    !n70
+    v71 = call @f171(171)
+    s71 = load s_slot+0 as i64
+    n71 = add s71, v71
+    store s_slot+0, n71 as i64
+    !v71
+    !s71
+    !n71
+    v72 = call @f172(172)
+    s72 = load s_slot+0 as i64
+    n72 = add s72, v72
+    store s_slot+0, n72 as i64
+    !v72
+    !s72
+    !n72
+    v73 = call @f173(173)
+    s73 = load s_slot+0 as i64
+    n73 = add s73, v73
+    store s_slot+0, n73 as i64
+    !v73
+    !s73
+    !n73
+    v74 = call @f174(174)
+    s74 = load s_slot+0 as i64
+    n74 = add s74, v74
+    store s_slot+0, n74 as i64
+    !v74
+    !s74
+    !n74
+    v75 = call @f175(175)
+    s75 = load s_slot+0 as i64
+    n75 = add s75, v75
+    store s_slot+0, n75 as i64
+    !v75
+    !s75
+    !n75
+    v76 = call @f176(176)
+    s76 = load s_slot+0 as i64
+    n76 = add s76, v76
+    store s_slot+0, n76 as i64
+    !v76
+    !s76
+    !n76
+    v77 = call @f177(177)
+    s77 = load s_slot+0 as i64
+    n77 = add s77, v77
+    store s_slot+0, n77 as i64
+    !v77
+    !s77
+    !n77
+    v78 = call @f178(178)
+    s78 = load s_slot+0 as i64
+    n78 = add s78, v78
+    store s_slot+0, n78 as i64
+    !v78
+    !s78
+    !n78
+    v79 = call @f179(179)
+    s79 = load s_slot+0 as i64
+    n79 = add s79, v79
+    store s_slot+0, n79 as i64
+    !v79
+    !s79
+    !n79
+    v80 = call @f180(180)
+    s80 = load s_slot+0 as i64
+    n80 = add s80, v80
+    store s_slot+0, n80 as i64
+    !v80
+    !s80
+    !n80
+    v81 = call @f181(181)
+    s81 = load s_slot+0 as i64
+    n81 = add s81, v81
+    store s_slot+0, n81 as i64
+    !v81
+    !s81
+    !n81
+    v82 = call @f182(182)
+    s82 = load s_slot+0 as i64
+    n82 = add s82, v82
+    store s_slot+0, n82 as i64
+    !v82
+    !s82
+    !n82
+    v83 = call @f183(183)
+    s83 = load s_slot+0 as i64
+    n83 = add s83, v83
+    store s_slot+0, n83 as i64
+    !v83
+    !s83
+    !n83
+    v84 = call @f184(184)
+    s84 = load s_slot+0 as i64
+    n84 = add s84, v84
+    store s_slot+0, n84 as i64
+    !v84
+    !s84
+    !n84
+    v85 = call @f185(185)
+    s85 = load s_slot+0 as i64
+    n85 = add s85, v85
+    store s_slot+0, n85 as i64
+    !v85
+    !s85
+    !n85
+    v86 = call @f186(186)
+    s86 = load s_slot+0 as i64
+    n86 = add s86, v86
+    store s_slot+0, n86 as i64
+    !v86
+    !s86
+    !n86
+    v87 = call @f187(187)
+    s87 = load s_slot+0 as i64
+    n87 = add s87, v87
+    store s_slot+0, n87 as i64
+    !v87
+    !s87
+    !n87
+    v88 = call @f188(188)
+    s88 = load s_slot+0 as i64
+    n88 = add s88, v88
+    store s_slot+0, n88 as i64
+    !v88
+    !s88
+    !n88
+    v89 = call @f189(189)
+    s89 = load s_slot+0 as i64
+    n89 = add s89, v89
+    store s_slot+0, n89 as i64
+    !v89
+    !s89
+    !n89
+    v90 = call @f190(190)
+    s90 = load s_slot+0 as i64
+    n90 = add s90, v90
+    store s_slot+0, n90 as i64
+    !v90
+    !s90
+    !n90
+    v91 = call @f191(191)
+    s91 = load s_slot+0 as i64
+    n91 = add s91, v91
+    store s_slot+0, n91 as i64
+    !v91
+    !s91
+    !n91
+    v92 = call @f192(192)
+    s92 = load s_slot+0 as i64
+    n92 = add s92, v92
+    store s_slot+0, n92 as i64
+    !v92
+    !s92
+    !n92
+    v93 = call @f193(193)
+    s93 = load s_slot+0 as i64
+    n93 = add s93, v93
+    store s_slot+0, n93 as i64
+    !v93
+    !s93
+    !n93
+    v94 = call @f194(194)
+    s94 = load s_slot+0 as i64
+    n94 = add s94, v94
+    store s_slot+0, n94 as i64
+    !v94
+    !s94
+    !n94
+    v95 = call @f195(195)
+    s95 = load s_slot+0 as i64
+    n95 = add s95, v95
+    store s_slot+0, n95 as i64
+    !v95
+    !s95
+    !n95
+    v96 = call @f196(196)
+    s96 = load s_slot+0 as i64
+    n96 = add s96, v96
+    store s_slot+0, n96 as i64
+    !v96
+    !s96
+    !n96
+    v97 = call @f197(197)
+    s97 = load s_slot+0 as i64
+    n97 = add s97, v97
+    store s_slot+0, n97 as i64
+    !v97
+    !s97
+    !n97
+    v98 = call @f198(198)
+    s98 = load s_slot+0 as i64
+    n98 = add s98, v98
+    store s_slot+0, n98 as i64
+    !v98
+    !s98
+    !n98
+    v99 = call @f199(199)
+    s99 = load s_slot+0 as i64
+    n99 = add s99, v99
+    store s_slot+0, n99 as i64
+    !v99
+    !s99
+    !n99
+    s = load s_slot+0 as i64
+    return s
+
+@main() -> i32:
+L_ENTRY:
+    s_slot = stack_alloc 8
+    store s_slot+0, 0 as i64
+    v0 = call @g0()
+    s0 = load s_slot+0 as i64
+    n0 = add s0, v0
+    store s_slot+0, n0 as i64
+    !v0
+    !s0
+    !n0
+    v1 = call @g1()
+    s1 = load s_slot+0 as i64
+    n1 = add s1, v1
+    store s_slot+0, n1 as i64
+    !v1
+    !s1
+    !n1
+    s = load s_slot+0 as i64
+    r = and s, 255
+    !s
+    return r

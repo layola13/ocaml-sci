@@ -1,0 +1,3978 @@
+// sart round3 thread5/8 -- obj_encode with encode_inst + r/m
+// plan, wired to obj_parse ADT (round2 thread6, true .rti).
+// Source (read-only): sart-wt/lib/obj_encode.ml, 2811 lines,
+// sha256 8c2150bd53bbf5050b3c94b497572261a1be2434338c7937076ba
+// 97e9ff74657 (worktree bytes).
+// This round converts src 309-1509 (1201 lines: r/m plan,
+// emit_rm/emit_packed, cc table, encode_alu/mov/branch,
+// encode_inst full mnemonic table) plus prerequisites src
+// 23-67 (reg/pack helpers), encode_item glue (1646-1671),
+// bucket_of_parse_why (2629-2661) and entry points
+// encode_classified/encode/encode_string* (2703-2785, minus
+// streaming parse_fold fusion; see encode_item comment).
+// Base: round2 thread7 obj_encode_core.rt (1084 src lines:
+// sections/directives/build_elf/reject), assembled by
+// assemble.py with only the edits listed there -- notably the
+// mirror Directive enum is gone, encode_directive matches
+// obj_parse::Directive, and State regains rm_scratch/rm_*.
+// Still NOT converted: relax_text (1704-2017, 314 lines;
+// build_elf takes fixups as-is, fshort honoured but never set;
+// differential runs OCaml with SA_NO_REL8=1 for parity),
+// encode_feed sink route (2786-2811, 26 lines).
+//
+// Container semantics: as round2 thread6/7 (Hashtbl->HashMap,
+// Bytes+len->Vec<u8>+slen, list->Vec logical order, exception->
+// Result<_,String> with identical fail text). rm_scratch
+// Bytes.t(32) -> Vec<u8> fixed 32 in State; emit paths copy the
+// assembled instruction out of scratch via a small local Vec
+// (scratch and sections are both State fields). Default
+// immutable everywhere; mutation only via let mut / &mut.
+
+use std::collections::HashMap;
+use obj_parse::{Reg, Mem, Operand, Directive, Item};
+
+// ---------- section storage (src 68-147) ----------
+
+#[derive(Clone, Drop)]
+pub struct Section {
+    pub sname: String,
+    pub sbytes: Vec<u8>, // materialised bytes; may lag slen (.bss)
+    pub slen: i64,
+    pub salign: i64, // bytes
+    pub spresent: bool,
+}
+
+impl Section {
+    pub fn new(name: &str, cap: i64) -> Section {
+        Section {
+            sname: String::from(name),
+            sbytes: Vec::with_capacity(if cap > 0 { cap as usize } else { 0 }),
+            slen: 0,
+            salign: 1,
+            spresent: false,
+        }
+    }
+}
+
+// Vec growth replaces sec_ensure; only the .bss gap (slen past
+// materialised bytes) needs explicit zero-fill before a write.
+fn sec_materialise(sec: &mut Section) {
+    if (sec.sbytes.len() as i64) < sec.slen {
+        sec.sbytes.resize(sec.slen as usize, 0u8);
+    }
+}
+
+pub fn sec_add_bytes(sec: &mut Section, b: &[u8]) {
+    sec_materialise(sec);
+    sec.sbytes.extend_from_slice(b);
+    sec.slen += b.len() as i64;
+}
+
+pub fn sec_add_string(sec: &mut Section, s: &str) {
+    sec_add_bytes(sec, s.as_bytes());
+}
+
+pub fn sec_add_subbytes(sec: &mut Section, b: &[u8], off: i64, n: i64) {
+    sec_add_bytes(sec, &b[off as usize..(off + n) as usize]);
+}
+
+pub fn sec_add_char(sec: &mut Section, c: u8) {
+    sec_materialise(sec);
+    sec.sbytes.push(c);
+    sec.slen += 1;
+}
+
+// direct little-endian writes at slen (src add_imm)
+pub fn add_imm(sec: &mut Section, n: i64, v: i64) {
+    if n <= 0 { return; }
+    sec_materialise(sec);
+    let mut i: i64 = 0;
+    while i < n {
+        sec.sbytes.push(((v >> (8 * i)) & 0xff) as u8);
+        i += 1;
+    }
+    sec.slen += n;
+}
+
+pub fn add_fill_char(sec: &mut Section, fill: u8, n: i64) {
+    if n > 0 {
+        sec_materialise(sec);
+        let mut i: i64 = 0;
+        while i < n { sec.sbytes.push(fill); i += 1; }
+        sec.slen += n;
+    }
+}
+
+pub fn add_fill_pattern(sec: &mut Section, count: i64, size: i64, value: i64) {
+    if count > 0 {
+        sec_materialise(sec);
+        let mut r: i64 = 0;
+        while r < count {
+            let mut i: i64 = 0;
+            while i < size {
+                sec.sbytes.push(((value >> (8 * i)) & 0xff) as u8);
+                i += 1;
+            }
+            r += 1;
+        }
+        sec.slen += count * size;
+    }
+}
+
+pub fn fits_i32(v: i64) -> bool { v >= -2147483648 && v <= 2147483647 }
+pub fn fits_u32(v: i64) -> bool { v >= 0 && v <= 4294967295 }
+
+pub fn check_imm_width(width: i64, v: i64) -> Result<(), String> {
+    let ok: bool = match width {
+        8 => v >= -128 && v <= 255,
+        16 => v >= -32768 && v <= 65535,
+        32 => fits_i32(v) || fits_u32(v),
+        64 => true,
+        _ => false,
+    };
+    if ok { Ok(()) } else {
+        Err(format!("immediate {} does not fit {} bits", v, width))
+    }
+}
+
+pub fn check_imm_sext(width: i64, v: i64) -> Result<(), String> {
+    if width == 64 && !fits_i32(v) {
+        return Err(format!(
+            "immediate {} does not fit sign-extended 32 bits", v));
+    }
+    check_imm_width(width, v)
+}
+
+// ---------- reloc / fixup / align records (src 175-203) ----------
+
+#[derive(Clone, Drop)]
+pub struct Reloc {
+    pub rsec: String,
+    pub roff: i64, // remapped by rel8 relaxation (not in subset)
+    pub rtype: i64,
+    pub rlabel: String,
+    pub radd: i64,
+}
+
+#[derive(Clone, Drop)]
+pub struct Fixup {
+    pub fsec: String,
+    pub foff: i64,   // offset of the rel field
+    pub fstart: i64, // instruction start offset
+    pub fkind: i64,  // 0 = call, 1 = jmp, 2+cc = jcc
+    pub fshort: bool, // relaxed to rel8 (set only by relax_text)
+    pub flabel: String,
+    pub fplt: bool, // call/jmp: PLT32 unless .L-internal
+}
+
+#[derive(Clone, Drop)]
+pub struct AlignRec {
+    pub asec: String,
+    pub astart: i64,
+    pub apad: i64,
+    pub aalign: i64,
+    pub aseq: i64,
+}
+
+// ---------- state (src 204-255) ----------
+
+#[derive(Drop)]
+pub struct State {
+    pub sections: HashMap<String, Section>,
+    pub sec_order: Vec<String>, // creation order (src: reversed)
+    pub cur: String,
+    pub cur_no_inst: bool,
+    pub sec_stack: Vec<String>, // .pushsection stack, top = last
+    pub sec_group: HashMap<String, String>, // section -> COMDAT sig
+    pub group_order: Vec<String>, // sigs, creation order
+    pub hiddens: HashMap<String, ()>,
+    pub text_hint: i64,
+    pub labels: HashMap<String, (String, i64)>,
+    pub label_order: Vec<String>, // definition order, no .L labels
+    pub globals: HashMap<String, ()>,
+    pub weaks: HashMap<String, ()>,
+    pub types: HashMap<String, String>,
+    pub aliases: HashMap<String, String>,
+    pub alias_order: Vec<String>,
+    pub relocs: Vec<Reloc>,   // emission order (src: reversed)
+    pub fixups: Vec<Fixup>,   // emission order
+    pub aligns: Vec<AlignRec>, // emission order
+    pub label_seq: HashMap<String, i64>,
+    pub seq: i64,
+    pub referenced: HashMap<String, ()>,
+    pub ref_order: Vec<String>, // first-reference order
+    pub reject_bucket: Option<String>,
+    // whole-instruction scratch (src 240-255): rm_plan_into
+    // writes modrm/sib/disp at RM_HEAD, emit_rm back-fills
+    // legacy/REX/opcode into the head room and appends the
+    // immediate. Not reentrant: emit_rm/emit_packed are the
+    // only consumers, each consumes immediately.
+    pub rm_scratch: Vec<u8>, // fixed 32 bytes
+    pub rm_len: i64,
+    pub rm_rex_b: bool,
+    pub rm_rex_x: bool,
+    pub rm_force_rex: bool,
+    // pending r/m relocation, flattened scalars: off < 0 = none
+    pub rm_reloc_off: i64,
+    pub rm_reloc_ty: i64,
+    pub rm_reloc_label: String,
+    pub rm_reloc_add: i64,
+}
+
+pub fn new_state(src_len: i64) -> State {
+    let hint: i64 = src_len / 4;
+    State {
+        sections: HashMap::new(),
+        sec_order: Vec::new(),
+        cur: String::from(".text"),
+        cur_no_inst: false,
+        sec_stack: Vec::new(),
+        sec_group: HashMap::new(),
+        group_order: Vec::new(),
+        hiddens: HashMap::new(),
+        text_hint: if hint > 8388608 { 8388608 } else { hint },
+        labels: HashMap::new(),
+        label_order: Vec::new(),
+        globals: HashMap::new(),
+        weaks: HashMap::new(),
+        types: HashMap::new(),
+        aliases: HashMap::new(),
+        alias_order: Vec::new(),
+        relocs: Vec::new(),
+        fixups: Vec::new(),
+        aligns: Vec::new(),
+        label_seq: HashMap::new(),
+        seq: 0,
+        referenced: HashMap::new(),
+        ref_order: Vec::new(),
+        reject_bucket: None,
+        rm_scratch: vec![0u8; 32],
+        rm_len: 0,
+        rm_rex_b: false,
+        rm_rex_x: false,
+        rm_force_rex: false,
+        rm_reloc_off: -1,
+        rm_reloc_ty: 0,
+        rm_reloc_label: String::new(),
+        rm_reloc_add: 0,
+    }
+}
+
+fn has(m: &HashMap<String, ()>, name: &str) -> bool {
+    m.contains_key(name)
+}
+
+fn starts_with(s: &str, p: &str) -> bool {
+    let (sb, pb) = (s.as_bytes(), p.as_bytes());
+    if sb.len() < pb.len() { return false; }
+    let mut i: usize = 0;
+    while i < pb.len() {
+        if sb[i] != pb[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+// (SHT type, SHF flags); src section_props 257-271. The OCaml
+// prefix test requires strictly longer than the prefix.
+pub fn section_props(name: &str) -> Result<(i64, i64), String> {
+    match name {
+        ".text" => Ok((1, 0x6)),
+        ".rodata" => Ok((1, 0x2)),
+        ".data" => Ok((1, 0x3)),
+        ".bss" => Ok((8, 0x3)),
+        ".data.rel.ro" => Ok((1, 0x3)),
+        ".note.GNU-stack" => Ok((1, 0x0)),
+        _ => {
+            let pre = |p: &str| name.len() > p.len() && starts_with(name, p);
+            if pre(".text.") { Ok((1, 0x6)) }
+            else if pre(".rodata.") { Ok((1, 0x2)) }
+            else if pre(".data.") { Ok((1, 0x3)) }
+            else { Err(format!("unsupported section {}", name)) }
+        }
+    }
+}
+
+pub fn ensure_section(st: &mut State, name: &str) -> Result<(), String> {
+    if !st.sections.contains_key(name) {
+        section_props(name)?;
+        let cap: i64 = if name == ".text" && st.text_hint > 1024 {
+            st.text_hint
+        } else { 1024 };
+        st.sections.insert(String::from(name), Section::new(name, cap));
+        st.sec_order.push(String::from(name));
+    }
+    Ok(())
+}
+
+pub fn section_mut<'a>(st: &'a mut State, name: &str)
+    -> Result<&'a mut Section, String> {
+    ensure_section(st, name)?;
+    match st.sections.get_mut(name) {
+        Some(s) => Ok(s),
+        None => Err(format!("internal: unknown section {}", name)),
+    }
+}
+
+pub fn cur_section_mut(st: &mut State) -> Result<&mut Section, String> {
+    let name: String = st.cur.clone();
+    section_mut(st, &name)
+}
+
+pub fn reference(st: &mut State, name: &str) {
+    if !has(&st.referenced, name) {
+        st.referenced.insert(String::from(name), ());
+        st.ref_order.push(String::from(name));
+    }
+}
+
+pub fn is_local_label(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() >= 2 && b[0] == b'.' && b[1] == b'L'
+}
+
+pub fn push_reloc(st: &mut State, r: Reloc) { st.relocs.push(r); }
+pub fn push_fixup(st: &mut State, f: Fixup) { st.fixups.push(f); }
+
+// ---------- directives / items (src 1510-1672) ----------
+// Directive is obj_parse::Directive (no mirror enum).
+
+pub fn switch_section(st: &mut State, name: &str,
+                      group: Option<String>) -> Result<(), String> {
+    ensure_section(st, name)?;
+    match st.sections.get_mut(name) {
+        Some(s) => s.spresent = true,
+        None => {}
+    }
+    match group {
+        Some(sig) => {
+            match st.sec_group.get(name) {
+                Some(prev) => {
+                    if *prev != sig {
+                        return Err(format!(
+                            "section {} in two COMDAT groups {}/{}",
+                            name, prev, sig));
+                    }
+                }
+                None => {
+                    st.sec_group.insert(String::from(name), sig.clone());
+                    let mut seen: bool = false;
+                    let mut i: usize = 0;
+                    while i < st.group_order.len() {
+                        if st.group_order[i] == sig { seen = true; }
+                        i += 1;
+                    }
+                    if !seen { st.group_order.push(sig); }
+                }
+            }
+        }
+        None => {}
+    }
+    st.cur = String::from(name);
+    st.cur_no_inst = name == ".bss" || name == ".note.GNU-stack";
+    Ok(())
+}
+
+fn cur_present(st: &mut State) -> Result<(), String> {
+    let sec = cur_section_mut(st)?;
+    sec.spresent = true;
+    Ok(())
+}
+
+fn reject_in_cur(st: &State, what: &str) -> Result<(), String> {
+    if st.cur == ".note.GNU-stack" || st.cur == ".bss" {
+        Err(format!("{} in {} section", what, st.cur))
+    } else { Ok(()) }
+}
+
+// shared D_p2align / D_align body
+fn do_align(st: &mut State, align: i64) -> Result<(), String> {
+    let cur: String = st.cur.clone();
+    let (len, pad) = {
+        let sec = cur_section_mut(st)?;
+        sec.spresent = true;
+        if align > sec.salign { sec.salign = align; }
+        let len: i64 = sec.slen;
+        let pad: i64 = (align - (len % align)) % align;
+        if cur == ".bss" {
+            sec.slen += pad;
+        } else {
+            let fill: u8 = if cur == ".text" { 0x90 } else { 0 };
+            add_fill_char(sec, fill, pad);
+        }
+        (len, pad)
+    };
+    st.seq += 1;
+    let seq: i64 = st.seq;
+    st.aligns.push(AlignRec {
+        asec: cur, astart: len, apad: pad, aalign: align, aseq: seq,
+    });
+    Ok(())
+}
+
+pub fn encode_directive(st: &mut State, d: Directive)
+    -> Result<(), String> {
+    match d {
+        Directive::D_intel_syntax => Ok(()),
+        Directive::D_text => {
+            st.cur = String::from(".text");
+            st.cur_no_inst = false;
+            cur_present(st)
+        }
+        Directive::D_section(name, group) => switch_section(st, &name, group),
+        Directive::D_pushsection(name, group) => {
+            let prev: String = st.cur.clone();
+            st.sec_stack.push(prev);
+            switch_section(st, &name, group)
+        }
+        Directive::D_popsection => {
+            match st.sec_stack.pop() {
+                Some(prev) => switch_section(st, &prev, None),
+                None => Err(String::from(".popsection without .pushsection")),
+            }
+        }
+        Directive::D_hidden(name) => { st.hiddens.insert(name, ()); Ok(()) }
+        Directive::D_globl(name) => { st.globals.insert(name, ()); Ok(()) }
+        Directive::D_weak(name) => { st.weaks.insert(name, ()); Ok(()) }
+        Directive::D_type(name, ty) => { st.types.insert(name, ty); Ok(()) }
+        Directive::D_set(name, target) => {
+            match st.aliases.get(&name) {
+                Some(prev) => {
+                    if *prev != target {
+                        Err(format!("duplicate .set alias {}", name))
+                    } else { Ok(()) }
+                }
+                None => {
+                    st.aliases.insert(name.clone(), target);
+                    st.alias_order.push(name);
+                    Ok(())
+                }
+            }
+        }
+        Directive::D_p2align(n) => do_align(st, 1i64 << n),
+        Directive::D_ascii(bytes) => {
+            reject_in_cur(st, ".ascii")?;
+            let sec = cur_section_mut(st)?;
+            sec.spresent = true;
+            sec_add_bytes(sec, &bytes);
+            Ok(())
+        }
+        Directive::D_byte(v) => {
+            reject_in_cur(st, ".byte")?;
+            let sec = cur_section_mut(st)?;
+            sec.spresent = true;
+            sec_add_char(sec, (v & 0xff) as u8);
+            Ok(())
+        }
+        Directive::D_quad_imm(v) => {
+            reject_in_cur(st, ".quad")?;
+            let sec = cur_section_mut(st)?;
+            sec.spresent = true;
+            add_imm(sec, 8, v);
+            Ok(())
+        }
+        Directive::D_quad_label(label) => {
+            reject_in_cur(st, ".quad label")?;
+            reference(st, &label);
+            let cur: String = st.cur.clone();
+            let off: i64 = {
+                let sec = cur_section_mut(st)?;
+                sec.spresent = true;
+                let off: i64 = sec.slen;
+                add_imm(sec, 8, 0);
+                off
+            };
+            st.relocs.push(Reloc {
+                rsec: cur, roff: off, rtype: 1, // R_X86_64_64
+                rlabel: label, radd: 0,
+            });
+            Ok(())
+        }
+        Directive::D_data(size, vals) => {
+            reject_in_cur(st, "data directive")?;
+            // src interleaves check+write per value
+            let sec = cur_section_mut(st)?;
+            sec.spresent = true;
+            let mut i: usize = 0;
+            while i < vals.len() {
+                check_imm_width(size * 8, vals[i])?;
+                add_imm(sec, size, vals[i]);
+                i += 1;
+            }
+            Ok(())
+        }
+        Directive::D_zero(n) => {
+            if st.cur == ".note.GNU-stack" {
+                return Err(String::from(".zero in .note.GNU-stack"));
+            }
+            let is_bss: bool = st.cur == ".bss";
+            let sec = cur_section_mut(st)?;
+            sec.spresent = true;
+            // NOBITS: advance length only, never materialise
+            if is_bss { sec.slen += n; } else { add_fill_char(sec, 0, n); }
+            Ok(())
+        }
+        Directive::D_align(align) => do_align(st, align),
+        Directive::D_fill(count, size, value) => {
+            reject_in_cur(st, ".fill")?;
+            if count < 0 || count > 16777216 || size < 1 || size > 8 {
+                return Err(format!("bad .fill {},{}", count, size));
+            }
+            let sec = cur_section_mut(st)?;
+            sec.spresent = true;
+            add_fill_pattern(sec, count, size, value);
+            Ok(())
+        }
+    }
+}
+
+// encode_item Label_def arm (src 1647-1663); full
+// encode_item dispatch is in the inst fragment below.
+pub fn define_label(st: &mut State, name: &str) -> Result<(), String> {
+    let cur: String = st.cur.clone();
+    let off: i64 = {
+        let sec = cur_section_mut(st)?;
+        sec.spresent = true;
+        sec.slen
+    };
+    if st.labels.contains_key(name) {
+        return Err(format!("duplicate label {}", name));
+    }
+    st.labels.insert(String::from(name), (cur, off));
+    st.seq += 1;
+    let seq: i64 = st.seq;
+    st.label_seq.insert(String::from(name), seq);
+    // .L labels never enter the symbol table
+    if !is_local_label(name) {
+        st.label_order.push(String::from(name));
+    }
+    Ok(())
+}
+
+// ---------- registers / packed bytes (src 23-67) ----------
+// Operand ADT is obj_parse's (Reg/Mem/Operand, round2 thread6
+// .rti); no mirror types. Default immutable; mutation only via
+// &mut State / let mut locals. fail "..." -> Err(format!(...))
+// with identical text; callers propagate with `?`.
+
+pub fn reg_index(r: &Reg) -> i64 { r.rindex }
+pub fn is_xmm(r: &Reg) -> bool { r.rwidth == 128 }
+
+// byte registers spl/bpl/sil/dil and r8b..r15b need a REX byte
+pub fn is_high_byte(r: &Reg) -> bool {
+    r.rwidth == 8
+        && (r.rname == "ah" || r.rname == "ch"
+            || r.rname == "dh" || r.rname == "bh")
+}
+
+pub fn reg_needs_rex(r: &Reg) -> bool {
+    r.rwidth == 8 && reg_index(r) >= 4 && !is_high_byte(r)
+}
+
+pub fn fits_i8(v: i64) -> bool { v >= -128 && v <= 127 }
+
+// packed byte sequence in one i64: bytes LE in low 32 bits,
+// length in bits 32+; no cons per prefix/opcode byte
+pub fn pack1(b: i64) -> i64 { b | (1i64 << 32) }
+pub fn pack2(a: i64, b: i64) -> i64 { a | (b << 8) | (2i64 << 32) }
+pub fn pack3(a: i64, b: i64, c: i64) -> i64 {
+    a | (b << 8) | (c << 16) | (3i64 << 32)
+}
+pub fn append_packed(p: i64, q: i64) -> i64 {
+    (p & 0xffffffff)
+        | ((q & 0xffffffff) << (8 * (p >> 32)))
+        | (((p >> 32) + (q >> 32)) << 32)
+}
+
+// ---------- r/m operand plan (scratch, direct write) ----------
+// src 309-628. rm_scratch: Bytes.t 32 -> Vec<u8> fixed 32 in
+// State (let mut through &mut State); rm_* scalars unchanged.
+
+pub fn scale_bits(s: i64) -> Result<i64, String> {
+    match s {
+        1 => Ok(0), 2 => Ok(1), 4 => Ok(2), 8 => Ok(3),
+        _ => Err(format!("bad scale {}", s)),
+    }
+}
+
+// scratch writers: return the offset just past the last byte.
+pub fn scratch_put_packed(scr: &mut Vec<u8>, off: i64, p: i64) -> i64 {
+    let n: i64 = p >> 32;
+    let mut i: i64 = 0;
+    while i < n {
+        scr[(off + i) as usize] = ((p >> (8 * i)) & 0xff) as u8;
+        i += 1;
+    }
+    off + n
+}
+
+pub fn scratch_put_imm(scr: &mut Vec<u8>, off: i64, n: i64, v: i64)
+    -> i64 {
+    let mut k: i64 = 0;
+    while k < n {
+        scr[(off + k) as usize] = ((v >> (8 * k)) & 0xff) as u8;
+        k += 1;
+    }
+    off + n
+}
+
+pub fn modrm_byte(reg_idx: i64, md: i64, rm: i64) -> i64 {
+    (md << 6) | ((reg_idx & 7) << 3) | (rm & 7)
+}
+
+pub fn sib_byte(scale: i64, idx: i64, base: i64) -> Result<i64, String> {
+    Ok((scale_bits(scale)? << 6) | ((idx & 7) << 3) | (base & 7))
+}
+
+pub fn check_addr_reg(r: &Reg) -> Result<i64, String> {
+    if r.rwidth != 64 {
+        return Err(format!("address register {} is not 64-bit", r.rname));
+    }
+    Ok(reg_index(r))
+}
+
+// head room reserved before the r/m plan for legacy+REX+opcode
+// (at most 3+1+3 bytes on every emit_rm call site)
+pub const RM_HEAD: i64 = 8;
+
+// Fill st.rm_scratch[off..off+rm_len) with modrm[/sib][/disp] and
+// the rex/reloc side fields (rm_reloc_off relative to off).
+pub fn mem_plan_into(st: &mut State, off: i64, m: &Mem, reg_idx: i64)
+    -> Result<(), String> {
+    st.rm_rex_b = false;
+    st.rm_rex_x = false;
+    st.rm_force_rex = false;
+    st.rm_reloc_off = -1;
+    if let Some(label) = &m.mrip_label {
+        if m.mbase.is_some() || m.mindex.is_some() {
+            return Err(String::from("rip-relative with base/index"));
+        }
+        st.rm_scratch[off as usize] = modrm_byte(reg_idx, 0, 5) as u8;
+        scratch_put_imm(&mut st.rm_scratch, off + 1, 4, 0);
+        st.rm_len = 5;
+        st.rm_reloc_off = 1;
+        st.rm_reloc_ty = 2;
+        st.rm_reloc_label = label.clone();
+        st.rm_reloc_add = m.mdisp - 4;
+        return Ok(());
+    }
+    if let Some(label) = &m.mlabel {
+        if m.mbase.is_some() || m.mindex.is_some() {
+            return Err(String::from(
+                "label with base/index in mem operand"));
+        }
+        st.rm_scratch[off as usize] = modrm_byte(reg_idx, 0, 4) as u8;
+        st.rm_scratch[(off + 1) as usize] = sib_byte(1, 4, 5)? as u8;
+        scratch_put_imm(&mut st.rm_scratch, off + 2, 4, 0);
+        st.rm_len = 6;
+        st.rm_reloc_off = 2;
+        st.rm_reloc_ty = 11;
+        st.rm_reloc_label = label.clone();
+        st.rm_reloc_add = m.mdisp;
+        return Ok(());
+    }
+    match (&m.mbase, &m.mindex) {
+        (None, None) => {
+            if !fits_i32(m.mdisp) {
+                return Err(String::from(
+                    "absolute disp does not fit 32 bits"));
+            }
+            st.rm_scratch[off as usize] =
+                modrm_byte(reg_idx, 0, 4) as u8;
+            st.rm_scratch[(off + 1) as usize] =
+                sib_byte(1, 4, 5)? as u8;
+            scratch_put_imm(&mut st.rm_scratch, off + 2, 4, m.mdisp);
+            st.rm_len = 6;
+        }
+        (None, Some((idx, scale))) => {
+            let ii: i64 = check_addr_reg(idx)?;
+            if ii == 4 {
+                return Err(String::from(
+                    "rsp cannot be an index register"));
+            }
+            if !fits_i32(m.mdisp) {
+                return Err(String::from("disp does not fit 32 bits"));
+            }
+            st.rm_scratch[off as usize] =
+                modrm_byte(reg_idx, 0, 4) as u8;
+            st.rm_scratch[(off + 1) as usize] =
+                sib_byte(*scale, ii, 5)? as u8;
+            scratch_put_imm(&mut st.rm_scratch, off + 2, 4, m.mdisp);
+            st.rm_len = 6;
+            st.rm_rex_x = ii >= 8;
+        }
+        (Some(base), index) => {
+            let bi: i64 = check_addr_reg(base)?;
+            let disp: i64 = m.mdisp;
+            let (md, disp_n): (i64, i64) =
+                if disp == 0 && (bi & 7) != 5 { (0, 0) }
+                else if fits_i8(disp) { (1, 1) }
+                else if fits_i32(disp) { (2, 4) }
+                else {
+                    return Err(String::from(
+                        "disp does not fit 32 bits"));
+                };
+            match index {
+                Some((idx, scale)) => {
+                    let ii: i64 = check_addr_reg(idx)?;
+                    if ii == 4 {
+                        return Err(String::from(
+                            "rsp cannot be an index register"));
+                    }
+                    st.rm_scratch[off as usize] =
+                        modrm_byte(reg_idx, md, 4) as u8;
+                    st.rm_scratch[(off + 1) as usize] =
+                        sib_byte(*scale, ii, bi)? as u8;
+                    scratch_put_imm(&mut st.rm_scratch, off + 2,
+                                    disp_n, disp);
+                    st.rm_len = 2 + disp_n;
+                    st.rm_rex_b = bi >= 8;
+                    st.rm_rex_x = ii >= 8;
+                }
+                None => {
+                    if (bi & 7) == 4 {
+                        st.rm_scratch[off as usize] =
+                            modrm_byte(reg_idx, md, 4) as u8;
+                        st.rm_scratch[(off + 1) as usize] =
+                            sib_byte(1, 4, bi)? as u8;
+                        scratch_put_imm(&mut st.rm_scratch, off + 2,
+                                        disp_n, disp);
+                        st.rm_len = 2 + disp_n;
+                    } else {
+                        st.rm_scratch[off as usize] =
+                            modrm_byte(reg_idx, md, bi) as u8;
+                        scratch_put_imm(&mut st.rm_scratch, off + 1,
+                                        disp_n, disp);
+                        st.rm_len = 1 + disp_n;
+                    }
+                    st.rm_rex_b = bi >= 8;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn rm_plan_into(st: &mut State, off: i64, reg_idx: i64,
+                    op: &Operand) -> Result<(), String> {
+    match op {
+        Operand::Reg(r) => {
+            let i: i64 = reg_index(r);
+            st.rm_scratch[off as usize] =
+                (0xc0 | ((reg_idx & 7) << 3) | (i & 7)) as u8;
+            st.rm_len = 1;
+            st.rm_rex_b = i >= 8;
+            st.rm_rex_x = false;
+            st.rm_reloc_off = -1;
+            st.rm_force_rex = reg_needs_rex(r);
+            Ok(())
+        }
+        Operand::Mem(m) => mem_plan_into(st, off, m, reg_idx),
+        _ => Err(String::from("operand is not reg/mem")),
+    }
+}
+
+// Emit legacy prefixes + REX + opcode + r/m plan + immediate into
+// the current section, recording any relocation. The whole
+// instruction is assembled in rm_scratch and copied once (via a
+// small local Vec: rm_scratch and sections are both State fields,
+// so the copy cannot borrow both at once in rattle).
+pub fn emit_rm(st: &mut State, legacy: i64, w: bool, reg_idx: i64,
+               opcode: i64, rm: &Operand, imm_n: i64, imm_v: i64,
+               force_rex: bool) -> Result<(), String> {
+    rm_plan_into(st, RM_HEAD, reg_idx, rm)?;
+    let rex_r: bool = reg_idx >= 8;
+    let has_rex: bool = w || rex_r || st.rm_rex_x || st.rm_rex_b
+        || force_rex || st.rm_force_rex;
+    let legacy_len: i64 = legacy >> 32;
+    let opcode_len: i64 = opcode >> 32;
+    let prefix_len: i64 =
+        legacy_len + (if has_rex { 1 } else { 0 }) + opcode_len;
+    if prefix_len > RM_HEAD {
+        return Err(String::from(
+            "instruction prefix exceeds scratch head"));
+    }
+    let start: i64 = RM_HEAD - prefix_len;
+    let mut pos: i64 = scratch_put_packed(&mut st.rm_scratch, start,
+                                          legacy);
+    if has_rex {
+        st.rm_scratch[pos as usize] = (0x40
+            | (if w { 8 } else { 0 })
+            | (if rex_r { 4 } else { 0 })
+            | (if st.rm_rex_x { 2 } else { 0 })
+            | (if st.rm_rex_b { 1 } else { 0 })) as u8;
+        pos += 1;
+    }
+    pos = scratch_put_packed(&mut st.rm_scratch, pos, opcode);
+    // pos = RM_HEAD here by construction of prefix_len
+    let total: i64 = prefix_len + st.rm_len + imm_n;
+    if imm_n > 0 {
+        scratch_put_imm(&mut st.rm_scratch, pos + st.rm_len,
+                        imm_n, imm_v);
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    while i < total {
+        bytes.push(st.rm_scratch[(start + i) as usize]);
+        i += 1;
+    }
+    let cur: String = st.cur.clone();
+    let plan_off: i64 = {
+        let sec = cur_section_mut(st)?;
+        let plan_off: i64 = sec.slen + prefix_len;
+        sec_add_bytes(sec, &bytes);
+        plan_off
+    };
+    if st.rm_reloc_off >= 0 {
+        let label: String = st.rm_reloc_label.clone();
+        reference(st, &label);
+        // PC32 addend is relative to the disp32 field, but the CPU
+        // displacement is relative to the end of the whole
+        // instruction: a trailing immediate must come off the
+        // addend too (src comment, sa_heap_mt misjudgement).
+        let radd: i64 = if st.rm_reloc_ty == 2 {
+            st.rm_reloc_add - imm_n
+        } else {
+            st.rm_reloc_add
+        };
+        st.relocs.push(Reloc {
+            rsec: cur,
+            roff: plan_off + st.rm_reloc_off,
+            rtype: st.rm_reloc_ty,
+            rlabel: label,
+            radd,
+        });
+    }
+    Ok(())
+}
+
+pub fn emit_packed(st: &mut State, p: i64) -> Result<(), String> {
+    scratch_put_packed(&mut st.rm_scratch, 0, p);
+    let n: i64 = p >> 32;
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    while i < n {
+        bytes.push(st.rm_scratch[i as usize]);
+        i += 1;
+    }
+    let sec = cur_section_mut(st)?;
+    sec_add_bytes(sec, &bytes);
+    Ok(())
+}
+
+pub fn emit_packed_imm(st: &mut State, p: i64, n: i64, v: i64)
+    -> Result<(), String> {
+    let pos: i64 = scratch_put_packed(&mut st.rm_scratch, 0, p);
+    scratch_put_imm(&mut st.rm_scratch, pos, n, v);
+    let total: i64 = (p >> 32) + n;
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    while i < total {
+        bytes.push(st.rm_scratch[i as usize]);
+        i += 1;
+    }
+    let sec = cur_section_mut(st)?;
+    sec_add_bytes(sec, &bytes);
+    Ok(())
+}
+
+// width prefixes: 66 for 16-bit, REX.W for 64-bit
+pub fn width_packed(width: i64) -> i64 {
+    if width == 16 { pack1(0x66) } else { 0 }
+}
+pub fn width_w(width: i64) -> bool { width == 64 }
+
+pub fn check_mem_width(m: &Mem, width: i64) -> Result<(), String> {
+    if m.mwidth != 0 && m.mwidth != width {
+        Err(format!("mem operand width {}, expected {}",
+                    m.mwidth, width))
+    } else {
+        Ok(())
+    }
+}
+
+pub fn operand_width(op: &Operand) -> i64 {
+    match op {
+        Operand::Reg(r) => r.rwidth,
+        Operand::Mem(m) => m.mwidth,
+        _ => 0,
+    }
+}
+
+// ---------- condition codes (src 595-628) ----------
+// Zero-allocation condition-code match at [off]; -1 for invalid.
+// Alias table: o no b/c/nae ae/nb/nc e/z ne/nz be/na a/nbe
+// s ns p/pe np/po l/nge ge/nl le/ng g/nle.
+pub fn cc_code_at(s: &str, off: i64) -> i64 {
+    let b = s.as_bytes();
+    let n: i64 = (b.len() as i64) - off;
+    if n == 1 {
+        match b[off as usize] {
+            b'o' => 0, b'b' | b'c' => 2, b'e' | b'z' => 4,
+            b'a' => 7, b's' => 8, b'p' => 10, b'l' => 12,
+            b'g' => 15, _ => -1,
+        }
+    } else if n == 2 {
+        match (b[off as usize], b[(off + 1) as usize]) {
+            (b'n', b'o') => 1,
+            (b'a', b'e') | (b'n', b'b') | (b'n', b'c') => 3,
+            (b'n', b'e') | (b'n', b'z') => 5,
+            (b'b', b'e') | (b'n', b'a') => 6,
+            (b'n', b's') => 9,
+            (b'p', b'e') => 10,
+            (b'n', b'p') | (b'p', b'o') => 11,
+            (b'g', b'e') | (b'n', b'l') => 13,
+            (b'l', b'e') | (b'n', b'g') => 14,
+            _ => -1,
+        }
+    } else if n == 3 {
+        match (b[off as usize], b[(off + 1) as usize],
+               b[(off + 2) as usize]) {
+            (b'n', b'a', b'e') => 2,
+            (b'n', b'b', b'e') => 7,
+            (b'n', b'g', b'e') => 12,
+            (b'n', b'l', b'e') => 15,
+            _ => -1,
+        }
+    } else {
+        -1
+    }
+}
+
+fn cur_len(st: &mut State) -> Result<i64, String> {
+    let sec = cur_section_mut(st)?;
+    Ok(sec.slen)
+}
+
+// ---------- instruction encoding (src 629-1509) ----------
+
+// r/m, imm group 80/81/83 with /ext
+pub fn emit_rm_imm(st: &mut State, ext: i64, width: i64,
+                   rm: &Operand, v: i64, legacy_extra: i64)
+    -> Result<(), String> {
+    let legacy: i64 = append_packed(legacy_extra, width_packed(width));
+    if width == 8 {
+        check_imm_width(8, v)?;
+        emit_rm(st, legacy, false, ext, pack1(0x80), rm, 1, v, false)
+    } else if fits_i8(v) {
+        emit_rm(st, legacy, width_w(width), ext, pack1(0x83), rm,
+                1, v, false)
+    } else {
+        check_imm_sext(width, v)?;
+        let imm_n: i64 = if 4 < width / 8 { 4 } else { width / 8 };
+        emit_rm(st, legacy, width_w(width), ext, pack1(0x81), rm,
+                imm_n, v, false)
+    }
+}
+
+pub fn encode_alu(st: &mut State, ext: i64, mnem: &str, legacy: i64,
+                  ops: &Vec<Operand>) -> Result<(), String> {
+    let base: i64 = ext * 8;
+    if ops.len() == 2 {
+        match (&ops[0], &ops[1]) {
+            (Operand::Reg(d), Operand::Reg(s)) => {
+                if d.rwidth != s.rwidth || is_xmm(d) {
+                    return Err(format!(
+                        "{} reg,reg width mismatch", mnem));
+                }
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(d.rwidth)),
+                    width_w(d.rwidth), reg_index(s),
+                    pack1(base + if d.rwidth == 8 { 0 } else { 1 }),
+                    &ops[0], 0, 0, reg_needs_rex(s));
+            }
+            (Operand::Reg(d), Operand::Mem(m)) => {
+                check_mem_width(m, d.rwidth)?;
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(d.rwidth)),
+                    width_w(d.rwidth), reg_index(d),
+                    pack1(base + if d.rwidth == 8 { 2 } else { 3 }),
+                    &ops[1], 0, 0, reg_needs_rex(d));
+            }
+            (Operand::Mem(m), Operand::Reg(s)) => {
+                check_mem_width(m, s.rwidth)?;
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(s.rwidth)),
+                    width_w(s.rwidth), reg_index(s),
+                    pack1(base + if s.rwidth == 8 { 0 } else { 1 }),
+                    &ops[0], 0, 0, reg_needs_rex(s));
+            }
+            (Operand::Reg(d), Operand::Imm(v)) => {
+                if is_xmm(d) {
+                    return Err(format!("{} xmm,imm", mnem));
+                }
+                return emit_rm_imm(st, ext, d.rwidth, &ops[0], *v,
+                                   legacy);
+            }
+            (Operand::Mem(m), Operand::Imm(v)) => {
+                if m.mwidth == 0 {
+                    return Err(format!(
+                        "{} mem,imm without size qualifier", mnem));
+                }
+                return emit_rm_imm(st, ext, m.mwidth, &ops[0], *v,
+                                   legacy);
+            }
+            _ => {}
+        }
+    }
+    Err(format!("unsupported {} shape", mnem))
+}
+
+pub fn encode_mov(st: &mut State, mnem: &str, legacy: i64,
+                  ops: &Vec<Operand>) -> Result<(), String> {
+    let _ = mnem;
+    if ops.len() == 2 {
+        match (&ops[0], &ops[1]) {
+            (Operand::Reg(d), Operand::Reg(s))
+                if !is_xmm(d) && !is_xmm(s) => {
+                if d.rwidth != s.rwidth {
+                    return Err(String::from(
+                        "mov reg,reg width mismatch"));
+                }
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(d.rwidth)),
+                    width_w(d.rwidth), reg_index(s),
+                    pack1(if d.rwidth == 8 { 0x88 } else { 0x89 }),
+                    &ops[0], 0, 0, reg_needs_rex(s));
+            }
+            (Operand::Reg(d), Operand::Mem(m)) if !is_xmm(d) => {
+                check_mem_width(m, d.rwidth)?;
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(d.rwidth)),
+                    width_w(d.rwidth), reg_index(d),
+                    pack1(if d.rwidth == 8 { 0x8a } else { 0x8b }),
+                    &ops[1], 0, 0, reg_needs_rex(d));
+            }
+            (Operand::Mem(m), Operand::Reg(s)) if !is_xmm(s) => {
+                check_mem_width(m, s.rwidth)?;
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(s.rwidth)),
+                    width_w(s.rwidth), reg_index(s),
+                    pack1(if s.rwidth == 8 { 0x88 } else { 0x89 }),
+                    &ops[0], 0, 0, reg_needs_rex(s));
+            }
+            (Operand::Reg(d), Operand::Imm(v)) if !is_xmm(d) => {
+                let idx: i64 = reg_index(d);
+                let v: i64 = *v;
+                match d.rwidth {
+                    8 => {
+                        check_imm_width(8, v)?;
+                        let rex: i64 =
+                            if reg_needs_rex(d) || idx >= 8 {
+                                pack1(0x40
+                                    | if idx >= 8 { 1 } else { 0 })
+                            } else { 0 };
+                        return emit_packed_imm(
+                            st,
+                            append_packed(
+                                append_packed(legacy, rex),
+                                pack1(0xb0 + (idx & 7))),
+                            1, v);
+                    }
+                    16 => {
+                        check_imm_width(16, v)?;
+                        let rex: i64 = if idx >= 8 {
+                            pack1(0x41)
+                        } else { 0 };
+                        return emit_packed_imm(
+                            st,
+                            append_packed(
+                                append_packed(
+                                    append_packed(legacy,
+                                                  pack1(0x66)),
+                                    rex),
+                                pack1(0xb8 + (idx & 7))),
+                            2, v);
+                    }
+                    32 => {
+                        check_imm_width(32, v)?;
+                        let rex: i64 = if idx >= 8 {
+                            pack1(0x41)
+                        } else { 0 };
+                        return emit_packed_imm(
+                            st,
+                            append_packed(
+                                append_packed(legacy, rex),
+                                pack1(0xb8 + (idx & 7))),
+                            4, v);
+                    }
+                    64 => {
+                        if fits_i32(v) {
+                            // mov r64, imm32 sign-extended
+                            return emit_rm(st, legacy, true, 0,
+                                           pack1(0xc7), &ops[0],
+                                           4, v, false);
+                        } else if fits_u32(v) {
+                            // mov r32, imm32 zero-extends
+                            let rex: i64 = if idx >= 8 {
+                                pack1(0x41)
+                            } else { 0 };
+                            return emit_packed_imm(
+                                st,
+                                append_packed(
+                                    append_packed(legacy, rex),
+                                    pack1(0xb8 + (idx & 7))),
+                                4, v);
+                        } else {
+                            return emit_packed_imm(
+                                st,
+                                append_packed(
+                                    append_packed(
+                                        legacy,
+                                        pack1(0x48
+                                            | if idx >= 8 { 1 }
+                                              else { 0 })),
+                                    pack1(0xb8 + (idx & 7))),
+                                8, v);
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "mov reg width {}", d.rwidth));
+                    }
+                }
+            }
+            (Operand::Mem(m), Operand::Imm(v)) => {
+                if m.mwidth == 0 {
+                    return Err(String::from(
+                        "mov mem,imm without size qualifier"));
+                }
+                if m.mwidth == 64 && !fits_i32(*v) {
+                    return Err(String::from(
+                        "mov qword mem, imm does not fit \
+                         sign-extended 32 bits"));
+                }
+                check_imm_width(m.mwidth, *v)?;
+                let imm_n: i64 =
+                    if 4 < m.mwidth / 8 { 4 } else { m.mwidth / 8 };
+                return emit_rm(
+                    st, append_packed(legacy, width_packed(m.mwidth)),
+                    width_w(m.mwidth), 0,
+                    pack1(if m.mwidth == 8 { 0xc6 } else { 0xc7 }),
+                    &ops[0], imm_n, *v, false);
+            }
+            (Operand::Reg(d), Operand::Label(label))
+                if !is_xmm(d) => {
+                // mov reg, symbol: imm64/imm32 absolute reloc
+                reference(st, label);
+                let idx: i64 = reg_index(d);
+                let cur: String = st.cur.clone();
+                let label: String = label.clone();
+                match d.rwidth {
+                    64 => {
+                        let p: i64 = append_packed(
+                            append_packed(
+                                legacy,
+                                pack1(0x48
+                                    | if idx >= 8 { 1 } else { 0 })),
+                            pack1(0xb8 + (idx & 7)));
+                        let off: i64 = cur_len(st)? + (p >> 32);
+                        emit_packed_imm(st, p, 8, 0)?;
+                        st.relocs.push(Reloc {
+                            rsec: cur, roff: off, rtype: 1,
+                            rlabel: label, radd: 0,
+                        });
+                        return Ok(());
+                    }
+                    32 => {
+                        let rex: i64 = if idx >= 8 {
+                            pack1(0x41)
+                        } else { 0 };
+                        let p: i64 = append_packed(
+                            append_packed(legacy, rex),
+                            pack1(0xb8 + (idx & 7)));
+                        let off: i64 = cur_len(st)? + (p >> 32);
+                        emit_packed_imm(st, p, 4, 0)?;
+                        st.relocs.push(Reloc {
+                            rsec: cur, roff: off, rtype: 10,
+                            rlabel: label, radd: 0,
+                        });
+                        return Ok(());
+                    }
+                    _ => {
+                        return Err(format!(
+                            "mov reg,label width {}", d.rwidth));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(String::from("unsupported mov shape"))
+}
+
+pub fn encode_branch(st: &mut State, mnem: &str,
+                     ops: &Vec<Operand>) -> Result<(), String> {
+    if ops.len() == 1 {
+        match &ops[0] {
+            Operand::Label(label) => {
+                let label: String = label.clone();
+                let mut kind: i64 = 0; // let mut: src ref cell
+                let p: i64 = if mnem == "call" {
+                    pack1(0xe8)
+                } else if mnem == "jmp" {
+                    kind = 1;
+                    pack1(0xe9)
+                } else if mnem.len() > 1
+                    && mnem.as_bytes()[0] == b'j' {
+                    let code: i64 = cc_code_at(mnem, 1);
+                    if code >= 0 {
+                        kind = 2 + code;
+                        pack2(0x0f, 0x80 + code)
+                    } else {
+                        return Err(format!(
+                            "unknown condition code {}",
+                            &mnem[1..]));
+                    }
+                } else {
+                    return Err(format!(
+                        "unsupported branch {}", mnem));
+                };
+                let off: i64 = cur_len(st)? + (p >> 32);
+                emit_packed_imm(st, p, 4, 0)?;
+                if !is_local_label(&label) {
+                    reference(st, &label);
+                }
+                let fstart: i64 = cur_len(st)? - (p >> 32) - 4;
+                let cur: String = st.cur.clone();
+                st.fixups.push(Fixup {
+                    fsec: cur, foff: off, fstart,
+                    fkind: kind, fshort: false, flabel: label,
+                    fplt: mnem == "call" || mnem == "jmp",
+                });
+                return Ok(());
+            }
+            Operand::Reg(_) | Operand::Mem(_) => {
+                if mnem == "call" || mnem == "jmp" {
+                    let width: i64 = operand_width(&ops[0]);
+                    if width != 0 && width != 64 {
+                        return Err(format!(
+                            "{} indirect width {}", mnem, width));
+                    }
+                    return emit_rm(
+                        st, 0, false,
+                        if mnem == "call" { 2 } else { 4 },
+                        pack1(0xff), &ops[0], 0, 0, false);
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(format!("unsupported {} shape", mnem))
+}
+
+// rel8-only branches (loop/loope/loopne/jrcxz): fixup kind
+// 100, fshort=true so build_elf patches one byte and range
+// checks; external targets are rejected there (no rel8 reloc).
+pub fn encode_branch_rel8(st: &mut State, mnem: &str,
+                          ops: &Vec<Operand>)
+    -> Result<(), String> {
+    if ops.len() == 1 {
+        match &ops[0] {
+            Operand::Label(label) => {
+                let label: String = label.clone();
+                let opcode: i64 = match mnem {
+                    "loop" => 0xe2,
+                    "loope" | "loopz" => 0xe1,
+                    "loopne" | "loopnz" => 0xe0,
+                    _ => 0xe3,
+                };
+                let off: i64 = cur_len(st)? + 1;
+                emit_packed_imm(st, pack1(opcode), 1, 0)?;
+                if !is_local_label(&label) {
+                    reference(st, &label);
+                }
+                let cur: String = st.cur.clone();
+                st.fixups.push(Fixup {
+                    fsec: cur, foff: off, fstart: off - 1,
+                    fkind: 100, fshort: true, flabel: label,
+                    fplt: false,
+                });
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    Err(format!("unsupported {} shape", mnem))
+}
+
+pub fn lockable(mnem: &str) -> bool {
+    match mnem {
+        "add" | "adc" | "and" | "btc" | "btr" | "bts"
+        | "cmpxchg" | "dec" | "inc" | "neg" | "not" | "or"
+        | "sbb" | "sub" | "xor" | "xadd" | "xchg" => true,
+        _ => false,
+    }
+}
+
+// packed extra+opcode bytes; 0 = not a string op
+pub fn string_op(mnem: &str) -> i64 {
+    match mnem {
+        "movsb" => pack1(0xa4), "movsw" => pack2(0x66, 0xa5),
+        "movsl" => pack1(0xa5), "movsq" => pack2(0x48, 0xa5),
+        "stosb" => pack1(0xaa), "stosw" => pack2(0x66, 0xab),
+        "stosl" => pack1(0xab), "stosq" => pack2(0x48, 0xab),
+        "lodsb" => pack1(0xac), "lodsw" => pack2(0x66, 0xad),
+        "lodsl" => pack1(0xad), "lodsq" => pack2(0x48, 0xad),
+        "scasb" => pack1(0xae), "scasw" => pack2(0x66, 0xaf),
+        "scasd" => pack1(0xaf), "scasq" => pack2(0x48, 0xaf),
+        "cmpsb" => pack1(0xa6), "cmpsw" => pack2(0x66, 0xa7),
+        "cmpsd" => pack1(0xa7), "cmpsq" => pack2(0x48, 0xa7),
+        // d forms; movsd string vs SSE disambiguated by operands
+        "movsd" => pack1(0xa5), "stosd" => pack1(0xab),
+        "lodsd" => pack1(0xad),
+        _ => 0,
+    }
+}
+
+// SSE binary xmm, r/m with mandatory prefix
+pub fn sse_binary(mnem: &str) -> i64 {
+    match mnem {
+        "addsd" => 0x58 | (pack1(0xf2) << 8),
+        "mulsd" => 0x59 | (pack1(0xf2) << 8),
+        "subsd" => 0x5c | (pack1(0xf2) << 8),
+        "divsd" => 0x5e | (pack1(0xf2) << 8),
+        "minsd" => 0x5d | (pack1(0xf2) << 8),
+        "maxsd" => 0x5f | (pack1(0xf2) << 8),
+        "addss" => 0x58 | (pack1(0xf3) << 8),
+        "mulss" => 0x59 | (pack1(0xf3) << 8),
+        "subss" => 0x5c | (pack1(0xf3) << 8),
+        "divss" => 0x5e | (pack1(0xf3) << 8),
+        "minss" => 0x5d | (pack1(0xf3) << 8),
+        "maxss" => 0x5f | (pack1(0xf3) << 8),
+        "xorps" => 0x57, "xorpd" => 0x57 | (pack1(0x66) << 8),
+        "andps" => 0x54, "andpd" => 0x54 | (pack1(0x66) << 8),
+        "orps" => 0x56, "orpd" => 0x56 | (pack1(0x66) << 8),
+        "addps" => 0x58, "addpd" => 0x58 | (pack1(0x66) << 8),
+        "mulps" => 0x59, "mulpd" => 0x59 | (pack1(0x66) << 8),
+        "subps" => 0x5c, "subpd" => 0x5c | (pack1(0x66) << 8),
+        "ucomisd" => 0x2e | (pack1(0x66) << 8),
+        "comisd" => 0x2f | (pack1(0x66) << 8),
+        "ucomiss" => 0x2e, "comiss" => 0x2f,
+        // round7 template census: SSE2 integer (66 0F xx)
+        "pand" => 0xdb | (pack1(0x66) << 8),
+        "pandn" => 0xdf | (pack1(0x66) << 8),
+        "por" => 0xeb | (pack1(0x66) << 8),
+        "pxor" => 0xef | (pack1(0x66) << 8),
+        "paddb" => 0xfc | (pack1(0x66) << 8),
+        "paddw" => 0xfd | (pack1(0x66) << 8),
+        "paddd" => 0xfe | (pack1(0x66) << 8),
+        "paddq" => 0xd4 | (pack1(0x66) << 8),
+        "psubb" => 0xf8 | (pack1(0x66) << 8),
+        "psubw" => 0xf9 | (pack1(0x66) << 8),
+        "psubd" => 0xfa | (pack1(0x66) << 8),
+        "psubq" => 0xfb | (pack1(0x66) << 8),
+        "pmullw" => 0xd5 | (pack1(0x66) << 8),
+        "pmulhw" => 0xe5 | (pack1(0x66) << 8),
+        "pcmpeqb" => 0x74 | (pack1(0x66) << 8),
+        "pcmpeqw" => 0x75 | (pack1(0x66) << 8),
+        "pcmpeqd" => 0x76 | (pack1(0x66) << 8),
+        "pcmpgtb" => 0x64 | (pack1(0x66) << 8),
+        "pcmpgtw" => 0x65 | (pack1(0x66) << 8),
+        "pcmpgtd" => 0x66 | (pack1(0x66) << 8),
+        "packsswb" => 0x63 | (pack1(0x66) << 8),
+        "packssdw" => 0x6b | (pack1(0x66) << 8),
+        "packuswb" => 0x67 | (pack1(0x66) << 8),
+        "punpcklbw" => 0x60 | (pack1(0x66) << 8),
+        "punpcklwd" => 0x61 | (pack1(0x66) << 8),
+        "punpckldq" => 0x62 | (pack1(0x66) << 8),
+        "punpckhbw" => 0x68 | (pack1(0x66) << 8),
+        "punpckhwd" => 0x69 | (pack1(0x66) << 8),
+        "punpckhdq" => 0x6a | (pack1(0x66) << 8),
+        _ => 0,
+    }
+}
+
+fn reg_of(op: &Operand) -> Option<Reg> {
+    match op { Operand::Reg(r) => Some(*r), _ => None }
+}
+fn imm_of(op: &Operand) -> Option<i64> {
+    match op { Operand::Imm(v) => Some(*v), _ => None }
+}
+fn is_reg_mem(op: &Operand) -> bool {
+    match op {
+        Operand::Reg(_) | Operand::Mem(_) => true,
+        _ => false,
+    }
+}
+fn check_src_mem_width(op: &Operand, width: i64)
+    -> Result<(), String> {
+    match op {
+        Operand::Mem(m) => check_mem_width(m, width),
+        _ => Ok(()),
+    }
+}
+// no-operand / no-prefix family (pause, fences, x87 constants...)
+fn emit_no_ops(st: &mut State, mnem: &str, legacy: i64,
+               ops: &Vec<Operand>, p: i64) -> Result<(), String> {
+    if !ops.is_empty() || legacy != 0 {
+        return Err(format!("{} with operands/prefix", mnem));
+    }
+    emit_packed(st, p)
+}
+
+pub fn encode_inst(st: &mut State, mnem: &str,
+                   prefix: &Option<String>, ops: &Vec<Operand>)
+    -> Result<(), String> {
+    // high-byte regs (ah/ch/dh/bh) cannot coexist with a REX
+    // prefix: index 4-7 would decode as spl/bpl/sil/dil.
+    let mut has_high: bool = false;
+    let mut rex_sibling: bool = false;
+    let mut i: usize = 0;
+    while i < ops.len() {
+        match &ops[i] {
+            Operand::Reg(r) => {
+                if is_high_byte(r) { has_high = true; }
+                if reg_needs_rex(r) || reg_index(r) >= 8 {
+                    rex_sibling = true;
+                }
+            }
+            Operand::Mem(m) => {
+                match &m.mbase {
+                    Some(r) => {
+                        if reg_index(r) >= 8 { rex_sibling = true; }
+                    }
+                    None => {}
+                }
+                match &m.mindex {
+                    Some((r, _)) => {
+                        if reg_index(r) >= 8 { rex_sibling = true; }
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if has_high && rex_sibling {
+        return Err(String::from(
+            "high-byte register with REX-requiring operand"));
+    }
+    let legacy: i64 = match prefix {
+        None => 0,
+        Some(p) if p == "lock" => {
+            if !lockable(mnem) {
+                return Err(format!("lock prefix on {}", mnem));
+            }
+            // lock is only defined with a memory destination
+            let mem_dst: bool = if ops.is_empty() {
+                false
+            } else {
+                match &ops[0] {
+                    Operand::Mem(_) => true,
+                    _ => false,
+                }
+            };
+            if !mem_dst {
+                return Err(format!(
+                    "lock {} without memory destination", mnem));
+            }
+            pack1(0xf0)
+        }
+        Some(p) if p == "rep" => {
+            if string_op(mnem) != 0 && ops.is_empty() {
+                pack1(0xf3)
+            } else {
+                return Err(format!("rep prefix on {}", mnem));
+            }
+        }
+        Some(p) if p == "repe" || p == "repne" => {
+            match mnem {
+                "cmpsb" | "cmpsq" | "scasb" | "scasq" => {
+                    pack1(if p == "repe" { 0xf3 } else { 0xf2 })
+                }
+                _ => {
+                    return Err(format!(
+                        "{} prefix on {}", p, mnem));
+                }
+            }
+        }
+        Some(other) => {
+            return Err(format!("unsupported prefix {}", other));
+        }
+    };
+    if st.cur_no_inst {
+        return Err(format!("instruction in {} section", st.cur));
+    }
+    // hot arms first (src order); guard arms are disjoint from
+    // every literal above them, so order is semantics-preserving.
+    if mnem == "mov" {
+        return encode_mov(st, mnem, legacy, ops);
+    }
+    if mnem == "movabs" {
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), imm_of(&ops[1])) {
+                (Some(d), Some(v)) if d.rwidth == 64 => {
+                    let idx: i64 = reg_index(&d);
+                    return emit_packed_imm(
+                        st,
+                        append_packed(
+                            append_packed(
+                                legacy,
+                                pack1(0x48
+                                    | if idx >= 8 { 1 } else { 0 })),
+                            pack1(0xb8 + (idx & 7))),
+                        8, v);
+                }
+                _ => {}
+            }
+            match (&ops[0], &ops[1]) {
+                (Operand::Reg(_), Operand::Label(_)) => {
+                    return encode_mov(st, mnem, legacy, ops);
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported movabs shape"));
+    }
+    if mnem == "lea" {
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), &ops[1]) {
+                (Some(d), Operand::Mem(_)) if !is_xmm(&d) => {
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack1(0x8d), &ops[1], 0, 0,
+                        reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported lea shape"));
+    }
+    if mnem == "call" || mnem == "jmp" {
+        if legacy != 0 {
+            return Err(format!("prefix on {}", mnem));
+        }
+        return encode_branch(st, mnem, ops);
+    }
+    if mnem.len() > 1 && mnem.as_bytes()[0] == b'j'
+        && cc_code_at(mnem, 1) >= 0 {
+        if legacy != 0 {
+            return Err(format!("prefix on {}", mnem));
+        }
+        return encode_branch(st, mnem, ops);
+    }
+    if mnem == "loop" || mnem == "loope" || mnem == "loopz"
+        || mnem == "loopne" || mnem == "loopnz"
+        || mnem == "jrcxz" || mnem == "jecxz" || mnem == "jcxz" {
+        if legacy != 0 {
+            return Err(format!("prefix on {}", mnem));
+        }
+        return encode_branch_rel8(st, mnem, ops);
+    }
+    let alu_ext: i64 = match mnem {
+        "add" => 0, "or" => 1, "adc" => 2, "sbb" => 3,
+        "and" => 4, "sub" => 5, "xor" => 6, "cmp" => 7,
+        _ => -1,
+    };
+    if alu_ext >= 0 {
+        return encode_alu(st, alu_ext, mnem, legacy, ops);
+    }
+    if mnem == "test" {
+        if ops.len() == 2 && is_reg_mem(&ops[0]) {
+            match reg_of(&ops[1]) {
+                Some(s) => {
+                    let width: i64 = s.rwidth;
+                    if is_xmm(&s) {
+                        return Err(String::from("test xmm"));
+                    }
+                    check_src_mem_width(&ops[0], width)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), reg_index(&s),
+                        pack1(if width == 8 { 0x84 } else { 0x85 }),
+                        &ops[0], 0, 0, reg_needs_rex(&s));
+                }
+                None => {}
+            }
+            match imm_of(&ops[1]) {
+                Some(v) => {
+                    let width: i64 = operand_width(&ops[0]);
+                    if width == 0 {
+                        return Err(String::from(
+                            "test mem,imm without size qualifier"));
+                    }
+                    check_imm_sext(width, v)?;
+                    let imm_n: i64 = if 4 < width / 8 {
+                        4
+                    } else { width / 8 };
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), 0,
+                        pack1(if width == 8 { 0xf6 } else { 0xf7 }),
+                        &ops[0], imm_n, v, false);
+                }
+                None => {}
+            }
+        }
+        return Err(String::from("unsupported test shape"));
+    }
+    if mnem == "shl" || mnem == "shr" || mnem == "sar"
+        || mnem == "rol" || mnem == "ror" || mnem == "rcl"
+        || mnem == "rcr" {
+        let ext: i64 = match mnem {
+            "rol" => 0, "ror" => 1, "rcl" => 2, "rcr" => 3,
+            "shl" => 4, "shr" => 5, _ => 7,
+        };
+        if ops.len() == 2 && is_reg_mem(&ops[0]) {
+            match imm_of(&ops[1]) {
+                Some(v) => {
+                    let width: i64 = operand_width(&ops[0]);
+                    if width == 0 {
+                        return Err(format!(
+                            "{} mem,imm without size qualifier",
+                            mnem));
+                    }
+                    if v == 1 {
+                        return emit_rm(
+                            st,
+                            append_packed(legacy,
+                                          width_packed(width)),
+                            width_w(width), ext,
+                            pack1(if width == 8 { 0xd0 }
+                                  else { 0xd1 }),
+                            &ops[0], 0, 0, false);
+                    }
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), ext,
+                        pack1(if width == 8 { 0xc0 } else { 0xc1 }),
+                        &ops[0], 1, v, false);
+                }
+                None => {}
+            }
+            match reg_of(&ops[1]) {
+                Some(c) => {
+                    if c.rname != "cl" {
+                        return Err(format!(
+                            "{} count register is not cl", mnem));
+                    }
+                    let width: i64 = operand_width(&ops[0]);
+                    if width == 0 {
+                        return Err(format!(
+                            "{} mem,cl without size qualifier",
+                            mnem));
+                    }
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), ext,
+                        pack1(if width == 8 { 0xd2 } else { 0xd3 }),
+                        &ops[0], 0, 0, false);
+                }
+                None => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "imul" {
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            let width: i64 = operand_width(&ops[0]);
+            if width == 0 {
+                return Err(String::from(
+                    "imul mem without size qualifier"));
+            }
+            return emit_rm(
+                st, append_packed(legacy, width_packed(width)),
+                width_w(width), 5,
+                pack1(if width == 8 { 0xf6 } else { 0xf7 }),
+                &ops[0], 0, 0, false);
+        }
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_src_mem_width(&ops[1], d.rwidth)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack2(0x0f, 0xaf), &ops[1], 0, 0,
+                        reg_needs_rex(&d));
+                }
+                Some(d) if !is_xmm(&d) => {
+                    match imm_of(&ops[1]) {
+                        Some(v) => {
+                            // two-operand imul r64, imm
+                            if fits_i8(v) {
+                                return emit_rm(
+                                    st,
+                                    append_packed(
+                                        legacy,
+                                        width_packed(d.rwidth)),
+                                    width_w(d.rwidth),
+                                    reg_index(&d), pack1(0x6b),
+                                    &ops[0], 1, v,
+                                    reg_needs_rex(&d));
+                            }
+                            check_imm_sext(d.rwidth, v)?;
+                            let imm_n: i64 =
+                                if 4 < d.rwidth / 8 { 4 }
+                                else { d.rwidth / 8 };
+                            return emit_rm(
+                                st,
+                                append_packed(
+                                    legacy, width_packed(d.rwidth)),
+                                width_w(d.rwidth), reg_index(&d),
+                                pack1(0x69), &ops[0], imm_n, v,
+                                reg_needs_rex(&d));
+                        }
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        if ops.len() == 3 {
+            match (reg_of(&ops[0]), imm_of(&ops[2])) {
+                (Some(d), Some(v))
+                    if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_src_mem_width(&ops[1], d.rwidth)?;
+                    if fits_i8(v) {
+                        return emit_rm(
+                            st,
+                            append_packed(legacy,
+                                          width_packed(d.rwidth)),
+                            width_w(d.rwidth), reg_index(&d),
+                            pack1(0x6b), &ops[1], 1, v,
+                            reg_needs_rex(&d));
+                    }
+                    check_imm_sext(d.rwidth, v)?;
+                    let imm_n: i64 = if 4 < d.rwidth / 8 {
+                        4
+                    } else { d.rwidth / 8 };
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack1(0x69), &ops[1], imm_n, v,
+                        reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported imul shape"));
+    }
+    if mnem == "movzx" || mnem == "movsx" {
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    let sw: i64 = operand_width(&ops[1]);
+                    // movsx 32-bit source = movsxd encoding;
+                    // movzx 32-bit is rejected by as, falls back
+                    if mnem == "movsx" && sw == 32 {
+                        if d.rwidth != 64 && d.rwidth != 32 {
+                            return Err(format!(
+                                "movsx dest width {} for 32-bit \
+                                 source", d.rwidth));
+                        }
+                        return emit_rm(
+                            st, legacy, width_w(d.rwidth),
+                            reg_index(&d), pack1(0x63), &ops[1],
+                            0, 0, false);
+                    }
+                    if sw != 8 && sw != 16 {
+                        return Err(format!(
+                            "{} source width {}", mnem, sw));
+                    }
+                    if d.rwidth <= sw {
+                        return Err(format!(
+                            "{} dest not wider than source", mnem));
+                    }
+                    let opcode: i64 = match (mnem, sw) {
+                        ("movzx", 8) => 0xb6,
+                        ("movzx", _) => 0xb7,
+                        (_, 8) => 0xbe,
+                        _ => 0xbf,
+                    };
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack2(0x0f, opcode), &ops[1], 0, 0,
+                        reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "push" {
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) if r.rwidth == 64 => {
+                    let idx: i64 = reg_index(&r);
+                    let rex: i64 = if idx >= 8 {
+                        pack1(0x41)
+                    } else { 0 };
+                    return emit_packed(
+                        st,
+                        append_packed(
+                            append_packed(legacy, rex),
+                            pack1(0x50 + (idx & 7))));
+                }
+                _ => {}
+            }
+            match imm_of(&ops[0]) {
+                Some(v) => {
+                    if fits_i8(v) {
+                        return emit_packed_imm(
+                            st, append_packed(legacy, pack1(0x6a)),
+                            1, v);
+                    }
+                    if fits_i32(v) {
+                        return emit_packed_imm(
+                            st, append_packed(legacy, pack1(0x68)),
+                            4, v);
+                    }
+                    return Err(String::from(
+                        "push imm does not fit 32 bits"));
+                }
+                None => {}
+            }
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    check_mem_width(m, 64)?;
+                    return emit_rm(st, legacy, false, 6,
+                                   pack1(0xff), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported push shape"));
+    }
+    if mnem == "pop" {
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) if r.rwidth == 64 => {
+                    let idx: i64 = reg_index(&r);
+                    let rex: i64 = if idx >= 8 {
+                        pack1(0x41)
+                    } else { 0 };
+                    return emit_packed(
+                        st,
+                        append_packed(
+                            append_packed(legacy, rex),
+                            pack1(0x58 + (idx & 7))));
+                }
+                _ => {}
+            }
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    check_mem_width(m, 64)?;
+                    return emit_rm(st, legacy, false, 0,
+                                   pack1(0x8f), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported pop shape"));
+    }
+    if mnem == "ret" {
+        if ops.is_empty() {
+            return emit_packed(st,
+                               append_packed(legacy, pack1(0xc3)));
+        }
+        if ops.len() == 1 {
+            match imm_of(&ops[0]) {
+                Some(v) => {
+                    check_imm_width(16, v)?;
+                    return emit_packed_imm(
+                        st, append_packed(legacy, pack1(0xc2)), 2, v);
+                }
+                None => {}
+            }
+        }
+        return Err(String::from("unsupported ret shape"));
+    }
+    if mnem == "xchg" {
+        if ops.len() == 2 {
+            // [rm; Reg s] or [Reg s; Mem rm]
+            let pair: Option<(usize, Reg)> =
+                match reg_of(&ops[1]) {
+                    Some(s) if is_reg_mem(&ops[0]) => Some((0, s)),
+                    _ => match (reg_of(&ops[0]), &ops[1]) {
+                        (Some(s), Operand::Mem(_)) => Some((1, s)),
+                        _ => None,
+                    },
+                };
+            match pair {
+                Some((rm_i, s)) => {
+                    let width: i64 = s.rwidth;
+                    if is_xmm(&s) {
+                        return Err(String::from("xchg xmm"));
+                    }
+                    match &ops[rm_i] {
+                        Operand::Mem(m) => {
+                            check_mem_width(m, width)?;
+                        }
+                        Operand::Reg(d) => {
+                            if d.rwidth != width {
+                                return Err(String::from(
+                                    "xchg width mismatch"));
+                            }
+                        }
+                        _ => {}
+                    }
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), reg_index(&s),
+                        pack1(if width == 8 { 0x86 } else { 0x87 }),
+                        &ops[rm_i], 0, 0, reg_needs_rex(&s));
+                }
+                None => {}
+            }
+        }
+        return Err(String::from("unsupported xchg shape"));
+    }
+    if mnem == "movsxd" {
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if (d.rwidth == 64 || d.rwidth == 32)
+                    && is_reg_mem(&ops[1])
+                    && operand_width(&ops[1]) == 32 => {
+                    return emit_rm(
+                        st, legacy, width_w(d.rwidth),
+                        reg_index(&d), pack1(0x63), &ops[1],
+                        0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported movsxd shape"));
+    }
+    if mnem == "leave" {
+        if ops.is_empty() {
+            return emit_packed(st,
+                               append_packed(legacy, pack1(0xc9)));
+        }
+        return Err(String::from("leave with operands"));
+    }
+    if mnem == "nop" {
+        if ops.is_empty() {
+            return emit_packed(st,
+                               append_packed(legacy, pack1(0x90)));
+        }
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            return emit_rm(st, legacy, false, 0, pack2(0x0f, 0x1f),
+                           &ops[0], 0, 0, false);
+        }
+        return Err(String::from("unsupported nop shape"));
+    }
+    match mnem {
+        "pause" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xf3, 0x90)),
+        "mfence" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack3(0x0f, 0xae, 0xf0)),
+        "sfence" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack3(0x0f, 0xae, 0xf8)),
+        "lfence" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack3(0x0f, 0xae, 0xe8)),
+        "rdtsc" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0x0f, 0x31)),
+        "syscall" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0x0f, 0x05)),
+        "ud2" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack2(0x0f, 0x0b)),
+        "cld" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xfc)),
+        "std" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xfd)),
+        "hlt" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xf4)),
+        "clc" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xf8)),
+        "stc" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xf9)),
+        "cmc" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xf5)),
+        "cli" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xfa)),
+        "sti" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack1(0xfb)),
+        "cpuid" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0x0f, 0xa2)),
+        "int3" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack1(0xcc)),
+        "cqo" => return emit_no_ops(st, mnem, legacy, ops,
+                                    pack2(0x48, 0x99)),
+        "cdq" | "cltd" => return emit_no_ops(st, mnem, legacy, ops,
+                                             pack1(0x99)),
+        "cwd" | "cwtd" => return emit_no_ops(st, mnem, legacy, ops,
+                                             pack2(0x66, 0x99)),
+        "cltq" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0x48, 0x98)),
+        "cbtw" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0x66, 0x98)),
+        _ => {}
+    }
+    if mnem == "int" {
+        if ops.len() == 1 {
+            match imm_of(&ops[0]) {
+                Some(v) => {
+                    check_imm_width(8, v)?;
+                    return emit_packed_imm(st, pack1(0xcd), 1, v);
+                }
+                None => {}
+            }
+        }
+        return Err(String::from("unsupported int shape"));
+    }
+    if mnem == "mul" || mnem == "div" || mnem == "idiv"
+        || mnem == "neg" || mnem == "not" {
+        let ext: i64 = match mnem {
+            "not" => 2, "neg" => 3, "mul" => 4, "div" => 6,
+            _ => 7,
+        };
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            let width: i64 = operand_width(&ops[0]);
+            if width == 0 {
+                return Err(format!(
+                    "{} mem without size qualifier", mnem));
+            }
+            return emit_rm(
+                st, append_packed(legacy, width_packed(width)),
+                width_w(width), ext,
+                pack1(if width == 8 { 0xf6 } else { 0xf7 }),
+                &ops[0], 0, 0, false);
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "inc" || mnem == "dec" {
+        let ext: i64 = if mnem == "inc" { 0 } else { 1 };
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            let width: i64 = operand_width(&ops[0]);
+            if width == 0 {
+                return Err(format!(
+                    "{} mem without size qualifier", mnem));
+            }
+            return emit_rm(
+                st, append_packed(legacy, width_packed(width)),
+                width_w(width), ext,
+                pack1(if width == 8 { 0xfe } else { 0xff }),
+                &ops[0], 0, 0, false);
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "bt" || mnem == "bts" || mnem == "btr"
+        || mnem == "btc" {
+        let ext: i64 = match mnem {
+            "bt" => 4, "bts" => 5, "btr" => 6, _ => 7,
+        };
+        let opcode: i64 = match mnem {
+            "bt" => 0xa3, "bts" => 0xab, "btr" => 0xb3, _ => 0xbb,
+        };
+        if ops.len() == 2 && is_reg_mem(&ops[0]) {
+            match reg_of(&ops[1]) {
+                Some(s) => {
+                    check_src_mem_width(&ops[0], s.rwidth)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(s.rwidth)),
+                        width_w(s.rwidth), reg_index(&s),
+                        pack2(0x0f, opcode), &ops[0], 0, 0,
+                        reg_needs_rex(&s));
+                }
+                None => {}
+            }
+            match imm_of(&ops[1]) {
+                Some(v) => {
+                    let width: i64 = operand_width(&ops[0]);
+                    if width == 0 {
+                        return Err(format!(
+                            "{} mem,imm without size qualifier",
+                            mnem));
+                    }
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy, width_packed(width)),
+                        width_w(width), ext, pack2(0x0f, 0xba),
+                        &ops[0], 1, v, false);
+                }
+                None => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "cmpxchg" || mnem == "xadd" {
+        if ops.len() == 2 && is_reg_mem(&ops[0]) {
+            match reg_of(&ops[1]) {
+                Some(s) if !is_xmm(&s) => {
+                    check_src_mem_width(&ops[0], s.rwidth)?;
+                    let opcode: i64 = if mnem == "cmpxchg" {
+                        if s.rwidth == 8 { 0xb0 } else { 0xb1 }
+                    } else if s.rwidth == 8 { 0xc0 } else { 0xc1 };
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(s.rwidth)),
+                        width_w(s.rwidth), reg_index(&s),
+                        pack2(0x0f, opcode), &ops[0], 0, 0,
+                        reg_needs_rex(&s));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem.len() > 3 && mnem.as_bytes()[0] == b's'
+        && mnem.as_bytes()[1] == b'e' && mnem.as_bytes()[2] == b't'
+        && cc_code_at(mnem, 3) >= 0 {
+        if ops.len() == 1 && is_reg_mem(&ops[0]) {
+            let width: i64 = operand_width(&ops[0]);
+            if width != 0 && width != 8 {
+                return Err(format!("{} width {}", mnem, width));
+            }
+            return emit_rm(
+                st, legacy, false, 0,
+                pack2(0x0f, 0x90 + cc_code_at(mnem, 3)),
+                &ops[0], 0, 0, false);
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem.len() > 4 && mnem.as_bytes()[0] == b'c'
+        && mnem.as_bytes()[1] == b'm' && mnem.as_bytes()[2] == b'o'
+        && mnem.as_bytes()[3] == b'v' && cc_code_at(mnem, 4) >= 0 {
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_src_mem_width(&ops[1], d.rwidth)?;
+                    return emit_rm(
+                        st,
+                        append_packed(legacy,
+                                      width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack2(0x0f, 0x40 + cc_code_at(mnem, 4)),
+                        &ops[1], 0, 0, reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if string_op(mnem) != 0 && ops.is_empty() {
+        // REX.W (0x48) is packed ahead of the opcode, after rep
+        return emit_packed(st,
+                           append_packed(legacy, string_op(mnem)));
+    }
+    if mnem == "movsd" || mnem == "movss" || mnem == "movaps"
+        || mnem == "movapd" || mnem == "movups" || mnem == "movupd"
+        || mnem == "movdqa" || mnem == "movdqu" {
+        let (pfx, load_op, store_op): (i64, i64, i64) = match mnem {
+            "movsd" => (pack1(0xf2), 0x10, 0x11),
+            "movss" => (pack1(0xf3), 0x10, 0x11),
+            "movaps" => (0, 0x28, 0x29),
+            "movups" => (0, 0x10, 0x11),
+            "movapd" => (pack1(0x66), 0x28, 0x29),
+            "movupd" => (pack1(0x66), 0x10, 0x11),
+            "movdqa" => (pack1(0x66), 0x6f, 0x7f),
+            _ => (pack1(0xf3), 0x6f, 0x7f),
+        };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), false,
+                        reg_index(&d), pack2(0x0f, load_op),
+                        &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+            match (&ops[0], reg_of(&ops[1])) {
+                (Operand::Mem(_), Some(s)) if is_xmm(&s) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), false,
+                        reg_index(&s), pack2(0x0f, store_op),
+                        &ops[0], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "movq" || mnem == "movd" {
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    match reg_of(&ops[1]) {
+                        Some(s) if is_xmm(&s) => {
+                            // movq/movd xmm, r/m: 66 [REX.W]
+                            // 0F 6E; xmm,xmm movq: F3 0F 7E
+                            if mnem != "movq" {
+                                return Err(String::from(
+                                    "movd xmm,xmm"));
+                            }
+                            return emit_rm(
+                                st,
+                                append_packed(legacy, pack1(0xf3)),
+                                false, reg_index(&d),
+                                pack2(0x0f, 0x7e), &ops[1], 0, 0,
+                                false);
+                        }
+                        _ => {
+                            let width: i64 =
+                                operand_width(&ops[1]);
+                            let want: i64 = if mnem == "movq" {
+                                64
+                            } else { 32 };
+                            if width != 0 && width != want {
+                                return Err(format!(
+                                    "{} xmm source width {}",
+                                    mnem, width));
+                            }
+                            return emit_rm(
+                                st,
+                                append_packed(legacy, pack1(0x66)),
+                                mnem == "movq", reg_index(&d),
+                                pack2(0x0f, 0x6e), &ops[1], 0, 0,
+                                false);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            match reg_of(&ops[1]) {
+                Some(s) if is_xmm(&s) && is_reg_mem(&ops[0]) => {
+                    let width: i64 = operand_width(&ops[0]);
+                    let want: i64 =
+                        if mnem == "movq" { 64 } else { 32 };
+                    if width != 0 && width != want {
+                        return Err(format!(
+                            "{} dest width {}", mnem, width));
+                    }
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        mnem == "movq", reg_index(&s),
+                        pack2(0x0f, 0x7e), &ops[0], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        if mnem == "movq" {
+            // GAS intel movq between GP reg/mem is plain mov
+            return encode_mov(st, mnem, legacy, ops);
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if sse_binary(mnem) != 0 {
+        let v: i64 = sse_binary(mnem);
+        let opcode: i64 = v & 0xff;
+        let pfx: i64 = v >> 8;
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), false,
+                        reg_index(&d), pack2(0x0f, opcode),
+                        &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "cvtsi2sd" || mnem == "cvtsi2ss" {
+        let pfx: i64 = if mnem == "cvtsi2sd" {
+            pack1(0xf2)
+        } else { pack1(0xf3) };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    let width: i64 = operand_width(&ops[1]);
+                    if width != 32 && width != 64 {
+                        return Err(format!(
+                            "{} source width {}", mnem, width));
+                    }
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), width == 64,
+                        reg_index(&d), pack2(0x0f, 0x2a),
+                        &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "cvttsd2si" || mnem == "cvtsd2si"
+        || mnem == "cvttss2si" || mnem == "cvtss2si" {
+        let (pfx, opcode): (i64, i64) = match mnem {
+            "cvttsd2si" => (pack1(0xf2), 0x2c),
+            "cvtsd2si" => (pack1(0xf2), 0x2d),
+            "cvttss2si" => (pack1(0xf3), 0x2c),
+            _ => (pack1(0xf3), 0x2d),
+        };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if (d.rwidth == 32 || d.rwidth == 64)
+                    && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx),
+                        d.rwidth == 64, reg_index(&d),
+                        pack2(0x0f, opcode), &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "cvtss2sd" || mnem == "cvtsd2ss"
+        || mnem == "sqrtsd" || mnem == "sqrtss" {
+        let (pfx, opcode): (i64, i64) = match mnem {
+            "cvtss2sd" => (pack1(0xf3), 0x5a),
+            "cvtsd2ss" => (pack1(0xf2), 0x5a),
+            "sqrtsd" => (pack1(0xf2), 0x51),
+            _ => (pack1(0xf3), 0x51),
+        };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pfx), false,
+                        reg_index(&d), pack2(0x0f, opcode),
+                        &ops[1], 0, 0, false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "roundsd" || mnem == "roundss" {
+        let opcode: i64 = if mnem == "roundsd" { 0x0b } else { 0x0a };
+        if ops.len() == 3 {
+            match (reg_of(&ops[0]), imm_of(&ops[2])) {
+                (Some(d), Some(v))
+                    if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        false, reg_index(&d),
+                        pack3(0x0f, 0x3a, opcode), &ops[1], 1, v,
+                        false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "bsf" || mnem == "bsr" || mnem == "popcnt"
+        || mnem == "lzcnt" || mnem == "tzcnt" {
+        let (pfx, opcode): (i64, i64) = match mnem {
+            "bsf" => (0, 0xbc),
+            "bsr" => (0, 0xbd),
+            "popcnt" => (pack1(0xf3), 0xb8),
+            "lzcnt" => (pack1(0xf3), 0xbd),
+            _ => (pack1(0xf3), 0xbc),
+        };
+        if ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if !is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_src_mem_width(&ops[1], d.rwidth)?;
+                    return emit_rm(
+                        st,
+                        append_packed(
+                            append_packed(legacy, pfx),
+                            width_packed(d.rwidth)),
+                        width_w(d.rwidth), reg_index(&d),
+                        pack2(0x0f, opcode), &ops[1], 0, 0,
+                        reg_needs_rex(&d));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "bswap" {
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) if r.rwidth == 32 || r.rwidth == 64 => {
+                    let idx: i64 = reg_index(&r);
+                    let rex: i64 =
+                        if r.rwidth == 64 || idx >= 8 {
+                            pack1(0x40
+                                | if r.rwidth == 64 { 8 } else { 0 }
+                                | if idx >= 8 { 1 } else { 0 })
+                        } else { 0 };
+                    return emit_packed(
+                        st,
+                        append_packed(
+                            append_packed(legacy, rex),
+                            pack2(0x0f, 0xc8 + (idx & 7))));
+                }
+                _ => {}
+            }
+        }
+        return Err(String::from("unsupported bswap shape"));
+    }
+    match mnem {
+        "fld1" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe8)),
+        "fldl2t" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xe9)),
+        "fldl2e" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xea)),
+        "fldpi" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xeb)),
+        "fldlg2" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xec)),
+        "fldln2" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xed)),
+        "fldz" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xee)),
+        "fyl2x" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xf1)),
+        "fptan" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xf2)),
+        "fpatan" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xf3)),
+        "fsqrt" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xfa)),
+        // round7 x87 gap: emit_asm uses fchs/f2xm1/fscale/
+        // frndint/fsin/fcos/finit (batch4/5/7 templates);
+        // rest of the no-operand family for completeness.
+        // Encodings verified against GNU as (gate x87 corpus).
+        "fchs" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe0)),
+        "fabs" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe1)),
+        "ftst" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe4)),
+        "fxam" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xe5)),
+        "fnop" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xd0)),
+        "f2xm1" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xf0)),
+        "fxtract" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xf4)),
+        "fprem1" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xf5)),
+        "fdecstp" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xf6)),
+        "fincstp" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xf7)),
+        "fprem" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack2(0xd9, 0xf8)),
+        "fyl2xp1" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xf9)),
+        "fsincos" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xfb)),
+        "frndint" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xd9, 0xfc)),
+        "fscale" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xd9, 0xfd)),
+        "fsin" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xfe)),
+        "fcos" => return emit_no_ops(st, mnem, legacy, ops,
+                                     pack2(0xd9, 0xff)),
+        "fucompp" => return emit_no_ops(st, mnem, legacy, ops,
+                                        pack2(0xda, 0xe9)),
+        "fcompp" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xde, 0xd9)),
+        "fninit" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xdb, 0xe3)),
+        "fnclex" => return emit_no_ops(st, mnem, legacy, ops,
+                                       pack2(0xdb, 0xe2)),
+        "finit" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack3(0x9b, 0xdb, 0xe3)),
+        "fclex" => return emit_no_ops(st, mnem, legacy, ops,
+                                      pack3(0x9b, 0xdb, 0xe2)),
+        "fwait" | "wait" => return emit_no_ops(st, mnem, legacy,
+                                               ops, pack1(0x9b)),
+        _ => {}
+    }
+    if mnem == "fld" || mnem == "fst" || mnem == "fstp"
+        || mnem == "fild" || mnem == "fist" || mnem == "fistp" {
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) => {
+                    let i: i64 = st_idx(mnem, &r)?;
+                    let (esc, opcode): (i64, i64) = match mnem {
+                        "fld" => (0xd9, 0xc0),
+                        "fst" => (0xdd, 0xd0),
+                        "fstp" => (0xdd, 0xd8),
+                        _ => {
+                            return Err(format!(
+                                "{} st(i) unsupported", mnem));
+                        }
+                    };
+                    return emit_packed(st, pack2(esc, opcode + i));
+                }
+                None => {}
+            }
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    let (opcode, ext): (i64, i64) =
+                        match (mnem, m.mwidth) {
+                            ("fld", 32) => (0xd9, 0),
+                            ("fld", 64) => (0xdd, 0),
+                            ("fst", 32) => (0xd9, 2),
+                            ("fst", 64) => (0xdd, 2),
+                            ("fstp", 32) => (0xd9, 3),
+                            ("fstp", 64) => (0xdd, 3),
+                            ("fld", 80) => (0xdb, 5),
+                            ("fstp", 80) => (0xdb, 7),
+                            ("fild", 16) => (0xdf, 0),
+                            ("fild", 32) => (0xdb, 0),
+                            ("fild", 64) => (0xdf, 5),
+                            ("fist", 16) => (0xdf, 2),
+                            ("fist", 32) => (0xdb, 2),
+                            ("fistp", 16) => (0xdf, 3),
+                            ("fistp", 32) => (0xdb, 3),
+                            ("fistp", 64) => (0xdf, 7),
+                            _ => {
+                                return Err(format!(
+                                    "{} mem width {}",
+                                    mnem, m.mwidth));
+                            }
+                        };
+                    return emit_rm(st, legacy, false, ext,
+                                   pack1(opcode), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "fadd" || mnem == "fmul" || mnem == "fsub"
+        || mnem == "fdiv" || mnem == "fsubr" || mnem == "fdivr"
+        || mnem == "faddp" || mnem == "fmulp"
+        || mnem == "fsubp" || mnem == "fdivp"
+        || mnem == "fsubrp" || mnem == "fdivrp" {
+        let pop_form: bool = mnem == "faddp" || mnem == "fmulp"
+            || mnem == "fsubp" || mnem == "fdivp"
+            || mnem == "fsubrp" || mnem == "fdivrp";
+        // st(0) op st(i) base (D8); pop form DE base (+8 for
+        // fsubp/fdivp: st(i) = st(i) - st(0); fsubrp/fdivrp
+        // reverse without the +8). Verified vs GNU as.
+        let base: i64 = match mnem {
+            "fadd" | "faddp" => 0xc0,
+            "fmul" | "fmulp" => 0xc8,
+            "fsub" | "fsubp" | "fsubrp" => 0xe0,
+            "fsubr" => 0xe8,
+            "fdivr" => 0xf8,
+            _ => 0xf0,
+        };
+        if ops.is_empty() && pop_form {
+            // bare pop = st(1),st(0) form. NOTE: pre-round7
+            // (and OCaml) emitted base+1, i.e. fsubp=DE E1 /
+            // fdivp=DE F1, which GNU as encodes as fsubrp/
+            // fdivrp; correct intel fsubp/fdivp are DE E9/F9.
+            let adj: i64 = if mnem == "fsubp" || mnem == "fdivp"
+                { 8 } else { 0 };
+            return emit_packed(st, pack2(0xde, base + adj + 1));
+        }
+        if ops.len() == 1 && !pop_form {
+            match reg_of(&ops[0]) {
+                Some(r) => {
+                    let i: i64 = st_idx(mnem, &r)?;
+                    return emit_packed(st, pack2(0xd8, base + i));
+                }
+                None => {}
+            }
+        }
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), reg_of(&ops[1])) {
+                (Some(a), Some(b)) => {
+                    let ia: i64 = st_idx(mnem, &a)?;
+                    let ib: i64 = st_idx(mnem, &b)?;
+                    if pop_form {
+                        // f<op>p st(i), st(0): DE base+i
+                        // (sub/div reversed +8)
+                        if ib != 0 {
+                            return Err(format!(
+                                "{} st(i),st(j) with j<>0", mnem));
+                        }
+                        let adj: i64 = if mnem == "fsubp"
+                            || mnem == "fdivp" { 8 } else { 0 };
+                        return emit_packed(
+                            st, pack2(0xde, base + adj + ia));
+                    }
+                    if ia != 0 {
+                        return Err(format!(
+                            "{} st(i),st(j) with i<>0", mnem));
+                    }
+                    return emit_packed(st, pack2(0xd8, base + ib));
+                }
+                _ => {}
+            }
+        }
+        if ops.len() == 1 && !pop_form {
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    let ext: i64 = match mnem {
+                        "fadd" => 0, "fmul" => 1, "fsub" => 4,
+                        "fsubr" => 5, "fdiv" => 6, _ => 7,
+                    };
+                    let opcode: i64 = match m.mwidth {
+                        32 => 0xd8,
+                        64 => 0xdc,
+                        _ => {
+                            return Err(format!(
+                                "{} mem width {}", mnem, m.mwidth));
+                        }
+                    };
+                    return emit_rm(st, legacy, false, ext,
+                                   pack1(opcode), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 x87 st(i) families: fxch / fcom* / fucom* /
+    // ffree* (bare = st(1) for fxch/fcom/fcomp/fucom/fucomp,
+    // GNU as semantics), fcomi* (st(i) or st(0),st(i)),
+    // fcmov* (st(0),st(i) only, as GAS).
+    if mnem == "fxch" || mnem == "fcom" || mnem == "fcomp"
+        || mnem == "fucom" || mnem == "fucomp"
+        || mnem == "ffree" || mnem == "ffreep" {
+        let (esc, base): (i64, i64) = match mnem {
+            "fxch" => (0xd9, 0xc8),
+            "fcom" => (0xd8, 0xd0),
+            "fcomp" => (0xd8, 0xd8),
+            "fucom" => (0xdd, 0xe0),
+            "fucomp" => (0xdd, 0xe8),
+            "ffree" => (0xdd, 0xc0),
+            _ => (0xdf, 0xc0),
+        };
+        if ops.is_empty() && mnem != "ffree" && mnem != "ffreep" {
+            return emit_packed(st, pack2(esc, base + 1));
+        }
+        if ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) => {
+                    let i: i64 = st_idx(mnem, &r)?;
+                    return emit_packed(st, pack2(esc, base + i));
+                }
+                None => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    if mnem == "fcomi" || mnem == "fucomi" || mnem == "fcomip"
+        || mnem == "fucomip" || mnem == "fcmovb" || mnem == "fcmove"
+        || mnem == "fcmovbe" || mnem == "fcmovu"
+        || mnem == "fcmovnb" || mnem == "fcmovne"
+        || mnem == "fcmovnbe" || mnem == "fcmovnu" {
+        let (esc, base): (i64, i64) = match mnem {
+            "fcomi" => (0xdb, 0xf0),
+            "fucomi" => (0xdb, 0xe8),
+            "fcomip" => (0xdf, 0xf0),
+            "fucomip" => (0xdf, 0xe8),
+            "fcmovb" => (0xda, 0xc0),
+            "fcmove" => (0xda, 0xc8),
+            "fcmovbe" => (0xda, 0xd0),
+            "fcmovu" => (0xda, 0xd8),
+            "fcmovnb" => (0xdb, 0xc0),
+            "fcmovne" => (0xdb, 0xc8),
+            "fcmovnbe" => (0xdb, 0xd0),
+            _ => (0xdb, 0xd8),
+        };
+        let is_cmov: bool = mnem.len() >= 5
+            && &mnem[0..5] == "fcmov";
+        if ops.len() == 1 && !is_cmov {
+            match reg_of(&ops[0]) {
+                Some(r) => {
+                    let i: i64 = st_idx(mnem, &r)?;
+                    return emit_packed(st, pack2(esc, base + i));
+                }
+                None => {}
+            }
+        }
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), reg_of(&ops[1])) {
+                (Some(a), Some(b)) => {
+                    let ia: i64 = st_idx(mnem, &a)?;
+                    let ib: i64 = st_idx(mnem, &b)?;
+                    if ia != 0 {
+                        return Err(format!(
+                            "{} st(i),st(j) with i<>0", mnem));
+                    }
+                    return emit_packed(st, pack2(esc, base + ib));
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 x87 integer arithmetic mem forms fi* (16: DE,
+    // 32: DA, ext = op index).
+    if mnem == "fiadd" || mnem == "fimul" || mnem == "ficom"
+        || mnem == "ficomp" || mnem == "fisub" || mnem == "fisubr"
+        || mnem == "fidiv" || mnem == "fidivr" {
+        let ext: i64 = match mnem {
+            "fiadd" => 0, "fimul" => 1, "ficom" => 2,
+            "ficomp" => 3, "fisub" => 4, "fisubr" => 5,
+            "fidiv" => 6, _ => 7,
+        };
+        if ops.len() == 1 {
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    let opcode: i64 = match m.mwidth {
+                        16 => 0xde,
+                        32 => 0xda,
+                        _ => {
+                            return Err(format!(
+                                "{} mem width {}", mnem, m.mwidth));
+                        }
+                    };
+                    return emit_rm(st, legacy, false, ext,
+                                   pack1(opcode), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 x87 control/environment mem forms. fstcw/fstsw/
+    // fstenv/fsave carry the 9B wait prefix, fn* forms do not.
+    if mnem == "fldcw" || mnem == "fnstcw" || mnem == "fstcw"
+        || mnem == "fnstsw" || mnem == "fstsw"
+        || mnem == "fldenv" || mnem == "fnstenv" || mnem == "fstenv"
+        || mnem == "frstor" || mnem == "fnsave" || mnem == "fsave"
+        || mnem == "fbld" || mnem == "fbstp" {
+        if (mnem == "fnstsw" || mnem == "fstsw") && ops.len() == 1 {
+            match reg_of(&ops[0]) {
+                Some(r) if r.rname == "ax" => {
+                    if mnem == "fstsw" {
+                        return emit_packed(
+                            st, pack3(0x9b, 0xdf, 0xe0));
+                    }
+                    return emit_packed(st, pack2(0xdf, 0xe0));
+                }
+                _ => {}
+            }
+        }
+        let (wait_pfx, opcode, ext): (bool, i64, i64) = match mnem {
+            "fldcw" => (false, 0xd9, 5),
+            "fnstcw" => (false, 0xd9, 7),
+            "fstcw" => (true, 0xd9, 7),
+            "fnstsw" => (false, 0xdd, 7),
+            "fstsw" => (true, 0xdd, 7),
+            "fldenv" => (false, 0xd9, 4),
+            "fnstenv" => (false, 0xd9, 6),
+            "fstenv" => (true, 0xd9, 6),
+            "frstor" => (false, 0xdd, 4),
+            "fnsave" => (false, 0xdd, 6),
+            "fsave" => (true, 0xdd, 6),
+            "fbld" => (false, 0xdf, 4),
+            _ => (false, 0xdf, 6),
+        };
+        if ops.len() == 1 {
+            match &ops[0] {
+                Operand::Mem(m) => {
+                    let width_ok: bool =
+                        if mnem == "fbld" || mnem == "fbstp" {
+                            m.mwidth == 80 || m.mwidth == 0
+                        } else if mnem == "fldcw" || mnem == "fnstcw"
+                            || mnem == "fstcw" || mnem == "fnstsw"
+                            || mnem == "fstsw" {
+                            m.mwidth == 16 || m.mwidth == 0
+                        } else {
+                            true
+                        };
+                    if !width_ok {
+                        return Err(format!(
+                            "{} mem width {}", mnem, m.mwidth));
+                    }
+                    let leg: i64 = if wait_pfx {
+                        append_packed(legacy, pack1(0x9b))
+                    } else { legacy };
+                    return emit_rm(st, leg, false, ext,
+                                   pack1(opcode), &ops[0], 0, 0,
+                                   false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 SSE2 shifts: reg form 66 0F F1/D1/... and imm
+    // form 66 0F 71/72/73 /ext ib (pslldq/psrldq imm only).
+    if mnem == "psllw" || mnem == "psrlw" || mnem == "psraw"
+        || mnem == "pslld" || mnem == "psrld" || mnem == "psrad"
+        || mnem == "psllq" || mnem == "psrlq"
+        || mnem == "pslldq" || mnem == "psrldq" {
+        let (reg_op, imm_op, ext): (i64, i64, i64) = match mnem {
+            "psllw" => (0xf1, 0x71, 6),
+            "psrlw" => (0xd1, 0x71, 2),
+            "psraw" => (0xe1, 0x71, 4),
+            "pslld" => (0xf2, 0x72, 6),
+            "psrld" => (0xd2, 0x72, 2),
+            "psrad" => (0xe2, 0x72, 4),
+            "psllq" => (0xf3, 0x73, 6),
+            "psrlq" => (0xd3, 0x73, 2),
+            "pslldq" => (0, 0x73, 7),
+            _ => (0, 0x73, 3),
+        };
+        if ops.len() == 2 {
+            match (reg_of(&ops[0]), imm_of(&ops[1])) {
+                (Some(d), Some(v)) if is_xmm(&d) => {
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        false, ext, pack2(0x0f, imm_op),
+                        &ops[0], 1, v, false);
+                }
+                _ => {}
+            }
+            if reg_op != 0 {
+                match reg_of(&ops[0]) {
+                    Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                        return emit_rm(
+                            st, append_packed(legacy, pack1(0x66)),
+                            false, reg_index(&d),
+                            pack2(0x0f, reg_op), &ops[1], 0, 0,
+                            false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    // round7 66 0F38 / 66 0F3A: aes*, pshufb, pmulld,
+    // pclmulqdq/aeskeygenassist (imm8).
+    if mnem == "aesenc" || mnem == "aesenclast" || mnem == "aesdec"
+        || mnem == "aesdeclast" || mnem == "aesimc"
+        || mnem == "pshufb" || mnem == "pmulld"
+        || mnem == "pclmulqdq" || mnem == "aeskeygenassist" {
+        let imm_form: bool = mnem == "pclmulqdq"
+            || mnem == "aeskeygenassist";
+        let opcode: i64 = match mnem {
+            "aesimc" => 0xdb,
+            "aesenc" => 0xdc,
+            "aesenclast" => 0xdd,
+            "aesdec" => 0xde,
+            "aesdeclast" => 0xdf,
+            "pshufb" => 0x00,
+            "pmulld" => 0x40,
+            "pclmulqdq" => 0x44,
+            _ => 0xdf,
+        };
+        let esc: i64 = if imm_form { 0x3a } else { 0x38 };
+        if imm_form && ops.len() == 3 {
+            match (reg_of(&ops[0]), imm_of(&ops[2])) {
+                (Some(d), Some(v))
+                    if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    check_imm_width(8, v)?;
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        false, reg_index(&d),
+                        pack3(0x0f, esc, opcode), &ops[1], 1, v,
+                        false);
+                }
+                _ => {}
+            }
+        }
+        if !imm_form && ops.len() == 2 {
+            match reg_of(&ops[0]) {
+                Some(d) if is_xmm(&d) && is_reg_mem(&ops[1]) => {
+                    return emit_rm(
+                        st, append_packed(legacy, pack1(0x66)),
+                        false, reg_index(&d),
+                        pack3(0x0f, esc, opcode), &ops[1], 0, 0,
+                        false);
+                }
+                _ => {}
+            }
+        }
+        return Err(format!("unsupported {} shape", mnem));
+    }
+    Err(format!("unsupported mnemonic {}", mnem))
+}
+
+fn st_idx(mnem: &str, r: &Reg) -> Result<i64, String> {
+    if r.rwidth == 80 {
+        Ok((r.rname.as_bytes()[2] as i64) - (b'0' as i64))
+    } else {
+        Err(format!("{} register operand is not st(i)", mnem))
+    }
+}
+
+// ---------- encode_item glue (src 1646-1671) + entry points ----------
+// Inst reject: reject_bucket = encode/<shape>, why carries
+// line/mnem/shape exactly as source. Entry points mirror
+// encode_classified/encode/encode_string_classified/encode_string
+// (src 2703-2785) minus streaming parse_fold fusion: obj_parse::
+// parse collects items first, so a parse reject anywhere beats an
+// earlier encode reject (source: first failure in text order).
+// encode_feed (sink route) remains unconverted.
+
+pub fn encode_item(st: &mut State, item: Item)
+    -> Result<(), String> {
+    match item {
+        Item::Label_def(name) => define_label(st, &name),
+        Item::Directive(d) => encode_directive(st, d),
+        Item::Inst { mnem, prefix, ops, line } => {
+            match encode_inst(st, &mnem, &prefix, &ops) {
+                Ok(()) => Ok(()),
+                Err(why) => {
+                    let shape: String =
+                        obj_parse::shape_of_inst(&mnem, &prefix, &ops);
+                    st.reject_bucket =
+                        Some(format!("encode/{}", shape));
+                    Err(format!("line {}: {} ({} {})",
+                                line, why, mnem, shape))
+                }
+            }
+        }
+    }
+}
+
+pub fn encode_classified(items: Vec<Item>)
+    -> Result<Vec<u8>, Reject> {
+    let mut st: State = new_state(0);
+    match ensure_section(&mut st, ".text") {
+        Ok(()) => {}
+        Err(why) => return Err(encode_reject(&st, why)),
+    }
+    let mut i: usize = 0;
+    while i < items.len() {
+        // items are consumed one by one in source; clone is the
+        // Vec-index equivalent (Item is Clone+Drop)
+        match encode_item(&mut st, items[i].clone()) {
+            Ok(()) => {}
+            Err(why) => return Err(encode_reject(&st, why)),
+        }
+        i += 1;
+    }
+    finish_state(&mut st)
+}
+
+pub fn encode(items: Vec<Item>) -> Result<Vec<u8>, String> {
+    match encode_classified(items) {
+        Ok(bytes) => Ok(bytes),
+        Err(rj) => Err(rj.rj_why),
+    }
+}
+
+// src bucket_of_parse_why (2629-2661)
+pub fn bucket_of_parse_why(why: &str) -> String {
+    let strip = |p: &str| -> Option<String> {
+        if why.len() > p.len() && starts_with(why, p) {
+            Some(String::from(&why[p.len()..]))
+        } else {
+            None
+        }
+    };
+    let bounded = |tok: &str| -> bool {
+        if tok.len() > 24 { return false; }
+        let b = tok.as_bytes();
+        let mut i: usize = 0;
+        while i < b.len() {
+            let c: u8 = b[i];
+            let ok: bool = (c >= b'a' && c <= b'z')
+                || (c >= b'0' && c <= b'9')
+                || c == b'.' || c == b'_' || c == b'-';
+            if !ok { return false; }
+            i += 1;
+        }
+        true
+    };
+    match strip("unknown mnemonic ") {
+        Some(m) => {
+            if bounded(&m) {
+                format!("parse/unknown_mnemonic/{}", m)
+            } else {
+                String::from("parse/unknown_mnemonic/other")
+            }
+        }
+        None => match strip("unknown directive ") {
+            Some(d) => {
+                if bounded(&d) {
+                    format!("parse/unknown_directive/{}", d)
+                } else {
+                    String::from("parse/unknown_directive/other")
+                }
+            }
+            None => {
+                if strip("unknown operand").is_some() {
+                    String::from("parse/unknown_operand")
+                } else {
+                    let mut s: String = String::from("parse/");
+                    let b = why.as_bytes();
+                    let mut i: usize = 0;
+                    while i < b.len() {
+                        s.push(if b[i] == b' ' {
+                            '_'
+                        } else {
+                            b[i] as char
+                        });
+                        i += 1;
+                    }
+                    s
+                }
+            }
+        },
+    }
+}
+
+pub fn encode_string_classified(src: &str)
+    -> Result<Vec<u8>, Reject> {
+    let items: Vec<Item> = match obj_parse::parse(src) {
+        Ok(items) => items,
+        Err(fb) => {
+            let bucket: String =
+                if starts_with(&fb.fb_why, "internal:") {
+                    String::from("internal")
+                } else {
+                    bucket_of_parse_why(&fb.fb_why)
+                };
+            return Err(Reject {
+                rj_stage: if bucket == "internal" {
+                    String::from("internal")
+                } else {
+                    String::from("parse")
+                },
+                rj_bucket: bucket,
+                rj_why: format!(
+                    "parse fallback line {}: {} ({})",
+                    fb.fb_line, fb.fb_why, fb.fb_text),
+            });
+        }
+    };
+    let mut st: State = new_state(src.len() as i64);
+    match ensure_section(&mut st, ".text") {
+        Ok(()) => {}
+        Err(why) => return Err(encode_reject(&st, why)),
+    }
+    let mut i: usize = 0;
+    while i < items.len() {
+        match encode_item(&mut st, items[i].clone()) {
+            Ok(()) => {}
+            Err(why) => return Err(encode_reject(&st, why)),
+        }
+        i += 1;
+    }
+    finish_state(&mut st)
+}
+
+pub fn encode_string(src: &str) -> Result<Vec<u8>, String> {
+    match encode_string_classified(src) {
+        Ok(bytes) => Ok(bytes),
+        Err(rj) => Err(rj.rj_why),
+    }
+}
+
+// ---------- ELF64 writer: symbols (src 1674-1702) ----------
+
+#[derive(Clone, Drop)]
+pub struct Symbol {
+    pub sym_name: String,
+    pub sym_name_off: i64, // strtab offset, backfilled
+    pub sym_info: i64,     // bind << 4 | type
+    pub sym_other: i64,    // visibility: 0 default, 2 hidden
+    pub sym_shndx: i64,
+    pub sym_value: i64,
+}
+
+pub fn type_code(st: &State, name: &str) -> Result<i64, String> {
+    match st.types.get(name) {
+        None => Ok(0),
+        Some(t) => match t.as_str() {
+            "@function" | "function" => Ok(2),
+            "@object" | "object" => Ok(1),
+            "@notype" | "notype" => Ok(0),
+            other => Err(format!(
+                "unsupported .type {} for {}", other, name)),
+        },
+    }
+}
+
+// ---------- ELF64 writer: build_elf (src 2018-2605) ----------
+// relax_text call omitted (not converted); alias memo therefore
+// never needs the post-relax clear. Fixups arrive with fshort
+// already decided by whoever produced them.
+
+#[derive(Clone, Drop)]
+struct ResolvedReloc {
+    rsec: String,
+    roff: i64,
+    rtype: i64,
+    add: i64,
+    key: String, // symbol name, or "\0sec:<section>"
+}
+
+fn resolve_alias(st: &State,
+                 memo: &mut HashMap<String, Option<(String, i64)>>,
+                 name: &str)
+    -> Result<Option<(String, i64)>, String> {
+    match memo.get(name) {
+        Some(loc) => Ok(loc.clone()),
+        None => {
+            let mut seen: Vec<String> = Vec::new();
+            let mut cur: String = String::from(name);
+            let loc: Option<(String, i64)> = loop {
+                let mut cyc: bool = false;
+                let mut i: usize = 0;
+                while i < seen.len() {
+                    if seen[i] == cur { cyc = true; }
+                    i += 1;
+                }
+                if cyc {
+                    return Err(format!("cyclic .set alias {}", cur));
+                }
+                match st.labels.get(&cur) {
+                    Some(l) => break Some(l.clone()),
+                    None => match st.aliases.get(&cur) {
+                        Some(target) => {
+                            seen.push(cur.clone());
+                            cur = target.clone();
+                        }
+                        None => break None,
+                    },
+                }
+            };
+            memo.insert(String::from(name), loc.clone());
+            Ok(loc)
+        }
+    }
+}
+
+fn contains_str(xs: &Vec<String>, x: &str) -> bool {
+    let mut i: usize = 0;
+    while i < xs.len() {
+        if xs[i] == x { return true; }
+        i += 1;
+    }
+    false
+}
+
+fn build_strtab(names: &Vec<String>) -> (Vec<u8>, HashMap<String, i64>) {
+    let mut buf: Vec<u8> = vec![0u8];
+    let mut offsets: HashMap<String, i64> = HashMap::new();
+    let mut i: usize = 0;
+    while i < names.len() {
+        let n: &String = &names[i];
+        if !n.is_empty() && !offsets.contains_key(n) {
+            offsets.insert(n.clone(), buf.len() as i64);
+            buf.extend_from_slice(n.as_bytes());
+            buf.push(0u8);
+        }
+        i += 1;
+    }
+    (buf, offsets)
+}
+
+fn str_off(offsets: &HashMap<String, i64>, n: &str) -> i64 {
+    if n.is_empty() { 0 }
+    else {
+        match offsets.get(n) { Some(o) => *o, None => 0 }
+    }
+}
+
+fn align_up(len: i64, align: i64) -> i64 {
+    len + ((align - (len % align)) % align)
+}
+
+fn is_rela_name(name: &str) -> bool {
+    name.len() > 6 && starts_with(name, ".rela.")
+}
+
+fn rela_target(name: &str) -> String {
+    String::from(&name[5..])
+}
+
+fn put_at(out: &mut Vec<u8>, off: i64, n: i64, v: i64) {
+    let mut i: i64 = 0;
+    while i < n {
+        out[(off + i) as usize] = ((v >> (8 * i)) & 0xff) as u8;
+        i += 1;
+    }
+}
+
+pub fn build_elf(st: &mut State) -> Result<Vec<u8>, String> {
+    let mut resolve_memo: HashMap<String, Option<(String, i64)>> =
+        HashMap::new();
+    // alias sanity: no label+alias, no alias to undefined
+    let mut ai: usize = 0;
+    while ai < st.alias_order.len() {
+        let name: String = st.alias_order[ai].clone();
+        if st.labels.contains_key(&name) {
+            return Err(format!(".set alias {} also defined as label", name));
+        }
+        if resolve_alias(st, &mut resolve_memo, &name)?.is_none() {
+            return Err(format!("alias to undefined symbol {}", name));
+        }
+        ai += 1;
+    }
+    // type-only symbols (HashMap scan order, as Hashtbl.iter)
+    for (name, _) in st.types.iter() {
+        if !st.labels.contains_key(name)
+            && !st.aliases.contains_key(name)
+            && !has(&st.globals, name)
+            && !has(&st.referenced, name) {
+            return Err(format!("type-only symbol {}", name));
+        }
+    }
+    ensure_section(st, ".text")?;
+    ensure_section(st, ".data")?;
+    ensure_section(st, ".bss")?;
+    // Branch fixups -> direct patch or relocation (emission order)
+    let mut fixup_relocs: Vec<Reloc> = Vec::new();
+    let mut patches: Vec<(String, i64, i64, i64)> = Vec::new();
+    let mut fi: usize = 0;
+    while fi < st.fixups.len() {
+        let fx: Fixup = st.fixups[fi].clone();
+        let target = resolve_alias(st, &mut resolve_memo, &fx.flabel)?;
+        let direct: bool = match &target {
+            Some((tsec, _)) => {
+                *tsec == fx.fsec && (!fx.fplt || is_local_label(&fx.flabel))
+            }
+            None => false,
+        };
+        if direct {
+            let toff: i64 = match &target {
+                Some((_, o)) => *o,
+                None => 0,
+            };
+            let width: i64 = if fx.fshort { 1 } else { 4 };
+            let rel: i64 = toff - (fx.foff + width);
+            if fx.fshort && (rel < -128 || rel > 127) {
+                return Err(format!("internal: rel8 out of range {}", rel));
+            }
+            patches.push((fx.fsec.clone(), fx.foff, rel, width));
+        } else {
+            if fx.fkind >= 100 {
+                return Err(format!(
+                    "rel8 branch to external/undefined label {}",
+                    fx.flabel));
+            }
+            if is_local_label(&fx.flabel) && target.is_none() {
+                return Err(format!("undefined local label {}", fx.flabel));
+            }
+            reference(st, &fx.flabel);
+            fixup_relocs.push(Reloc {
+                rsec: fx.fsec.clone(),
+                roff: fx.foff,
+                rtype: if fx.fplt { 4 } else { 2 }, // PLT32 / PC32
+                rlabel: fx.flabel.clone(),
+                radd: -4,
+            });
+        }
+        fi += 1;
+    }
+    // content sections in as-like order, then extras in
+    // creation order (src: List.rev sec_order)
+    let preferred: Vec<String> = vec![
+        String::from(".text"), String::from(".data"),
+        String::from(".bss"), String::from(".rodata"),
+        String::from(".data.rel.ro"), String::from(".note.GNU-stack"),
+    ];
+    let mut content_names: Vec<String> = Vec::new();
+    let mut pi: usize = 0;
+    while pi < preferred.len() {
+        let name: &String = &preferred[pi];
+        let keep: bool = match st.sections.get(name) {
+            Some(s) => s.spresent || name == ".text"
+                || name == ".data" || name == ".bss",
+            None => name == ".text" || name == ".data" || name == ".bss",
+        };
+        if keep { content_names.push(name.clone()); }
+        pi += 1;
+    }
+    let mut ei: usize = 0;
+    while ei < st.sec_order.len() {
+        let name: String = st.sec_order[ei].clone();
+        if !contains_str(&preferred, &name) {
+            let present: bool = match st.sections.get(&name) {
+                Some(s) => s.spresent,
+                None => false,
+            };
+            if present { content_names.push(name); }
+        }
+        ei += 1;
+    }
+    // COMDAT groups present in content: sig -> member sections
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    let mut gi: usize = 0;
+    while gi < st.group_order.len() {
+        let sig: String = st.group_order[gi].clone();
+        let mut members: Vec<String> = Vec::new();
+        let mut ci: usize = 0;
+        while ci < content_names.len() {
+            let name: &String = &content_names[ci];
+            let member: bool = match st.sec_group.get(name) {
+                Some(s) => *s == sig,
+                None => false,
+            };
+            if member { members.push(name.clone()); }
+            ci += 1;
+        }
+        if !members.is_empty() { groups.push((sig, members)); }
+        gi += 1;
+    }
+    let mut ci2: usize = 0;
+    while ci2 < content_names.len() {
+        let name: String = content_names[ci2].clone();
+        ensure_section(st, &name)?;
+        ci2 += 1;
+    }
+    // Relocation target classification. Scan order is observable
+    // only through needed_section_syms: src scans fixup relocs
+    // (emission) then direct relocs in reverse emission, consing
+    // first-seen section syms, so the symtab order is reverse
+    // first-seen in that scan. Reproduced exactly; buckets
+    // themselves are built ascending afterwards.
+    let mut needed_first_seen: Vec<String> = Vec::new();
+    let mut target_memo: HashMap<String, (i64, String)> = HashMap::new();
+    let mut key_index: HashMap<String, i64> = HashMap::new();
+    // classify one label -> (delta, key); registers key + section
+    let mut classify = |st: &State,
+                        memo: &mut HashMap<String, Option<(String, i64)>>,
+                        label: &str,
+                        needed: &mut Vec<String>,
+                        tmemo: &mut HashMap<String, (i64, String)>,
+                        kidx: &mut HashMap<String, i64>|
+        -> Result<(i64, String), String> {
+        match tmemo.get(label) {
+            Some(v) => Ok(v.clone()),
+            None => {
+                let loc = resolve_alias(st, memo, label)?;
+                let v: (i64, String) = match loc {
+                    Some((tsec, toff))
+                        if !has(&st.globals, label)
+                            && !has(&st.weaks, label)
+                            && !st.aliases.contains_key(label) => {
+                        if !contains_str(needed, &tsec) {
+                            needed.push(tsec.clone());
+                        }
+                        let mut key: String = String::from("\u{0}sec:");
+                        key.push_str(&tsec);
+                        (toff, key)
+                    }
+                    _ => (0, String::from(label)),
+                };
+                if !kidx.contains_key(&v.1) {
+                    kidx.insert(v.1.clone(), -1);
+                }
+                tmemo.insert(String::from(label), v.clone());
+                Ok(v)
+            }
+        }
+    };
+    let mut fixup_resolved: Vec<ResolvedReloc> = Vec::new();
+    let mut fri: usize = 0;
+    while fri < fixup_relocs.len() {
+        let r: Reloc = fixup_relocs[fri].clone();
+        let (delta, key) = classify(
+            st, &mut resolve_memo, &r.rlabel,
+            &mut needed_first_seen, &mut target_memo, &mut key_index)?;
+        fixup_resolved.push(ResolvedReloc {
+            rsec: r.rsec, roff: r.roff, rtype: r.rtype,
+            add: r.radd + delta, key,
+        });
+        fri += 1;
+    }
+    // direct relocs: classify in reverse emission (scan order),
+    // store aligned with emission order for bucketing
+    let n_direct: usize = st.relocs.len();
+    let mut direct_resolved: Vec<ResolvedReloc> = Vec::new();
+    let mut di: usize = 0;
+    while di < n_direct {
+        direct_resolved.push(ResolvedReloc {
+            rsec: String::new(), roff: 0, rtype: 0, add: 0,
+            key: String::new(),
+        });
+        di += 1;
+    }
+    let mut dri: usize = n_direct;
+    while dri > 0 {
+        dri -= 1;
+        let r: Reloc = st.relocs[dri].clone();
+        let (delta, key) = classify(
+            st, &mut resolve_memo, &r.rlabel,
+            &mut needed_first_seen, &mut target_memo, &mut key_index)?;
+        direct_resolved[dri] = ResolvedReloc {
+            rsec: r.rsec, roff: r.roff, rtype: r.rtype,
+            add: r.radd + delta, key,
+        };
+    }
+    // section syms in symtab: reverse first-seen (src cons order)
+    let mut needed_section_syms: Vec<String> = Vec::new();
+    let mut ni: usize = needed_first_seen.len();
+    while ni > 0 {
+        ni -= 1;
+        needed_section_syms.push(needed_first_seen[ni].clone());
+    }
+    // buckets per section: (fixup ascending, direct ascending)
+    let mut buckets: HashMap<String, (Vec<ResolvedReloc>, Vec<ResolvedReloc>)> =
+        HashMap::new();
+    let mut reloc_counts: HashMap<String, i64> = HashMap::new();
+    let mut bi: usize = 0;
+    while bi < fixup_resolved.len() {
+        let e: ResolvedReloc = fixup_resolved[bi].clone();
+        let sec: String = e.rsec.clone();
+        match buckets.get_mut(&sec) {
+            Some(b) => b.0.push(e),
+            None => { buckets.insert(sec.clone(), (vec![e], Vec::new())); }
+        }
+        let c: i64 = match reloc_counts.get(&sec) {
+            Some(n) => *n + 1, None => 1,
+        };
+        reloc_counts.insert(sec, c);
+        bi += 1;
+    }
+    let mut bj: usize = 0;
+    while bj < direct_resolved.len() {
+        let e: ResolvedReloc = direct_resolved[bj].clone();
+        let sec: String = e.rsec.clone();
+        match buckets.get_mut(&sec) {
+            Some(b) => b.1.push(e),
+            None => { buckets.insert(sec.clone(), (Vec::new(), vec![e])); }
+        }
+        let c: i64 = match reloc_counts.get(&sec) {
+            Some(n) => *n + 1, None => 1,
+        };
+        reloc_counts.insert(sec, c);
+        bj += 1;
+    }
+    let reloc_count = |counts: &HashMap<String, i64>, name: &str| -> i64 {
+        match counts.get(name) { Some(n) => *n, None => 0 }
+    };
+    // final section list: content + its .rela, groups, sym/str/shstr
+    let mut final_names: Vec<String> = Vec::new();
+    let mut fni: usize = 0;
+    while fni < content_names.len() {
+        let name: String = content_names[fni].clone();
+        final_names.push(name.clone());
+        if reloc_count(&reloc_counts, &name) > 0 {
+            let mut rn: String = String::from(".rela");
+            rn.push_str(&name);
+            final_names.push(rn);
+        }
+        fni += 1;
+    }
+    let mut gni: usize = 0;
+    while gni < groups.len() {
+        let mut gn: String = String::from(".group.");
+        gn.push_str(&groups[gni].0);
+        final_names.push(gn);
+        gni += 1;
+    }
+    final_names.push(String::from(".symtab"));
+    final_names.push(String::from(".strtab"));
+    final_names.push(String::from(".shstrtab"));
+    let mut sec_index_tbl: HashMap<String, i64> = HashMap::new();
+    let mut sii: usize = 0;
+    while sii < final_names.len() {
+        sec_index_tbl.insert(final_names[sii].clone(), sii as i64 + 1);
+        sii += 1;
+    }
+    let sec_index = |tbl: &HashMap<String, i64>, name: &str|
+        -> Result<i64, String> {
+        match tbl.get(name) {
+            Some(i) => Ok(*i),
+            None => Err(format!("internal: unknown section {}", name)),
+        }
+    };
+    // symbol names: locals first, then globals/undefined;
+    // sources in src all_names order, dedup first-wins
+    let is_global = |st: &State, name: &str| -> bool {
+        has(&st.globals, name) || has(&st.weaks, name)
+            || (!st.labels.contains_key(name)
+                && !st.aliases.contains_key(name)
+                && has(&st.referenced, name))
+    };
+    let mut seen: HashMap<String, ()> = HashMap::new();
+    let mut local_names: Vec<String> = Vec::new();
+    let mut global_names: Vec<String> = Vec::new();
+    let mut add_name = |st: &State, name: &str,
+                        seen: &mut HashMap<String, ()>,
+                        locals: &mut Vec<String>,
+                        globals: &mut Vec<String>| {
+        if !seen.contains_key(name) {
+            seen.insert(String::from(name), ());
+            if is_global(st, name) {
+                globals.push(String::from(name));
+            } else {
+                locals.push(String::from(name));
+            }
+        }
+    };
+    let mut li: usize = 0;
+    while li < st.label_order.len() {
+        let n: String = st.label_order[li].clone();
+        if !is_local_label(&n) {
+            add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        }
+        li += 1;
+    }
+    let mut ali: usize = 0;
+    while ali < st.alias_order.len() {
+        let n: String = st.alias_order[ali].clone();
+        add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        ali += 1;
+    }
+    let mut rfi: usize = 0;
+    while rfi < st.ref_order.len() {
+        let n: String = st.ref_order[rfi].clone();
+        if !st.labels.contains_key(&n) && !st.aliases.contains_key(&n) {
+            add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        }
+        rfi += 1;
+    }
+    // globals/weaks fold tail: iteration order unspecified in
+    // both OCaml Hashtbl.fold and HashMap::iter (annotated)
+    let mut tail: Vec<String> = Vec::new();
+    for (n, _) in st.globals.iter() { tail.push(n.clone()); }
+    for (n, _) in st.weaks.iter() { tail.push(n.clone()); }
+    let mut ti: usize = 0;
+    while ti < tail.len() {
+        let n: String = tail[ti].clone();
+        add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        ti += 1;
+    }
+    let mut gsi: usize = 0;
+    while gsi < groups.len() {
+        let n: String = groups[gsi].0.clone();
+        add_name(st, &n, &mut seen, &mut local_names, &mut global_names);
+        gsi += 1;
+    }
+    // mk_symbol + symbol table assembly
+    let mut symbols: Vec<Symbol> = vec![Symbol {
+        sym_name: String::new(), sym_name_off: 0, sym_info: 0,
+        sym_other: 0, sym_shndx: 0, sym_value: 0,
+    }];
+    let mut mk = |st: &State,
+                  memo: &mut HashMap<String, Option<(String, i64)>>,
+                  tbl: &HashMap<String, i64>,
+                  bind: i64, name: &str|
+        -> Result<Symbol, String> {
+        let mut ty: i64 = type_code(st, name)?;
+        if ty == 0 {
+            match st.aliases.get(name) {
+                Some(target) => { ty = type_code(st, target)?; }
+                None => {}
+            }
+        }
+        let other: i64 = if has(&st.hiddens, name) { 2 } else { 0 };
+        match resolve_alias(st, memo, name)? {
+            Some((sec, off)) => Ok(Symbol {
+                sym_name: String::from(name), sym_name_off: 0,
+                sym_info: (bind << 4) | ty, sym_other: other,
+                sym_shndx: sec_index(tbl, &sec)?, sym_value: off,
+            }),
+            None => Ok(Symbol {
+                sym_name: String::from(name), sym_name_off: 0,
+                sym_info: (bind << 4) | ty, sym_other: other,
+                sym_shndx: 0, sym_value: 0,
+            }),
+        }
+    };
+    let mut lsi: usize = 0;
+    while lsi < local_names.len() {
+        let n: String = local_names[lsi].clone();
+        symbols.push(mk(st, &mut resolve_memo, &sec_index_tbl, 0, &n)?);
+        lsi += 1;
+    }
+    let n_local: i64 = local_names.len() as i64;
+    let mut ssi: usize = 0;
+    while ssi < needed_section_syms.len() {
+        let sec: String = needed_section_syms[ssi].clone();
+        symbols.push(Symbol {
+            sym_name: sec.clone(), sym_name_off: 0,
+            sym_info: 3, // LOCAL SECTION
+            sym_other: 0,
+            sym_shndx: sec_index(&sec_index_tbl, &sec)?,
+            sym_value: 0,
+        });
+        ssi += 1;
+    }
+    let n_section_syms: i64 = needed_section_syms.len() as i64;
+    let mut gbi: usize = 0;
+    while gbi < global_names.len() {
+        let n: String = global_names[gbi].clone();
+        let bind: i64 = if has(&st.weaks, &n) { 2 } else { 1 };
+        symbols.push(mk(st, &mut resolve_memo, &sec_index_tbl, bind, &n)?);
+        gbi += 1;
+    }
+    let n_symbols: i64 = symbols.len() as i64;
+    let first_global: i64 = 1 + n_local + n_section_syms;
+    // backfill relocation symbol indices (src shared ref cells)
+    let mut kbi: usize = 0;
+    while kbi < symbols.len() {
+        let s: &Symbol = &symbols[kbi];
+        let key: String = if s.sym_info == 3 {
+            let mut k: String = String::from("\u{0}sec:");
+            k.push_str(&s.sym_name);
+            k
+        } else { s.sym_name.clone() };
+        match key_index.get(&key) {
+            Some(v) => {
+                if *v < 0 { key_index.insert(key, kbi as i64); }
+            }
+            None => {}
+        }
+        kbi += 1;
+    }
+    for (key, v) in key_index.iter() {
+        if *v < 0 {
+            return Err(format!(
+                "internal: relocation symbol {} missing", key));
+        }
+    }
+    // string tables
+    let mut sym_names: Vec<String> = Vec::new();
+    let mut sni: usize = 0;
+    while sni < symbols.len() {
+        sym_names.push(symbols[sni].sym_name.clone());
+        sni += 1;
+    }
+    let (strtab, str_offsets) = build_strtab(&sym_names);
+    let mut soi: usize = 0;
+    while soi < symbols.len() {
+        let off: i64 = str_off(&str_offsets, &symbols[soi].sym_name);
+        symbols[soi].sym_name_off = off;
+        soi += 1;
+    }
+    let mut sh_names: Vec<String> = vec![String::new()];
+    let mut shni: usize = 0;
+    while shni < final_names.len() {
+        sh_names.push(final_names[shni].clone());
+        shni += 1;
+    }
+    let (shstrtab, shstr_offsets) = build_strtab(&sh_names);
+    let n_final: i64 = final_names.len() as i64;
+    // layout helpers
+    let group_members = |groups: &Vec<(String, Vec<String>)>, name: &str|
+        -> Option<Vec<String>> {
+        let mut i: usize = 0;
+        while i < groups.len() {
+            let mut gn: String = String::from(".group.");
+            gn.push_str(&groups[i].0);
+            if gn == name { return Some(groups[i].1.clone()); }
+            i += 1;
+        }
+        None
+    };
+    let align_of = |st: &State, groups: &Vec<(String, Vec<String>)>,
+                    name: &str| -> i64 {
+        if group_members(groups, name).is_some() { 4 }
+        else if name == ".symtab" || is_rela_name(name) { 8 }
+        else if name == ".strtab" || name == ".shstrtab" { 1 }
+        else {
+            match st.sections.get(name) {
+                Some(s) => s.salign,
+                None => 1,
+            }
+        }
+    };
+    let type_of = |groups: &Vec<(String, Vec<String>)>, name: &str|
+        -> Result<i64, String> {
+        if group_members(groups, name).is_some() { Ok(17) } // SHT_GROUP
+        else if name == ".symtab" { Ok(2) }
+        else if name == ".strtab" || name == ".shstrtab" { Ok(3) }
+        else if is_rela_name(name) { Ok(4) }
+        else { Ok(section_props(name)?.0) }
+    };
+    let size_of = |st: &State, groups: &Vec<(String, Vec<String>)>,
+                   counts: &HashMap<String, i64>, name: &str| -> i64 {
+        match group_members(groups, name) {
+            Some(members) => 4 * (1 + members.len() as i64),
+            None => {
+                if name == ".symtab" { 24 * n_symbols }
+                else if name == ".strtab" { strtab.len() as i64 }
+                else if name == ".shstrtab" { shstrtab.len() as i64 }
+                else if is_rela_name(name) {
+                    24 * reloc_count(counts, &rela_target(name))
+                } else {
+                    match st.sections.get(name) {
+                        Some(s) => s.slen,
+                        None => 0,
+                    }
+                }
+            }
+        }
+    };
+    let mut sec_offsets: HashMap<String, i64> = HashMap::new();
+    let mut end_off: i64 = 64;
+    let mut loi: usize = 0;
+    while loi < final_names.len() {
+        let name: String = final_names[loi].clone();
+        let off: i64 = align_up(end_off, align_of(st, &groups, &name));
+        sec_offsets.insert(name.clone(), off);
+        end_off = if type_of(&groups, &name)? == 8 {
+            off // NOBITS occupies no file bytes
+        } else {
+            off + size_of(st, &groups, &reloc_counts, &name)
+        };
+        loi += 1;
+    }
+    let shoff: i64 = align_up(end_off, 8);
+    let total: i64 = shoff + 64 * (1 + n_final);
+    // zero-filled output + cursor (src Bytes.make + cur ref)
+    let mut out: Vec<u8> = vec![0u8; total as usize];
+    let mut cur: i64 = 0;
+    // ELF header, final values
+    let magic: Vec<u8> = vec![0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0];
+    out[0..8].copy_from_slice(&magic);
+    cur += 16; // magic + 8 zero pad (EI_OSABI..EI_PAD)
+    put_at(&mut out, cur, 2, 1); cur += 2;   // ET_REL
+    put_at(&mut out, cur, 2, 62); cur += 2;  // EM_X86_64
+    put_at(&mut out, cur, 4, 1); cur += 4;   // EV_CURRENT
+    put_at(&mut out, cur, 8, 0); cur += 8;   // entry
+    put_at(&mut out, cur, 8, 0); cur += 8;   // phoff
+    put_at(&mut out, cur, 8, shoff); cur += 8;
+    put_at(&mut out, cur, 4, 0); cur += 4;   // flags
+    put_at(&mut out, cur, 2, 64); cur += 2;  // ehsize
+    put_at(&mut out, cur, 2, 0); cur += 2;   // phentsize
+    put_at(&mut out, cur, 2, 0); cur += 2;   // phnum
+    put_at(&mut out, cur, 2, 64); cur += 2;  // shentsize
+    put_at(&mut out, cur, 2, 1 + n_final); cur += 2;
+    put_at(&mut out, cur, 2, sec_index(&sec_index_tbl, ".shstrtab")?);
+    cur += 2;
+    // payloads in final_names order
+    let mut pai: usize = 0;
+    while pai < final_names.len() {
+        let name: String = final_names[pai].clone();
+        cur = align_up(cur, align_of(st, &groups, &name));
+        if name == ".symtab" {
+            let mut i: usize = 0;
+            while i < symbols.len() {
+                let s: &Symbol = &symbols[i];
+                put_at(&mut out, cur, 4, s.sym_name_off);
+                put_at(&mut out, cur + 4, 4,
+                       s.sym_info | (s.sym_other << 8) | (s.sym_shndx << 16));
+                put_at(&mut out, cur + 8, 8, s.sym_value);
+                // st_size rides the zero fill
+                cur += 24;
+                i += 1;
+            }
+        } else if group_members(&groups, &name).is_some() {
+            let members: Vec<String> =
+                match group_members(&groups, &name) {
+                    Some(m) => m,
+                    None => Vec::new(),
+                };
+            put_at(&mut out, cur, 4, 1); // GRP_COMDAT
+            cur += 4;
+            let mut i: usize = 0;
+            while i < members.len() {
+                put_at(&mut out, cur, 4,
+                       sec_index(&sec_index_tbl, &members[i])?);
+                cur += 4;
+                i += 1;
+            }
+        } else if name == ".strtab" {
+            out[cur as usize..(cur + strtab.len() as i64) as usize]
+                .copy_from_slice(&strtab);
+            cur += strtab.len() as i64;
+        } else if name == ".shstrtab" {
+            out[cur as usize..(cur + shstrtab.len() as i64) as usize]
+                .copy_from_slice(&shstrtab);
+            cur += shstrtab.len() as i64;
+        } else if is_rela_name(&name) {
+            let target: String = rela_target(&name);
+            match buckets.get(&target) {
+                None => {}
+                Some(bucket) => {
+                    // merge fixup/direct ascending, fixup wins ties
+                    let mut i: usize = 0;
+                    let mut j: usize = 0;
+                    while i < bucket.0.len() || j < bucket.1.len() {
+                        let take_fixup: bool =
+                            if j >= bucket.1.len() { true }
+                            else if i >= bucket.0.len() { false }
+                            else { bucket.0[i].roff <= bucket.1[j].roff };
+                        let e: &ResolvedReloc = if take_fixup {
+                            let e = &bucket.0[i];
+                            i += 1;
+                            e
+                        } else {
+                            let e = &bucket.1[j];
+                            j += 1;
+                            e
+                        };
+                        let sym_idx: i64 = match key_index.get(&e.key) {
+                            Some(v) => *v,
+                            None => -1,
+                        };
+                        put_at(&mut out, cur, 4, e.roff);
+                        put_at(&mut out, cur + 8, 4, e.rtype);
+                        put_at(&mut out, cur + 12, 4, sym_idx);
+                        put_at(&mut out, cur + 16, 8, e.add);
+                        cur += 24;
+                    }
+                }
+            }
+        } else if type_of(&groups, &name)? != 8 {
+            match st.sections.get(&name) {
+                Some(sec) => {
+                    let n: i64 = sec.slen;
+                    let m: i64 = if (sec.sbytes.len() as i64) < n {
+                        sec.sbytes.len() as i64
+                    } else { n };
+                    if m > 0 {
+                        out[cur as usize..(cur + m) as usize]
+                            .copy_from_slice(&sec.sbytes[0..m as usize]);
+                    }
+                    cur += n;
+                }
+                None => {}
+            }
+        }
+        pai += 1;
+    }
+    // recorded branch patches, in place
+    let mut pti: usize = 0;
+    while pti < patches.len() {
+        let (fsec, foff, rel, width) = patches[pti].clone();
+        match sec_offsets.get(&fsec) {
+            Some(off) => {
+                if section_props(&fsec)?.0 != 8 {
+                    put_at(&mut out, *off + foff, width, rel);
+                }
+            }
+            None => {}
+        }
+        pti += 1;
+    }
+    cur = align_up(cur, 8);
+    // section headers: null first, then final_names
+    let mut write_shdr = |out: &mut Vec<u8>, cur: &mut i64,
+                          name_off: i64, ty: i64, flags: i64,
+                          off: i64, size: i64, link: i64, info: i64,
+                          align: i64, entsize: i64| {
+        put_at(out, *cur, 4, name_off);
+        put_at(out, *cur + 4, 4, ty);
+        put_at(out, *cur + 8, 8, flags);
+        put_at(out, *cur + 16, 8, 0); // addr
+        put_at(out, *cur + 24, 8, off);
+        put_at(out, *cur + 32, 8, size);
+        put_at(out, *cur + 40, 4, link);
+        put_at(out, *cur + 44, 4, info);
+        put_at(out, *cur + 48, 8, align);
+        put_at(out, *cur + 56, 8, entsize);
+        *cur += 64;
+    };
+    write_shdr(&mut out, &mut cur, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let mut shi: usize = 0;
+    while shi < final_names.len() {
+        let name: String = final_names[shi].clone();
+        let off: i64 = match sec_offsets.get(&name) {
+            Some(o) => *o,
+            None => 0,
+        };
+        let name_off: i64 = str_off(&shstr_offsets, &name);
+        let size: i64 = size_of(st, &groups, &reloc_counts, &name);
+        if name == ".symtab" {
+            write_shdr(&mut out, &mut cur, name_off, 2, 0, off, size,
+                       sec_index(&sec_index_tbl, ".strtab")?,
+                       first_global, 8, 24);
+        } else if name == ".strtab" || name == ".shstrtab" {
+            write_shdr(&mut out, &mut cur, name_off, 3, 0, off, size,
+                       0, 0, 1, 0);
+        } else if is_rela_name(&name) {
+            write_shdr(&mut out, &mut cur, name_off, 4, 0x40, off, size,
+                       sec_index(&sec_index_tbl, ".symtab")?,
+                       sec_index(&sec_index_tbl, &rela_target(&name))?,
+                       8, 24);
+        } else if group_members(&groups, &name).is_some() {
+            let sig: String = String::from(&name[7..]);
+            let mut sig_idx: i64 = -1;
+            let mut i: usize = 0;
+            while i < symbols.len() {
+                if symbols[i].sym_name == sig
+                    && symbols[i].sym_info != 3 {
+                    sig_idx = i as i64;
+                    i = symbols.len();
+                } else {
+                    i += 1;
+                }
+            }
+            if sig_idx < 0 {
+                return Err(format!(
+                    "internal: group signature {} missing", sig));
+            }
+            write_shdr(&mut out, &mut cur, name_off, 17, 0, off, size,
+                       sec_index(&sec_index_tbl, ".symtab")?,
+                       sig_idx, 4, 4);
+        } else {
+            let (ty, mut flags) = section_props(&name)?;
+            if st.sec_group.contains_key(&name) { flags |= 0x200; }
+            write_shdr(&mut out, &mut cur, name_off, ty, flags, off,
+                       size, 0, 0, align_of(st, &groups, &name), 0);
+        }
+        shi += 1;
+    }
+    if cur != total {
+        return Err(String::from("internal: elf cursor mismatch"));
+    }
+    Ok(out)
+}
+
+// ---------- reject buckets / finish (src 2606-2701) ----------
+
+#[derive(Clone, Drop)]
+pub struct Reject {
+    pub rj_stage: String,
+    pub rj_bucket: String,
+    pub rj_why: String,
+}
+
+pub fn bucket_of_encode_why(why: &str) -> String {
+    if starts_with(why, "internal:") {
+        String::from("internal")
+    } else if starts_with(why, "alias to undefined") {
+        String::from("encode/alias_undefined")
+    } else if starts_with(why, "type-only symbol") {
+        String::from("encode/type_only_symbol")
+    } else if starts_with(why, "duplicate label") {
+        String::from("encode/duplicate_label")
+    } else if starts_with(why, "unsupported section") {
+        String::from("encode/unsupported_section")
+    } else if starts_with(why, "unsupported .type") {
+        String::from("encode/unsupported_type")
+    } else if starts_with(why, "undefined local label") {
+        String::from("encode/undefined_local_label")
+    } else if starts_with(why, "cyclic .set") {
+        String::from("encode/cyclic_set_alias")
+    } else if starts_with(why, "duplicate .set") {
+        String::from("encode/duplicate_set_alias")
+    } else {
+        String::from("encode/other")
+    }
+}
+
+pub fn encode_reject(st: &State, why: String) -> Reject {
+    let bucket: String = match &st.reject_bucket {
+        Some(b) => b.clone(),
+        None => bucket_of_encode_why(&why),
+    };
+    Reject {
+        rj_stage: if bucket == "internal" {
+            String::from("internal")
+        } else {
+            String::from("encode")
+        },
+        rj_bucket: bucket,
+        rj_why: why,
+    }
+}
+
+pub fn finish_state(st: &mut State) -> Result<Vec<u8>, Reject> {
+    match build_elf(st) {
+        Ok(bytes) => Ok(bytes),
+        Err(why) => Err(encode_reject(st, why)),
+    }
+}

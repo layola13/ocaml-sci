@@ -1,0 +1,45 @@
+// self-written: alloc/store/load/ptr_add/memcpy/memset/atomics
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"mem ok\n"
+@const ERR_MSG = utf8:"mem err\n"
+@main() -> i32:
+L_ENTRY:
+    p = alloc 32
+    store p+0, 40 as i64
+    store p+8, 2 as i64
+    q = ptr_add p, 8
+    b = load q+0 as i64
+    a = load p+0 as i64
+    s = add a, b
+    !a
+    !b
+    !q
+    r = alloc 32
+    memcpy r, p, 16
+    memset r, 0, 8
+    c = load r+8 as i64
+    s = add s, c
+    !c
+    old = atomic_rmw_add p+0, 1 as i64 seq_cst
+    s = add s, old
+    !old
+    prev, okv = cmpxchg p+0, 41, 100 seq_cst acquire
+    s = add s, prev
+    !prev
+    !okv
+    w = load p+0 as i64
+    s = add s, w
+    !w
+    !p
+    !r
+    ok = eq s, 225
+    !s
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 7)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 8)
+    return 1

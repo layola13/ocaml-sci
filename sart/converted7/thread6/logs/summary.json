@@ -1,0 +1,20 @@
+{
+  "harvested": 738,
+  "unique": 541,
+  "check_pass": 455,
+  "check_rc_eq": 455,
+  "check_stdout_eq": 541,
+  "check_stderr_eq": 455,
+  "check_oracle_rc0": 455,
+  "build_pass": 223,
+  "build_rc_eq": 454,
+  "build_stderr_eq": 454,
+  "build_oracle_rc0": 454,
+  "build_s_eq_among_both_s": 223,
+  "build_both_s": 454,
+  "default_sample_n": 120,
+  "default_sample_s_eq": 18,
+  "default_sample_both_s": 97,
+  "default_sample_rc_eq": 97,
+  "elapsed_s": 30.2
+}

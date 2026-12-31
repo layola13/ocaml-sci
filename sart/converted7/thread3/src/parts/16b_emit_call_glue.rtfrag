@@ -1,0 +1,97 @@
+// sart round4 thread6 glue (inside pub mod emit_function, appended by
+// build.py after emit_op fns): emit_call_args + emit_call translated
+// from sart-wt/lib/emit_asm.ml 1509-1647 (arg_regs, emit_call_args,
+// emit_call), plus the plain Call dispatch arm (5976-6038 else-branch).
+// NOT translated here: ocaml_modify_st / ocaml_alloc_st inline arms
+// (1649-1836, other thread) -- those callees take the plain call,
+// i.e. SA_NO_MODIFY_INLINE / alloc_st-off caliber, stated in REPORT.
+// Default immutable; let mut only for counters.
+pub fn emit_call_args(ctx: &mut FnCtx, args: &Vec<CallArg>, imm32: bool) -> i64 {
+    let arg_regs: Vec<&'static str> = vec!["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+    let n = args.len();
+    if n <= 6 {
+        let mut i: usize = 0;
+        while i < n {
+            load_arg_op(ctx, arg_regs[i], &args[i].aval, imm32);
+            i += 1;
+        }
+        return 0;
+    }
+    let extra = (n - 6) as i64;
+    let pad = if ctx.dynamic && extra % 2 == 1 { 8 } else { 0 };
+    if pad > 0 { emit(ctx, "    sub rsp, 8"); }
+    // stack args right-to-left (arg 7 lands at [rsp])
+    let mut i = n;
+    while i > 6 {
+        i -= 1;
+        match &args[i].aval {
+            Value::Reg(r) => {
+                let pinned = pin_of(ctx, r).is_some()
+                    && !ctx.stale_pins.contains_key(r);
+                if pinned {
+                    let p = pin_operand(ctx, r);
+                    emit2(ctx, "    push ", &p);
+                } else {
+                    let s = slot_op(ctx, r);
+                    emit2(ctx, "    push qword ptr ", &s);
+                }
+            }
+            v => {
+                match imm32_opt(v) {
+                    Some(k) => emit_imm64(ctx, "    push ", k),
+                    None => {
+                        load_arg_op(ctx, "rax", v, imm32);
+                        emit(ctx, "    push rax");
+                    }
+                }
+            }
+        }
+    }
+    let mut j: usize = 0;
+    while j < 6 {
+        load_arg_op(ctx, arg_regs[j], &args[j].aval, imm32);
+        j += 1;
+    }
+    8 * extra + pad
+}
+
+pub fn emit_call(ctx: &mut FnCtx, dst: &Option<String>, target_label: &str,
+                 args: &Vec<CallArg>, fallible: bool, ret_ty: PrimType,
+                 preserve_pins: bool, imm32: bool) {
+    if !(ctx.flush_elide && preserve_pins) { flush_pins(ctx); }
+    let cleanup = emit_call_args(ctx, args, imm32);
+    emit2(ctx, "    call ", target_label);
+    if cleanup > 0 { emit_imm(ctx, "    add rsp, ", cleanup); }
+    if preserve_pins {
+        ctx.reload_hint = HashMap::new();
+    } else {
+        invalidate_pins(ctx);
+    }
+    match dst {
+        None => { ctx.rax_cache = None; }
+        Some(d) => {
+            if fallible {
+                ctx.fallible_regs.insert(d.clone(), true);
+                emit(ctx, "    movsxd rax, eax");
+                let st = status_slot_name(d);
+                store_op(ctx, "rax", &st);
+                store_op(ctx, "rdx", d);
+            } else if ret_ty == PrimType::F32 || ret_ty == PrimType::F64 {
+                emit(ctx, "    movq rax, xmm0");
+                store_op(ctx, "rax", d);
+            } else {
+                store_op(ctx, "rax", d);
+            }
+        }
+    }
+}
+
+// Plain Call arm: callee_info + emit_call (source else-branch).
+pub fn dispatch_call(ctx: &mut FnCtx, pre: &mut Pre, m: &Module,
+                     opts: &EmitOpts, dst: &Option<String>, func: &str,
+                     args: &Vec<CallArg>, imm32: bool) {
+    let (fallible, ret_ty, target_label, preserve_pins) =
+        callee_info(pre, m, opts, func);
+    emit_call(ctx, dst, &target_label, args, fallible, ret_ty,
+              preserve_pins, imm32);
+}

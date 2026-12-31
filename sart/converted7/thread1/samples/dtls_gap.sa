@@ -1,0 +1,13 @@
+// round7 thread1: dtls sub-gate (gap 97992 -> emit_dtls_server_asm helper)
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_dtls_server_accept(a: i64, b: i64) -> i64
+@extern sa_std_dtls_supported() -> i64
+@const OK_MSG = utf8:"dtls ok\n"
+@main() -> i32:
+L_ENTRY:
+    x = call @sa_std_dtls_server_accept(0, 0)
+    y = call @sa_std_dtls_supported()
+    !x
+    !y
+    call @sa_print_bytes(&OK_MSG, 8)
+    return 0

@@ -1,0 +1,140 @@
+
+// self-written round7: bad handle / bad path error codes
+@extern sa_fs_file_read(h: u64, &b: ptr, cap: u64) -> i64
+@extern sa_fs_file_write(h: u64, &d: ptr, dlen: u64) -> i64
+@extern sa_fs_file_seek(h: u64, w: i64, off: i64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_read_buffer_len(h: u64) -> u64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_len(h: u64) -> u64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i64
+@extern sa_std_fs_open_read(&p: ptr, plen: u64, &out: ptr) -> i64
+@extern sa_std_process_wait(h: u64, &out: ptr) -> i64
+@extern sa_std_process_kill(h: u64) -> i64
+@extern sa_std_process_close(h: u64) -> i64
+@extern sa_std_process_child_id(h: u64, &out: ptr) -> i64
+@extern sa_std_pidfd_wait(h: u64, &out: ptr) -> i64
+@extern sa_std_pidfd_wait_raw(h: u64, &out: ptr) -> i64
+@extern sa_std_pidfd_try_wait(h: u64, &ready: ptr, &out: ptr) -> i64
+@extern sa_std_pidfd_kill(h: u64) -> i64
+@extern sa_env_set_var(&k: ptr, klen: u64, &v: ptr, vlen: u64) -> i64
+@extern sa_env_get(&k: ptr, klen: u64) -> ptr
+@extern sa_io_read(h: i64, &b: ptr, cap: u64, &out: ptr) -> i64
+@extern sa_io_write(h: i64, &d: ptr, dlen: u64, &out: ptr) -> i64
+@extern sa_fs_remove_file(&p: ptr, plen: u64) -> i64
+@extern sa_fs_rename(&a: ptr, alen: u64, &b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(&a: ptr, alen: u64, &b: ptr, blen: u64) -> i64
+@extern sa_last_errno() -> i64
+@const PM = utf8:"work/missing.txt"
+@const EMPTY = utf8:""
+@const DATA = utf8:"x"
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 64
+    slot = alloc 8
+    r = call @sa_fs_file_read(999, &buf, 4)
+    call @pi(r)
+    r = call @sa_fs_file_write(999, &DATA, 1)
+    call @pi(r)
+    r = call @sa_fs_file_seek(999, 0, 0)
+    call @pi(r)
+    r = call @sa_fs_file_close(999)
+    call @pi(r)
+    r = call @sa_fs_metadata_len(999)
+    call @pi(r)
+    r = call @sa_fs_metadata_free(999)
+    call @pi(r)
+    r = call @sa_fs_dir_entries_len(999)
+    call @pi(r)
+    r = call @sa_fs_dir_entries_free(999)
+    call @pi(r)
+    r = call @sa_fs_read_buffer_len(999)
+    call @pi(r)
+    r = call @sa_fs_read_buffer_free(999)
+    call @pi(r)
+    r = call @sa_fs_dir_buffer_len(999)
+    call @pi(r)
+    r = call @sa_fs_dir_buffer_free(999)
+    call @pi(r)
+    r = call @sa_io_buffer_len(999)
+    call @pi(r)
+    r = call @sa_io_buffer_free(999)
+    call @pi(r)
+    r = call @sa_std_fs_open_read(&PM, 16, &slot)
+    call @pi(r)
+    e = call @sa_last_errno()
+    call @pi(e)
+    r = call @sa_std_process_wait(999, &slot)
+    call @pi(r)
+    r = call @sa_std_process_kill(999)
+    call @pi(r)
+    r = call @sa_std_process_close(999)
+    call @pi(r)
+    r = call @sa_std_process_child_id(999, &slot)
+    call @pi(r)
+    r = call @sa_std_pidfd_wait(999, &slot)
+    call @pi(r)
+    r = call @sa_std_pidfd_wait_raw(999, &slot)
+    call @pi(r)
+    r = call @sa_std_pidfd_try_wait(999, &slot, &buf)
+    call @pi(r)
+    r = call @sa_std_pidfd_kill(999)
+    call @pi(r)
+    r = call @sa_env_set_var(&EMPTY, 0, &DATA, 1)
+    call @pi(r)
+    d = call @sa_env_get(&EMPTY, 0)
+    call @pi(d)
+    r = call @sa_io_read(9, &buf, 4, &slot)
+    call @pi(r)
+    r = call @sa_io_write(9, &DATA, 1, &slot)
+    call @pi(r)
+    r = call @sa_fs_remove_file(&PM, 16)
+    call @pi(r)
+    r = call @sa_fs_rename(&PM, 16, &PM, 16)
+    call @pi(r)
+    r = call @sa_fs_copy_file(&PM, 16, &PM, 16)
+    call @pi(r)
+    !e
+    !buf
+    !slot
+    call @pn()
+    return 0
+
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@const SP = utf8:" "
+@const NL = utf8:"\n"
+@pi(v: i64) -> void:
+L_ENTRY:
+    h = call @sa_fmt_i64(v, 10)
+    !v
+    p = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    call @sa_print_bytes(&p, n)
+    !p
+    !n
+    call @sa_print_bytes(&SP, 1)
+    r = call @sa_fmt_buffer_free(h)
+    !r
+    !h
+    return
+@pn() -> void:
+L_ENTRY:
+    call @sa_print_bytes(&NL, 1)
+    return
+@ps(&p: ptr, len: u64) -> void:
+L_ENTRY:
+    call @sa_print_bytes(&p, len)
+    !p
+    !len
+    call @sa_print_bytes(&SP, 1)
+    return

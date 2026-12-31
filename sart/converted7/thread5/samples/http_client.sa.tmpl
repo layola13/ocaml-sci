@@ -1,0 +1,147 @@
+// self-written round7: http client externs vs gate.py local server
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_http_client_new(x: u64, out: ptr) -> i64
+@extern sa_http_client_req_new(c: u64, method: u64, &u: ptr, ulen: u64, out: ptr) -> i64
+@extern sa_http_client_req_add_header(h: u64, &k: ptr, klen: u64, &v: ptr, vlen: u64) -> i64
+@extern sa_http_client_req_set_body(h: u64, &d: ptr, len: u64) -> i64
+@extern sa_http_client_req_send(h: u64, out: ptr) -> i64
+@extern sa_http_client_resp_status(h: u64) -> i64
+@extern sa_http_client_resp_body_ptr(h: u64) -> ptr
+@extern sa_http_client_resp_body_len(h: u64) -> u64
+@extern sa_http_client_resp_get_header(h: u64, &k: ptr, klen: u64, out: ptr, outlen: ptr) -> i64
+@extern sa_http_client_resp_header_count(h: u64) -> u64
+@extern sa_http_client_resp_free(h: u64) -> i64
+@extern sa_http_client_req_free(h: u64) -> i64
+@extern sa_http_client_free(h: u64) -> i64
+@extern sa_http_fetch_bytes(&u: ptr, ulen: u64, &buf: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@const URL = utf8:"http://127.0.0.1:__PORT__/echo"
+@const XTEST = utf8:"X-Test"
+@const V1 = utf8:"v1"
+@const BODY = utf8:"post-body"
+@const XECHO = utf8:"x-echo"
+@const NL = utf8:"\n"
+@extern sa_http_client_new_v2(x: u64, &ca: ptr, calen: u64, out: ptr) -> i64
+@extern sa_http_client_req_new_v2(c: u64, method: u64, &u: ptr, ulen: u64, out: ptr) -> i64
+@extern sa_http_client_req_add_header_v2(h: u64, &k: ptr, klen: u64, &v: ptr, vlen: u64) -> i64
+@extern sa_http_client_req_set_body_v2(h: u64, &d: ptr, len: u64) -> i64
+@extern sa_http_client_req_send_async_v2(h: u64, out: ptr) -> i64
+@extern sa_http_client_async_poll_v2(h: u64, x: u64, out: ptr) -> i64
+@extern sa_http_client_async_take_response_v2(h: u64, out: ptr) -> i64
+@extern sa_http_client_async_free_v2(h: u64) -> i64
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 1024
+    outp = alloc 8
+    lenp = alloc 8
+    acc = 0
+    r = call @sa_http_client_new(0, outp)
+    acc = add acc, r
+    cl = load outp+0 as u64
+    r = call @sa_http_client_req_new(cl, 2, &URL, __URLEN__, outp)
+    acc = add acc, r
+    qh = load outp+0 as u64
+    r = call @sa_http_client_req_add_header(qh, &XTEST, 6, &V1, 2)
+    acc = add acc, r
+    r = call @sa_http_client_req_set_body(qh, &BODY, 9)
+    acc = add acc, r
+    r = call @sa_http_client_req_send(qh, outp)
+    acc = add acc, r
+    rh = load outp+0 as u64
+    st = call @sa_http_client_resp_status(rh)
+    acc = add acc, st
+    !st
+    bp = call @sa_http_client_resp_body_ptr(rh)
+    bl = call @sa_http_client_resp_body_len(rh)
+    call @sa_print_bytes(&bp, bl)
+    !bp
+    !bl
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_http_client_resp_get_header(rh, &XECHO, 6, outp, lenp)
+    acc = add acc, r
+    mp = load outp+0 as ptr
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&mp, ln)
+    !mp
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    hc = call @sa_http_client_resp_header_count(rh)
+    acc = add acc, hc
+    !hc
+    r = call @sa_http_client_resp_free(rh)
+    acc = add acc, r
+    !rh
+    r = call @sa_http_client_req_free(qh)
+    acc = add acc, r
+    !qh
+    r = call @sa_http_client_free(cl)
+    acc = add acc, r
+    !cl
+    r = call @sa_http_fetch_bytes(&URL, __URLEN__, &buf, 1024, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_http_client_new_v2(0, &URL, 0, outp)
+    acc = add acc, r
+    cl = load outp+0 as u64
+    r = call @sa_http_client_req_new_v2(cl, 2, &URL, __URLEN__, outp)
+    acc = add acc, r
+    qh = load outp+0 as u64
+    r = call @sa_http_client_req_add_header_v2(qh, &XTEST, 6, &V1, 2)
+    acc = add acc, r
+    r = call @sa_http_client_req_set_body_v2(qh, &BODY, 9)
+    acc = add acc, r
+    r = call @sa_http_client_req_send_async_v2(qh, outp)
+    acc = add acc, r
+    oph = load outp+0 as u64
+    r = call @sa_http_client_async_poll_v2(oph, 0, lenp)
+    acc = add acc, r
+    pv = load lenp+0 as u8
+    acc = add acc, pv
+    !pv
+    r = call @sa_http_client_async_take_response_v2(oph, outp)
+    acc = add acc, r
+    rh = load outp+0 as u64
+    bp = call @sa_http_client_resp_body_ptr(rh)
+    bl = call @sa_http_client_resp_body_len(rh)
+    call @sa_print_bytes(&bp, bl)
+    !bp
+    !bl
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_http_client_resp_free(rh)
+    acc = add acc, r
+    !rh
+    r = call @sa_http_client_async_free_v2(oph)
+    acc = add acc, r
+    !oph
+    r = call @sa_http_client_req_free(qh)
+    acc = add acc, r
+    !qh
+    r = call @sa_http_client_free(cl)
+    acc = add acc, r
+    !cl
+    fh = call @sa_fmt_i64(acc, 10)
+    fp = call @sa_fmt_buffer_data(fh)
+    fl = call @sa_fmt_buffer_len(fh)
+    call @sa_print_bytes(&fp, fl)
+    !fp
+    !fl
+    !fh
+    call @sa_print_bytes(&NL, 1)
+    !r
+    !buf
+    !outp
+    !lenp
+    ok = sgt acc, 200
+    !acc
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1

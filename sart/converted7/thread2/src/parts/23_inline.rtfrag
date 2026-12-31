@@ -1,0 +1,1712 @@
+// sart round6 thread3/8: inline_asm.ml (1095 lines) FULL:
+// verdict layer (round5 thread7) + expand_function/splice
+// (OCaml 578-1095, ~435 code lines) converted this round:
+// site budget/depth2, register/label renaming (inl<sid>\0<callee>\0
+// prefix, inl<sid>_ labels, end/tryerr/tryok collision-free),
+// Try rewrite, fallible ret/status, hints, profile counters,
+// callee_facts/cost_cache memoisation, lazy caller label prefixes.
+// Adaptations: Plan does not own the module (OCaml plan.m); every
+// entry takes &Module. verdict cache stores callee fname instead of
+// func_sig (find_sig re-resolves; first-definition wins both sides).
+// Hashtbl -> Vec pairs. is_sla_copy_helper env captured in prepare
+// (OCaml captures at module load; standalone fn reads env per call).
+pub mod inline_asm {
+    use crate::sa_types::*;
+    use crate::syntax::*;
+
+    #[derive(Clone, PartialEq, Eq, Drop)]
+    pub struct Verdict {
+        // Some((callee_fname, inner_call_names, has_try))
+        pub callee: Option<(String, Vec<String>, bool)>,
+        pub reason: Option<String>,
+    }
+
+    #[derive(Clone, PartialEq, Drop)]
+    pub struct Plan {
+        pub verdict: Vec<(String, Verdict)>,
+        pub counting: bool,
+        pub rejects: Vec<(String, i64)>,
+        pub total_sites: i64,
+        pub expanded_sites: i64,
+        pub depth2: bool,
+        pub d2_expanded: i64,
+        pub max_body: i64,
+        pub max_added: i64,
+        pub max_inner: i64,
+        pub single_call: bool,
+        pub multi_call: bool,
+        pub fallible: bool,
+        pub exported: bool,
+        pub indirect: bool,
+        pub recursive: Vec<String>,
+        pub stack_bytes: Vec<(String, i64)>,
+        pub sla_copy_off: bool,
+        // (callee, body_labels, fallible_inner_dsts)
+        pub callee_facts: Vec<(String, Vec<String>, Vec<String>)>,
+        pub cost_cache: Vec<(String, i64)>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct Stats { pub sites: i64, pub expanded_insts: i64 }
+
+    pub const max_body_insts: i64 = 16;
+    pub const max_sites_per_caller: i64 = 64;
+    pub const max_added_per_caller: i64 = 256;
+    pub const max_params: i64 = 24;
+    pub const max_inner_args: i64 = 12;
+    pub const max_inner_calls: i64 = 8;
+    pub const max_inline_stack_bytes: i64 = 8192;
+
+    // OCaml int_of_string_opt: optional sign, 0x/0o/0b, underscores.
+    fn parse_ocaml_int(s: &str) -> Option<i64> {
+        let bytes = s.as_bytes();
+        if bytes.is_empty() { return None; }
+        let mut i: usize = 0;
+        let mut neg = false;
+        if bytes[0] == b'-' { neg = true; i = 1; }
+        else if bytes[0] == b'+' { i = 1; }
+        if i >= bytes.len() { return None; }
+        let mut radix: i64 = 10;
+        if i + 1 < bytes.len() && bytes[i] == b'0' {
+            match bytes[i + 1] {
+                b'x' | b'X' => { radix = 16; i += 2; }
+                b'o' | b'O' => { radix = 8; i += 2; }
+                b'b' | b'B' => { radix = 2; i += 2; }
+                _ => {}
+            }
+        }
+        if i >= bytes.len() { return None; }
+        let mut acc: i64 = 0;
+        let mut any = false;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c == b'_' {
+                if !any { return None; }
+                i += 1;
+                continue;
+            }
+            let d: i64 = if c >= b'0' && c <= b'9' {
+                (c - b'0') as i64
+            } else if c >= b'a' && c <= b'f' {
+                (c - b'a') as i64 + 10
+            } else if c >= b'A' && c <= b'F' {
+                (c - b'A') as i64 + 10
+            } else { return None; };
+            if d >= radix { return None; }
+            acc = match acc.checked_mul(radix) {
+                Some(v) => match v.checked_add(d) {
+                    Some(w) => w,
+                    None => return None,
+                },
+                None => return None,
+            };
+            any = true;
+            i += 1;
+        }
+        if !any { return None; }
+        Some(if neg { -acc } else { acc })
+    }
+
+    pub fn env_int(name: &str, default: i64, lo: i64, hi: i64) -> i64 {
+        match std::env::var(name) {
+            Ok(v) => match parse_ocaml_int(&v) {
+                Some(n) => {
+                    let a = if lo > n { lo } else { n };
+                    if hi < a { hi } else { a }
+                }
+                None => default,
+            },
+            Err(_) => default,
+        }
+    }
+
+    fn env_is(name: &str, want: &str) -> bool {
+        match std::env::var(name) {
+            Ok(v) => v == want,
+            Err(_) => false,
+        }
+    }
+
+    // Kosaraju SCC, iterative; names in nontrivial SCC or self-edge.
+    pub fn recursive_funcs(m: &Module) -> Vec<String> {
+        // defined: fname -> sig index, last wins (Hashtbl.replace)
+        let mut defined: Vec<(String, usize)> = Vec::new();
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            let sg = &m.sigs[i];
+            if has_body(sg) {
+                let mut found = false;
+                let mut j: usize = 0;
+                while j < defined.len() {
+                    if defined[j].0 == sg.fname {
+                        defined[j].1 = i;
+                        found = true;
+                    }
+                    j += 1;
+                }
+                if !found { defined.push((sg.fname.clone(), i)); }
+            }
+            i += 1;
+        }
+        let is_defined = |name: &str, defined: &Vec<(String, usize)>| -> bool {
+            let mut j: usize = 0;
+            let mut r = false;
+            while j < defined.len() {
+                if defined[j].0 == name { r = true; }
+                j += 1;
+            }
+            r
+        };
+        let mut edges: Vec<(String, Vec<String>)> = Vec::new();
+        let mut redges: Vec<(String, Vec<String>)> = Vec::new();
+        let mut di: usize = 0;
+        while di < defined.len() {
+            let name = defined[di].0.clone();
+            let sg = &m.sigs[defined[di].1];
+            let (lo, hi) = func_range(m, sg);
+            let mut ii = lo;
+            while ii < hi {
+                match &m.insts[ii as usize].body {
+                    Body::Call { func, .. } => {
+                        if is_defined(func, &defined) {
+                            add_edge(&mut edges, &name, func);
+                            add_edge(&mut redges, func, &name);
+                        }
+                    }
+                    _ => {}
+                }
+                ii += 1;
+            }
+            di += 1;
+        }
+        let mut visited: Vec<String> = Vec::new();
+        let mut order: Vec<String> = Vec::new();
+        di = 0;
+        while di < defined.len() {
+            let start = defined[di].0.clone();
+            if !visited.contains(&start) {
+                let mut stack: Vec<(String, bool)> = vec![(start, false)];
+                while !stack.is_empty() {
+                    let (n, expanded) = stack.pop().unwrap();
+                    if expanded {
+                        order.push(n);
+                    } else if !visited.contains(&n) {
+                        visited.push(n.clone());
+                        stack.push((n.clone(), true));
+                        let cs = edge_list(&edges, &n);
+                        let mut ci: usize = 0;
+                        while ci < cs.len() {
+                            stack.push((cs[ci].clone(), false));
+                            ci += 1;
+                        }
+                    }
+                }
+            }
+            di += 1;
+        }
+        // OCaml iterates !order (head = last finished): order list
+        // was consed, so iteration is reverse of finish sequence.
+        // Our order Vec is finish sequence; iterate reversed.
+        let mut comp: Vec<String> = Vec::new();
+        let mut recursive: Vec<String> = Vec::new();
+        let mut oi = order.len();
+        while oi > 0 {
+            oi -= 1;
+            let start = order[oi].clone();
+            if !comp.contains(&start) {
+                let mut members: Vec<String> = Vec::new();
+                let mut stack: Vec<String> = vec![start.clone()];
+                comp.push(start);
+                while !stack.is_empty() {
+                    let n = stack.pop().unwrap();
+                    members.push(n.clone());
+                    let cs = edge_list(&redges, &n);
+                    let mut ci: usize = 0;
+                    while ci < cs.len() {
+                        if !comp.contains(&cs[ci]) {
+                            comp.push(cs[ci].clone());
+                            stack.push(cs[ci].clone());
+                        }
+                        ci += 1;
+                    }
+                }
+                if members.len() == 1 {
+                    let single = members[0].clone();
+                    if edge_list(&edges, &single).contains(&single) {
+                        recursive.push(single);
+                    }
+                } else {
+                    let mut mi: usize = 0;
+                    while mi < members.len() {
+                        recursive.push(members[mi].clone());
+                        mi += 1;
+                    }
+                }
+            }
+        }
+        recursive
+    }
+
+    fn add_edge(tbl: &mut Vec<(String, Vec<String>)>, a: &str, b: &str) {
+        let mut i: usize = 0;
+        while i < tbl.len() {
+            if tbl[i].0 == a {
+                tbl[i].1.push(String::from(b));
+                return;
+            }
+            i += 1;
+        }
+        tbl.push((String::from(a), vec![String::from(b)]));
+    }
+
+    fn edge_list(tbl: &Vec<(String, Vec<String>)>, a: &str) -> Vec<String> {
+        let mut i: usize = 0;
+        while i < tbl.len() {
+            if tbl[i].0 == a { return tbl[i].1.clone(); }
+            i += 1;
+        }
+        Vec::new()
+    }
+
+    pub fn prepare(m: &Module) -> Plan {
+        Plan {
+            verdict: Vec::new(),
+            counting: match std::env::var("SA_PROFILE") {
+                Ok(v) => !v.is_empty(),
+                Err(_) => false,
+            },
+            rejects: Vec::new(),
+            total_sites: 0,
+            expanded_sites: 0,
+            depth2: env_is("SA_INLINE_DEPTH2", "1"),
+            d2_expanded: 0,
+            max_body: env_int("SA_INLINE_MAX_BODY", max_body_insts, 0, 512),
+            max_added: env_int("SA_INLINE_MAX_ADDED",
+                               max_added_per_caller, 0, 8192),
+            max_inner: env_int("SA_INLINE_MAX_INNER_CALLS",
+                               max_inner_calls, 0, 32),
+            single_call: !env_is("SA_INLINE_SINGLE_CALL", "0"),
+            multi_call: !env_is("SA_INLINE_MULTI_CALL", "0"),
+            fallible: !env_is("SA_INLINE_FALLIBLE", "0"),
+            exported: !env_is("SA_INLINE_EXPORTED", "0"),
+            indirect: !env_is("SA_INLINE_INDIRECT", "0"),
+            recursive: recursive_funcs(m),
+            stack_bytes: Vec::new(),
+            sla_copy_off: std::env::var_os("SA_INLINE_SLA_COPY").is_some(),
+            callee_facts: Vec::new(),
+            cost_cache: Vec::new(),
+        }
+    }
+
+    pub fn count_reject(plan: &mut Plan, reason: &str) {
+        if plan.counting {
+            let mut i: usize = 0;
+            let mut found = false;
+            while i < plan.rejects.len() {
+                if plan.rejects[i].0 == reason {
+                    plan.rejects[i].1 += 1;
+                    found = true;
+                }
+                i += 1;
+            }
+            if !found {
+                plan.rejects.push((String::from(reason), 1));
+            }
+        }
+    }
+
+    pub fn profile_line(plan: &Plan) -> String {
+        if !plan.counting || plan.total_sites == 0 {
+            return String::new();
+        }
+        // descending by count, stable (OCaml List.sort stable;
+        // tie order there is Hashtbl-fold order, unspecified)
+        let mut rows = plan.rejects.clone();
+        let mut i: usize = 1;
+        while i < rows.len() {
+            let mut j = i;
+            while j > 0 && rows[j - 1].1 < rows[j].1 {
+                rows.swap(j - 1, j);
+                j -= 1;
+            }
+            i += 1;
+        }
+        let mut b = format!("[inline] sites={} expanded={} d2={}",
+                            plan.total_sites, plan.expanded_sites,
+                            plan.d2_expanded);
+        let mut k: usize = 0;
+        while k < rows.len() {
+            b.push_str(&format!(" {}={}", rows[k].0, rows[k].1));
+            k += 1;
+        }
+        b.push('\n');
+        b
+    }
+
+    pub fn body_allowed(b: &Body) -> bool {
+        match b {
+            Body::Op { .. } | Body::Assign { .. } | Body::Load { .. }
+            | Body::Store { .. } | Body::Ptr_add { .. }
+            | Body::Borrow { .. } | Body::Move_inst(_)
+            | Body::Release(_) | Body::Jmp(_) | Body::Br { .. }
+            | Body::Br_null { .. } | Body::Label(_)
+            | Body::Return(_) | Body::Raw_cast { .. }
+            | Body::Assume_safe { .. } | Body::Assume_borrow { .. }
+            | Body::Transfer { .. } => true,
+            Body::Fence(_) | Body::Rdtsc(_) | Body::Panic(_)
+            | Body::Panic_msg { .. } | Body::Memcpy { .. }
+            | Body::Memset { .. } | Body::Memmove { .. }
+            | Body::Atomic_load { .. } | Body::Atomic_store { .. }
+            | Body::Cmpxchg { .. } | Body::Atomic_rmw { .. } => true,
+            Body::Alloc { stack: false, .. } => true,
+            Body::Alloc { stack: true, size, .. } => match size {
+                Value::Imm(n) | Value::Imm_u(n) =>
+                    *n > 0 && *n <= 1048576,
+                _ => false,
+            },
+            Body::Try_op { .. } | Body::Try_bare(_) => true,
+            Body::Call_indirect { .. } => true,
+            _ => false,
+        }
+    }
+
+    pub fn stack_bytes_of(plan: &mut Plan, m: &Module, s: &FuncSig) -> i64 {
+        let mut i: usize = 0;
+        while i < plan.stack_bytes.len() {
+            if plan.stack_bytes[i].0 == s.fname {
+                return plan.stack_bytes[i].1;
+            }
+            i += 1;
+        }
+        let (lo, hi) = func_range(m, s);
+        let mut areas: Vec<(String, i64)> = Vec::new();
+        let mut ii = lo;
+        while ii < hi {
+            match &m.insts[ii as usize].body {
+                Body::Alloc { dst, size, stack: true, .. } => {
+                    match size {
+                        Value::Imm(n) | Value::Imm_u(n) => {
+                            if *n > 0 && *n <= 1048576 {
+                                let sz = ((*n + 15) / 16) * 16;
+                                let mut found = false;
+                                let mut ai: usize = 0;
+                                while ai < areas.len() {
+                                    if areas[ai].0 == *dst {
+                                        if areas[ai].1 < sz {
+                                            areas[ai].1 = sz;
+                                        }
+                                        found = true;
+                                    }
+                                    ai += 1;
+                                }
+                                if !found {
+                                    areas.push((dst.clone(), sz));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            ii += 1;
+        }
+        let mut total: i64 = 0;
+        let mut ai: usize = 0;
+        while ai < areas.len() {
+            total += areas[ai].1;
+            ai += 1;
+        }
+        plan.stack_bytes.push((s.fname.clone(), total));
+        total
+    }
+
+    pub fn is_sla_copy_helper_off(off: bool, n: &str) -> bool {
+        if off { return false; }
+        let pre = |p: &str| -> bool {
+            n.len() > p.len() && &n[..p.len()] == p
+        };
+        pre("__sla_deepcopy_") || pre("__sla_vcopy_")
+            || pre("__sla_move_") || pre("__sla_release_")
+            || pre("__sla_reldup_") || pre("__sla_relelems_")
+    }
+
+    pub fn is_sla_copy_helper(n: &str) -> bool {
+        is_sla_copy_helper_off(
+            std::env::var_os("SA_INLINE_SLA_COPY").is_some(), n)
+    }
+
+    fn reject(r: &str) -> Verdict {
+        Verdict { callee: None, reason: Some(String::from(r)) }
+    }
+
+    // reach: reg flows into a Return through Assign copies
+    fn reach_return(returns: &Vec<String>,
+                    copies: &Vec<(String, String)>, start: &str) -> bool {
+        let mut seen: Vec<String> = Vec::new();
+        reach_go(returns, copies, &mut seen, start)
+    }
+
+    fn reach_go(returns: &Vec<String>, copies: &Vec<(String, String)>,
+                seen: &mut Vec<String>, r: &str) -> bool {
+        if seen.iter().any(|x| x == r) { return false; }
+        seen.push(String::from(r));
+        if returns.iter().any(|x| x == r) { return true; }
+        let mut i: usize = 0;
+        while i < copies.len() {
+            if copies[i].1 == r
+                && reach_go(returns, copies, seen, &copies[i].0.clone())
+            {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn check_inlineable(plan: &mut Plan, m: &Module, s: &FuncSig)
+        -> Verdict
+    {
+        if s.fname == "ocaml_alloc_st" || s.fname == "ocaml_modify_st" {
+            return reject("gc_intrinsic");
+        }
+        let kind_bad = match s.fkind {
+            FuncKind::Normal => false,
+            FuncKind::Exported => !plan.exported,
+            FuncKind::Ffi_wrapper | FuncKind::External
+            | FuncKind::Exported_decl | FuncKind::Test_func
+            | FuncKind::Gpu => true,
+        };
+        if kind_bad {
+            let kn = match s.fkind {
+                FuncKind::Normal => "normal",
+                FuncKind::Exported => "exported",
+                FuncKind::External => "external",
+                FuncKind::Exported_decl => "export_decl",
+                FuncKind::Ffi_wrapper => "ffi",
+                FuncKind::Test_func => "test",
+                FuncKind::Gpu => "gpu",
+            };
+            return reject(&format!("sig_kind_{}", kn));
+        }
+        if s.is_variadic { return reject("variadic"); }
+        if s.ignored { return reject("ignored"); }
+        if s.should_panic { return reject("should_panic"); }
+        if s.return_fallible && !plan.fallible {
+            return reject("fallible");
+        }
+        if s.return_ty == PrimType::V128 { return reject("v128_ret"); }
+        let mut pi: usize = 0;
+        while pi < s.params.len() {
+            if s.params[pi].pty == PrimType::V128 {
+                return reject("v128_param");
+            }
+            pi += 1;
+        }
+        if s.params.len() as i64 > max_params {
+            return reject("params_gt");
+        }
+        if is_sla_copy_helper_off(plan.sla_copy_off, &s.fname) {
+            return reject("sla_copy_helper");
+        }
+        let (lo, hi) = func_range(m, s);
+        let mut count: i64 = 0;
+        let mut bad: Option<String> = if hi > lo {
+            None
+        } else {
+            Some(String::from("empty_body"))
+        };
+        // calls/indirects/returns/copies/try_srcs in body order
+        let mut calls: Vec<(Option<String>, String, Vec<CallArg>)> =
+            Vec::new();
+        let mut indirects: Vec<(Option<String>, Vec<CallArg>)> = Vec::new();
+        let mut returns: Vec<String> = Vec::new();
+        let mut copies: Vec<(String, String)> = Vec::new();
+        let mut try_srcs: Vec<(String, i64)> = Vec::new();
+        let mut call_idx: Vec<(String, i64)> = Vec::new();
+        let mut i = lo;
+        while i < hi {
+            let b = &m.insts[i as usize].body;
+            match b {
+                Body::Label(_) => {}
+                _ => count += 1,
+            }
+            match b {
+                Body::Call { dst, func, args } => {
+                    calls.push((dst.clone(), func.clone(), args.clone()));
+                    match dst {
+                        Some(d) => call_idx.push((d.clone(), i)),
+                        None => {}
+                    }
+                }
+                Body::Call_indirect { dst, args, .. } => {
+                    indirects.push((dst.clone(), args.clone()));
+                }
+                Body::Return(Some(Value::Reg(r))) => {
+                    returns.push(r.clone());
+                }
+                Body::Assign { dst, src: Value::Reg(r) } => {
+                    copies.push((dst.clone(), r.clone()));
+                }
+                Body::Try_op { src, .. } => {
+                    try_srcs.push((src.clone(), i));
+                }
+                Body::Try_bare(src) => {
+                    try_srcs.push((src.clone(), i));
+                }
+                _ => {}
+            }
+            if bad.is_none() && !body_allowed(b) {
+                match b {
+                    Body::Call { .. } => {}
+                    _ => {
+                        bad = Some(format!(
+                            "body:{}", inst_kind_name(kind_tag(b))));
+                    }
+                }
+            }
+            if bad.is_none() && !plan.indirect {
+                match b {
+                    Body::Call_indirect { .. } => {
+                        bad = Some(String::from("body:call_indirect"));
+                    }
+                    _ => {}
+                }
+            }
+            if bad.is_none() {
+                match b {
+                    Body::Return(Some(_)) => {
+                        if s.return_ty == PrimType::Void {
+                            bad = Some(String::from(
+                                "return_void_mismatch"));
+                        }
+                    }
+                    Body::Return(None) => {
+                        if s.return_ty != PrimType::Void {
+                            bad = Some(String::from(
+                                "return_void_mismatch"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        let mut fallible_dsts: Vec<String> = Vec::new();
+        let mut ci: usize = 0;
+        while ci < calls.len() {
+            match (&calls[ci].0, find_sig(m, &calls[ci].1)) {
+                (Some(d), Some(g)) => {
+                    if g.return_fallible {
+                        fallible_dsts.push(d.clone());
+                    }
+                }
+                _ => {}
+            }
+            ci += 1;
+        }
+        if bad.is_none() {
+            let mut ti: usize = 0;
+            let mut try_bad = false;
+            while ti < try_srcs.len() {
+                if !fallible_dsts.contains(&try_srcs[ti].0) {
+                    try_bad = true;
+                }
+                ti += 1;
+            }
+            if try_bad { bad = Some(String::from("try_src")); }
+        }
+        if bad.is_none() {
+            let mut ti: usize = 0;
+            let mut order_bad = false;
+            while ti < try_srcs.len() {
+                // List.assoc_opt: first match
+                let mut found: Option<i64> = None;
+                let mut ki: usize = 0;
+                while ki < call_idx.len() {
+                    if found.is_none() && call_idx[ki].0 == try_srcs[ti].0 {
+                        found = Some(call_idx[ki].1);
+                    }
+                    ki += 1;
+                }
+                match found {
+                    Some(cidx) => {
+                        if cidx > try_srcs[ti].1 { order_bad = true; }
+                    }
+                    None => order_bad = true,
+                }
+                ti += 1;
+            }
+            if order_bad { bad = Some(String::from("try_order")); }
+        }
+        match bad {
+            Some(r) => return reject(&r),
+            None => {}
+        }
+        if stack_bytes_of(plan, m, s) > max_inline_stack_bytes {
+            return reject("stack_bytes_gt");
+        }
+        if count > plan.max_body {
+            return reject(if count <= 16 { "body_1_16" }
+                          else if count <= 32 { "body_17_32" }
+                          else if count <= 64 { "body_33_64" }
+                          else if count <= 128 { "body_65_128" }
+                          else if count <= 256 { "body_129_256" }
+                          else { "body_gt256" });
+        }
+        let ncalls = (calls.len() + indirects.len()) as i64;
+        if ncalls == 0 {
+            return Verdict {
+                callee: Some((s.fname.clone(), Vec::new(),
+                              !try_srcs.is_empty())),
+                reason: None,
+            };
+        }
+        if ncalls > plan.max_inner {
+            return reject(if ncalls <= 8 { "multi_5_8" }
+                          else if ncalls <= 16 { "multi_9_16" }
+                          else { "multi_gt16" });
+        }
+        if ncalls >= 1 && !plan.single_call {
+            return reject("single_disabled");
+        }
+        if ncalls > 1 && !plan.multi_call {
+            return reject("multi_disabled");
+        }
+        // validate every inner call, first failure in body order
+        let mut inner_bad: Option<String> = None;
+        ci = 0;
+        while ci < calls.len() && inner_bad.is_none() {
+            let (dst, gname, args) = &calls[ci];
+            match find_sig(m, gname) {
+                None => inner_bad = Some(String::from("inner_unknown")),
+                Some(g) => {
+                    if *gname == s.fname {
+                        inner_bad = Some(String::from("inner_self"));
+                    } else if g.return_fallible && !plan.fallible {
+                        inner_bad = Some(String::from("inner_fallible"));
+                    } else if g.is_variadic {
+                        inner_bad = Some(String::from("inner_variadic"));
+                    } else if g.return_ty == PrimType::V128 {
+                        inner_bad = Some(String::from("inner_v128_ret"));
+                    } else if g.params.iter()
+                        .any(|p| p.pty == PrimType::V128)
+                    {
+                        inner_bad = Some(String::from("inner_v128_param"));
+                    } else if match g.fkind {
+                        FuncKind::Normal | FuncKind::External
+                        | FuncKind::Exported
+                        | FuncKind::Exported_decl => false,
+                        FuncKind::Ffi_wrapper | FuncKind::Test_func
+                        | FuncKind::Gpu => true,
+                    } {
+                        inner_bad = Some(String::from("inner_kind"));
+                    } else if args.len() as i64 > max_inner_args {
+                        inner_bad = Some(String::from("inner_args_gt"));
+                    } else if args.len() != g.params.len() {
+                        inner_bad = Some(String::from("inner_arity"));
+                    } else if g.return_ty == PrimType::Void
+                        && dst.is_some()
+                    {
+                        inner_bad = Some(String::from("inner_void_dst"));
+                    } else {
+                        let passthrough = match dst {
+                            None => false,
+                            Some(d) => reach_return(&returns, &copies, d),
+                        };
+                        if passthrough && g.return_ty != s.return_ty {
+                            inner_bad =
+                                Some(String::from("passthrough_ty"));
+                        }
+                    }
+                }
+            }
+            ci += 1;
+        }
+        if inner_bad.is_none() {
+            let mut ii2: usize = 0;
+            while ii2 < indirects.len() && inner_bad.is_none() {
+                let (dst, args) = &indirects[ii2];
+                if args.len() as i64 > max_inner_args {
+                    inner_bad = Some(String::from("inner_args_gt"));
+                } else if match dst {
+                    Some(d) => reach_return(&returns, &copies, d)
+                        && s.return_ty != PrimType::I64,
+                    None => false,
+                } {
+                    inner_bad = Some(String::from("passthrough_ty"));
+                }
+                ii2 += 1;
+            }
+        }
+        match inner_bad {
+            Some(r) => return reject(&r),
+            None => {}
+        }
+        // multi-inner-leaf guard (see OCaml comment)
+        if ncalls > 1 && !plan.depth2 && indirects.is_empty() {
+            let mut all_leaf = true;
+            ci = 0;
+            while ci < calls.len() {
+                let gname = calls[ci].1.clone();
+                let leaf = match find_sig(m, &gname) {
+                    None => false,
+                    Some(gs) => {
+                        let (glo, ghi) = func_range(m, &gs);
+                        let mut has_call = false;
+                        let mut gi = glo;
+                        while gi < ghi {
+                            match &m.insts[gi as usize].body {
+                                Body::Call { .. }
+                                | Body::Call_indirect { .. } => {
+                                    has_call = true;
+                                }
+                                _ => {}
+                            }
+                            gi += 1;
+                        }
+                        !has_call && is_inlineable(plan, m, &gname)
+                    }
+                };
+                if !leaf { all_leaf = false; }
+                ci += 1;
+            }
+            if all_leaf { return reject("multi_inner_leaf"); }
+        }
+        // OCaml inners = List.map over consed !calls: reverse
+        // body order (check_all revs, the verdict list does not)
+        let mut inners: Vec<String> = Vec::new();
+        ci = calls.len();
+        while ci > 0 {
+            ci -= 1;
+            inners.push(calls[ci].1.clone());
+        }
+        Verdict {
+            callee: Some((s.fname.clone(), inners, !try_srcs.is_empty())),
+            reason: None,
+        }
+    }
+
+    pub fn inlineable(plan: &mut Plan, m: &Module, name: &str) -> Verdict {
+        let mut i: usize = 0;
+        while i < plan.verdict.len() {
+            if plan.verdict[i].0 == name {
+                return plan.verdict[i].1.clone();
+            }
+            i += 1;
+        }
+        let v = match find_sig(m, name) {
+            Some(s) => check_inlineable(plan, m, &s),
+            None => Verdict {
+                callee: None,
+                reason: Some(String::from("unknown_sig")),
+            },
+        };
+        plan.verdict.push((String::from(name), v.clone()));
+        v
+    }
+
+    pub fn is_inlineable(plan: &mut Plan, m: &Module, name: &str) -> bool {
+        inlineable(plan, m, name).callee.is_some()
+    }
+
+    // ---- expand_function / splice (OCaml 578-1095) ----
+    // Adaptations: out/hints are chronological Vecs (OCaml cons +
+    // List.rev at the end gives the same order); lazy caller label
+    // prefixes -> Option cache in state; Hashtbl memo tables ->
+    // Vec pairs; recursion via explicit state/plan threading.
+    #[derive(Clone, PartialEq, Drop)]
+    pub struct ExpandState {
+        pub out: Vec<Instruction>,
+        pub hints: Vec<(String, PrimType)>,
+        pub sites: i64,
+        pub added: i64,
+        pub site_id: i64,
+        pub caller_lo: i64,
+        pub caller_hi: i64,
+        pub prefixes: Option<Vec<i64>>,
+    }
+
+    fn est_cost(plan: &mut Plan, m: &Module, g: &FuncSig) -> i64 {
+        let mut i: usize = 0;
+        while i < plan.cost_cache.len() {
+            if plan.cost_cache[i].0 == g.fname {
+                return plan.cost_cache[i].1;
+            }
+            i += 1;
+        }
+        let (glo, ghi) = func_range(m, g);
+        let c = (ghi - glo) + g.params.len() as i64 + 8
+            + stack_bytes_of(plan, m, g) / 64;
+        plan.cost_cache.push((g.fname.clone(), c));
+        c
+    }
+
+    fn sum_est_cost(plan: &mut Plan, m: &Module,
+                    names: &Vec<String>) -> i64 {
+        let mut acc: i64 = 0;
+        let mut i: usize = 0;
+        while i < names.len() {
+            match find_sig(m, &names[i]) {
+                Some(g) => acc += est_cost(plan, m, &g),
+                None => {}
+            }
+            i += 1;
+        }
+        acc
+    }
+
+    fn caller_prefixes(st: &mut ExpandState, m: &Module) -> Vec<i64> {
+        match &st.prefixes {
+            Some(p) => return p.clone(),
+            None => {}
+        }
+        let mut prefixes: Vec<i64> = Vec::new();
+        let mut i = st.caller_lo;
+        while i < st.caller_hi {
+            match &m.insts[i as usize].body {
+                Body::Label(l) => {
+                    let bytes = l.as_bytes();
+                    let n = bytes.len();
+                    if n > 4 && &l[..3] == "inl" {
+                        let mut j: usize = 3;
+                        while j < n && bytes[j] >= b'0' && bytes[j] <= b'9' {
+                            j += 1;
+                        }
+                        if j > 3 && j < n && bytes[j] == b'_' {
+                            // OCaml int_of_string_opt: overflow -> None
+                            match parse_ocaml_int(&l[3..j]) {
+                                Some(id) => {
+                                    if !prefixes.contains(&id) {
+                                        prefixes.push(id);
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        st.prefixes = Some(prefixes.clone());
+        prefixes
+    }
+
+    fn memo_rename(tbl: &mut Vec<(String, String)>, prefix: &str,
+                   r: &str) -> String {
+        let mut i: usize = 0;
+        while i < tbl.len() {
+            if tbl[i].0 == r { return tbl[i].1.clone(); }
+            i += 1;
+        }
+        let v = format!("{}{}", prefix, r);
+        tbl.push((String::from(r), v.clone()));
+        v
+    }
+
+    fn rename_value(tbl: &mut Vec<(String, String)>, prefix: &str,
+                    v: &Value) -> Value {
+        match v {
+            Value::Reg(r) => Value::Reg(memo_rename(tbl, prefix, r)),
+            other => other.clone(),
+        }
+    }
+
+    fn rename_opt_value(tbl: &mut Vec<(String, String)>, prefix: &str,
+                        v: &Option<Value>) -> Option<Value> {
+        match v {
+            Some(x) => Some(rename_value(tbl, prefix, x)),
+            None => None,
+        }
+    }
+
+    fn rename_opt_reg(tbl: &mut Vec<(String, String)>, prefix: &str,
+                      v: &Option<String>) -> Option<String> {
+        match v {
+            Some(r) => Some(memo_rename(tbl, prefix, r)),
+            None => None,
+        }
+    }
+
+    fn callee_facts(plan: &mut Plan, m: &Module, callee: &FuncSig)
+        -> (Vec<String>, Vec<String>)
+    {
+        let mut i: usize = 0;
+        while i < plan.callee_facts.len() {
+            if plan.callee_facts[i].0 == callee.fname {
+                return (plan.callee_facts[i].1.clone(),
+                        plan.callee_facts[i].2.clone());
+            }
+            i += 1;
+        }
+        let (clo, chi) = func_range(m, callee);
+        let mut labels: Vec<String> = Vec::new();
+        let mut fallible: Vec<String> = Vec::new();
+        let mut ii = clo;
+        while ii < chi {
+            match &m.insts[ii as usize].body {
+                Body::Label(l) => {
+                    if !labels.contains(l) { labels.push(l.clone()); }
+                }
+                Body::Call { dst: Some(d), func, .. } => {
+                    match find_sig(m, func) {
+                        Some(g) => {
+                            if g.return_fallible
+                                && !fallible.contains(d)
+                            {
+                                fallible.push(d.clone());
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+            ii += 1;
+        }
+        plan.callee_facts.push((callee.fname.clone(), labels.clone(),
+                                fallible.clone()));
+        (labels, fallible)
+    }
+
+    fn fresh_lab(body_labels: &Vec<String>,
+                 lab_tbl: &mut Vec<(String, String)>, lab_prefix: &str,
+                 base: &str) -> String {
+        let mut k: i64 = 0;
+        loop {
+            let cand = if k == 0 {
+                String::from(base)
+            } else {
+                format!("{}_{}", base, k)
+            };
+            if body_labels.contains(&cand) {
+                k += 1;
+            } else {
+                return memo_rename(lab_tbl, lab_prefix, &cand);
+            }
+        }
+    }
+
+    fn status_name(r: &str) -> String {
+        format!("{}\u{0}status", r)
+    }
+
+    fn push_inst(st: &mut ExpandState, inst: Instruction) {
+        st.out.push(inst);
+        st.added += 1;
+    }
+
+    fn push_assign(st: &mut ExpandState, ci: &Instruction, dst: String,
+                   src: Value) {
+        let mut ni = ci.clone();
+        ni.body = Body::Assign { dst, src };
+        push_inst(st, ni);
+    }
+
+    fn push_body(st: &mut ExpandState, ci: &Instruction, body: Body) {
+        let mut ni = ci.clone();
+        ni.body = body;
+        push_inst(st, ni);
+    }
+
+    // Try error arm shared by Try_op/Try_bare (OCaml duplicates it):
+    // fallible F writes ret+status, non-fallible writes ret=status,
+    // dst None writes nothing.
+    fn try_error_assign(st: &mut ExpandState, ci: &Instruction,
+                        dst: &Option<String>, callee: &FuncSig,
+                        use_ret: bool, ret_reg: &str, src: &str,
+                        rn_src: &str, streg: &str) {
+        let _ = src;
+        match dst {
+            Some(d) => {
+                if callee.return_fallible {
+                    let tgt = if use_ret {
+                        String::from(ret_reg)
+                    } else {
+                        d.clone()
+                    };
+                    push_assign(st, ci, tgt.clone(),
+                                Value::Reg(String::from(rn_src)));
+                    push_assign(st, ci, status_name(&tgt),
+                                Value::Reg(String::from(streg)));
+                } else {
+                    push_assign(st, ci, String::from(ret_reg),
+                                Value::Reg(String::from(streg)));
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn splice(st: &mut ExpandState, plan: &mut Plan, m: &Module,
+              depth: i64, chain: &Vec<String>, inst: &Instruction,
+              dst: &Option<String>, callee: &FuncSig,
+              args: &Vec<CallArg>, has_try: bool, added_cap: i64,
+              depth2_ok: bool) {
+        st.sites += 1;
+        // unique site id whose label prefix cannot collide
+        let prefixes = caller_prefixes(st, m);
+        let mut sid: i64;
+        loop {
+            st.site_id += 1;
+            sid = st.site_id;
+            if !prefixes.contains(&sid) { break; }
+        }
+        // historical renamed spelling exactly (callee name included)
+        let rn_prefix = format!("inl{}\u{0}{}\u{0}", sid, callee.fname);
+        let mut rn_tbl: Vec<(String, String)> = Vec::new();
+        let mut borrow_tbl: Option<Vec<(String, String)>> = None;
+        let lab_prefix = format!("inl{}_", sid);
+        let mut lab_tbl: Vec<(String, String)> = Vec::new();
+        let (body_labels, fallible_dsts) = callee_facts(plan, m, callee);
+        let end_lab = fresh_lab(&body_labels, &mut lab_tbl, &lab_prefix,
+                                "end");
+        let mut try_id: i64 = 0;
+        let use_ret = dst.is_some()
+            && (callee.return_fallible || has_try);
+        let ret_reg = memo_rename(&mut rn_tbl, &rn_prefix, "\u{0}ret");
+        if use_ret {
+            st.hints.push((ret_reg.clone(), callee.return_ty));
+        }
+        // params: Assign copies + type hints (zip; arity checked
+        // by caller, OCaml List.iter2 would raise on mismatch)
+        let mut pi: usize = 0;
+        while pi < callee.params.len() && pi < args.len() {
+            let p = &callee.params[pi];
+            let renamed = memo_rename(&mut rn_tbl, &rn_prefix, &p.pname);
+            st.hints.push((renamed.clone(), p.pty));
+            push_assign(st, inst, renamed, args[pi].aval.clone());
+            pi += 1;
+        }
+        let (clo, chi) = func_range(m, callee);
+        let mut i = clo;
+        while i < chi {
+            let ci = m.insts[i as usize].clone();
+            let mut body: Option<Body> = None;
+            match &ci.body {
+                Body::Op { dst: d, op, a, b, c, target_ty } => {
+                    body = Some(Body::Op {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        op: *op,
+                        a: rename_value(&mut rn_tbl, &rn_prefix, a),
+                        b: rename_opt_value(&mut rn_tbl, &rn_prefix, b),
+                        c: rename_opt_value(&mut rn_tbl, &rn_prefix, c),
+                        target_ty: *target_ty,
+                    });
+                }
+                Body::Assign { dst: d, src } => {
+                    body = Some(Body::Assign {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: rename_value(&mut rn_tbl, &rn_prefix, src),
+                    });
+                }
+                Body::Load { dst: d, base, offset, ty, is_take } => {
+                    body = Some(Body::Load {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset, ty: *ty, is_take: *is_take,
+                    });
+                }
+                Body::Store { base, offset, value, ty, move_ } => {
+                    body = Some(Body::Store {
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset,
+                        value: rename_value(&mut rn_tbl, &rn_prefix, value),
+                        ty: *ty, move_: *move_,
+                    });
+                }
+                Body::Ptr_add { dst: d, base, off } => {
+                    body = Some(Body::Ptr_add {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        off: rename_value(&mut rn_tbl, &rn_prefix, off),
+                    });
+                }
+                Body::Borrow { dst: d, src, mut_ } => {
+                    // src naming a @const is not a register; separate
+                    // memo (a same-named register must still rename)
+                    if borrow_tbl.is_none() {
+                        borrow_tbl = Some(Vec::new());
+                    }
+                    let bt = borrow_tbl.as_mut().unwrap();
+                    let mut found: Option<String> = None;
+                    let mut bi: usize = 0;
+                    while bi < bt.len() {
+                        if bt[bi].0 == *src {
+                            found = Some(bt[bi].1.clone());
+                        }
+                        bi += 1;
+                    }
+                    let src2 = match found {
+                        Some(v) => v,
+                        None => {
+                            let v = if find_const(m, src).is_some() {
+                                src.clone()
+                            } else {
+                                memo_rename(&mut rn_tbl, &rn_prefix, src)
+                            };
+                            bt.push((src.clone(), v.clone()));
+                            v
+                        }
+                    };
+                    body = Some(Body::Borrow {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: src2, mut_: *mut_,
+                    });
+                }
+                Body::Move_inst(r) => {
+                    body = Some(Body::Move_inst(
+                        memo_rename(&mut rn_tbl, &rn_prefix, r)));
+                }
+                Body::Release(r) => {
+                    body = Some(Body::Release(
+                        memo_rename(&mut rn_tbl, &rn_prefix, r)));
+                }
+                Body::Jmp(l) => {
+                    body = Some(Body::Jmp(
+                        memo_rename(&mut lab_tbl, &lab_prefix, l)));
+                }
+                Body::Br { cond, then_label, else_label } => {
+                    body = Some(Body::Br {
+                        cond: memo_rename(&mut rn_tbl, &rn_prefix, cond),
+                        then_label: memo_rename(&mut lab_tbl, &lab_prefix,
+                                                then_label),
+                        else_label: memo_rename(&mut lab_tbl, &lab_prefix,
+                                                else_label),
+                    });
+                }
+                Body::Br_null { reg, null_label, notnull_label } => {
+                    body = Some(Body::Br_null {
+                        reg: memo_rename(&mut rn_tbl, &rn_prefix, reg),
+                        null_label: memo_rename(&mut lab_tbl, &lab_prefix,
+                                                null_label),
+                        notnull_label: memo_rename(&mut lab_tbl,
+                                                   &lab_prefix,
+                                                   notnull_label),
+                    });
+                }
+                Body::Label(l) => {
+                    body = Some(Body::Label(
+                        memo_rename(&mut lab_tbl, &lab_prefix, l)));
+                }
+                Body::Return(Some(v)) => {
+                    match dst {
+                        Some(d) => {
+                            let tgt = if use_ret {
+                                ret_reg.clone()
+                            } else {
+                                d.clone()
+                            };
+                            let rv = rename_value(&mut rn_tbl,
+                                                  &rn_prefix, v);
+                            push_assign(st, &ci, tgt.clone(), rv);
+                            if callee.return_fallible {
+                                let sv = match v {
+                                    Value::Reg(r) => {
+                                        if fallible_dsts.contains(r) {
+                                            let rr = memo_rename(
+                                                &mut rn_tbl, &rn_prefix, r);
+                                            Value::Reg(status_name(&rr))
+                                        } else {
+                                            Value::Imm(0)
+                                        }
+                                    }
+                                    _ => Value::Imm(0),
+                                };
+                                push_assign(st, &ci, status_name(&tgt),
+                                            sv);
+                            }
+                        }
+                        None => {}
+                    }
+                    body = Some(Body::Jmp(end_lab.clone()));
+                }
+                Body::Return(None) => {
+                    match dst {
+                        Some(d) => {
+                            if callee.return_fallible {
+                                let tgt = if use_ret {
+                                    ret_reg.clone()
+                                } else {
+                                    d.clone()
+                                };
+                                push_assign(st, &ci, tgt.clone(),
+                                            Value::Imm(0));
+                                push_assign(st, &ci, status_name(&tgt),
+                                            Value::Imm(0));
+                            }
+                        }
+                        None => {}
+                    }
+                    body = Some(Body::Jmp(end_lab.clone()));
+                }
+                Body::Try_op { dst: tdst, src } => {
+                    try_id += 1;
+                    let streg = memo_rename(
+                        &mut rn_tbl, &rn_prefix,
+                        &format!("{}\u{0}trystatus", src));
+                    let err_lab = fresh_lab(
+                        &body_labels, &mut lab_tbl, &lab_prefix,
+                        &format!("tryerr{}", try_id));
+                    let ok_lab = fresh_lab(
+                        &body_labels, &mut lab_tbl, &lab_prefix,
+                        &format!("tryok{}", try_id));
+                    let rn_src = memo_rename(&mut rn_tbl, &rn_prefix, src);
+                    push_body(st, &ci, Body::Load {
+                        dst: streg.clone(), base: rn_src.clone(),
+                        offset: 0, ty: PrimType::I64, is_take: false,
+                    });
+                    push_body(st, &ci, Body::Br {
+                        cond: streg.clone(), then_label: err_lab.clone(),
+                        else_label: ok_lab.clone(),
+                    });
+                    push_body(st, &ci, Body::Label(err_lab));
+                    try_error_assign(st, &ci, dst, callee, use_ret,
+                                     &ret_reg, src, &rn_src, &streg);
+                    push_body(st, &ci, Body::Jmp(end_lab.clone()));
+                    push_body(st, &ci, Body::Label(ok_lab));
+                    let rn_tdst = memo_rename(&mut rn_tbl, &rn_prefix,
+                                              tdst);
+                    push_assign(st, &ci, rn_tdst, Value::Reg(rn_src));
+                }
+                Body::Try_bare(src) => {
+                    try_id += 1;
+                    let streg = memo_rename(
+                        &mut rn_tbl, &rn_prefix,
+                        &format!("{}\u{0}trystatus", src));
+                    let err_lab = fresh_lab(
+                        &body_labels, &mut lab_tbl, &lab_prefix,
+                        &format!("tryerr{}", try_id));
+                    let ok_lab = fresh_lab(
+                        &body_labels, &mut lab_tbl, &lab_prefix,
+                        &format!("tryok{}", try_id));
+                    let rn_src = memo_rename(&mut rn_tbl, &rn_prefix, src);
+                    push_body(st, &ci, Body::Load {
+                        dst: streg.clone(), base: rn_src.clone(),
+                        offset: 0, ty: PrimType::I64, is_take: false,
+                    });
+                    push_body(st, &ci, Body::Br {
+                        cond: streg.clone(), then_label: err_lab.clone(),
+                        else_label: ok_lab.clone(),
+                    });
+                    push_body(st, &ci, Body::Label(err_lab));
+                    try_error_assign(st, &ci, dst, callee, use_ret,
+                                     &ret_reg, src, &rn_src, &streg);
+                    push_body(st, &ci, Body::Jmp(end_lab.clone()));
+                    push_body(st, &ci, Body::Label(ok_lab));
+                }
+                Body::Raw_cast { dst: d, src } => {
+                    body = Some(Body::Raw_cast {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: memo_rename(&mut rn_tbl, &rn_prefix, src),
+                    });
+                }
+                Body::Assume_safe { dst: d, src } => {
+                    body = Some(Body::Assume_safe {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: memo_rename(&mut rn_tbl, &rn_prefix, src),
+                    });
+                }
+                Body::Assume_borrow { dst: d, src, mut_ } => {
+                    body = Some(Body::Assume_borrow {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        src: memo_rename(&mut rn_tbl, &rn_prefix, src),
+                        mut_: *mut_,
+                    });
+                }
+                Body::Assume_cap { .. } | Body::Assert_cap { .. }
+                | Body::Register_contract { .. }
+                | Body::Handle_fails { .. } => {
+                    body = Some(ci.body.clone());
+                }
+                Body::Assume_pred { reg, op, bound, source } => {
+                    body = Some(Body::Assume_pred {
+                        reg: memo_rename(&mut rn_tbl, &rn_prefix, reg),
+                        op: op.clone(),
+                        bound: rename_value(&mut rn_tbl, &rn_prefix, bound),
+                        source: source.clone(),
+                    });
+                }
+                Body::Assert_pred { reg, op, bound } => {
+                    body = Some(Body::Assert_pred {
+                        reg: memo_rename(&mut rn_tbl, &rn_prefix, reg),
+                        op: op.clone(),
+                        bound: rename_value(&mut rn_tbl, &rn_prefix, bound),
+                    });
+                }
+                Body::Transfer { container, value_reg } => {
+                    body = Some(Body::Transfer {
+                        container: memo_rename(&mut rn_tbl, &rn_prefix,
+                                               container),
+                        value_reg: memo_rename(&mut rn_tbl, &rn_prefix,
+                                               value_reg),
+                    });
+                }
+                Body::Alloc { dst: d, size, stack, arena, nozero } => {
+                    body = Some(Body::Alloc {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        size: rename_value(&mut rn_tbl, &rn_prefix, size),
+                        stack: *stack, arena: *arena, nozero: *nozero,
+                    });
+                }
+                Body::Call_indirect { dst: d, fn_, args: iargs,
+                                      carried_sig } => {
+                    let mut renamed: Vec<CallArg> = Vec::new();
+                    let mut ai: usize = 0;
+                    while ai < iargs.len() {
+                        renamed.push(CallArg {
+                            acap: iargs[ai].acap,
+                            aval: rename_value(&mut rn_tbl, &rn_prefix,
+                                               &iargs[ai].aval),
+                        });
+                        ai += 1;
+                    }
+                    body = Some(Body::Call_indirect {
+                        dst: rename_opt_reg(&mut rn_tbl, &rn_prefix, d),
+                        fn_: rename_value(&mut rn_tbl, &rn_prefix, fn_),
+                        args: renamed,
+                        carried_sig: carried_sig.clone(),
+                    });
+                }
+                Body::Call { dst: d, func, args: iargs } => {
+                    let mut renamed_args: Vec<CallArg> = Vec::new();
+                    let mut ai: usize = 0;
+                    while ai < iargs.len() {
+                        renamed_args.push(CallArg {
+                            acap: iargs[ai].acap,
+                            aval: rename_value(&mut rn_tbl, &rn_prefix,
+                                               &iargs[ai].aval),
+                        });
+                        ai += 1;
+                    }
+                    let keep = Body::Call {
+                        dst: rename_opt_reg(&mut rn_tbl, &rn_prefix, d),
+                        func: func.clone(),
+                        args: renamed_args.clone(),
+                    };
+                    if depth >= 2 || !depth2_ok {
+                        body = Some(keep);
+                    } else {
+                        let v = inlineable(plan, m, func);
+                        let mut spliced = false;
+                        match &v.callee {
+                            Some((gname, g_inners, g_try)) => {
+                                let g = find_sig(m, gname).unwrap();
+                                let mut chain2: Vec<String> =
+                                    vec![callee.fname.clone()];
+                                let mut ci2: usize = 0;
+                                while ci2 < chain.len() {
+                                    chain2.push(chain[ci2].clone());
+                                    ci2 += 1;
+                                }
+                                let mut inners_clear = true;
+                                let mut gi: usize = 0;
+                                while gi < g_inners.len() {
+                                    if chain2.contains(&g_inners[gi]) {
+                                        inners_clear = false;
+                                    }
+                                    gi += 1;
+                                }
+                                if !chain2.contains(func)
+                                    && inners_clear
+                                    && iargs.len() == g.params.len()
+                                    && !(g.return_ty == PrimType::Void
+                                         && d.is_some())
+                                    && !(g.return_fallible && d.is_none())
+                                    && !(*g_try && !g.return_fallible
+                                         && d.is_some()
+                                         && (g.return_ty == PrimType::F32
+                                             || g.return_ty
+                                                 == PrimType::F64))
+                                    && st.sites < max_sites_per_caller
+                                    && st.added + est_cost(plan, m, &g)
+                                        <= added_cap
+                                {
+                                    if plan.counting {
+                                        plan.d2_expanded += 1;
+                                    }
+                                    let inner_dst = rename_opt_reg(
+                                        &mut rn_tbl, &rn_prefix, d);
+                                    splice(st, plan, m, 2, &chain2, &ci,
+                                           &inner_dst, &g,
+                                           &renamed_args, *g_try,
+                                           added_cap, depth2_ok);
+                                    spliced = true;
+                                }
+                            }
+                            None => {}
+                        }
+                        if !spliced {
+                            count_reject(plan, "d2_keep");
+                            body = Some(keep);
+                        }
+                    }
+                }
+                Body::Fence(o) => {
+                    body = Some(Body::Fence(*o));
+                }
+                Body::Rdtsc(d) => {
+                    body = Some(Body::Rdtsc(
+                        memo_rename(&mut rn_tbl, &rn_prefix, d)));
+                }
+                Body::Panic(v) => {
+                    body = Some(Body::Panic(
+                        rename_value(&mut rn_tbl, &rn_prefix, v)));
+                }
+                Body::Panic_msg { code, msg, len } => {
+                    body = Some(Body::Panic_msg {
+                        code: rename_value(&mut rn_tbl, &rn_prefix, code),
+                        msg: rename_opt_value(&mut rn_tbl, &rn_prefix, msg),
+                        len: rename_opt_value(&mut rn_tbl, &rn_prefix, len),
+                    });
+                }
+                Body::Memcpy { dst: d, src, n } => {
+                    body = Some(Body::Memcpy {
+                        dst: rename_value(&mut rn_tbl, &rn_prefix, d),
+                        src: rename_value(&mut rn_tbl, &rn_prefix, src),
+                        n: rename_value(&mut rn_tbl, &rn_prefix, n),
+                    });
+                }
+                Body::Memmove { dst: d, src, n } => {
+                    body = Some(Body::Memmove {
+                        dst: rename_value(&mut rn_tbl, &rn_prefix, d),
+                        src: rename_value(&mut rn_tbl, &rn_prefix, src),
+                        n: rename_value(&mut rn_tbl, &rn_prefix, n),
+                    });
+                }
+                Body::Memset { dst: d, val_byte, n } => {
+                    body = Some(Body::Memset {
+                        dst: rename_value(&mut rn_tbl, &rn_prefix, d),
+                        val_byte: rename_value(&mut rn_tbl, &rn_prefix,
+                                               val_byte),
+                        n: rename_value(&mut rn_tbl, &rn_prefix, n),
+                    });
+                }
+                Body::Atomic_load { dst: d, base, offset, ty,
+                                    ordering } => {
+                    body = Some(Body::Atomic_load {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset, ty: *ty, ordering: *ordering,
+                    });
+                }
+                Body::Atomic_store { base, offset, value, ordering, ty,
+                                     move_ } => {
+                    body = Some(Body::Atomic_store {
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset,
+                        value: rename_value(&mut rn_tbl, &rn_prefix, value),
+                        ordering: *ordering, ty: *ty, move_: *move_,
+                    });
+                }
+                Body::Cmpxchg { dst: d, ok, base, offset, expected,
+                                new_value, ty, succ_ordering,
+                                fail_ordering } => {
+                    body = Some(Body::Cmpxchg {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        ok: rename_opt_reg(&mut rn_tbl, &rn_prefix, ok),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset,
+                        expected: rename_value(&mut rn_tbl, &rn_prefix,
+                                               expected),
+                        new_value: rename_value(&mut rn_tbl, &rn_prefix,
+                                                new_value),
+                        ty: *ty, succ_ordering: *succ_ordering,
+                        fail_ordering: *fail_ordering,
+                    });
+                }
+                Body::Atomic_rmw { dst: d, base, offset, value, rmw_op,
+                                   ordering, ty } => {
+                    body = Some(Body::Atomic_rmw {
+                        dst: memo_rename(&mut rn_tbl, &rn_prefix, d),
+                        base: memo_rename(&mut rn_tbl, &rn_prefix, base),
+                        offset: *offset,
+                        value: rename_value(&mut rn_tbl, &rn_prefix, value),
+                        rmw_op: *rmw_op, ordering: *ordering, ty: *ty,
+                    });
+                }
+                _ => {
+                    // unreachable: whitelist checked in check_inlineable
+                    body = None;
+                }
+            }
+            match body {
+                Some(b) => push_body(st, &ci, b),
+                None => {}
+            }
+            i += 1;
+        }
+        push_body(st, inst, Body::Label(end_lab));
+        match dst {
+            Some(d) => {
+                if use_ret {
+                    push_assign(st, inst, d.clone(),
+                                Value::Reg(ret_reg.clone()));
+                    if callee.return_fallible {
+                        push_assign(st, inst, status_name(d),
+                                    Value::Reg(status_name(&ret_reg)));
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    // Returns (materialised, lo, hi, hints, stats): materialised
+    // None = range view into m.insts [lo,hi) (sites=0, OCaml
+    // returns m.insts itself); Some = 0-based expanded array.
+    pub fn expand_function(plan: &mut Plan, m: &Module,
+                           caller: &FuncSig)
+        -> (Option<Vec<Instruction>>, i64, i64,
+            Vec<(String, PrimType)>, Stats)
+    {
+        let (lo, hi) = func_range(m, caller);
+        let mut st = ExpandState {
+            out: Vec::new(), hints: Vec::new(), sites: 0, added: 0,
+            site_id: 0, caller_lo: lo, caller_hi: hi, prefixes: None,
+        };
+        let caller_recursive = plan.recursive.contains(&caller.fname);
+        let added_cap = if caller_recursive {
+            if plan.max_added < 128 { plan.max_added } else { 128 }
+        } else {
+            plan.max_added
+        };
+        let depth2_ok = plan.depth2 && !caller_recursive;
+        let mut started = false;
+        let mut idx = lo;
+        while idx < hi {
+            let inst = m.insts[idx as usize].clone();
+            let mut expanded: Option<(Option<String>, FuncSig,
+                                       Vec<CallArg>, bool)> = None;
+            match &inst.body {
+                Body::Call { dst, func, args } => {
+                    if plan.counting { plan.total_sites += 1; }
+                    if st.sites >= max_sites_per_caller
+                        || st.added >= added_cap
+                    {
+                        count_reject(plan, "site_budget");
+                    } else {
+                        let v = inlineable(plan, m, func);
+                        match &v.callee {
+                            Some((cname, inners, has_try)) => {
+                                let callee = find_sig(m, cname).unwrap();
+                                if *func == caller.fname
+                                    || inners.contains(&caller.fname)
+                                {
+                                    count_reject(plan, "site_self");
+                                } else if caller_recursive
+                                    && stack_bytes_of(plan, m, &callee) > 0
+                                {
+                                    count_reject(plan,
+                                                 "site_stack_recursive");
+                                } else if args.len() != callee.params.len() {
+                                    count_reject(plan, "site_arity");
+                                } else if callee.return_ty
+                                        == PrimType::Void
+                                    && dst.is_some()
+                                {
+                                    count_reject(plan, "site_void");
+                                } else if callee.return_fallible
+                                    && dst.is_none()
+                                {
+                                    count_reject(plan,
+                                                 "site_fallible_void");
+                                } else if *has_try
+                                    && !callee.return_fallible
+                                    && dst.is_some()
+                                    && (callee.return_ty == PrimType::F32
+                                        || callee.return_ty
+                                            == PrimType::F64)
+                                {
+                                    count_reject(plan, "site_try_float");
+                                } else if st.added
+                                        + est_cost(plan, m, &callee)
+                                        > added_cap
+                                    || est_cost(plan, m, &callee)
+                                        + sum_est_cost(plan, m, inners)
+                                        > 384
+                                {
+                                    count_reject(plan, "site_budget");
+                                } else if depth2_ok
+                                    && inners.len() > 1
+                                    && inners_all_leaf(plan, m, inners)
+                                    && (st.sites + 1 + inners.len() as i64
+                                            > max_sites_per_caller
+                                        || st.added
+                                            + est_cost(plan, m, &callee)
+                                            + sum_est_cost(plan, m, inners)
+                                            > added_cap)
+                                {
+                                    count_reject(plan, "site_budget");
+                                } else {
+                                    if plan.counting {
+                                        plan.expanded_sites += 1;
+                                    }
+                                    expanded = Some((dst.clone(), callee,
+                                                     args.clone(),
+                                                     *has_try));
+                                }
+                            }
+                            None => {
+                                let reason = match &v.reason {
+                                    Some(r) => r.clone(),
+                                    None => String::from("unknown"),
+                                };
+                                count_reject(plan, &reason);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            match expanded {
+                None => {
+                    if started { st.out.push(inst); }
+                }
+                Some((dst, callee, args, has_try)) => {
+                    if !started {
+                        // first expansion: materialise untouched prefix
+                        let mut j = lo;
+                        while j < idx {
+                            st.out.push(m.insts[j as usize].clone());
+                            j += 1;
+                        }
+                        started = true;
+                    }
+                    let chain = vec![caller.fname.clone()];
+                    splice(&mut st, plan, m, 1, &chain, &inst, &dst,
+                           &callee, &args, has_try, added_cap, depth2_ok);
+                }
+            }
+            idx += 1;
+        }
+        if st.sites == 0 {
+            (None, lo, hi, Vec::new(),
+             Stats { sites: 0, expanded_insts: 0 })
+        } else {
+            let n = st.out.len() as i64;
+            let stats = Stats { sites: st.sites,
+                                expanded_insts: st.added };
+            (Some(st.out), 0, n, st.hints, stats)
+        }
+    }
+
+    fn inners_all_leaf(plan: &mut Plan, m: &Module,
+                       inners: &Vec<String>) -> bool {
+        let mut i: usize = 0;
+        while i < inners.len() {
+            let v = inlineable(plan, m, &inners[i]);
+            match &v.callee {
+                Some((_, sub_inners, _)) => {
+                    if !sub_inners.is_empty() { return false; }
+                }
+                None => return false,
+            }
+            i += 1;
+        }
+        true
+    }
+}
+

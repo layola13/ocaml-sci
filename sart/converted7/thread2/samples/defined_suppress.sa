@@ -1,0 +1,12 @@
+// round6 thread5: defined body suppresses batch4 toml gate both sides
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"def ok\n"
+@sa_toml_parse(a: i64, b: i64) -> i64:
+L_ENTRY:
+    return 7
+@main() -> i32:
+L_ENTRY:
+    x = call @sa_toml_parse(0, 0)
+    !x
+    call @sa_print_bytes(&OK_MSG, 7)
+    return 0

@@ -1,0 +1,32 @@
+use std::io::Write;
+unsafe extern "C" {
+    fn __errno_location() -> *mut i32;
+    fn open(path: *const u8, flags: i32, mode: i32) -> i32;
+    fn getenv(name: *const u8) -> *mut u8;
+    fn dlsym(handle: *mut u8, name: *const u8) -> *mut u8;
+}
+fn cstr(s: &Vec<u8>) -> Vec<u8> { let mut v = s.clone(); v.push(0); v }
+fn main() -> u8 {
+    let p = cstr(&Vec::from(b"/nonexistent-xyz".as_slice()));
+    let fd = unsafe { open(p.as_ptr(), 0, 0) };
+    let e = unsafe { *__errno_location() };
+    let envp_addr = unsafe { dlsym(std::ptr::null_mut(), cstr(&Vec::from(b"environ".as_slice())).as_ptr()) };
+    let environ = unsafe { *(envp_addr as *const *mut *mut u8) };
+    let mut n: i64 = 0;
+    let mut i: usize = 0;
+    loop {
+        let ep = unsafe { *((environ as usize + i * 8) as *const *mut u8) };
+        if ep.is_null() { break; }
+        n += 1; i += 1;
+        if i > 10000 { break; }
+    }
+    let mut v: Vec<Vec<u8>> = Vec::new();
+    v.push(Vec::from(b"b".as_slice())); v.push(Vec::from(b"a".as_slice()));
+    v.sort();
+    let f = 1.9f64;
+    println!("fd={} errno={} envn={} first={} floor={} trunc={}", fd, e, n,
+        String::from_utf8_lossy(&v[0]), f.floor() as i64, (-1.9f64).trunc() as i64);
+    let g = unsafe { getenv(cstr(&Vec::from(b"HOME".as_slice())).as_ptr()) };
+    println!("home_null={}", g.is_null());
+    42
+}

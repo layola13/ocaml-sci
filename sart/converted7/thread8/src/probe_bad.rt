@@ -1,0 +1,7 @@
+fn main() -> u8 {
+    let src = "    .intel_syntax noprefix\n    .text\n_start:\n    jz 9f\n    ret\n";
+    match obj_encode::encode_string(src) {
+        Ok(_) => 0,
+        Err(why) => { eprintln!("{}", why); 2 }
+    }
+}

@@ -1,0 +1,22 @@
+// round7 thread1: batch7 top-level pg/mysql/bcrypt/keyring/fs gates
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_pg_connect(a: i64, b: i64) -> i64
+@extern sa_mysql_connect(a: i64, b: i64) -> i64
+@extern sa_bcrypt_verify(a: i64, b: i64) -> i64
+@extern sa_keyring_get(a: i64, b: i64) -> i64
+@extern sa_fs_dir_entries_bulk(a: i64, b: i64) -> i64
+@const OK_MSG = utf8:"pg ok\n"
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_pg_connect(0, 0)
+    b = call @sa_mysql_connect(0, 0)
+    c = call @sa_bcrypt_verify(0, 0)
+    d = call @sa_keyring_get(0, 0)
+    f = call @sa_fs_dir_entries_bulk(0, 0)
+    !a
+    !b
+    !c
+    !d
+    !f
+    call @sa_print_bytes(&OK_MSG, 6)
+    return 0

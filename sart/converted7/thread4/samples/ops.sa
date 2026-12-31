@@ -1,0 +1,51 @@
+// self-written: int/float ops + conversions + fmt print
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@const NL = utf8:"\n"
+@const OK_MSG = utf8:"ops ok\n"
+@main() -> i32:
+L_ENTRY:
+    a = mul 6, 7
+    b = sdiv a, 2
+    c = srem a, 5
+    d = shl 1, 10
+    e = ashr d, 4
+    f = xor e, 63
+    g = add b, c
+    g = add g, f
+    !a
+    !b
+    !c
+    !d
+    !e
+    !f
+    h = sitofp g as f64
+    i = fmul h, 2.0
+    j = fptosi i as i64
+    !h
+    !i
+    ok = eq j, 300
+    !j
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    fh = call @sa_fmt_i64(g, 10)
+    !g
+    fp = call @sa_fmt_buffer_data(fh)
+    fl = call @sa_fmt_buffer_len(fh)
+    call @sa_print_bytes(&fp, fl)
+    !fp
+    !fl
+    call @sa_print_bytes(&NL, 1)
+    fr = call @sa_fmt_buffer_free(fh)
+    !fr
+    !fh
+    call @sa_print_bytes(&OK_MSG, 7)
+    return 0
+L_ERR:
+    !ok
+    !g
+    return 1

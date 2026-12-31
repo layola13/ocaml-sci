@@ -1,0 +1,710 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_f64_shortest(v: f64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i64
+@extern sa_regex_compile(&p: ptr, plen: u64, cflags: i64) -> u64
+@extern sa_regex_match(h: u64, &t: ptr, tlen: u64, start: i64, eflags: i64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: i64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: i64) -> u64
+@extern sa_regex_group_start(m: u64, idx: i64) -> i64
+@extern sa_regex_group_count(m: u64) -> i64
+@extern sa_regex_free(h: u64) -> i64
+@extern sa_regex_match_free(m: u64) -> i64
+@extern sa_regex_match_all(h: u64, &t: ptr, tlen: u64, eflags: i64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> i64
+@extern sa_regex_match_list_at(l: u64, idx: i64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i64
+@extern sa_regex_replace(h: u64, &t: ptr, tlen: u64, &r: ptr, rlen: u64, eflags: i64) -> u64
+@extern sa_regex_replace_all(h: u64, &t: ptr, tlen: u64, &r: ptr, rlen: u64, eflags: i64) -> u64
+@extern sa_regex_buffer_data(h: u64) -> ptr
+@extern sa_regex_buffer_len(h: u64) -> u64
+@extern sa_regex_buffer_free(h: u64) -> i64
+@extern sa_regex_split(h: u64, &t: ptr, tlen: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> i64
+@extern sa_regex_split_ptr(s: u64, idx: i64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: i64) -> u64
+@extern sa_regex_split_free(s: u64) -> i64
+@const P1 = utf8:"^([a-z]+)-([0-9]+)$"
+@const T1 = utf8:"bear-42"
+@const P2 = utf8:"[0-9]+"
+@const T2 = utf8:"a12 b345 c6"
+@const P3 = utf8:"([a-z]+)@([a-z]+)"
+@const T3 = utf8:"user@host and a@b"
+@const R3 = utf8:"$2/$1 $$ $&"
+@const P4 = utf8:"[,;]+"
+@const T4 = utf8:"a,b;;c,d"
+@const P5 = utf8:"(,)"
+@const T5 = utf8:"a,b,c"
+@const P6 = utf8:"\\(ab\\)\\+c"
+@const T6 = utf8:"xababc"
+@const P7 = utf8:"BEAR"
+@const T7 = utf8:"xx bear yy"
+@const P8 = utf8:"[[:upper:]][[:lower:]]+"
+@const T8 = utf8:"xx Hello World"
+@const P9 = utf8:"([ab])\\1"
+@const T9 = utf8:"xybbz"
+@const P10 = utf8:"\\bcat\\b"
+@const T10 = utf8:"concat cat scatter"
+@const P11 = utf8:"a{2,3}"
+@const T11 = utf8:"baaaac"
+@const P12 = utf8:"("
+@const P13 = utf8:"zzz"
+@const T13 = utf8:"abc"
+@const P14 = utf8:"\\w+\\s\\S+"
+@const T14 = utf8:"hi there"
+@const P15 = utf8:"[^0-9]+"
+@const T15 = utf8:"12ab34"
+@const P16 = utf8:"colou?r|gray"
+@const T16 = utf8:"color gray colour"
+@const P17 = utf8:"^b"
+@const T17 = utf8:"a\nb"
+@const P18 = utf8:"a.c"
+@const T18 = utf8:"a\nc"
+@const NL = utf8:"\n"
+
+@show_i(v: i64) -> void:
+L_ENTRY:
+    fh = call @sa_fmt_i64(v, 10)
+    !v
+    fp = call @sa_fmt_buffer_data(fh)
+    fl = call @sa_fmt_buffer_len(fh)
+    call @sa_print_bytes(&fp, fl)
+    !fp
+    !fl
+    call @sa_print_bytes(&NL, 1)
+    fr = call @sa_fmt_buffer_free(fh)
+    !fr
+    !fh
+    return
+@show_f(v: f64) -> void:
+L_ENTRY:
+    fh = call @sa_fmt_f64_shortest(v)
+    !v
+    fp = call @sa_fmt_buffer_data(fh)
+    fl = call @sa_fmt_buffer_len(fh)
+    call @sa_print_bytes(&fp, fl)
+    !fp
+    !fl
+    call @sa_print_bytes(&NL, 1)
+    fr = call @sa_fmt_buffer_free(fh)
+    !fr
+    !fh
+    return
+@show_s(p: ptr, len: u64) -> void:
+L_ENTRY:
+    call @sa_print_bytes(&p, len)
+    !p
+    !len
+    call @sa_print_bytes(&NL, 1)
+    return
+
+@main() -> i32:
+L_ENTRY:
+    v1 = call @sa_regex_compile(&P1, 19, 1)
+    call @show_i(v1)
+    v2 = call @sa_regex_match(v1, &T1, 7, 0, 0)
+    call @show_i(v2)
+    v3 = call @sa_regex_group_count(v2)
+    call @show_i(v3)
+    !v3
+    v4 = call @sa_regex_group_ptr(v2, 0)
+    v5 = call @sa_regex_group_len(v2, 0)
+    call @show_s(v4, v5)
+    v6 = call @sa_regex_group_start(v2, 0)
+    call @show_i(v6)
+    !v6
+    v7 = call @sa_regex_group_ptr(v2, 1)
+    v8 = call @sa_regex_group_len(v2, 1)
+    call @show_s(v7, v8)
+    v9 = call @sa_regex_group_start(v2, 1)
+    call @show_i(v9)
+    !v9
+    v10 = call @sa_regex_group_ptr(v2, 2)
+    v11 = call @sa_regex_group_len(v2, 2)
+    call @show_s(v10, v11)
+    v12 = call @sa_regex_group_start(v2, 2)
+    call @show_i(v12)
+    !v12
+    v13 = call @sa_regex_group_ptr(v2, 3)
+    v14 = call @sa_regex_group_len(v2, 3)
+    call @show_s(v13, v14)
+    v15 = call @sa_regex_group_start(v2, 3)
+    call @show_i(v15)
+    !v15
+    v16 = call @sa_regex_match_free(v2)
+    call @show_i(v16)
+    !v16
+    v17 = call @sa_regex_compile(&P2, 6, 1)
+    v18 = call @sa_regex_match_all(v17, &T2, 11, 0)
+    call @show_i(v18)
+    v19 = call @sa_regex_match_list_count(v18)
+    call @show_i(v19)
+    !v19
+    v20 = call @sa_regex_match_list_at(v18, 0)
+    call @show_i(v20)
+    v21 = call @sa_regex_group_ptr(v20, 0)
+    v22 = call @sa_regex_group_len(v20, 0)
+    call @show_s(v21, v22)
+    v23 = call @sa_regex_group_start(v20, 0)
+    call @show_i(v23)
+    !v23
+    v24 = call @sa_regex_match_list_at(v18, 1)
+    call @show_i(v24)
+    v25 = call @sa_regex_group_ptr(v24, 0)
+    v26 = call @sa_regex_group_len(v24, 0)
+    call @show_s(v25, v26)
+    v27 = call @sa_regex_group_start(v24, 0)
+    call @show_i(v27)
+    !v27
+    v28 = call @sa_regex_match_list_at(v18, 2)
+    call @show_i(v28)
+    v29 = call @sa_regex_group_ptr(v28, 0)
+    v30 = call @sa_regex_group_len(v28, 0)
+    call @show_s(v29, v30)
+    v31 = call @sa_regex_group_start(v28, 0)
+    call @show_i(v31)
+    !v31
+    v32 = call @sa_regex_match_list_at(v18, 3)
+    call @show_i(v32)
+    v33 = call @sa_regex_group_ptr(v32, 0)
+    v34 = call @sa_regex_group_len(v32, 0)
+    call @show_s(v33, v34)
+    v35 = call @sa_regex_group_start(v32, 0)
+    call @show_i(v35)
+    !v35
+    v36 = call @sa_regex_match_list_free(v18)
+    call @show_i(v36)
+    !v36
+    v37 = call @sa_regex_compile(&P3, 17, 1)
+    v38 = call @sa_regex_replace(v37, &T3, 17, &R3, 11, 0)
+    call @show_i(v38)
+    v39 = call @sa_regex_buffer_data(v38)
+    v40 = call @sa_regex_buffer_len(v38)
+    call @show_s(v39, v40)
+    v41 = call @sa_regex_buffer_free(v38)
+    call @show_i(v41)
+    !v41
+    v42 = call @sa_regex_replace_all(v37, &T3, 17, &R3, 11, 0)
+    call @show_i(v42)
+    v43 = call @sa_regex_buffer_data(v42)
+    v44 = call @sa_regex_buffer_len(v42)
+    call @show_s(v43, v44)
+    v45 = call @sa_regex_buffer_free(v42)
+    call @show_i(v45)
+    !v45
+    v46 = call @sa_regex_compile(&P4, 5, 1)
+    v47 = call @sa_regex_split(v46, &T4, 8, 0)
+    call @show_i(v47)
+    v48 = call @sa_regex_split_count(v47)
+    call @show_i(v48)
+    !v48
+    v49 = call @sa_regex_split_ptr(v47, 0)
+    v50 = call @sa_regex_split_len(v47, 0)
+    call @show_s(v49, v50)
+    v51 = call @sa_regex_split_ptr(v47, 1)
+    v52 = call @sa_regex_split_len(v47, 1)
+    call @show_s(v51, v52)
+    v53 = call @sa_regex_split_ptr(v47, 2)
+    v54 = call @sa_regex_split_len(v47, 2)
+    call @show_s(v53, v54)
+    v55 = call @sa_regex_split_ptr(v47, 3)
+    v56 = call @sa_regex_split_len(v47, 3)
+    call @show_s(v55, v56)
+    v57 = call @sa_regex_split_ptr(v47, 4)
+    v58 = call @sa_regex_split_len(v47, 4)
+    call @show_s(v57, v58)
+    v59 = call @sa_regex_split_free(v47)
+    call @show_i(v59)
+    !v59
+    v60 = call @sa_regex_split(v46, &T4, 8, 2)
+    call @show_i(v60)
+    v61 = call @sa_regex_split_count(v60)
+    call @show_i(v61)
+    !v61
+    v62 = call @sa_regex_split_ptr(v60, 0)
+    v63 = call @sa_regex_split_len(v60, 0)
+    call @show_s(v62, v63)
+    v64 = call @sa_regex_split_ptr(v60, 1)
+    v65 = call @sa_regex_split_len(v60, 1)
+    call @show_s(v64, v65)
+    v66 = call @sa_regex_split_ptr(v60, 2)
+    v67 = call @sa_regex_split_len(v60, 2)
+    call @show_s(v66, v67)
+    v68 = call @sa_regex_split_ptr(v60, 3)
+    v69 = call @sa_regex_split_len(v60, 3)
+    call @show_s(v68, v69)
+    v70 = call @sa_regex_split_ptr(v60, 4)
+    v71 = call @sa_regex_split_len(v60, 4)
+    call @show_s(v70, v71)
+    v72 = call @sa_regex_split_free(v60)
+    call @show_i(v72)
+    !v72
+    v73 = call @sa_regex_compile(&P5, 3, 1)
+    v74 = call @sa_regex_split(v73, &T5, 5, 0)
+    v75 = call @sa_regex_split_count(v74)
+    call @show_i(v75)
+    !v75
+    v76 = call @sa_regex_split_ptr(v74, 0)
+    v77 = call @sa_regex_split_len(v74, 0)
+    call @show_s(v76, v77)
+    v78 = call @sa_regex_split_ptr(v74, 1)
+    v79 = call @sa_regex_split_len(v74, 1)
+    call @show_s(v78, v79)
+    v80 = call @sa_regex_split_ptr(v74, 2)
+    v81 = call @sa_regex_split_len(v74, 2)
+    call @show_s(v80, v81)
+    v82 = call @sa_regex_split_ptr(v74, 3)
+    v83 = call @sa_regex_split_len(v74, 3)
+    call @show_s(v82, v83)
+    v84 = call @sa_regex_split_ptr(v74, 4)
+    v85 = call @sa_regex_split_len(v74, 4)
+    call @show_s(v84, v85)
+    v86 = call @sa_regex_compile(&P6, 9, 0)
+    v87 = call @sa_regex_match(v86, &T6, 6, 0, 0)
+    call @show_i(v87)
+    v88 = call @sa_regex_group_ptr(v87, 0)
+    v89 = call @sa_regex_group_len(v87, 0)
+    call @show_s(v88, v89)
+    v90 = call @sa_regex_group_start(v87, 0)
+    call @show_i(v90)
+    !v90
+    v91 = call @sa_regex_group_ptr(v87, 1)
+    v92 = call @sa_regex_group_len(v87, 1)
+    call @show_s(v91, v92)
+    v93 = call @sa_regex_group_start(v87, 1)
+    call @show_i(v93)
+    !v93
+    v94 = call @sa_regex_match_free(v87)
+    call @show_i(v94)
+    !v94
+    v95 = call @sa_regex_free(v86)
+    call @show_i(v95)
+    !v95
+    v96 = call @sa_regex_compile(&P7, 4, 3)
+    v97 = call @sa_regex_match(v96, &T7, 10, 0, 0)
+    call @show_i(v97)
+    v98 = call @sa_regex_group_ptr(v97, 0)
+    v99 = call @sa_regex_group_len(v97, 0)
+    call @show_s(v98, v99)
+    v100 = call @sa_regex_group_start(v97, 0)
+    call @show_i(v100)
+    !v100
+    v101 = call @sa_regex_group_ptr(v97, 1)
+    v102 = call @sa_regex_group_len(v97, 1)
+    call @show_s(v101, v102)
+    v103 = call @sa_regex_group_start(v97, 1)
+    call @show_i(v103)
+    !v103
+    v104 = call @sa_regex_match_free(v97)
+    call @show_i(v104)
+    !v104
+    v105 = call @sa_regex_free(v96)
+    call @show_i(v105)
+    !v105
+    v106 = call @sa_regex_compile(&P8, 23, 1)
+    v107 = call @sa_regex_match(v106, &T8, 14, 0, 0)
+    call @show_i(v107)
+    v108 = call @sa_regex_group_ptr(v107, 0)
+    v109 = call @sa_regex_group_len(v107, 0)
+    call @show_s(v108, v109)
+    v110 = call @sa_regex_group_start(v107, 0)
+    call @show_i(v110)
+    !v110
+    v111 = call @sa_regex_group_ptr(v107, 1)
+    v112 = call @sa_regex_group_len(v107, 1)
+    call @show_s(v111, v112)
+    v113 = call @sa_regex_group_start(v107, 1)
+    call @show_i(v113)
+    !v113
+    v114 = call @sa_regex_match_free(v107)
+    call @show_i(v114)
+    !v114
+    v115 = call @sa_regex_free(v106)
+    call @show_i(v115)
+    !v115
+    v116 = call @sa_regex_compile(&P9, 8, 1)
+    v117 = call @sa_regex_match(v116, &T9, 5, 0, 0)
+    call @show_i(v117)
+    v118 = call @sa_regex_group_ptr(v117, 0)
+    v119 = call @sa_regex_group_len(v117, 0)
+    call @show_s(v118, v119)
+    v120 = call @sa_regex_group_start(v117, 0)
+    call @show_i(v120)
+    !v120
+    v121 = call @sa_regex_group_ptr(v117, 1)
+    v122 = call @sa_regex_group_len(v117, 1)
+    call @show_s(v121, v122)
+    v123 = call @sa_regex_group_start(v117, 1)
+    call @show_i(v123)
+    !v123
+    v124 = call @sa_regex_match_free(v117)
+    call @show_i(v124)
+    !v124
+    v125 = call @sa_regex_free(v116)
+    call @show_i(v125)
+    !v125
+    v126 = call @sa_regex_compile(&P10, 7, 1)
+    v127 = call @sa_regex_match(v126, &T10, 18, 0, 0)
+    call @show_i(v127)
+    v128 = call @sa_regex_group_ptr(v127, 0)
+    v129 = call @sa_regex_group_len(v127, 0)
+    call @show_s(v128, v129)
+    v130 = call @sa_regex_group_start(v127, 0)
+    call @show_i(v130)
+    !v130
+    v131 = call @sa_regex_group_ptr(v127, 1)
+    v132 = call @sa_regex_group_len(v127, 1)
+    call @show_s(v131, v132)
+    v133 = call @sa_regex_group_start(v127, 1)
+    call @show_i(v133)
+    !v133
+    v134 = call @sa_regex_match_free(v127)
+    call @show_i(v134)
+    !v134
+    v135 = call @sa_regex_free(v126)
+    call @show_i(v135)
+    !v135
+    v136 = call @sa_regex_compile(&P11, 6, 1)
+    v137 = call @sa_regex_match(v136, &T11, 6, 0, 0)
+    call @show_i(v137)
+    v138 = call @sa_regex_group_ptr(v137, 0)
+    v139 = call @sa_regex_group_len(v137, 0)
+    call @show_s(v138, v139)
+    v140 = call @sa_regex_group_start(v137, 0)
+    call @show_i(v140)
+    !v140
+    v141 = call @sa_regex_group_ptr(v137, 1)
+    v142 = call @sa_regex_group_len(v137, 1)
+    call @show_s(v141, v142)
+    v143 = call @sa_regex_group_start(v137, 1)
+    call @show_i(v143)
+    !v143
+    v144 = call @sa_regex_match_free(v137)
+    call @show_i(v144)
+    !v144
+    v145 = call @sa_regex_free(v136)
+    call @show_i(v145)
+    !v145
+    v146 = call @sa_regex_compile(&P14, 8, 1)
+    v147 = call @sa_regex_match(v146, &T14, 8, 0, 0)
+    call @show_i(v147)
+    v148 = call @sa_regex_group_ptr(v147, 0)
+    v149 = call @sa_regex_group_len(v147, 0)
+    call @show_s(v148, v149)
+    v150 = call @sa_regex_group_start(v147, 0)
+    call @show_i(v150)
+    !v150
+    v151 = call @sa_regex_group_ptr(v147, 1)
+    v152 = call @sa_regex_group_len(v147, 1)
+    call @show_s(v151, v152)
+    v153 = call @sa_regex_group_start(v147, 1)
+    call @show_i(v153)
+    !v153
+    v154 = call @sa_regex_match_free(v147)
+    call @show_i(v154)
+    !v154
+    v155 = call @sa_regex_free(v146)
+    call @show_i(v155)
+    !v155
+    v156 = call @sa_regex_compile(&P15, 7, 1)
+    v157 = call @sa_regex_match(v156, &T15, 6, 0, 0)
+    call @show_i(v157)
+    v158 = call @sa_regex_group_ptr(v157, 0)
+    v159 = call @sa_regex_group_len(v157, 0)
+    call @show_s(v158, v159)
+    v160 = call @sa_regex_group_start(v157, 0)
+    call @show_i(v160)
+    !v160
+    v161 = call @sa_regex_group_ptr(v157, 1)
+    v162 = call @sa_regex_group_len(v157, 1)
+    call @show_s(v161, v162)
+    v163 = call @sa_regex_group_start(v157, 1)
+    call @show_i(v163)
+    !v163
+    v164 = call @sa_regex_match_free(v157)
+    call @show_i(v164)
+    !v164
+    v165 = call @sa_regex_free(v156)
+    call @show_i(v165)
+    !v165
+    v166 = call @sa_regex_compile(&P16, 12, 1)
+    v167 = call @sa_regex_match(v166, &T16, 17, 0, 0)
+    call @show_i(v167)
+    v168 = call @sa_regex_group_ptr(v167, 0)
+    v169 = call @sa_regex_group_len(v167, 0)
+    call @show_s(v168, v169)
+    v170 = call @sa_regex_group_start(v167, 0)
+    call @show_i(v170)
+    !v170
+    v171 = call @sa_regex_group_ptr(v167, 1)
+    v172 = call @sa_regex_group_len(v167, 1)
+    call @show_s(v171, v172)
+    v173 = call @sa_regex_group_start(v167, 1)
+    call @show_i(v173)
+    !v173
+    v174 = call @sa_regex_match_free(v167)
+    call @show_i(v174)
+    !v174
+    v175 = call @sa_regex_free(v166)
+    call @show_i(v175)
+    !v175
+    v176 = call @sa_regex_compile(&P17, 2, 5)
+    v177 = call @sa_regex_match(v176, &T17, 3, 0, 0)
+    call @show_i(v177)
+    v178 = call @sa_regex_group_ptr(v177, 0)
+    v179 = call @sa_regex_group_len(v177, 0)
+    call @show_s(v178, v179)
+    v180 = call @sa_regex_group_start(v177, 0)
+    call @show_i(v180)
+    !v180
+    v181 = call @sa_regex_group_ptr(v177, 1)
+    v182 = call @sa_regex_group_len(v177, 1)
+    call @show_s(v181, v182)
+    v183 = call @sa_regex_group_start(v177, 1)
+    call @show_i(v183)
+    !v183
+    v184 = call @sa_regex_match_free(v177)
+    call @show_i(v184)
+    !v184
+    v185 = call @sa_regex_free(v176)
+    call @show_i(v185)
+    !v185
+    v186 = call @sa_regex_compile(&P17, 2, 1)
+    v187 = call @sa_regex_match(v186, &T17, 3, 0, 0)
+    call @show_i(v187)
+    v188 = call @sa_regex_group_ptr(v187, 0)
+    v189 = call @sa_regex_group_len(v187, 0)
+    call @show_s(v188, v189)
+    v190 = call @sa_regex_group_start(v187, 0)
+    call @show_i(v190)
+    !v190
+    v191 = call @sa_regex_group_ptr(v187, 1)
+    v192 = call @sa_regex_group_len(v187, 1)
+    call @show_s(v191, v192)
+    v193 = call @sa_regex_group_start(v187, 1)
+    call @show_i(v193)
+    !v193
+    v194 = call @sa_regex_match_free(v187)
+    call @show_i(v194)
+    !v194
+    v195 = call @sa_regex_free(v186)
+    call @show_i(v195)
+    !v195
+    v196 = call @sa_regex_compile(&P18, 3, 1)
+    v197 = call @sa_regex_match(v196, &T18, 3, 0, 0)
+    call @show_i(v197)
+    v198 = call @sa_regex_group_ptr(v197, 0)
+    v199 = call @sa_regex_group_len(v197, 0)
+    call @show_s(v198, v199)
+    v200 = call @sa_regex_group_start(v197, 0)
+    call @show_i(v200)
+    !v200
+    v201 = call @sa_regex_group_ptr(v197, 1)
+    v202 = call @sa_regex_group_len(v197, 1)
+    call @show_s(v201, v202)
+    v203 = call @sa_regex_group_start(v197, 1)
+    call @show_i(v203)
+    !v203
+    v204 = call @sa_regex_match_free(v197)
+    call @show_i(v204)
+    !v204
+    v205 = call @sa_regex_free(v196)
+    call @show_i(v205)
+    !v205
+    v206 = call @sa_regex_compile(&P18, 3, 5)
+    v207 = call @sa_regex_match(v206, &T18, 3, 0, 0)
+    call @show_i(v207)
+    v208 = call @sa_regex_group_ptr(v207, 0)
+    v209 = call @sa_regex_group_len(v207, 0)
+    call @show_s(v208, v209)
+    v210 = call @sa_regex_group_start(v207, 0)
+    call @show_i(v210)
+    !v210
+    v211 = call @sa_regex_group_ptr(v207, 1)
+    v212 = call @sa_regex_group_len(v207, 1)
+    call @show_s(v211, v212)
+    v213 = call @sa_regex_group_start(v207, 1)
+    call @show_i(v213)
+    !v213
+    v214 = call @sa_regex_match_free(v207)
+    call @show_i(v214)
+    !v214
+    v215 = call @sa_regex_free(v206)
+    call @show_i(v215)
+    !v215
+    v216 = call @sa_regex_compile(&P12, 1, 1)
+    call @show_i(v216)
+    !v216
+    v217 = call @sa_regex_compile(&P13, 3, 1)
+    v218 = call @sa_regex_match(v217, &T13, 3, 0, 0)
+    call @show_i(v218)
+    !v218
+    v219 = call @sa_regex_match(999, &T13, 3, 0, 0)
+    call @show_i(v219)
+    !v219
+    v220 = call @sa_regex_free(999)
+    call @show_i(v220)
+    !v220
+    v221 = call @sa_regex_free(v217)
+    call @show_i(v221)
+    !v221
+    v222 = call @sa_regex_free(v217)
+    call @show_i(v222)
+    !v222
+    v223 = call @sa_regex_free(v1)
+    call @show_i(v223)
+    !v223
+    v224 = call @sa_regex_free(v17)
+    call @show_i(v224)
+    !v224
+    v225 = call @sa_regex_free(v37)
+    call @show_i(v225)
+    !v225
+    !v217
+    !v212
+    !v211
+    !v209
+    !v208
+    !v207
+    !v206
+    !v202
+    !v201
+    !v199
+    !v198
+    !v197
+    !v196
+    !v192
+    !v191
+    !v189
+    !v188
+    !v187
+    !v186
+    !v182
+    !v181
+    !v179
+    !v178
+    !v177
+    !v176
+    !v172
+    !v171
+    !v169
+    !v168
+    !v167
+    !v166
+    !v162
+    !v161
+    !v159
+    !v158
+    !v157
+    !v156
+    !v152
+    !v151
+    !v149
+    !v148
+    !v147
+    !v146
+    !v142
+    !v141
+    !v139
+    !v138
+    !v137
+    !v136
+    !v132
+    !v131
+    !v129
+    !v128
+    !v127
+    !v126
+    !v122
+    !v121
+    !v119
+    !v118
+    !v117
+    !v116
+    !v112
+    !v111
+    !v109
+    !v108
+    !v107
+    !v106
+    !v102
+    !v101
+    !v99
+    !v98
+    !v97
+    !v96
+    !v92
+    !v91
+    !v89
+    !v88
+    !v87
+    !v86
+    !v85
+    !v84
+    !v83
+    !v82
+    !v81
+    !v80
+    !v79
+    !v78
+    !v77
+    !v76
+    !v74
+    !v73
+    !v71
+    !v70
+    !v69
+    !v68
+    !v67
+    !v66
+    !v65
+    !v64
+    !v63
+    !v62
+    !v60
+    !v58
+    !v57
+    !v56
+    !v55
+    !v54
+    !v53
+    !v52
+    !v51
+    !v50
+    !v49
+    !v47
+    !v46
+    !v44
+    !v43
+    !v42
+    !v40
+    !v39
+    !v38
+    !v37
+    !v34
+    !v33
+    !v32
+    !v30
+    !v29
+    !v28
+    !v26
+    !v25
+    !v24
+    !v22
+    !v21
+    !v20
+    !v18
+    !v17
+    !v14
+    !v13
+    !v11
+    !v10
+    !v8
+    !v7
+    !v5
+    !v4
+    !v2
+    !v1
+    return 0

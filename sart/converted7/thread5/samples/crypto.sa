@@ -1,0 +1,198 @@
+// self-written round7: crypto + ws/url/ip pure externs
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&d: ptr, dlen: u64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_std_net_ja3_hash(&d: ptr, dlen: u64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_std_net_ja4_hash12(&d: ptr, dlen: u64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_hmac_sha256_hex(&k: ptr, klen: u64, &m: ptr, mlen: u64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_sha512(&d: ptr, dlen: u64, &out: ptr) -> i64
+@extern sa_md5(&d: ptr, dlen: u64, &out: ptr) -> i64
+@extern sa_pbkdf2_hmac_sha256(&p: ptr, plen: u64, &s: ptr, slen: u64, iter: u64, &out: ptr, outlen: u64) -> i64
+@extern sa_hkdf_sha256(&s: ptr, slen: u64, &i: ptr, ilen: u64, &f: ptr, flen: u64, &out: ptr, outlen: u64) -> i64
+@extern sa_base64url_encode(&d: ptr, dlen: u64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_base64url_decode(&d: ptr, dlen: u64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_crypto_timing_safe_equal(&a: ptr, alen: u64, &b: ptr, blen: u64, out: ptr) -> i64
+@extern sa_crypto_random_bytes(&out: ptr, len: u64) -> i64
+@extern sa_std_ws_accept_key(&k: ptr, klen: u64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_std_ws_frame_build(op: u64, fin: u64, &p: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_std_ws_frame_parse(&d: ptr, dlen: u64, fin: ptr, op: ptr, masked: ptr, pstart: ptr, plen: ptr, total: ptr, &mask: ptr) -> i64
+@extern sa_std_ws_unmask(&p: ptr, plen: u64, &mask: ptr) -> i64
+@extern sa_std_url_parse(&u: ptr, ulen: u64, &scheme: ptr, scap: u64, slen: ptr, &host: ptr, hcap: u64, hlen: ptr, &path: ptr, pcap: u64, plen: ptr, port: ptr) -> i64
+@extern sa_net_ipv6_parse_ascii(&t: ptr, tlen: u64, &out: ptr) -> i64
+@extern sa_net_ipv6_format_ascii(&a: ptr, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_net_socket_addr_v4_parse_ascii(&t: ptr, tlen: u64, &out: ptr) -> i64
+@extern sa_net_socket_addr_v4_format_ascii(&a: ptr, &out: ptr, cap: u64, outlen: ptr) -> i64
+@extern sa_std_net_error_code_from_posix_errno(c: i64) -> i64
+@extern sa_std_net_error_code_name(c: i64, &out: ptr, cap: u64, outlen: ptr) -> i64
+@const ABC = utf8:"abc"
+@const KEY = utf8:"key"
+@const MSG = utf8:"The quick brown fox jumps over the lazy dog"
+@const PW = utf8:"password"
+@const SALT = utf8:"salt"
+@const B64IN = utf8:"hello?"
+@const B64BAD = utf8:"aGVsbG8*AAAA"
+@const WSKEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const HI = utf8:"Hi"
+@const URL = utf8:"https://user@example.com:8443/a/b?x=1"
+@const IP6 = utf8:"2001:db8::1"
+@const SA4 = utf8:"192.168.0.1:8080"
+@const NL = utf8:"\n"
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 512
+    lenp = alloc 8
+    acc = 0
+    r = call @sa_std_net_sha256_hex(&ABC, 3, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_std_net_ja3_hash(&ABC, 3, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_std_net_ja4_hash12(&ABC, 3, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 43, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_sha512(&ABC, 3, &buf)
+    acc = add acc, r
+    b0 = load buf+0 as u8
+    acc = add acc, b0
+    !b0
+    r = call @sa_md5(&ABC, 3, &buf)
+    acc = add acc, r
+    b0 = load buf+0 as u8
+    acc = add acc, b0
+    !b0
+    r = call @sa_pbkdf2_hmac_sha256(&PW, 8, &SALT, 4, 1, &buf, 32)
+    acc = add acc, r
+    b0 = load buf+0 as u8
+    acc = add acc, b0
+    !b0
+    r = call @sa_hkdf_sha256(&SALT, 4, &ABC, 3, &HI, 2, &buf, 32)
+    acc = add acc, r
+    b0 = load buf+0 as u8
+    acc = add acc, b0
+    !b0
+    r = call @sa_base64url_encode(&B64IN, 6, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_base64url_decode(&buf, 8, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_base64url_decode(&B64BAD, 12, &buf, 128, lenp)
+    acc = add acc, r
+    call @sa_print_bytes(&buf, 5)
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, lenp)
+    acc = add acc, r
+    tv = load lenp+0 as u32
+    acc = add acc, tv
+    !tv
+    r = call @sa_crypto_random_bytes(&buf, 16)
+    acc = add acc, r
+    r = call @sa_std_ws_accept_key(&WSKEY, 24, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    mask = alloc 16
+    store mask+0, 0x11223344 as u32
+    r = call @sa_std_ws_frame_build(1, 1, &HI, 2, &mask, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    acc = add acc, ln
+    !ln
+    finp = alloc 64
+    r = call @sa_std_ws_frame_parse(&buf, ln, finp, finp, finp, finp, finp, finp, &mask)
+    acc = add acc, r
+    ps = ptr_add buf, 6
+    r = call @sa_std_ws_unmask(&ps, 2, &mask)
+    acc = add acc, r
+    call @sa_print_bytes(&ps, 2)
+    !ps
+    call @sa_print_bytes(&NL, 1)
+    host = alloc 128
+    path = alloc 128
+    portp = alloc 8
+    r = call @sa_std_url_parse(&URL, 36, &buf, 128, lenp, &host, 128, lenp, &path, 128, lenp, portp)
+    acc = add acc, r
+    call @sa_print_bytes(&host, 11)
+    call @sa_print_bytes(&path, 7)
+    pv = load portp+0 as u32
+    acc = add acc, pv
+    !pv
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_net_ipv6_parse_ascii(&IP6, 11, &buf)
+    acc = add acc, r
+    out2 = alloc 128
+    r = call @sa_net_ipv6_format_ascii(&buf, &out2, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&out2, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    r = call @sa_net_socket_addr_v4_parse_ascii(&SA4, 16, &buf)
+    acc = add acc, r
+    r = call @sa_net_socket_addr_v4_format_ascii(&buf, &out2, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&out2, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    ec = call @sa_std_net_error_code_from_posix_errno(111)
+    acc = add acc, ec
+    !ec
+    r = call @sa_std_net_error_code_name(ec, &buf, 128, lenp)
+    acc = add acc, r
+    ln = load lenp+0 as u64
+    call @sa_print_bytes(&buf, ln)
+    !ln
+    call @sa_print_bytes(&NL, 1)
+    !r
+    !buf
+    !lenp
+    !mask
+    !finp
+    !host
+    !path
+    !portp
+    !out2
+    fh = call @sa_fmt_i64(acc, 10)
+    fp = call @sa_fmt_buffer_data(fh)
+    fl = call @sa_fmt_buffer_len(fh)
+    call @sa_print_bytes(&fp, fl)
+    !fp
+    !fl
+    !fh
+    call @sa_print_bytes(&NL, 1)
+    ok = eq acc, 9024
+    !acc
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1

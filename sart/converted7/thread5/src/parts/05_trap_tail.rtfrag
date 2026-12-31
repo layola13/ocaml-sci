@@ -1,0 +1,101 @@
+    pub fn of_name(n: &str) -> Option<Trap> {
+        let xs = all();
+        let mut i: usize = 0;
+        while i < xs.len() {
+            if name(xs[i]) == n { return Some(xs[i]); }
+            i += 1; }
+        None }
+
+    pub fn explain(t: Trap) -> String {
+        format!("{} (SA-{}): {}", name(t), code(t), explain_body(t)) }
+
+    // OCaml report record + optional-arg make; rattle: plain struct with
+    // pub fields (caller uses `let mut r = make(..); r.line = ..;`),
+    // #[derive(Drop)] required for owned String/Vec fields (probe_d1).
+    #[derive(Clone, Drop)]
+    pub struct Report {
+        pub trap: Trap,
+        pub file: Option<String>,
+        pub line: i64,
+        pub source_line: i64,
+        pub upstream_file: Option<String>,
+        pub upstream_line: i64,
+        pub upstream_col: i64,
+        pub register: Option<String>,
+        pub registers: Vec<String>,
+        pub func: Option<String>,
+        pub is_ffi_wrapper: Option<bool>,
+        pub expected_mask: Option<i64>,
+        pub actual_mask: Option<i64>,
+        pub message: String,
+        pub hint: Option<String>,
+    }
+
+    pub fn make(trap: Trap, message: &str) -> Report {
+        Report { trap: trap, file: None, line: 0, source_line: 0,
+                 upstream_file: None, upstream_line: 0, upstream_col: 0,
+                 register: None, registers: Vec::new(), func: None,
+                 is_ffi_wrapper: None, expected_mask: None, actual_mask: None,
+                 message: String::from(message), hint: None } }
+
+    // OCaml exception Trap_exn; rattle has no catchable exception here,
+    // so raise_report panics with the human rendering.
+    pub fn raise_report(r: &Report) -> ! { panic!("{}", trap_human(r)) }
+
+    pub fn json_escape(s: &str) -> String {
+        let mut b = String::new();
+        for c in s.chars() {
+            match c {
+                '"' => b.push_str("\\\""),
+                '\\' => b.push_str("\\\\"),
+                '\n' => b.push_str("\\n"),
+                '\r' => b.push_str("\\r"),
+                '\t' => b.push_str("\\t"),
+                c if (c as u32) < 0x20 => {
+                    b.push_str(&format!("\\u{:04x}", c as u32)); }
+                c => b.push(c) } }
+        b }
+
+    pub fn opt_str(o: &Option<String>) -> String {
+        match o { None => String::from("null"),
+                  Some(s) => format!("\"{}\"", json_escape(s)) } }
+    pub fn opt_int(o: Option<i64>) -> String {
+        match o { None => String::from("null"), Some(n) => format!("{}", n) } }
+    pub fn opt_bool(o: Option<bool>) -> String {
+        match o { None => String::from("null"),
+                  Some(b) => if b { String::from("true") } else { String::from("false") } } }
+
+    pub fn trap_json(r: &Report) -> String {
+        let regs = if r.registers.is_empty() {
+            match &r.register {
+                None => String::from("[]"),
+                Some(x) => format!("[\"{}\"]", json_escape(x)) }
+        } else {
+            let mut parts: Vec<String> = Vec::new();
+            let mut i: usize = 0;
+            while i < r.registers.len() {
+                parts.push(format!("\"{}\"", json_escape(&r.registers[i])));
+                i += 1; }
+            format!("[{}]", parts.join(", ")) };
+        let upstream = match &r.upstream_file {
+            None => String::from("null"),
+            Some(f) => format!("{{\"file\":{},\"line\":{},\"col\":{}}}",
+                               opt_str(&Some(f.clone())), r.upstream_line, r.upstream_col) };
+        format!("{{\"trap\":\"{}\",\"code\":{},\"trap_code\":{},\"file\":{},\"line\":{},\"source_line\":{},\"upstream_loc\":{},\"register\":{},\"registers\":{},\"function\":{},\"is_ffi_wrapper\":{},\"expected_mask\":{},\"actual_mask\":{},\"message\":\"{}\",\"hint\":{}}}",
+            name(r.trap), code(r.trap), code(r.trap), opt_str(&r.file), r.line,
+            r.source_line, upstream, opt_str(&r.register), regs, opt_str(&r.func),
+            opt_bool(r.is_ffi_wrapper), opt_int(r.expected_mask),
+            opt_int(r.actual_mask), json_escape(&r.message), opt_str(&r.hint)) }
+
+    pub fn trap_human(r: &Report) -> String {
+        let loc = match &r.file {
+            Some(f) if r.source_line > 0 => format!("{}:{}", f, r.source_line),
+            Some(f) => f.clone(),
+            None => format!("<line {}>", r.source_line) };
+        let reg = match &r.register {
+            Some(x) => format!(" [{}]", x), None => String::new() };
+        let hint = match &r.hint {
+            Some(h) => format!("\n  hint: {}", h), None => String::new() };
+        format!("error[{}-{}]: {}: {}{}{}", name(r.trap), code(r.trap), loc,
+                r.message, reg, hint) }
+}

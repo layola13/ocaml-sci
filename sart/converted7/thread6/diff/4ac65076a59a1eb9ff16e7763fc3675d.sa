@@ -1,0 +1,8 @@
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_keyring_available() -> u32
+@main() -> i32:
+L_E:
+    v = call @sa_keyring_available()
+    return v
