@@ -16250,6 +16250,41 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([], false)
       | "fd_read" when n >= 0 ->
           Some ([], false)
+      (* segment186 (user release 2026-12-31 18:30):
+         merged small families hash_digest/hash_new/
+         hash_update/sa_cookie_clear_expiry/
+         sa_cookie_domain/sa_cookie_domain_match/
+         sa_cookie_expires/sa_cookie_flags/
+         sa_cookie_free/sa_cookie_header_pair_at
+         (10 names, residual order after fd_read),
+         the segment164-185 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus); 10
+         single-helper value arms, no empty-ref, no
+         conditional ref (parameter forms are
+         u64_p/ptr_p/int_p casts only, no float_p),
+         no status arm, arity guards mirror
+         emit_core *)
+      | "hash_digest" when n >= 1 ->
+          Some ([ "sa_cx_cr_hash_digest" ], false)
+      | "hash_new" when n >= 0 ->
+          Some ([ "sa_cx_cr_hash_new" ], false)
+      | "hash_update" when n >= 3 ->
+          Some ([ "sa_cx_cr_hash_update" ], false)
+      | "sa_cookie_clear_expiry" when n >= 1 ->
+          Some ([ "sa_cx_cookie_set_expiry" ], false)
+      | "sa_cookie_domain" when n >= 3 ->
+          Some ([ "sa_cx_cookie_read_string" ], false)
+      | "sa_cookie_domain_match" when n >= 5 ->
+          Some ([ "sa_cx_cookie_match" ], false)
+      | "sa_cookie_expires" when n >= 2 ->
+          Some ([ "sa_cx_cookie_read_expiry" ], false)
+      | "sa_cookie_flags" when n >= 4 ->
+          Some ([ "sa_cx_cookie_flags" ], false)
+      | "sa_cookie_free" when n >= 1 ->
+          Some ([ "sa_cx_cookie_free" ], false)
+      | "sa_cookie_header_pair_at" when n >= 3 ->
+          Some ([ "sa_cx_cookie_header_pair_at" ], false)
       | _ -> None
     in
     match arm with
