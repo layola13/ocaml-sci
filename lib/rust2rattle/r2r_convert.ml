@@ -3676,7 +3676,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
           | None -> ()
         end);
        (if
-          contains_sub line "pub trait Scene"
+          contains_sub line "pub trait Scene: Send + Sync"
           && not
                (List.exists
                   (fun item -> contains_sub item "DynScene")
