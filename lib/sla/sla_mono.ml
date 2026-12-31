@@ -3021,7 +3021,7 @@ and block_tail_ty ctx subst env (b : block) : ty option =
     List.fold_left
       (fun env (s : stmt) ->
          match s.sdesc with
-         | Let (name, ann, value) ->
+         | Let (name, ann, value) | Let_const (name, ann, value) ->
              let ty =
                match ann with
                | Some t -> Some (resolve_ty ctx subst s.sspan t)

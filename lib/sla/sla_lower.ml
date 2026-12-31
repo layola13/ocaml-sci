@@ -8679,6 +8679,7 @@ and ref_value_addr ctx env (place : expr) : string * ty =
       (operand_text opnd, ty)
   | Ident name ->
       let (reg, ty, _pinned) = lookup_env place.espan env name in
+      check_not_moved ctx place.espan name reg;
       (* A [&] parameter's reg already is the address a [&]
          value needs (see [ref_place_addr]); do not wrap it
          in a second slot (unit 21 S3a fix2). *)
@@ -13317,6 +13318,7 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
       operand_text opnd
   | Ident name ->
       let (reg, ty, _pinned) = lookup_env inner.espan env name in
+      check_not_moved ctx inner.espan name reg;
       if ty <> p.pty then
         (match (ty, p.pty) with
          | _, _ when arr_ty_compat ctx ty p.pty -> reg
@@ -22211,6 +22213,56 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
             fields in sla unit 7"
            (ty_name bty))
 
+(* Borrow-valued call arguments need their written mutability.  The
+   general static type intentionally normalises [&mut] to [&] for legacy
+   aggregate/tuple inference; do not change those storage rules here. *)
+and call_borrow_ty ctx env (e : expr) =
+  let block_ty env (b : block) =
+    let env =
+      List.fold_left
+        (fun env (s : stmt) ->
+           match s.sdesc with
+           | Let (n, ann, v) | Let_const (n, ann, v) ->
+               let ty = match ann with
+                 | Some _ -> ann | None -> call_borrow_ty ctx env v
+               in
+               (match ty with
+                | Some t -> (n, ("", t, true)) :: env
+                | None -> env)
+           | _ -> env)
+        env b.stmts
+    in
+    Option.bind b.tail (call_borrow_ty ctx env)
+  in
+  let merge a b =
+    match a, b with
+    | Some (Mut_ref_ty x), Some (Mut_ref_ty y) when x = y -> a
+    | Some (Ref_ty x | Mut_ref_ty x), Some (Ref_ty y | Mut_ref_ty y)
+      when x = y -> Some (Ref_ty x)
+    | Some x, Some y when x = y -> a
+    | _ -> None
+  in
+  match e.edesc with
+  | Ref_mut place -> Option.map (fun t -> Mut_ref_ty t) (static_ty ctx env place)
+  | Ref place -> Option.map (fun t -> Ref_ty t) (static_ty ctx env place)
+  | Unsafe_expr b -> block_ty env b
+  | If_expr ({ edesc = Bool_lit true; _ }, b, None) -> block_ty env b
+  | If_expr (_, t, Some f) ->
+      if block_diverges ctx env t then block_ty env f
+      else if block_diverges ctx env f then block_ty env t
+      else merge (block_ty env t) (block_ty env f)
+  | Match_expr (scrut, arms) ->
+      let sty = static_ty ctx env scrut in
+      let tys = List.filter_map
+        (fun (arm : match_arm) ->
+           let env' = match_arm_static_env ctx env sty arm in
+           if block_diverges ctx env' arm.body then None
+           else Some (block_ty env' arm.body))
+        arms
+      in
+      (match tys with [] -> None | t :: rest -> List.fold_left merge t rest)
+  | _ -> static_ty ctx env e
+
 (* Lower one call argument against its parameter type.  A
    string argument travels as a (ptr, len) pair of SA
    arguments; everything else is a single argument. *)
@@ -22416,6 +22468,27 @@ and lower_arg ?(packed = ref false) ?(stable_return = false) ctx env (p : param)
         [ ref_place_addr ctx env p inner ]
     | Ident name when Hashtbl.mem ctx.ref_params name ->
         [ ref_place_addr ctx env p arg ]
+    | _ when (match call_borrow_ty ctx env arg with
+              | Some (Ref_ty t | Mut_ref_ty t) -> t = p.pty
+              | _ -> false) ->
+        (* A computed borrow already carries the caller's home address.
+           Materialising it as a Vec/aggregate value copies the owner and
+           loses writes through conditional/block/match trait receivers.
+           Keep its reference type through branch lowering: native &mut
+           branch rejection and compat downgrade warnings still apply. *)
+        let borrowed_ty = Option.get (call_borrow_ty ctx env arg) in
+        (match borrowed_ty with
+         | Ref_ty _ when p.pmut ->
+             err arg.espan "cannot pass a readonly borrow to an &mut parameter"
+         | _ -> ());
+        let (home, ty) =
+          lower_expr ctx env ~expected:(Some borrowed_ty) arg
+        in
+        if ty <> borrowed_ty then
+          err arg.espan
+            ("argument for '" ^ p.pname ^ "' has type " ^ ty_name ty
+             ^ ", expected " ^ ty_name borrowed_ty);
+        [ operand_text home ]
     | _ when Sla_error.is_rattle_compat () ->
         (* slabob r8a: Rust auto-ref of a temporary against
            a [&T] parameter ([opened(OpenOptions::new()

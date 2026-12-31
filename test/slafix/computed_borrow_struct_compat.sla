@@ -1,0 +1,12 @@
+@rattle_compat;
+struct Item { value: i32 }
+trait Set { fn set(&mut self, value: i32); }
+impl Set for Item { fn set(&mut self, value: i32) { self.value = value; } }
+fn test(which: bool) -> i32 {
+    let mut a = Item { value: 1 }; let mut b = Item { value: 7 };
+    if which { &mut a } else { &mut b }.set(42);
+    if which { if a.value != 42 || b.value != 7 { return 1; } }
+    else { if b.value != 42 || a.value != 1 { return 2; } }
+    42
+}
+fn main() -> i32 { if test(true) != 42 { return 1; } test(false) }

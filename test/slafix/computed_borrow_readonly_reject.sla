@@ -1,0 +1,8 @@
+@rattle_compat;
+trait Put<T> { fn put(&mut self, x: T); }
+impl<T> Put<T> for Vec<T> { fn put(&mut self, x: T) { self.push(x); } }
+fn main() -> i32 {
+    let a: Vec<i32> = Vec::new(); let b: Vec<i32> = Vec::new();
+    if true { &a } else { &b }.put(42);
+    42
+}

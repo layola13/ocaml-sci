@@ -107,6 +107,12 @@ jobs:
           process_exit_status_compat process_exit_alias_compat process_exit_zero_compat
           process_exit_negative_compat process_exit_wide_compat process_exit_flow_compat
           process_exit_drop_compat process_exit_native_gate
+          computed_borrow_trait_compat computed_borrow_pair_compat computed_borrow_block_compat
+          computed_borrow_match_compat computed_borrow_function_compat computed_borrow_readonly
+          computed_borrow_pressure_compat computed_borrow_struct_compat
+          computed_borrow_native_gate computed_borrow_readonly_reject computed_borrow_mixed_reject
+          computed_borrow_move_reject computed_borrow_move_reject_compat
+          computed_borrow_direct_move_reject computed_borrow_home_move_reject
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

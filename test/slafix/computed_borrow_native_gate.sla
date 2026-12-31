@@ -1,0 +1,6 @@
+fn append(v: &mut Vec<i32>) { v.push(42); }
+fn main() -> i32 {
+    let mut a: Vec<i32> = Vec::new(); let mut b: Vec<i32> = Vec::new();
+    append(if true { &mut a } else { &mut b });
+    42
+}

@@ -7,6 +7,21 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "computed_borrow_trait_compat": (42, None),
+    "computed_borrow_pair_compat": (42, None),
+    "computed_borrow_block_compat": (42, None),
+    "computed_borrow_match_compat": (42, None),
+    "computed_borrow_function_compat": (42, None),
+    "computed_borrow_readonly": (42, None),
+    "computed_borrow_pressure_compat": (42, None),
+    "computed_borrow_struct_compat": (42, None),
+    "computed_borrow_native_gate": (None, "&mut branch results are frozen"),
+    "computed_borrow_readonly_reject": (None, "cannot borrow a &Vec receiver as &mut"),
+    "computed_borrow_mixed_reject": (None, "cannot pass a readonly borrow"),
+    "computed_borrow_move_reject": (None, "UseAfterMove"),
+    "computed_borrow_move_reject_compat": (None, "UseAfterMove"),
+    "computed_borrow_direct_move_reject": (None, "UseAfterMove"),
+    "computed_borrow_home_move_reject": (None, "UseAfterMove"),
     "process_exit_status_compat": (42, None),
     "process_exit_alias_compat": (42, None),
     "process_exit_zero_compat": (0, None),
@@ -247,6 +262,12 @@ CASES = {
 
 
 EXPECTED_WARNINGS = {
+    "computed_borrow_trait_compat": "&mut branch result is downgraded",
+    "computed_borrow_pair_compat": "&mut branch result is downgraded",
+    "computed_borrow_block_compat": "&mut branch result is downgraded",
+    "computed_borrow_match_compat": "&mut branch result is downgraded",
+    "computed_borrow_function_compat": "&mut branch result is downgraded",
+    "computed_borrow_pressure_compat": "&mut branch result is downgraded",
     "string_pair_borrow_conflict_compat": "downgrade: borrow liveness is not modelled",
 }
 
