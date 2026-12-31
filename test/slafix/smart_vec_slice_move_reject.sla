@@ -1,0 +1,7 @@
+@rattle_compat;
+fn main() -> i32 {
+    let b = Box::new(vec![16, 26]);
+    let h = Arc::new(b);
+    let s = b.as_slice();
+    s[0] + s[1]
+}

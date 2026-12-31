@@ -1,0 +1,5 @@
+fn main() -> i32 {
+    let b = Box::new(vec![16, 26]);
+    let s = b.as_slice();
+    if s[0] + s[1] == 42 { 42 } else { 1 }
+}

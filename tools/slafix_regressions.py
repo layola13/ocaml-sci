@@ -7,6 +7,16 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "smart_vec_slice_option_box": (42, None),
+    "smart_vec_slice_option_rc": (42, None),
+    "smart_vec_slice_result_box": (42, None),
+    "smart_vec_slice_result_rc": (42, None),
+    "smart_vec_slice_option_refcell": (42, None),
+    "smart_vec_slice_direct": (42, None),
+    "smart_vec_slice_nested": (42, None),
+    "smart_vec_slice_pressure": (42, None),
+    "smart_vec_slice_native_gate": (None, 'got Box<Vec<i32>>'),
+    "smart_vec_slice_move_reject": (None, 'UseAfterMove'),
     "computed_borrow_trait_compat": (42, None),
     "computed_borrow_pair_compat": (42, None),
     "computed_borrow_block_compat": (42, None),

@@ -12537,14 +12537,15 @@ and slice_pair ctx env (e : expr) : string * string * ty =
        | Ref_ty (Array_ty (elem, n)) | Mut_ref_ty (Array_ty (elem, n)) ->
            check_slice_elem ctx e.espan elem;
            (reg, string_of_int n, elem)
-       | (Box_ty (Vec_ty elem) | Refcell_ty (Vec_ty elem))
+       | (Box_ty (Vec_ty elem) | Refcell_ty (Vec_ty elem)
+         | Rc_ty (_, Vec_ty elem))
          when Sla_error.is_rattle_compat () ->
            check_slice_elem ctx e.espan elem;
-           vec_slice_pair ctx reg elem
-       | Rc_ty (_, Vec_ty elem) when Sla_error.is_rattle_compat () ->
-           check_slice_elem ctx e.espan elem;
-           let home = fresh_reg ctx in
-           emit ctx (home ^ " = ptr_add " ^ reg ^ ", 16");
+           (* A borrowed pattern binder may name the handle slot,
+              not the heap block. Use the same auto-dereferenced Vec
+              home as indexing/len; Rc additionally skips its header. *)
+           let (home, _elem) = lower_vec_value ctx env
+             { e with edesc = Deref e } in
            vec_slice_pair ctx home elem
        | _ ->
            err e.espan

@@ -1,0 +1,32 @@
+@rattle_compat;
+enum Value { List(Box<Vec<Rc<i32>>>), None }
+fn read(v: Option<&Value>, count: i32) -> i32 {
+    match v {
+        Some(Value::List(xs)) => {
+            let s = xs.as_slice();
+            if s.len() != 2 || *s[0] != 16 || *s[1] != 26 { return 1; }
+            if s[0].strong_count() != count || s[1].strong_count() != count { return 2; }
+            42
+        }
+        _ => 3,
+    }
+}
+fn main() -> i32 {
+    let a = Rc::new(16);
+    let b = Rc::new(26);
+    for _ in 0..300 {
+        {
+            let mut items = Vec::new();
+            items.push(a.clone());
+            items.push(b.clone());
+            let v = Value::List(Box::new(items));
+            // SLA_MOVE=0 keeps the source Vec alive until this scope ends.
+            // A borrowed view must not add any count of its own.
+            let count = a.strong_count();
+            if b.strong_count() != count { return 6; }
+            if read(Some(&v), count) != 42 { return 4; }
+        }
+        if a.strong_count() != 1 || b.strong_count() != 1 { return 5; }
+    }
+    42
+}

@@ -1,0 +1,25 @@
+@rattle_compat;
+enum Value { Num(i32), List(Rc<Vec<Value>>), None }
+fn size(v: Result<&Value, i32>) -> i32 {
+    match v {
+        Ok(Value::List(xs)) => match xs.as_slice() {
+            [Value::Num(w), Value::Num(h)] => *w + *h,
+            [] => 0,
+            _ => 1,
+        },
+        Err(e) => e,
+        _ => 2,
+    }
+}
+fn main() -> i32 {
+    let xs = Rc::new(vec![Value::Num(16), Value::Num(26)]);
+    let v = Value::List(xs.clone());
+    for _ in 0..8 {
+        if size(Ok(&v)) != 42 || xs.strong_count() != 2 { return 3; }
+    }
+    let empty = Value::List(Rc::new(Vec::new()));
+    if size(Ok(&empty)) != 0 || size(Err(7)) != 7 { return 4; }
+    let wrong = Value::List(Rc::new(vec![Value::None, Value::Num(26)]));
+    if size(Ok(&wrong)) != 1 || size(Ok(&Value::None)) != 2 { return 5; }
+    42
+}

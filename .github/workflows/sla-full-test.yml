@@ -113,6 +113,10 @@ jobs:
           computed_borrow_native_gate computed_borrow_readonly_reject computed_borrow_mixed_reject
           computed_borrow_move_reject computed_borrow_move_reject_compat
           computed_borrow_direct_move_reject computed_borrow_home_move_reject
+          smart_vec_slice_option_box smart_vec_slice_option_rc smart_vec_slice_result_box
+          smart_vec_slice_result_rc smart_vec_slice_option_refcell smart_vec_slice_direct
+          smart_vec_slice_nested smart_vec_slice_pressure
+          smart_vec_slice_native_gate smart_vec_slice_move_reject
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared
