@@ -2241,7 +2241,8 @@ let move_elide (fsig : func_sig) (insts : instruction array) lo hi =
            (match move_n func with
             | Some nb when nb > 0 && nb <= 4096 && t <> d && is_local_alloc t
                            && (match Hashtbl.find defbody t with
-                               | Alloc { size = (Imm s | Imm_u s); _ } -> Int64.to_int s = nb
+                               | Alloc { size = (Imm s | Imm_u s); nozero = false; _ } ->
+                                   Int64.to_int s = nb
                                | _ -> false) ->
                 let a0 = Hashtbl.find defidx t in
                 let zfill = ref [] in
@@ -2486,7 +2487,7 @@ let mem2reg (fsig : func_sig) (insts : instruction array) lo hi =
   then None
   else begin
     let n = hi - lo in
-    let cands : (string, bool ref) Hashtbl.t = Hashtbl.create 16 in
+    let cands : (string, bool ref * bool) Hashtbl.t = Hashtbl.create 16 in
     let defs : (string, int) Hashtbl.t = Hashtbl.create 256 in
     let defbody : (string, body) Hashtbl.t = Hashtbl.create 256 in
     let names : (string, unit) Hashtbl.t = Hashtbl.create 256 in
@@ -2504,16 +2505,16 @@ let mem2reg (fsig : func_sig) (insts : instruction array) lo hi =
            Hashtbl.replace defbody w ins.body)
         ws;
       match ins.body with
-      | Alloc { dst; size = (Imm 8L | Imm_u 8L); stack = true; _ } ->
+      | Alloc { dst; size = (Imm 8L | Imm_u 8L); stack = true; nozero; _ } ->
           if not (List.exists (fun p -> p.pname = dst) fsig.params)
-          then Hashtbl.replace cands dst (ref true)
+          then Hashtbl.replace cands dst (ref true, nozero)
       | _ -> ()
     done;
     if !bail || Hashtbl.length cands = 0 then None
     else begin
       let bad dst =
         match Hashtbl.find_opt cands dst with
-        | Some ok -> ok := false
+        | Some (ok, _) -> ok := false
         | None -> ()
       in
       let ptrish r =
@@ -2565,15 +2566,16 @@ let mem2reg (fsig : func_sig) (insts : instruction array) lo hi =
             List.iter bad rs;
             List.iter bad ws
       done;
-      let promoted : (string, string) Hashtbl.t = Hashtbl.create 16 in
+      let promoted : (string, string * bool) Hashtbl.t =
+        Hashtbl.create 16 in
       Hashtbl.iter
-        (fun dst ok ->
+        (fun dst (ok, nozero) ->
            if !ok
               && (try Hashtbl.find defs dst with Not_found -> 0) = 1
            then begin
              let var = ref (dst ^ "#m2r") in
              while Hashtbl.mem names !var do var := !var ^ "#" done;
-             Hashtbl.replace promoted dst !var
+             Hashtbl.replace promoted dst (!var, nozero)
            end)
         cands;
       if Hashtbl.length promoted = 0 then None
@@ -2585,19 +2587,26 @@ let mem2reg (fsig : func_sig) (insts : instruction array) lo hi =
             match ins.body with
             | Alloc { dst; _ } ->
                 (match Hashtbl.find_opt promoted dst with
-                 | Some var -> Assign { dst = var; src = Imm 0L }
+                 (* nozero slot: no init at all (contents
+                    unspecified under the frontend proof; interp
+                    0xA5 poison is the loud read-before-store gate,
+                    ASM reads stale frame contents).  Release is
+                    the zero-byte placeholder that still allocates
+                    the var slot. *)
+                 | Some (var, true) -> (Release var : body)
+                 | Some (var, false) -> Assign { dst = var; src = Imm 0L }
                  | None -> ins.body)
             | Load { dst; base; _ } ->
                 (match Hashtbl.find_opt promoted base with
-                 | Some var -> Assign { dst; src = Reg var }
+                 | Some (var, _) -> Assign { dst; src = Reg var }
                  | None -> ins.body)
             | Store { base; value; _ } ->
                 (match Hashtbl.find_opt promoted base with
-                 | Some var -> Assign { dst = var; src = value }
+                 | Some (var, _) -> Assign { dst = var; src = value }
                  | None -> ins.body)
             | Release r ->
                 (match Hashtbl.find_opt promoted r with
-                 | Some var -> Release var
+                 | Some (var, _) -> Release var
                  | None -> ins.body)
             | b -> b
           in
@@ -5678,14 +5687,17 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
          emit_fresh ctx "" "alloc_done" l_done ":";
          store_op ctx "rax" dst
          end
-     | Alloc { dst; size; stack = true; _ } ->
+     | Alloc { dst; size; stack = true; nozero; _ } ->
          (match Hashtbl.find_opt stack_area_off dst, size with
           | Some (off, _area_sz), (Imm n | Imm_u n)
             when n > 0L && n <= 1048576L ->
               let sz = ((Int64.to_int n + 15) / 16) * 16 in
-              (* SA_ZERO_ELIDE: words written before any observation *)
+              (* stack_alloc_nozero: frontend proof covers every
+                 byte, skip zeroing outright (no elide analysis);
+                 SA_ZERO_ELIDE: words written before observation *)
               let skip =
-                if not zero_elide_on then None
+                if nozero then Some (Array.make (sz / 8) true)
+                else if not zero_elide_on then None
                 else match Lazy.force zlabels with
                   | None -> None
                   | Some labels ->
@@ -5754,13 +5766,15 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
               let l_grow = fresh_id ctx in
               emit_fresh ctx "    ja " "stk_grow" l_grow "";
               emit ctx ("    mov rax, " ^ ptr_slot);
-              emit ctx "    mov rdi, rax";
-              emit ctx "    mov rdx, rax";
-              emit ctx ("    mov rcx, " ^ cap_slot);
-              emit ctx "    xor eax, eax";
-              emit ctx "    shr rcx, 3";
-              emit ctx "    rep stosq";
-              emit ctx "    mov rax, rdx";
+              if not nozero then begin
+                emit ctx "    mov rdi, rax";
+                emit ctx "    mov rdx, rax";
+                emit ctx ("    mov rcx, " ^ cap_slot);
+                emit ctx "    xor eax, eax";
+                emit ctx "    shr rcx, 3";
+                emit ctx "    rep stosq";
+                emit ctx "    mov rax, rdx"
+              end;
               let l_done = fresh_id ctx in
               emit_fresh ctx "    jmp " "stk_done" l_done "";
               emit_fresh ctx "" "stk_grow" l_grow ":";
@@ -5768,11 +5782,13 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
               emit ctx ("    mov " ^ ptr_slot ^ ", rsp");
               emit ctx ("    mov " ^ cap_slot ^ ", rcx");
               emit ctx "    mov rax, rsp";
-              emit ctx "    mov rdi, rax";
-              emit ctx "    mov rdx, rax";
-              emit ctx "    xor eax, eax";
-              emit ctx "    rep stosb";
-              emit ctx "    mov rax, rdx";
+              if not nozero then begin
+                emit ctx "    mov rdi, rax";
+                emit ctx "    mov rdx, rax";
+                emit ctx "    xor eax, eax";
+                emit ctx "    rep stosb";
+                emit ctx "    mov rax, rdx"
+              end;
               emit_fresh ctx "" "stk_done" l_done ":";
               store_op ctx "rax" dst)
      | Load { dst; base; offset; ty; is_take } ->

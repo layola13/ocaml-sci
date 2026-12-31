@@ -13900,29 +13900,31 @@ and exec_body it fsig args =
          if Int64.compare n64 0L < 0 || Int64.compare n64 0x40000000L > 0 then
            raise (Panic_exn (107, "allocation size out of range"));
          let n = Int64.to_int n64 in
+         (* nozero (heap/arena/stack alike): poison fill 0xA5 so a
+            frontend that reads before storing full coverage fails
+            loudly in interp instead of only on ASM reuse of a
+            frame/freelist area whose old contents survive *)
+         let fill = if nozero then '\165' else '\000' in
          let id =
            match if stack then Hashtbl.find_opt stack_blocks dst else None with
            | Some id ->
                (match Hashtbl.find_opt it.blocks id with
                 | Some bytes when Bytes.length bytes >= n ->
-                    Bytes.fill bytes 0 (Bytes.length bytes) '\000';
+                    Bytes.fill bytes 0 (Bytes.length bytes) fill;
                     clear_overlay_range it id 0L (Bytes.length bytes);
                     id
                 | Some bytes ->
                     clear_overlay_range it id 0L (Bytes.length bytes);
-                    block_put it id (Bytes.make n '\000');
+                    block_put it id (Bytes.make n fill);
                     id
                 | None ->
                     (* slot was freed through an extern; start fresh *)
-                    block_put it id (Bytes.make n '\000');
+                    block_put it id (Bytes.make n fill);
                     id)
            | None ->
                let id = !(it.next_block) in
                incr it.next_block;
-               (* nozero: poison fill so a frontend that reads
-                  before storing full coverage fails loudly in
-                  interp instead of only on ASM freelist reuse *)
-               block_put it id (Bytes.make n (if nozero && not stack then '\165' else '\000'));
+               block_put it id (Bytes.make n fill);
                if stack then Hashtbl.replace stack_blocks dst id;
                id
          in

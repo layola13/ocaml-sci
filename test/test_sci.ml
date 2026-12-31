@@ -22227,6 +22227,122 @@ let test_alloc_nozero () =
        "nozero entry not called"
    with e -> report "alloc_nozero asm entry" false (Printexc.to_string e))
 
+(* stack_alloc_nozero (xiaomao 2026-12-31): same proof contract as
+   alloc_nozero on a frame area.  Full-write program runs in interp;
+   read-before-store sees interp 0xA5 poison (incl. loop reuse of
+   the same dst and the mem2reg-promoted 8-byte slot); ASM emits no
+   zero stores for the area and does not misparse the form as a
+   text literal (the pre-form behaviour). *)
+let test_stack_alloc_nozero () =
+  let src =
+    prog
+      "@ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    p = stack_alloc_nozero 64\n\
+       \    store p+0, 111 as u64\n\
+       \    store p+56, 222 as u64\n\
+       \    v = load p+0 as u64\n\
+       \    w = load p+56 as u64\n\
+       \    a = eq v, 111\n\
+       \    b = eq w, 222\n\
+       \    c = and a, b\n\
+       \    n = add 32, 32\n\
+       \    q = stack_alloc_nozero n\n\
+       \    store q+0, 333 as u64\n\
+       \    u = load q+0 as u64\n\
+       \    d = eq u, 333\n\
+       \    e = and c, d\n\
+       \    !p\n\
+       \    !q\n\
+       \    !v\n\
+       \    !w\n\
+       \    !u\n\
+       \    !a\n\
+       \    !b\n\
+       \    !c\n\
+       \    !d\n\
+       \    !n\n\
+       \    br e -> L_OK, L_BAD\n\
+       L_OK:\n\
+       \    !e\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_BAD:\n\
+       \    !e\n\
+       \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+       \    return 1\n"
+  in
+  expect_run "stack_alloc_nozero interp" src 0 "ok\n";
+  let poison =
+    prog
+      "@ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    i_slot = stack_alloc 8\n\
+       \    store i_slot+0, 0 as i64\n\
+       \    jmp L_LOOP\n\
+       L_LOOP:\n\
+       \    p = stack_alloc_nozero 64\n\
+       \    i = load i_slot+0 as i64\n\
+       \    z = eq i, 0\n\
+       \    br z -> L_FIRST, L_SECOND\n\
+       L_FIRST:\n\
+       \    store p+0, 111 as u64\n\
+       \    store i_slot+0, 1 as i64\n\
+       \    jmp L_LOOP\n\
+       L_SECOND:\n\
+       \    v = load p+0 as u64\n\
+       \    lo = and v, 255\n\
+       \    a = eq lo, 165\n\
+       \    s = stack_alloc_nozero 8\n\
+       \    t = load s+0 as i64\n\
+       \    tlo = and t, 255\n\
+       \    b = eq tlo, 165\n\
+       \    c = and a, b\n\
+       \    br c -> L_OK, L_BAD\n\
+       L_OK:\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_BAD:\n\
+       \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+       \    return 1\n"
+  in
+  expect_run "stack_alloc_nozero interp poison" poison 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let has sub =
+       let n = String.length asm and k = String.length sub in
+       let rec go i = i + k <= n && (String.sub asm i k = sub || go (i + 1)) in
+       go 0
+     in
+     report "stack_alloc_nozero asm no text misparse"
+       (not (has "stack_alloc_nozero 64"))
+       "form misparsed as text literal";
+     (* the 64-byte area zeroing was 8 mov [rax+8k],0 stores; the
+        whole-program runtime still has its own, so check the main
+        body slice only *)
+     let main_at =
+       let n = String.length asm in
+       let rec go i =
+         if i + 11 <= n && String.sub asm i 11 = "\nsa_f_main:" then i
+         else if i < n then go (i + 1) else 0
+       in
+       go 0
+     in
+     let body = String.sub asm main_at (String.length asm - main_at) in
+     let bhas sub =
+       let n = String.length body and k = String.length sub in
+       let rec go i = i + k <= n && (String.sub body i k = sub || go (i + 1)) in
+       go 0
+     in
+     report "stack_alloc_nozero asm no zero stores"
+       (not (bhas "[rax], 0") && not (bhas "[rax+8], 0")
+        && not (bhas "rep stos"))
+       "zero store still emitted for nozero area"
+   with e ->
+     report "stack_alloc_nozero asm" false (Printexc.to_string e))
+
 (* Heap lock opt-in (komodo startup): sa_heap_mt starts 0 in whole
    and runtime posture so single-threaded startup alloc/free skip
    the lock cmpxchg; both clone sites flip it to 1 before the child
@@ -39745,6 +39861,7 @@ let () =
   test_cons_heap ();
   test_arena_alloc ();
   test_alloc_nozero ();
+  test_stack_alloc_nozero ();
   test_heap_mt_lazy ();
   test_alloc_bump_inline ();
   test_tick_dec_mem ();

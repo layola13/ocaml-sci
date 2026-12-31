@@ -1835,8 +1835,14 @@ let classify_assignment ctx ln lhs rhs =
        the sanctioned escape shape for GC-heap allocators (komodo
        59991): derived pointers may outlive the root register. *)
     append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of first_word) ~file ~lineno; stack = false; arena = true; nozero = first_word = "arena_alloc_nozero" }) ln.text
-  else if first_word = "stack_alloc" then
-    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "stack_alloc") ~file ~lineno; stack = true; arena = false; nozero = false }) ln.text
+  else if first_word = "stack_alloc" || first_word = "stack_alloc_nozero" then
+    (* stack_alloc_nozero N: same proof contract as alloc_nozero --
+       frontend proves every byte is stored before any read and the
+       area does not escape to a safepoint scan; backend skips the
+       per-execution zeroing (xiaomao bob census: movq $0 slot
+       zeroing ~1.38MB upper bound).  Contents before stores are
+       unspecified; interp poison-fills 0xA5. *)
+    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of first_word) ~file ~lineno; stack = true; arena = false; nozero = first_word = "stack_alloc_nozero" }) ln.text
   else if first_word = "load" || first_word = "take" then begin
     let is_take = first_word = "take" in
     let rest = rest_of first_word in
@@ -2848,15 +2854,15 @@ let classify_fast ctx ln t a b =
                       and the general path re-parses from scratch *)
                    let arg = cf_skip_ws t n op_end in
                    (match op_name with
-                    | "alloc" | "alloc_nozero" | "arena_alloc" | "arena_alloc_nozero" | "stack_alloc" ->
+                    | "alloc" | "alloc_nozero" | "arena_alloc" | "arena_alloc_nozero" | "stack_alloc" | "stack_alloc_nozero" ->
                         (match cf_operand ctx gate t n arg with
                          | Some (size, j) when cf_at_end t n j ->
                              append_inst ctx ln
                                (Alloc
                                   { dst; size;
-                                    stack = op_name = "stack_alloc";
+                                    stack = op_name = "stack_alloc" || op_name = "stack_alloc_nozero";
                                     arena = op_name = "arena_alloc" || op_name = "arena_alloc_nozero";
-                                    nozero = op_name = "alloc_nozero" || op_name = "arena_alloc_nozero" })
+                                    nozero = op_name = "alloc_nozero" || op_name = "arena_alloc_nozero" || op_name = "stack_alloc_nozero" })
                                t;
                              true
                          | _ -> false)
