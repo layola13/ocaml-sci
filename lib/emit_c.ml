@@ -15891,6 +15891,38 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_st_gv_extend" ], false)
       | "sa_growvec_free" when n >= 1 ->
           Some ([ "sa_cx_st_gv_free" ], false)
+      (* segment175 (user release 2026-12-31 18:30):
+         the sa_str_* whole family (10 names),
+         the segment164-174 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (sa_str via the matching
+         sa_cx_st_is_ascii/eq_fold/utf8_count/
+         utf8_validate/utf8_char_at/
+         utf8_char_at_byte/utf8_lossy_next/
+         utf8_char_range_at/trim_start/trim_end
+         helper, arity guards mirror emit_core) *)
+      | "sa_str_is_ascii" when n >= 2 ->
+          Some ([ "sa_cx_st_is_ascii" ], false)
+      | "sa_str_eq_ignore_ascii_case" when n >= 4 ->
+          Some ([ "sa_cx_st_eq_fold" ], false)
+      | "sa_str_utf8_char_count" when n >= 2 ->
+          Some ([ "sa_cx_st_utf8_count" ], false)
+      | "sa_str_utf8_validate" when n >= 2 ->
+          Some ([ "sa_cx_st_utf8_validate" ], false)
+      | "sa_str_utf8_char_at" when n >= 4 ->
+          Some ([ "sa_cx_st_utf8_char_at" ], false)
+      | "sa_str_utf8_char_at_byte" when n >= 5 ->
+          Some ([ "sa_cx_st_utf8_char_at_byte" ], false)
+      | "sa_str_utf8_lossy_next" when n >= 5 ->
+          Some ([ "sa_cx_st_utf8_lossy_next" ], false)
+      | "sa_str_utf8_char_range_at" when n >= 5 ->
+          Some ([ "sa_cx_st_utf8_char_range_at" ], false)
+      | "sa_str_trim_ascii_start_index" when n >= 2 ->
+          Some ([ "sa_cx_st_trim_start" ], false)
+      | "sa_str_trim_ascii_end_len" when n >= 2 ->
+          Some ([ "sa_cx_st_trim_end" ], false)
       | _ -> None
     in
     match arm with
