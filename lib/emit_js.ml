@@ -7959,12 +7959,14 @@ function __bytes_key(bytes) {
   return s;
 }
 function __idmap_new(out) {
+  if (!__io_dest_ok(out, 8)) return 1;
   const h = __fs_next++;
   __idmaps.set(h, new Map());
   $w(out, "u64", h);
   return 0;
 }
 function __idset_new(out) {
+  if (!__io_dest_ok(out, 8)) return 1;
   const h = __fs_next++;
   __idsets.set(h, new Set());
   $w(out, "u64", h);
@@ -7989,19 +7991,28 @@ function __idmap_set(is_u64, h, key, a, b) {
   if (is_u64) {
     v = new Uint8Array(8);
     new DataView(v.buffer).setBigInt64(0, __i64(a), true);
-  } else v = __bytes(a, b);
+  } else {
+    if ($t(__num(b)) < 0 ||
+        ($t(__num(b)) > 0 && !__io_dest_ok(a, $t(__num(b)))))
+      return 1;
+    v = __bytes(a, b);
+  }
   m.set(__id_key(key), v);
   return 0;
 }
 function __copy_out(v, buf, cap, out_len) {
   cap = $t(cap);
-  $w(out_len, "u64", v.length);
+  if (cap < 0 || !__io_dest_ok(out_len, 8)) return 1;
   const to_copy = Math.min(cap, v.length);
+  if (to_copy > 0 && $t(buf) !== 0 &&
+      !__io_dest_ok(buf, to_copy)) return 1;
+  $w(out_len, "u64", v.length);
   if (to_copy > 0 && $t(buf) !== 0)
     __mem.set(v.subarray(0, to_copy), $t(buf));
   return cap < v.length ? 9 : 0;
 }
 function __idmap_get(h, key, buf, cap, out_len) {
+  if ($t(cap) < 0 || !__io_dest_ok(out_len, 8)) return 1;
   const m = __idmap_of(h);
   if (typeof m === "number") return m;
   const v = m.get(__id_key(key));
@@ -8012,6 +8023,7 @@ function __idmap_get(h, key, buf, cap, out_len) {
   return __copy_out(v, buf, cap, out_len);
 }
 function __idmap_get_u64(h, key, out) {
+  if (!__io_dest_ok(out, 8)) return 1;
   const m = __idmap_of(h);
   if (typeof m === "number") return m;
   const v = m.get(__id_key(key));
@@ -8022,6 +8034,7 @@ function __idmap_get_u64(h, key, out) {
   return 0;
 }
 function __idmap_has(h, key, out) {
+  if (!__io_dest_ok(out, 8)) return 1;
   const m = __idmap_of(h);
   if (typeof m === "number") return m;
   $w(out, "u64", m.has(__id_key(key)) ? 1 : 0);
@@ -8033,6 +8046,7 @@ function __idmap_remove(h, key) {
   return m.delete(__id_key(key)) ? 0 : 3;
 }
 function __idmap_len(h, out) {
+  if (!__io_dest_ok(out, 8)) return 1;
   const m = __idmap_of(h);
   if (typeof m === "number") return m;
   $w(out, "u64", m.size);
@@ -8051,6 +8065,7 @@ function __idset_add(h, key) {
   return 0;
 }
 function __idset_has(h, key, out) {
+  if (!__io_dest_ok(out, 8)) return 1;
   const m = __idset_of(h);
   if (typeof m === "number") return m;
   $w(out, "u64", m.has(__id_key(key)) ? 1 : 0);
@@ -8062,6 +8077,7 @@ function __idset_remove(h, key) {
   return m.delete(__id_key(key)) ? 0 : 3;
 }
 function __idset_len(h, out) {
+  if (!__io_dest_ok(out, 8)) return 1;
   const m = __idset_of(h);
   if (typeof m === "number") return m;
   $w(out, "u64", m.size);
@@ -8073,7 +8089,13 @@ function __idset_clear(h) {
   m.clear();
   return 0;
 }
+function __global_name_ok(nptr, nlen) {
+  nlen = $t(__num(nlen));
+  return nlen >= 0 && (nlen === 0 || __io_dest_ok(nptr, nlen));
+}
 function __global_u64_add(nptr, nlen, delta, out) {
+  if (!__global_name_ok(nptr, nlen) ||
+      !__io_dest_ok(out, 8)) return 1;
   const key = __bytes_key(__bytes(nptr, nlen));
   const cur = __globals_u64.get(key);
   const nv = BigInt.asIntN(64,
@@ -8083,11 +8105,14 @@ function __global_u64_add(nptr, nlen, delta, out) {
   return 0;
 }
 function __global_u64_set(nptr, nlen, value) {
+  if (!__global_name_ok(nptr, nlen)) return 1;
   const key = __bytes_key(__bytes(nptr, nlen));
   __globals_u64.set(key, BigInt.asIntN(64, __i64(value)));
   return 0;
 }
 function __global_u64_set_once(nptr, nlen, value, out) {
+  if (!__global_name_ok(nptr, nlen) ||
+      !__io_dest_ok(out, 8)) return 1;
   const key = __bytes_key(__bytes(nptr, nlen));
   const already = __globals_u64.has(key);
   if (!already)
@@ -8096,11 +8121,17 @@ function __global_u64_set_once(nptr, nlen, value, out) {
   return 0;
 }
 function __global_bytes_set(nptr, nlen, vptr, vlen) {
+  if (!__global_name_ok(nptr, nlen) ||
+      $t(__num(vlen)) < 0 ||
+      ($t(__num(vlen)) > 0 &&
+       !__io_dest_ok(vptr, $t(__num(vlen))))) return 1;
   const key = __bytes_key(__bytes(nptr, nlen));
   __globals_bytes.set(key, __bytes(vptr, vlen));
   return 0;
 }
 function __global_bytes_get(nptr, nlen, buf, cap, out_len) {
+  if (!__global_name_ok(nptr, nlen) || $t(cap) < 0 ||
+      !__io_dest_ok(out_len, 8)) return 1;
   const key = __bytes_key(__bytes(nptr, nlen));
   const v = __globals_bytes.get(key);
   if (v === undefined) {
@@ -8110,6 +8141,8 @@ function __global_bytes_get(nptr, nlen, buf, cap, out_len) {
   return __copy_out(v, buf, cap, out_len);
 }
 function __global_u64_get(nptr, nlen, out) {
+  if (!__global_name_ok(nptr, nlen) ||
+      !__io_dest_ok(out, 8)) return 1;
   const key = __bytes_key(__bytes(nptr, nlen));
   const cur = __globals_u64.get(key);
   if (cur === undefined) {
