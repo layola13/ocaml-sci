@@ -15952,6 +15952,38 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_tk_pthread_t" ], false)
       | "sa_thread_raw_pthread_join" when n >= 2 ->
           Some ([ "sa_cx_tk_raw_join" ], false)
+      (* segment177 (user release 2026-12-31 18:30):
+         the sa_pty_* whole family (10 names),
+         the segment164-176 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (sa_pty via the matching
+         sa_cx_pty_spawn/read/write/poll/resize/
+         winsize/pid/kill/try_wait/close helper,
+         arity guards mirror emit_core;
+         sa_pty_spawn_cwd/sa_pty_master_fd are
+         provider names, not core, not mixed in) *)
+      | "sa_pty_spawn" when n >= 7 ->
+          Some ([ "sa_cx_pty_spawn" ], false)
+      | "sa_pty_read" when n >= 4 ->
+          Some ([ "sa_cx_pty_read" ], false)
+      | "sa_pty_write" when n >= 4 ->
+          Some ([ "sa_cx_pty_write" ], false)
+      | "sa_pty_poll" when n >= 3 ->
+          Some ([ "sa_cx_pty_poll" ], false)
+      | "sa_pty_resize" when n >= 3 ->
+          Some ([ "sa_cx_pty_resize" ], false)
+      | "sa_pty_winsize" when n >= 3 ->
+          Some ([ "sa_cx_pty_winsize" ], false)
+      | "sa_pty_pid" when n >= 2 ->
+          Some ([ "sa_cx_pty_pid" ], false)
+      | "sa_pty_kill" when n >= 2 ->
+          Some ([ "sa_cx_pty_kill" ], false)
+      | "sa_pty_try_wait" when n >= 3 ->
+          Some ([ "sa_cx_pty_try_wait" ], false)
+      | "sa_pty_close" when n >= 1 ->
+          Some ([ "sa_cx_pty_close" ], false)
       | _ -> None
     in
     match arm with
