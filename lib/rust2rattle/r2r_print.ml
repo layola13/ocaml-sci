@@ -2611,17 +2611,28 @@ and block_str ind (b : block) : string =
                    | None -> max_idx)
               | None -> max_idx
             in
+            let fields_max =
+              List.fold_left
+                (fun acc (_, k, _) -> max acc k) (-1) fields
+            in
             let parts =
-              List.init (max_idx + 1) (fun k ->
-                  match
-                    List.find_opt
-                      (fun (_, kk, _) -> kk = k) fields
-                  with
-                  | Some (_, _, name)
-                    when starts "__sla_destr" name ->
-                      pattern_of name
-                  | Some (_, _, name) -> name
-                  | None -> "_")
+              let base =
+                List.init (fields_max + 1) (fun k ->
+                    match
+                      List.find_opt
+                        (fun (_, kk, _) -> kk = k) fields
+                    with
+                    | Some (_, _, name)
+                      when starts "__sla_destr" name ->
+                        pattern_of name
+                    | Some (_, _, name) -> name
+                    | None -> "_")
+              in
+              (* arity padding beyond the binds is a rest
+                 pattern ([let (a, b, ..) = t], split_at_mut
+                 chain), not extra wildcards *)
+              if max_idx > fields_max then base @ [ ".." ]
+              else base
             in
             if kind_of d container then
               "(" ^ String.concat ", " parts ^ ")"
