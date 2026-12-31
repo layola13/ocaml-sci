@@ -1,0 +1,8 @@
+link static
+mode whole
+env xmm15 0
+sig sa_http_server_websocket_upgrade_v2 extern 2 i64 0
+sig sa_std_multipart_zzz_unknown extern 2 i64 0
+sig sa_net_zzz_unknown extern 2 i64 0
+sig sa_std_net_zzz_unknown extern 2 i64 0
+sig sa_std_tls_client_zzz_unknown extern 2 i64 0

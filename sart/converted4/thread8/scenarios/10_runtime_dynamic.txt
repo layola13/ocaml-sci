@@ -1,0 +1,6 @@
+link dynamic
+mode runtime
+sig unknown_extern_xyz extern 1 i64 0
+sig sa_std_tui_create extern 1 i64 0
+sig sa_keyring_get extern 1 i64 0
+sig cross_unit_thing export_decl 1 i64 0

@@ -1,0 +1,143 @@
+{
+ "source_lib": "/home/hatch/workspace/bear-ocaml/sart-wt/lib",
+ "files": {
+  "sa_types.ml": {
+   "bytes": 7165,
+   "sha256": "4037f600d1eb42349b6862b0db51a09490e8737fcc5790f714b2486da367b9b8",
+   "lines": 188
+  },
+  "syntax.ml": {
+   "bytes": 17658,
+   "sha256": "c1f7cc9fb795b2cffe798eb6db7bb6f40a31b0c8650939b38c0183006636bdfb",
+   "lines": 453
+  },
+  "util.ml": {
+   "bytes": 11256,
+   "sha256": "c8fde23764a6eba5167d26893196329761dc86ddfd4b053c2ecee6744b924b64",
+   "lines": 308
+  },
+  "unicode_data.ml": {
+   "bytes": 231267,
+   "sha256": "c0ffacc212e089efc6d65a1fafb15e168abe887adb7c00b71fef6d03a15f32af",
+   "lines": 2589
+  },
+  "tui_asm.ml": {
+   "bytes": 43545,
+   "sha256": "7a63ff3b767295837f9c5d42858ea9808fd587d4a5a9f9e0302995fd3876595f",
+   "lines": 2234
+  },
+  "hpack.ml": {
+   "bytes": 11254,
+   "sha256": "23258219bc79fdbb4d62a1bf623444fc5c55cefa52a5dd6ebbca402efca35275",
+   "lines": 291
+  },
+  "dlcodec_asm.ml": {
+   "bytes": 17180,
+   "sha256": "9dcc70325cda82f7337d6b495473e43c02a86700a14b0329734dd3fb6a5a5bf5",
+   "lines": 751
+  },
+  "quic_h3_asm.ml": {
+   "bytes": 33857,
+   "sha256": "fdbb36bfadaba193da96a71c8e9a3ae455a351747aef094064af1fc88f91de08",
+   "lines": 1668
+  },
+  "dyn_loader_asm.ml": {
+   "bytes": 125867,
+   "sha256": "1be0252175b3d1a8458807b83e5f0db44f241aa25ba4480bee8a0f9b9ecc78a1",
+   "lines": 5743
+  },
+  "emit_builtins.ml": {
+   "bytes": 3125798,
+   "sha256": "e34ac66774695deac449d3ed123ae82b429b4c93b80b13f3ab54e6cbafdfb3cc",
+   "lines": 139273
+  },
+  "sa_regalloc.ml": {
+   "bytes": 217,
+   "sha256": "75b3420036e46788d1582f42c8980fd0257843bb470f5d568f813523071ca4b3",
+   "lines": 7
+  }
+ },
+ "slices": [
+  {
+   "label": "Emit_error",
+   "src": "emit_asm.ml:32..32",
+   "lines": 1,
+   "bytes": 31,
+   "sha256": "774e97dd9b082b6077687146a855aa4640b37ee1df4acaee4e765e1d57b21c01"
+  },
+  {
+   "label": "link_mode",
+   "src": "emit_asm.ml:44..44",
+   "lines": 1,
+   "bytes": 34,
+   "sha256": "2bde536528667432c91d7a2fb535ca18684b0020bccf664370ef2981b1b5b270"
+  },
+  {
+   "label": "emit_mode",
+   "src": "emit_asm.ml:72..72",
+   "lines": 1,
+   "bytes": 42,
+   "sha256": "a3bee4c36a22f2afffab69fcca64ab635998563011de45e65fe983fb6b4b1671"
+  },
+  {
+   "label": "emit_error+sanitize",
+   "src": "emit_asm.ml:74..95",
+   "lines": 22,
+   "bytes": 677,
+   "sha256": "81c6ea6bf7115f96f399b2a67e2ae84d3be10f2021303e3a7a63b06d75132273"
+  },
+  {
+   "label": "fn_label helpers",
+   "src": "emit_asm.ml:135..149",
+   "lines": 15,
+   "bytes": 551,
+   "sha256": "ea14dce3516ddaec2c6b7c2cfd726d0aa00d2fba2a4a9c3372434d30ac35fc40"
+  },
+  {
+   "label": "escape_ascii",
+   "src": "emit_asm.ml:214..225",
+   "lines": 12,
+   "bytes": 395,
+   "sha256": "00eb4f72bca40a83804b03b5028a5b4f35088c075bda7319232e73c40a2a6839"
+  },
+  {
+   "label": "out_sink+out_add_string/char",
+   "src": "emit_asm.ml:265..282",
+   "lines": 18,
+   "bytes": 496,
+   "sha256": "0424e554e910267752be7efba0920823cf512d572122c686959df4bc249ab892"
+  },
+  {
+   "label": "builtin_externs_raw+builtin_extern_set",
+   "src": "emit_asm.ml:6289..6816",
+   "lines": 528,
+   "bytes": 33879,
+   "sha256": "8a14ac6e844550660215fc5b35df3bc5f2aceceb8e00367822b07cecfa42a1ee"
+  },
+  {
+   "label": "exists_names+slice_set+tuple helpers",
+   "src": "emit_asm.ml:6824..6958",
+   "lines": 135,
+   "bytes": 4234,
+   "sha256": "2cb4949af730d35b62a25bb0cd6444738dfb8a5d97a59a0014a088441d9d3d71"
+  },
+  {
+   "label": "emit_dtls_server_asm (called by emit_builtins)",
+   "src": "emit_asm.ml:6968..9639",
+   "lines": 2672,
+   "bytes": 69095,
+   "sha256": "8736663e65a7c31a543cb790f1fa0cd6d1fac5ff398e07415af294b3a634fe38"
+  },
+  {
+   "label": "emit_builtins",
+   "src": "emit_asm.ml:9641..145492",
+   "lines": 135852,
+   "bytes": 3016209,
+   "sha256": "eba9ab2d43ce786a2186e864355250373e606ee92446623e2e7b16cf4bfb6c37"
+  }
+ ],
+ "adaptations": [
+  "out_sink Structured payload Obj_parse.line_sink -> unit (Text path only)",
+  "sa_regalloc.ml stub: xmm15_zero only, env logic verbatim sa_regalloc.ml:61-64"
+ ]
+}

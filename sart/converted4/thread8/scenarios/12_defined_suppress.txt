@@ -1,0 +1,7 @@
+link dynamic
+mode whole
+sig main normal 1 i64 0
+sig sa_keyring_get normal 1 i64 0
+sig sa_dlcodec_open normal 1 i64 0
+sig sa_std_tui_create normal 1 i64 0
+sig sa_std_quic_supported normal 1 i64 0

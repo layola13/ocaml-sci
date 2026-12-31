@@ -1,0 +1,3 @@
+link static
+mode whole
+env xmm15 0

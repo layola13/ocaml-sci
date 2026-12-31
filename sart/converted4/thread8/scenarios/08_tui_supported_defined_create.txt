@@ -1,0 +1,5 @@
+link static
+mode whole
+sig main normal 1 i64 0
+sig sa_std_tui_supported extern 1 i64 0
+sig sa_std_tui_create normal 1 i64 0

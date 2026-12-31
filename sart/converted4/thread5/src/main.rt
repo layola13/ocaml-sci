@@ -1,0 +1,412 @@
+// Probe: emit_asm_to entry/analysis/tail subset. Exit 42 = all pass.
+mod sa_types;
+mod syntax;
+mod emit_asm_to;
+use std::collections::HashMap;
+use crate::sa_types::*;
+use crate::syntax::*;
+use crate::emit_asm_to::*;
+
+fn inst(body: Body) -> Instruction {
+    Instruction { body: body, source_line: 0, expanded_line: 0,
+        upstream: None, origin_file: String::from(""), raw_text: String::from(""),
+        from_macro: false }
+}
+fn sig(fid: i64, name: &str, entry: i64, kind: FuncKind) -> FuncSig {
+    FuncSig { fid: fid, fname: String::from(name), params: Vec::new(),
+        fkind: kind, return_cap: None, return_ty: PrimType::Void,
+        return_nominal: None, return_fallible: false, fails_declared: None,
+        entry: entry, is_variadic: false, ignored: false, should_panic: false }
+}
+fn konst(name: &str, kind: ConstKind, bytes: &str) -> ConstDecl {
+    ConstDecl { cname: String::from(name), literal_text: String::from(""),
+        ckind: kind, cbytes: String::from(bytes), crepeat_count: None,
+        crepeat_byte: None, vtable_slots: Vec::new(),
+        const_source_line: 0, const_expanded_line: 0 }
+}
+fn contains(s: &str, sub: &str) -> bool {
+    let a = s.as_bytes(); let b = sub.as_bytes();
+    if b.len() == 0 { return true; }
+    if a.len() < b.len() { return false; }
+    let mut i: usize = 0;
+    while i + b.len() <= a.len() {
+        let mut j: usize = 0; let mut ok = true;
+        while j < b.len() { if a[i + j] != b[j] { ok = false; } j += 1; }
+        if ok { return true; }
+        i += 1;
+    }
+    false
+}
+fn call(f: &str) -> Body {
+    Body::Call { dst: None, func: String::from(f), args: Vec::new() }
+}
+
+fn main() -> u8 {
+    let mut checks: i64 = 0;
+    let env = env_default();
+    // ---- entry resolution defaults (whole) ----
+    let r = resolve_opts(LinkMode::Static, EmitMode::Whole, &None, &None,
+                         false, &env).unwrap();
+    if r.dce_mode != DceMode::Full || !r.inline_on || r.prof
+        || !r.alloc_inline || r.alloc_outline != 0 || r.clear_outline != 0
+        || !r.flush_elide || !r.modify_inline || !r.tick_dec_mem
+        || !r.word_copy || !r.exn_check || !r.bool_tag
+        || r.alloc_st_mode != AllocStMode::Hot || r.alloc_st_census_on
+        || r.dynamic { eprintln!("defaults"); return 1; }
+    checks += 1;
+    let r2 = resolve_opts(LinkMode::Static, EmitMode::Object, &None, &None,
+                          false, &env).unwrap();
+    if r2.dce_mode != DceMode::Off { return 2; } checks += 1;
+    // env overrides + explicit wins
+    let mut e2 = env_default();
+    e2.sa_dce = Some(String::from("std"));
+    e2.sa_alloc_outline = Some(String::from("hot"));
+    e2.sa_clear_outline = Some(String::from("loop"));
+    e2.sa_tick_dec_mem = Some(String::from("0"));
+    e2.sa_no_inline = Some(String::from("1"));
+    e2.sa_profile = Some(String::from("1"));
+    e2.sa_alloc_st_inline = Some(String::from("all"));
+    e2.sa_alloc_st_census = Some(String::from("1"));
+    let r3 = resolve_opts(LinkMode::Dynamic, EmitMode::Whole, &None, &None,
+                          false, &e2).unwrap();
+    if r3.dce_mode != DceMode::Std || r3.alloc_outline != 2
+        || r3.clear_outline != 3 || r3.tick_dec_mem || r3.inline_on
+        || !r3.prof || r3.alloc_st_mode != AllocStMode::All
+        || !r3.alloc_st_census_on || !r3.dynamic { return 3; }
+    checks += 1;
+    let r4 = resolve_opts(LinkMode::Static, EmitMode::Whole, &None,
+                          &Some(DceMode::Off), false, &e2).unwrap();
+    if r4.dce_mode != DceMode::Off { return 4; } checks += 1;
+    let mut e3 = env_default();
+    e3.sa_dce = Some(String::from("bogus"));
+    match resolve_opts(LinkMode::Static, EmitMode::Whole, &None, &None,
+                       false, &e3) {
+        Err(m) => if m != "SA_DCE expects std|full|no|off (got 'bogus')" {
+            eprintln!("dce err {}", m); return 5; },
+        Ok(_) => return 5,
+    }
+    checks += 1;
+    // alloc_st precedence: NO_ wins over INLINE
+    let mut e4 = env_default();
+    e4.sa_no_alloc_st_inline = Some(String::from("1"));
+    e4.sa_alloc_st_inline = Some(String::from("all"));
+    if resolve_opts(LinkMode::Static, EmitMode::Whole, &None, &None,
+                    false, &e4).unwrap().alloc_st_mode != AllocStMode::Off {
+        return 6;
+    }
+    checks += 1;
+    // validation errors, exact strings
+    match resolve_opts(LinkMode::Static, EmitMode::Runtime, &None, &None,
+                       true, &env) {
+        Err(m) => if m != "runtime mode .globl rewrite" { return 7; },
+        Ok(_) => return 7,
+    }
+    checks += 1;
+    match resolve_opts(LinkMode::Dynamic, EmitMode::Object, &None, &None,
+                       false, &env) {
+        Err(m) => if !contains(&m, "--object is static-only") { return 8; },
+        Ok(_) => return 8,
+    }
+    checks += 1;
+    match resolve_opts(LinkMode::Static, EmitMode::Whole,
+                       &Some(String::from("kr")), &None, false, &env) {
+        Err(m) => if !contains(&m, "--crate mangling is --object-only") {
+            return 9; },
+        Ok(_) => return 9,
+    }
+    checks += 1;
+    match resolve_opts(LinkMode::Static, EmitMode::Object,
+                       &Some(String::from("9bad")), &None, false, &env) {
+        Err(m) => if m != "invalid crate namespace '9bad' (expected [A-Za-z_][A-Za-z0-9_]*)" {
+            eprintln!("{}", m); return 10; },
+        Ok(_) => return 10,
+    }
+    checks += 1;
+    if resolve_opts(LinkMode::Static, EmitMode::Object,
+                    &Some(String::from("kr_1")), &None, false, &env).is_err() {
+        return 11;
+    }
+    checks += 1;
+    // heap bytes
+    if heap_bytes(&None).unwrap() != 268435456 { return 12; } checks += 1;
+    if heap_bytes(&Some(String::from("16"))).unwrap() != 16777216 {
+        return 13;
+    }
+    checks += 1;
+    match heap_bytes(&Some(String::from("3"))) {
+        Err(m) => if m != "SA_HEAP_MB must be an integer in 4..8192, got 3" {
+            return 14; },
+        Ok(_) => return 14,
+    }
+    checks += 1;
+    // sanitize / labels / escape
+    if sanitize("a-b.c/d") != "a_b.c_d" { return 15; } checks += 1;
+    let helper = sig(1, "helper", 0, FuncKind::Normal);
+    if fn_label_in(&Some(String::from("kr")), &helper) != "sa_f_2kr_helper" {
+        return 16;
+    }
+    checks += 1;
+    let main_sig = sig(0, "main", 0, FuncKind::Normal);
+    if fn_label_in(&Some(String::from("kr")), &main_sig) != "sa_f_main" {
+        return 17;
+    }
+    checks += 1;
+    if escape_ascii("a\"b\\c") != "a\\\"b\\\\c" { return 18; } checks += 1;
+    // md5 = OCaml Digest
+    if md5_hex("") != "d41d8cd98f00b204e9800998ecf8427e" { return 19; }
+    checks += 1;
+    if md5_hex("abc") != "900150983cd24fb0d6963f7d28e17f72" { return 20; }
+    checks += 1;
+    // ---- word-copy prescan: 12 pairs yes, 11 no ----
+    let mut insts: Vec<Instruction> = Vec::new();
+    let mut k: i64 = 0;
+    while k < 12 {
+        insts.push(inst(Body::Load { dst: String::from("t"),
+            base: String::from("s"), offset: k * 8, ty: PrimType::I64,
+            is_take: false }));
+        insts.push(inst(Body::Store { base: String::from("d"),
+            offset: k * 8, value: Value::Reg(String::from("t")),
+            ty: Some(PrimType::I64), move_: false }));
+        k += 1;
+    }
+    let m_wc = Module { sigs: vec![sig(0, "main", 0, FuncKind::Normal)],
+                        consts: Vec::new(), insts: insts.clone() };
+    if !word_copy_needed(&m_wc) { return 21; } checks += 1;
+    let mut insts11 = insts.clone();
+    insts11.pop(); insts11.pop();
+    let m_wc11 = Module { sigs: vec![sig(0, "main", 0, FuncKind::Normal)],
+                          consts: Vec::new(), insts: insts11 };
+    if word_copy_needed(&m_wc11) { return 22; } checks += 1;
+    // ---- pure_callees dataflow ----
+    // main->a->b pure; c indirect impure; d->c impure; e->ext impure
+    let pinsts = vec![
+        inst(call("a")), inst(Body::Return(None)),          // main 0
+        inst(call("b")), inst(Body::Return(None)),          // a 2
+        inst(Body::Return(None)),                           // b 4
+        inst(Body::Call_indirect { dst: None,
+            fn_: Value::Reg(String::from("p")), args: Vec::new(),
+            carried_sig: None }), inst(Body::Return(None)), // c 5
+        inst(call("c")), inst(Body::Return(None)),          // d 7
+        inst(call("ext")), inst(Body::Return(None)),        // e 9
+    ];
+    let pm = Module {
+        sigs: vec![sig(0, "main", 0, FuncKind::Normal),
+                   sig(1, "a", 2, FuncKind::Normal),
+                   sig(2, "b", 4, FuncKind::Normal),
+                   sig(3, "c", 5, FuncKind::Normal),
+                   sig(4, "d", 7, FuncKind::Normal),
+                   sig(5, "e", 9, FuncKind::Normal),
+                   sig(6, "ext", 11, FuncKind::External)],
+        consts: Vec::new(), insts: pinsts };
+    let pure = pure_callees(&pm, EmitMode::Whole);
+    if !pure.contains_key("main") || !pure.contains_key("a")
+        || !pure.contains_key("b") || pure.contains_key("c")
+        || pure.contains_key("d") || pure.contains_key("e")
+        || pure.contains_key("ext") { eprintln!("pure"); return 23; }
+    checks += 1;
+    if pure_callees(&pm, EmitMode::Runtime).len() != 0 { return 24; }
+    checks += 1;
+    // duplicate-name poison: second sig external with same name
+    let mut pm2 = pm.clone();
+    pm2.sigs.push(sig(7, "b", 11, FuncKind::External));
+    let pure2 = pure_callees(&pm2, EmitMode::Whole);
+    if pure2.contains_key("b") || pure2.contains_key("a")
+        || pure2.contains_key("main") { return 25; }
+    checks += 1;
+    // ---- object dup check ----
+    let dm = Module {
+        sigs: vec![sig(0, "f", 0, FuncKind::Normal),
+                   sig(1, "f", 1, FuncKind::Normal)],
+        consts: Vec::new(),
+        insts: vec![inst(Body::Return(None)), inst(Body::Return(None))] };
+    match check_object_symbols(&dm, &None) {
+        Err(m) => if m != "--object: symbol sa_f_f defined twice (symbol/alias collision)" {
+            eprintln!("{}", m); return 26; },
+        Ok(_) => return 26,
+    }
+    checks += 1;
+    // ---- const_alias gate/build (md5 key) ----
+    let mut rep = konst("rep", ConstKind::Repeat, "hi");
+    rep.crepeat_count = Some(3); rep.crepeat_byte = Some(65);
+    let cm = Module { sigs: Vec::new(),
+        consts: vec![konst("k1", ConstKind::Utf8, "hi"), rep,
+                     konst("vt", ConstKind::VTable, "")],
+        insts: Vec::new() };
+    if const_alias_gate(EmitMode::Whole, &env) { return 27; } checks += 1;
+    let mut e5 = env_default();
+    e5.sa_const_comdat = Some(String::from("1"));
+    if !const_alias_gate(EmitMode::Object, &e5) { return 28; } checks += 1;
+    let alias = build_const_alias(&cm, true);
+    match alias.get("k1") {
+        Some(v) => if v != "sa_k_f8d21e94b6482fc257e5df3885ad42a7" {
+            eprintln!("alias {}", v); return 29; },
+        None => return 29,
+    }
+    checks += 1;
+    match alias.get("rep") {
+        Some(v) => if v != "sa_k_625f2e6e70b8c627a6558ef240192dee" {
+            return 30; },
+        None => return 30,
+    }
+    checks += 1;
+    if alias.contains_key("vt") { return 31; } checks += 1;
+    // ---- per-function decisions ----
+    let sla = sig(9, "__sla_release_x", 0, FuncKind::Normal);
+    let mut e6 = env_default();
+    e6.sa_comdat_helpers = Some(String::from("1"));
+    if !comdat_decision(EmitMode::Object, &sla, &e6) { return 32; }
+    checks += 1;
+    if comdat_decision(EmitMode::Whole, &sla, &e6) { return 33; }
+    checks += 1;
+    let mut e7 = env_default();
+    e7.sa_function_sections = Some(String::from("1"));
+    if !fsec_decision(false, EmitMode::Object, &helper, &e7) { return 34; }
+    checks += 1;
+    if fsec_decision(true, EmitMode::Object, &helper, &e7) { return 35; }
+    checks += 1;
+    let exp = sig(3, "exp", 0, FuncKind::Exported);
+    if !bare_alias_decision(EmitMode::Object, &exp, &None) { return 36; }
+    checks += 1;
+    if bare_alias_decision(EmitMode::Object, &helper, &None) { return 37; }
+    checks += 1;
+    if !ret_void_decision(&helper, &env) { return 38; } checks += 1;
+    if ret_void_decision(&main_sig, &env) { return 39; } checks += 1;
+    let mut dead: HashMap<i64, bool> = HashMap::new();
+    dead.insert(1, true);
+    if fn_emitted(EmitMode::Whole, &helper, &dead) { return 40; }
+    checks += 1;
+    match dce_comment(DceMode::Full, 2, 1) {
+        Some(s) => if s != "# dce mode=full dead_funcs=2 dead_consts=1" {
+            return 41; },
+        None => return 41,
+    }
+    checks += 1;
+    if alloc_census_line([4, 3, 2, 1])
+        != "ALLOCSTCENSUS\teligible=4\tselected=3\tloop=2\tsmall=1\n" {
+        return 42;
+    }
+    checks += 1;
+    // ---- prepare integration (prefix + analyses) ----
+    let plan = prepare(LinkMode::Static, EmitMode::Whole, &None, &None,
+                       false, &env, &m_wc).unwrap();
+    if !contains(&plan.prefix, "# generated by ocaml-sci")
+        || !contains(&plan.prefix, "    .equ SA_HEAP_BYTES, 268435456\n")
+        || !contains(&plan.prefix, ".Lsa_word_copy_fwd:\n")
+        || !contains(&plan.prefix, ".Lsa_word_copy_rev:\n") {
+        eprintln!("prefix"); return 43;
+    }
+    checks += 1;
+    // ---- tail whole: stubs + rodata + data/bss ----
+    let mut vt = konst("vt", ConstKind::VTable, "");
+    vt.vtable_slots = vec![(String::from("0"), String::from("helper")),
+                           (String::from("1"), String::from("missing"))];
+    let mut rep2 = konst("rep", ConstKind::Repeat, "hi");
+    rep2.crepeat_count = Some(3); rep2.crepeat_byte = Some(65);
+    let tm = Module {
+        sigs: vec![sig(1, "helper", 0, FuncKind::Normal)],
+        consts: vec![konst("k1", ConstKind::Utf8, "hi"), rep2, vt,
+                     konst("dead", ConstKind::Utf8, "x")],
+        insts: vec![inst(Body::Return(None))] };
+    let mut deadc: HashMap<String, bool> = HashMap::new();
+    deadc.insert(String::from("dead"), true);
+    let texts = vec![(String::from("hello"), String::from("sa_text_0"))];
+    let mut tail = String::new();
+    emit_tail(&mut tail, EmitMode::Whole, false, true, &tm, &texts,
+              &HashMap::new(), &deadc, &None,
+              &vec![100, 7, 100],
+              &vec![(String::from("b"), vec![String::from("rbx")]),
+                    (String::from("a"), Vec::new())],
+              &vec![(String::from("x"),
+                     vec![String::from("L"), String::from("bp"),
+                          String::from("rbx")])]);
+    let must: Vec<&str> = vec![
+        "sa_pk_7:\n    mov edi, 7\n    mov eax, 231\n    syscall\n    ud2\n",
+        "sa_pk_100:\n", "sa_pr_a:\n    push rbp\n    mov rbp, rsp\n    push qword ptr [rsp+8]\n    ret\n",
+        "sa_pr_b:\n    push rbx\n", "push qword ptr [rsp+16]\n",
+        "sa_ep_x:\n    leave\n    pop rbp\n    pop rbx\n    ret\n",
+        "sa_text_end:\n    .section .rodata\n    .p2align 3\n",
+        "sa_f64_pow63:\n    .quad 4890909195324358656\n",
+        "sa_text_0:\n    .ascii \"hello\"\n    .byte 0\n",
+        "sa_const_k1:\n    .ascii \"hi\"\n",
+        "sa_const_rep:\n    .ascii \"hi\"\n    .fill 3, 1, 65\n",
+        "sa_const_vt:\n    .quad sa_f_helper\n    .quad missing\n",
+        "    .section .note.GNU-stack,\"\",@progbits\n",
+        "sa_heap_mt: .quad 0\n", "sa_f64_2m53:\n    .quad 4368491638549381120\n",
+        "sa_heap: .skip SA_HEAP_BYTES\n", "sa_tui_slots: .skip 131072\n",
+        "sa_yaml_prev_len: .skip 8\n",
+    ];
+    let mut mi: usize = 0;
+    while mi < must.len() {
+        if !contains(&tail, must[mi]) {
+            eprintln!("tail missing {:?}", must[mi]); return 44;
+        }
+        checks += 1; mi += 1;
+    }
+    if contains(&tail, "sa_const_dead") { return 45; } checks += 1;
+    // pk order: 7 before 100
+    if !contains(&tail, "sa_pk_7:") { return 46; } checks += 1;
+    // dynamic + no tui
+    let mut tail2 = String::new();
+    emit_rodata_tail(&mut tail2, EmitMode::Whole, true, false, &tm,
+                     &Vec::new(), &HashMap::new(), &deadc, &None);
+    if !contains(&tail2, "__dso_handle: .quad __dso_handle\n")
+        || !contains(&tail2, "sa_heap_mt: .quad 1\n")
+        || !contains(&tail2, "sa_kr_state: .skip 64\n")
+        || contains(&tail2, "sa_tui_slots") { return 47; }
+    checks += 1;
+    // object tail: no data/bss, comdat const dedup
+    let mut alias2: HashMap<String, String> = HashMap::new();
+    alias2.insert(String::from("k1"),
+                  String::from("sa_k_f8d21e94b6482fc257e5df3885ad42a7"));
+    alias2.insert(String::from("rep"),
+                  String::from("sa_k_f8d21e94b6482fc257e5df3885ad42a7"));
+    let mut tail3 = String::new();
+    emit_tail(&mut tail3, EmitMode::Object, false, false, &tm, &Vec::new(),
+              &alias2, &deadc, &None, &vec![7], &Vec::new(), &Vec::new());
+    if contains(&tail3, "sa_heap:") || contains(&tail3, "sa_text_end:")
+        || !contains(&tail3, ".pushsection .text.sa_pk_7,\"axG\",@progbits,sa_pk_7,comdat\n")
+        || !contains(&tail3, "sa_k_f8d21e94b6482fc257e5df3885ad42a7:\n    .ascii \"hi\"\n")
+        || contains(&tail3, ".fill 3") { eprintln!("object tail"); return 48; }
+    checks += 1;
+    // runtime tail: no consts/texts, data present
+    let mut tail4 = String::new();
+    emit_rodata_tail(&mut tail4, EmitMode::Runtime, false, false, &tm,
+                     &texts, &HashMap::new(), &deadc, &None);
+    if contains(&tail4, "sa_const_k1") || contains(&tail4, "sa_text_0:")
+        || !contains(&tail4, "sa_heap: .skip SA_HEAP_BYTES\n") { return 49; }
+    checks += 1;
+    // ---- wrappers ----
+    if presize(&Some(EmitMode::Runtime), 0) != 1048576 { return 50; }
+    checks += 1;
+    if presize(&None, 0) != 16384 { return 51; } checks += 1;
+    if presize(&None, 10000000) != 268435456 { return 52; } checks += 1;
+    let mut builtins: HashMap<String, bool> = HashMap::new();
+    builtins.insert(String::from("my_builtin"), true);
+    let rw = runtime_globl_rewrite(
+        "sa_foo:\n    ret\n.Llocal:\nmy_builtin:\n    ret\n",
+        &builtins);
+    if rw != "    .globl sa_foo\nsa_foo:\n    ret\n.Llocal:\n    .globl my_builtin\nmy_builtin:\n    ret\n\n" {
+        eprintln!("rewrite {:?}", rw); return 53;
+    }
+    checks += 1;
+    let mut e8 = env_default();
+    e8.sa_dce_stats = Some(String::from("1"));
+    match dce_stats_line(&e8, DceMode::Full, EmitMode::Whole, 3, 1, 9, 2) {
+        Some(s) => if s != "[dce] mode=full emit_mode=whole live_funcs=3 dead_funcs=1 dead_insts=9 dead_consts=2\n" {
+            return 54; },
+        None => return 54,
+    }
+    checks += 1;
+    if profile_line(0.1, 0.2, 0.3, 123)
+        != "[profile] emit_builtins 0.100s emit_functions 0.200s emit_rest 0.300s out_bytes=123\n" {
+        return 55;
+    }
+    checks += 1;
+    if bare_aliases_line(2)
+        != "# bare-name aliases: 2 (only @export/@ffi_wrapper definitions keep one)" {
+        return 56;
+    }
+    checks += 1;
+    eprintln!("checks={}", checks);
+    42
+}

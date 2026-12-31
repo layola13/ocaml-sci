@@ -1,0 +1,9 @@
+forbidden_syntax: rc=-4 ok=True stderr="error[ForbiddenSyntax-1001]: bad.sa:3: forbidden syntax '{' in SA text\\n  hint: SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords"
+duplicate_def: rc=-4 ok=True stderr='error[DuplicateDef-1002]: bad.sa:2: #def K redefined with a different value'
+unknown_register: rc=-4 ok=True stderr="error[UnknownRegister-1007]: bad.sa:3: unknown register 'q' [q]"
+memory_leak: rc=-4 ok=True stderr='error[MemoryLeak-1012]: bad.sa:4: live register(s) at exit: p [p]\\n  hint: release every owned register with !r before returning (SA has no implicit drops)'
+fn_size_limit: rc=-4 ok=True stderr="error[FnSizeLimitExceeded-1063]: bad.sa:2: fn-size-guard: error: function 'main' has 4 instructions (limit 2; effective thresholds warn=2000/error=2)\\n  hint: split the function into smaller units, or replace mechanical repetition with a loop or a shared helper"
+import_missing: rc=-4 ok=True stderr="error[ImportResolutionFailed-1050]: /home/hatch/workspace/bear-ocaml/sart-round4-20261231/thread7/cases/no_such_file.sa: cannot open '/home/hatch/workspace/bear-ocaml/sart-round4-20261231/thread7/cases/no_such_file.sa'\\n  hint: check the @import path or SA_PATH"
+import_unresolved: rc=-4 ok=True stderr='error[ImportResolutionFailed-1050]: bad.sa: cannot resolve import "no_such_dep.sa"\\n  hint: searched relative to the importing file (with segment stripping), SA_PATH and sa_std'
+sab_deferred: rc=-4 ok=True oracle='DEFERRED SAB support is deferred in ocaml-sci (see docs/MIGRATION.md phase 3)' rattle_stderr='' (panic silent)
+negatives 8/8

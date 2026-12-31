@@ -1,0 +1,11 @@
+link static
+mode whole
+sig main normal 1 i64 0
+sig unknown_extern_xyz extern 1 i64 0
+sig sa_print_bytes extern 1 i64 0
+sig cross_unit_thing export_decl 1 i64 0
+sig dup_thing extern 1 i64 0
+sig dup_thing normal 1 i64 0
+sig foo-bar.baz extern 1 i64 0
+sig weird-name export_decl 1 i64 0
+sig sa_std_tui_supported extern 1 i64 0

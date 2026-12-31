@@ -1,0 +1,15 @@
+@main() -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_COND
+L_COND:
+    c = cmp_lt i, 10
+    br c -> L_BODY, L_DONE
+L_BODY:
+    i2 = add i, 1
+    !i
+    i = i2
+    jmp L_COND
+L_DONE:
+    !c
+    return i

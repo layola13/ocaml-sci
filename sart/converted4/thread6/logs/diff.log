@@ -1,0 +1,25 @@
+ocaml sa: /tmp/sart-r4t6-ocaml/_build/default/bin/main.exe
+[hello] .s sart=30413B ocaml=57380B common_prefix=15B
+  sart@diff: 'sart (sa build-asm) -- do not edit\n    .intel_syntax noprefix\n    .equ SA_HEAP_B'
+  ocaml@diff: 'ocaml-sci (sa build-asm) -- do not edit\n    .intel_syntax noprefix\n    .equ SA_H'
+  builtins: sart=22861B ocaml=49871B sart_is_prefix=True
+  fn sa_f_main: sart=268B ocaml=268B identical=True
+  run: {'sart': (0, 'hello from sart\n'), 'ocaml': (0, 'hello from sart\n'), 'sart_enc': (0, 'hello from sart\n')}
+  obj_encode: sart=22416B ocaml=22416B sha_sart=f7b7a3ee371f sha_ocaml=f7b7a3ee371f identical=True
+[fib] .s sart=31460B ocaml=58265B common_prefix=15B
+  sart@diff: 'sart (sa build-asm) -- do not edit\n    .intel_syntax noprefix\n    .equ SA_HEAP_B'
+  ocaml@diff: 'ocaml-sci (sa build-asm) -- do not edit\n    .intel_syntax noprefix\n    .equ SA_H'
+  builtins: sart=22861B ocaml=49871B sart_is_prefix=True
+  fn sa_f_fib: sart=706B ocaml=625B identical=False
+  fn sa_f_main: sart=577B ocaml=496B identical=False
+  run: {'sart': (0, 'fib ok\n'), 'ocaml': (0, 'fib ok\n'), 'sart_enc': (0, 'fib ok\n')}
+  obj_encode: sart=22792B ocaml=22792B sha_sart=954138d503e6 sha_ocaml=954138d503e6 identical=True
+[args8] .s sart=31473B ocaml=58359B common_prefix=15B
+  sart@diff: 'sart (sa build-asm) -- do not edit\n    .intel_syntax noprefix\n    .equ SA_HEAP_B'
+  ocaml@diff: 'ocaml-sci (sa build-asm) -- do not edit\n    .intel_syntax noprefix\n    .equ SA_H'
+  builtins: sart=22861B ocaml=49871B sart_is_prefix=True
+  fn sa_f_sum8: sart=728B ocaml=728B identical=True
+  fn sa_f_main: sart=610B ocaml=529B identical=False
+  run: {'sart': (0, 'args ok\n'), 'ocaml': (0, 'args ok\n'), 'sart_enc': (0, 'args ok\n')}
+  obj_encode: sart=22680B ocaml=22680B sha_sart=72631772b228 sha_ocaml=72631772b228 identical=True
+diff fails=3

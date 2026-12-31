@@ -1,0 +1,57 @@
+{
+ "remaining": {
+  "raw:template": 123632,
+  "raw:gate_names": 2111,
+  "code:e_string": 926,
+  "code:end_else": 715,
+  "code:if_gate": 698,
+  "code:other": 629,
+  "comment": 475,
+  "code:e_sprintf": 338,
+  "code:e_expr": 193,
+  "raw:tuple_table": 110,
+  "code:let_def": 80,
+  "code:iter_list": 60,
+  "code:string_elem": 30,
+  "blank": 16,
+  "code:external_ref": 9,
+  "code:sprintf": 3
+ },
+ "tail_135359_end": {
+  "raw:template": 10020,
+  "raw:gate_names": 45,
+  "code:other": 22,
+  "comment": 13,
+  "code:if_gate": 10,
+  "code:end_else": 8,
+  "code:external_ref": 7,
+  "code:e_string": 4,
+  "code:let_def": 2,
+  "code:e_expr": 2,
+  "code:iter_list": 1
+ },
+ "dispatch_dyn_dlcodec": {
+  "raw:gate_names": 40,
+  "code:if_gate": 6,
+  "code:external_ref": 6
+ },
+ "tui_plus_stub": {
+  "code:other": 18,
+  "comment": 7,
+  "code:e_string": 4,
+  "code:if_gate": 2,
+  "code:let_def": 2,
+  "code:e_expr": 2,
+  "code:end_else": 2,
+  "code:external_ref": 1,
+  "code:iter_list": 1
+ }
+}
+external sites [[10743, 'Sa_regalloc.xmm15_zero'], [12039, 'Unicode_data.uni_ccc_entries'], [12040, 'Unicode_data.uni_canon_entries'], [12041, 'Unicode_data.uni_compat_entries'], [12042, 'Unicode_data.uni_compose_entries'], [12608, 'Unicode_data.uni_ccc_entries'], [12609, 'Unicode_data.uni_canon_entries'], [12610, 'Unicode_data.uni_canon_pool'], [12611, 'Unicode_data.uni_compat_entries'], [12612, 'Unicode_data.uni_compat_pool'], [12613, 'Unicode_data.uni_compose_entries'], [124720, 'Hpack.huff_codes'], [124730, 'Hpack.static_table'], [135380, 'Dyn_loader_asm.emit_dl_streq'], [135383, 'Dyn_loader_asm.emit_keyring_dynamic'], [135392, 'Dyn_loader_asm.emit_quic_dynamic'], [135406, 'Dyn_loader_asm.emit_ts_dynamic'], [135407, 'Dlcodec_asm.names'], [135408, 'Dlcodec_asm.emit_dynamic'], [135409, 'Dlcodec_asm.names'], [135410, 'Dlcodec_asm.emit_static'], [145454, 'Tui_asm.emit_tui_asm']]
+gates 544 {'exists_declared': 3, 'exists_undef': 48, 'declared/defined/called': 483, 'other': 9, 'dynamic/mode': 1}
+helpers [[18884, 'errno_write'], [19011, 'simple'], [19118, 'install'], [20900, 'thr_stub'], [48097, 'emit_ascii'], [48100, 'go'], [99254, 'cc_qr'], [99255, 'st'], [99612, 'cc_segment'], [100993, 'cc_affine'], [127474, 'sl'], [127475, 'fe_call'], [127481, 'fe_mul'], [127482, 'fe_add'], [127483, 'fe_sub'], [127484, 'fe_mul_n'], [127485, 'fe_sub_n'], [127486, 'fe_pow'], [127487, 'fe_pow_n'], [127488, 'copy_bytes'], [127495, 'zero_bytes'], [127502, 'is_zero'], [127916, 'qsl'], [127917, 'qcall'], [127922, 'qmul'], [127923, 'qadd'], [127924, 'qsub'], [127925, 'qcopy'], [127930, 'qzero'], [127935, 'qiszero']]
+dyn_loader_asm.ml 5743 {'raw:template': 5196, 'comment': 204, 'code:string_elem': 98, 'code:iter_list': 76, 'code:other': 57, 'code:helper_call': 51, 'code:let_def': 17, 'code:e_string': 13, 'blank': 12, 'code:e_sprintf': 8, 'code:list_punct': 3, 'code:sprintf': 3, 'code:if_gate': 2, 'code:end_else': 2, 'code:external_ref': 1}
+tui_asm.ml 2234 {'raw:template': 2159, 'code:let_def': 22, 'blank': 20, 'code:helper_call': 16, 'comment': 8, 'code:other': 6, 'code:if_gate': 3}
+dlcodec_asm.ml 751 {'raw:template': 721, 'comment': 22, 'blank': 3, 'code:let_def': 3, 'code:string_elem': 1, 'code:other': 1}
+quic_h3_asm.ml 1668 {'raw:template': 1549, 'comment': 47, 'code:iter_list': 31, 'code:helper_call': 22, 'code:list_punct': 6, 'code:string_elem': 4, 'code:let_def': 3, 'code:other': 3, 'blank': 1, 'code:e_string': 1, 'code:e_sprintf': 1}
+hpack.ml 291 {'code:other': 176, 'code:let_def': 58, 'code:if_gate': 18, 'comment': 16, 'blank': 15, 'code:end_else': 8}

@@ -1,0 +1,9 @@
+@test "adds up"() -> i32:
+L_T:
+    return 0
+@test ignored should_panic "boom"() -> i32:
+L_T2:
+    return 0
+@main() -> i32:
+L_M:
+    return 0
