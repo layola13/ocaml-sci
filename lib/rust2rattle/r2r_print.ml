@@ -56,6 +56,7 @@ type registry = {
      text ([pub] / [pub(crate)] / ...) *)
   pub_fields : (string, (string, string) Hashtbl.t) Hashtbl.t;
   field_type_override : (string, string) Hashtbl.t;
+  structdestr_ref_lines : (int, unit) Hashtbl.t;
   (* warnings to report (derive stripped etc.), file:line text *)
   notes : string list ref;
   (* lines containing [as usize] / [as isize]: the AST prim
@@ -232,6 +233,7 @@ let make_registry () =
     fn_const = Hashtbl.create 16;
     pub_fields = Hashtbl.create 16;
     field_type_override = Hashtbl.create 8;
+    structdestr_ref_lines = Hashtbl.create 8;
     notes = ref [];
     macro_items = ref [];
     fn_proto = Hashtbl.create 16;
@@ -1938,17 +1940,38 @@ and pattern_str (p : pattern) : string =
         (String.concat ", " (List.map restore_ident names))
 
 and let_ty_str (s : stmt) name ty =
+  let fix_ann text =
+    (* destructure annotation tuple of slices: the parser
+       drops the [&mut] on the first element
+       ([([Vec2], &mut [Vec2])], sea fft) *)
+    if
+      String.length name > 4
+      && String.sub name (String.length name - 4) 4 = "_ann"
+    then
+      let rec go i =
+        if i + 1 >= String.length text then text
+        else if
+          text.[i] = '(' && text.[i + 1] = '['
+        then
+          String.sub text 0 (i + 1) ^ "&mut "
+          ^ String.sub text (i + 1)
+              (String.length text - i - 1)
+        else go (i + 1)
+      in
+      go 0
+    else text
+  in
   match !current_registry with
   | Some reg ->
       (match Hashtbl.find_opt reg.let_types (s.sspan.line, name) with
-       | Some t -> ": " ^ t
+       | Some t -> ": " ^ fix_ann t
        | None ->
            (match ty with
-            | Some t -> ": " ^ ty_str s.sspan t
+            | Some t -> ": " ^ fix_ann (ty_str s.sspan t)
             | None -> ""))
   | None ->
       (match ty with
-       | Some t -> ": " ^ ty_str s.sspan t
+       | Some t -> ": " ^ fix_ann (ty_str s.sspan t)
        | None -> "")
 
 and verbatim_let_pattern name =
@@ -2233,13 +2256,18 @@ and block_str ind (b : block) : string =
     && String.sub name 0 (String.length prefix) = prefix
   in
   let is_destr_discard stmt =
+    let rec is_destr_place e =
+      match e.edesc with
+      | Index ({ edesc = Ident name; _ }, _)
+      | Ident name ->
+          String.length name > 11
+          && String.sub name 0 11 = "__sla_destr"
+      | Ref a | Ref_mut a | Deref a | Borrow a ->
+          is_destr_place a
+      | _ -> false
+    in
     match stmt.sdesc with
-    | Expr_stmt { edesc = Index ({ edesc = Ident name; _ }, _); _ }
-      when String.length name > 11
-           && String.sub name 0 11 = "__sla_destr" -> true
-    | Expr_stmt { edesc = Ident name; _ }
-      when String.length name > 11
-           && String.sub name 0 11 = "__sla_destr" -> true
+    | Expr_stmt e -> is_destr_place e
     | _ -> false
   in
   let rec process stmts =
@@ -2360,11 +2388,22 @@ and block_str ind (b : block) : string =
         (indent_str (ind + 1) ^ "for " ^ item ^ " in "
          ^ iter_text ^ " " ^ body_str)
         :: process rest
-    | ({ sdesc = Let (sdestr, _, init); _ } as sdestr_stmt)
+    | ({ sdesc = Let (sdestr, _, init); sspan = sdestr_span }
+       as sdestr_stmt)
       :: rest
       when starts "__sla_structdestr" sdestr
            && (match init.edesc with
                | Ref _ | Ref_mut _ | Deref _ -> true
+               | Ident _ ->
+                   (match !current_registry with
+                    | Some reg ->
+                        List.exists
+                          (fun dl ->
+                             Hashtbl.mem
+                               reg.structdestr_ref_lines
+                               (sdestr_span.line + dl))
+                          [ 0; 1; 2; 3; 4; 5; 6 ]
+                    | None -> false)
                | _ -> false) ->
         let ref_kw =
           match init.edesc with

@@ -4304,6 +4304,59 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
       end
     in
     scan_vecdeque 0;
+    (* struct destructure from a reference parameter
+       ([let Whitewater { config, sites, state } = water]
+       with [water: &Whitewater]): field binds take
+       references *)
+    let ref_param_names = Hashtbl.create 16 in
+    let skip_ws j =
+      let rec go k =
+        if
+          k < n
+          && (s.[k] = ' ' || s.[k] = '\t' || s.[k] = '\n')
+        then go (k + 1)
+        else k
+      in
+      go j
+    in
+    let rec scan_ref_params i =
+      if i < n then begin
+        if
+          is_ident_char s.[i]
+          && (i = 0 || not (is_ident_char s.[i - 1]))
+        then begin
+          let word, stop = ident_at s i in
+          let j = skip_ws stop in
+          if
+            word <> "" && j < n && s.[j] = ':'
+            && not (j + 1 < n && s.[j + 1] = ':')
+          then begin
+            let k = skip_ws (j + 1) in
+            if k < n && s.[k] = '&' then
+              Hashtbl.replace ref_param_names word ()
+          end;
+          scan_ref_params stop
+        end else scan_ref_params (i + 1)
+      end
+    in
+    scan_ref_params 0;
+    let rec scan_structdestr_ref i =
+      if i + 1 < n then begin
+        if s.[i] = '}' then begin
+          let j = skip_ws (i + 1) in
+          if j < n && s.[j] = '=' then begin
+            let k = skip_ws (j + 1) in
+            let word, _stop = ident_at s k in
+            if Hashtbl.mem ref_param_names word then
+              Hashtbl.replace
+                reg.R2r_print.structdestr_ref_lines
+                (line_of i) ()
+          end
+        end;
+        scan_structdestr_ref (i + 1)
+      end
+    in
+    scan_structdestr_ref 0;
     let infer_patterns = [ ("<_>", 1); ("<_,", 1); (", _>", 2) ] in
     List.iter
       (fun (needle, off) ->
