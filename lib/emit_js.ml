@@ -24270,8 +24270,11 @@ function __net_udp_mif4(sh, ptr) {
    udp send/recv spellings and sa_std_close work on
    them, and the unix spellings work on tcp/udp
    handles), all from the shared 1000000 counter, out
-   slots zeroed before the path is read or the handle
-   looked up (null out throws), unknown handles and
+   slots validated by width (js207: OOB/negative/null
+   out answers 6 before any zeroing, registration or
+   transfer, multi-slot forms validating every slot
+   first) then zeroed before the path is read or the
+   handle looked up, unknown handles and
    unknown address handles 2, a null path pointer with
    positive length 6 and a negative length reading as
    the empty path (autobind on listen/bind, EINVAL on
@@ -24291,9 +24294,8 @@ function __net_udp_mif4(sh, ptr) {
    empty datagram, recv_from cap 0 consuming and
    peek_from cap 0 waiting, a negative cap 6 with
    slots untouched, a null receive buffer dropping
-   the data but storing count and peer, a null out 6
-   after the transfer with no address allocated and a
-   null address out 6 after allocating it, passcred
+   the data but storing count and peer, a bad out or
+   address out 6 before the transfer (js207), passcred
    and mark the shared bookkeeping options (setters
    always 0 even for unknown handles), peer_cred
    storing the process's own pid/uid/gid whatever the
@@ -24333,8 +24335,11 @@ function __net_unix_alloc_sa(bytes) {
   return h;
 }
 function __net_unix_zero_out(out) {
+  /* js207: bad (OOB/negative/null) out slot answers 0 here
+     and callers report family error 6 before any zeroing,
+     registration or transfer, instead of throwing. */
+  if (!__out_ok(out, 8)) return 0;
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
   $w(out, "u64", 0);
   return out;
 }
@@ -24349,29 +24354,37 @@ function __net_unix_open(cmd, table, sa, out) {
 }
 function __net_unix_listen(ptr, len, out) {
   out = __net_unix_zero_out(out);
+  if (!out) return 6;
   const sa = __net_unix_sa_path(ptr, len);
   if (sa === null) return 6;
   return __net_unix_open("xlisten", __net_listeners, sa, out);
 }
 function __net_unix_connect(ptr, len, out) {
   out = __net_unix_zero_out(out);
+  if (!out) return 6;
   const sa = __net_unix_sa_path(ptr, len);
   if (sa === null) return 6;
   return __net_unix_open("xconnect", __net_streams, sa, out);
 }
 function __net_unix_listen_addr(ah, out) {
   out = __net_unix_zero_out(out);
+  if (!out) return 6;
   const sa = __net_unix_addr_sa(ah);
   if (sa === null) return 2;
   return __net_unix_open("xlisten", __net_listeners, sa, out);
 }
 function __net_unix_connect_addr(ah, out) {
   out = __net_unix_zero_out(out);
+  if (!out) return 6;
   const sa = __net_unix_addr_sa(ah);
   if (sa === null) return 2;
   return __net_unix_open("xconnect", __net_streams, sa, out);
 }
 function __net_unix_accept(lh, out, addrOut) {
+  /* Both slots validated before zeroing either; a negative
+     addrOut is the plain-accept absent sentinel. */
+  if (!__out_ok(out, 8)) return 6;
+  if (addrOut >= 0 && !__out_ok(addrOut, 8)) return 6;
   out = __net_unix_zero_out(out);
   if (addrOut >= 0) addrOut = __net_unix_zero_out(addrOut);
   const id = __net_listeners.get($t(lh));
@@ -24397,6 +24410,7 @@ function __net_unix_accept(lh, out, addrOut) {
   return 0;
 }
 function __net_unix_pair(table, type, out1, out2) {
+  if (!__out_ok(out1, 8) || !__out_ok(out2, 8)) return 6;
   out1 = __net_unix_zero_out(out1);
   out2 = __net_unix_zero_out(out2);
   const resp = __net_cmd("xpair " + type);
@@ -24412,6 +24426,7 @@ function __net_unix_pair(table, type, out1, out2) {
 }
 function __net_unix_addr(table, h, out, which) {
   out = __net_unix_zero_out(out);
+  if (!out) return 6;
   const id = table.get($t(h));
   if (id === undefined) return 2;
   if (typeof id !== "number") return 6;
@@ -24422,17 +24437,16 @@ function __net_unix_addr(table, h, out, which) {
   return 0;
 }
 function __net_unix_peer_cred(h, pidOut, uidOut, gidOut) {
+  if (!__out_ok(pidOut, 8) || !__out_ok(uidOut, 8)
+      || !__out_ok(gidOut, 8)) return 6;
   pidOut = $t(pidOut);
-  if (pidOut === 0) throw new Error("sa-js: store to non-pointer");
   $w(pidOut, "u64",
           typeof process !== "undefined" ? process.pid : 0);
   uidOut = $t(uidOut);
-  if (uidOut === 0) throw new Error("sa-js: store to non-pointer");
   $w(uidOut, "u64",
           typeof process !== "undefined" && process.getuid
             ? process.getuid() : 0);
   gidOut = $t(gidOut);
-  if (gidOut === 0) throw new Error("sa-js: store to non-pointer");
   $w(gidOut, "u64",
           typeof process !== "undefined" && process.getgid
             ? process.getgid() : 0);
@@ -24440,6 +24454,7 @@ function __net_unix_peer_cred(h, pidOut, uidOut, gidOut) {
 }
 function __net_unix_dgram_unbound(out) {
   out = __net_unix_zero_out(out);
+  if (!out) return 6;
   const resp = __net_cmd("xdgram");
   if (!resp || !resp.startsWith("ok ")) return 6;
   const h = __fs_next++;
@@ -24449,12 +24464,14 @@ function __net_unix_dgram_unbound(out) {
 }
 function __net_unix_dgram_bind(ptr, len, out) {
   out = __net_unix_zero_out(out);
+  if (!out) return 6;
   const sa = __net_unix_sa_path(ptr, len);
   if (sa === null) return 6;
   return __net_unix_open("xbind", __net_udps, sa, out);
 }
 function __net_unix_dgram_bind_addr(ah, out) {
   out = __net_unix_zero_out(out);
+  if (!out) return 6;
   const sa = __net_unix_addr_sa(ah);
   if (sa === null) return 2;
   return __net_unix_open("xbind", __net_udps, sa, out);
@@ -24507,11 +24524,11 @@ function __net_unix_dgram_send_sa(id, buf, len, sa, out) {
     try { data = __bytes(buf, len); } catch (e) { return 6; }
   }
   if (typeof id !== "number") return 6;
+  if (!__out_ok(out, 8)) return 6;
   const resp = __net_cmd("xsendto " + id + " " + __pty_b64(sa)
                          + " " + __pty_b64(data));
   if (!resp || !resp.startsWith("ok ")) return 6;
   out = $t(out);
-  if (out === 0) return 6;
   $w(out, "u64", parseInt(resp.split(" ")[1], 10));
   return 0;
 }
@@ -24534,22 +24551,23 @@ function __net_unix_dgram_recv_from(sh, buf, cap, out, addrOut, peek) {
   cap = $t(cap);
   if (cap < 0) return 6;
   if (typeof id !== "number") return 6;
+  if (!__out_ok(out, 8) || !__out_ok(addrOut, 8)) return 6;
+  buf = $t(buf);
+  if (buf !== 0 && cap > 0 && !__io_dest_ok(buf, cap))
+    return 6;
   const resp = __net_cmd("xrecvfrom " + id + " " + cap
                          + " " + (peek ? 1 : 0));
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
   const data = Buffer.from(parts[2] || "", "base64");
-  buf = $t(buf);
   if (data.length > 0 && buf !== 0) {
     try { __mem.set(data, buf); } catch (e) { return 6; }
   }
   out = $t(out);
-  if (out === 0) return 6;
   $w(out, "u64", parseInt(parts[1], 10));
   const peer = Buffer.from(parts[3] || "", "base64");
   const ah = __net_unix_alloc_sa(peer);
   addrOut = $t(addrOut);
-  if (addrOut === 0) return 6;
   $w(addrOut, "u64", ah);
   return 0;
 }
