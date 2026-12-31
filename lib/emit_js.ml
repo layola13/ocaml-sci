@@ -4588,7 +4588,9 @@ function __parse_iso(s) {
   return total - offsetMin * 60000;
 }
 function __time_parse_iso(ptr, len, out) {
-  if (!out) return __finish(1);
+  if (!out || !__io_dest_ok(out, 8)) return __finish(1);
+  if ($t(len) < 0 || ($t(len) > 0 && !__io_dest_ok(ptr, $t(len))))
+    return __finish(1);
   $w(out, "i64", 0);
   if (!ptr && len !== 0) return __finish(1);
   const bytes = __bytes(ptr, len);
@@ -4682,7 +4684,7 @@ function __time_sleep_ns(v) {
   return __finish(0);
 }
 function __time_utc_now(out) {
-  if (!out) return __finish(1);
+  if (!out || !__io_dest_ok(out, 26)) return __finish(1);
   const nowMs = Date.now();
   const c = __civil(nowMs);
   $w(out, "i64", nowMs);
@@ -4709,13 +4711,15 @@ function __env_lookup(k) {
   return Object.prototype.hasOwnProperty.call(e, k) ? String(e[k]) : null;
 }
 function __env_str(ptr, len) {
+  if ($t(len) < 0 || ($t(len) > 0 && !__io_dest_ok(ptr, $t(len))))
+    return null;
   const b = __bytes(ptr, len);
   let out = "";
   for (let i = 0; i < b.length; i++) out += String.fromCharCode(b[i]);
   return out;
 }
 function __env_key_ok(k) {
-  return k !== "" && !k.includes("\0") && !k.includes("=");
+  return k !== null && k !== "" && !k.includes("\0") && !k.includes("=");
 }
 /* Descriptor layout for the sa_env_* getters (sa_env_get,
    current_exe/dir, temp/home/xdg dirs, args/vars/split/join
@@ -4751,7 +4755,9 @@ function __env_has(ptr, len) {
 function __env_set_var(kp, kl, vp, vl) {
   const k = __env_str(kp, kl);
   if (!__env_key_ok(k)) return 1;
-  __env_overrides.set(k, __env_str(vp, vl));
+  const v = __env_str(vp, vl);
+  if (v === null) return 1;
+  __env_overrides.set(k, v);
   return 0;
 }
 function __env_remove_var(ptr, len) {
@@ -4829,7 +4835,9 @@ function __env_vars_json() {
   return __desc_text("[" + body + "]");
 }
 function __env_split_paths(ptr, len) {
-  return __desc_text(__json_str_array(__env_str(ptr, len).split(":")));
+  const s = __env_str(ptr, len);
+  if (s === null) return 0;
+  return __desc_text(__json_str_array(s.split(":")));
 }
 function __parse_json_str_array(s) {
   const n = s.length;
@@ -4896,7 +4904,9 @@ function __parse_json_str_array(s) {
   }
 }
 function __env_join_paths(ptr, len) {
-  const parts = __parse_json_str_array(__env_str(ptr, len));
+  const s = __env_str(ptr, len);
+  if (s === null) return 0;
+  const parts = __parse_json_str_array(s);
   if (parts === null) return 0;
   if (parts.some(x => x.includes("\0"))) return 0;
   return __desc_text(parts.join(":"));
