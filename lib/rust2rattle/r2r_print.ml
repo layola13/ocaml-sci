@@ -1167,6 +1167,26 @@ let rec expr_str ind prec (e : expr) : string =
       in
       Printf.sprintf "%s%s(%s)" name bang
         (String.concat ", " arg_strs)
+  | Binary
+      (op,
+       ({ edesc = Ident name; _ } as a),
+       { edesc = Int_lit (lexeme, _); _ })
+    when (match !current_registry with
+          | Some reg -> Hashtbl.mem reg.char_binders name
+          | None -> false) ->
+      (* [for c in s.chars()] binder is [u32]; match-arm
+         char literals compare numerically *)
+      let p = binop_prec op in
+      wrap p
+        (Printf.sprintf "%s %s %s" (expr_str ind p a)
+           (binop_str op)
+           (let n = String.length lexeme in
+            if n > 4 && String.sub lexeme (n - 4) 4 = "char"
+            then String.sub lexeme 0 (n - 4) ^ "u32"
+            else if
+              n > 3 && String.sub lexeme (n - 3) 3 = "u32"
+            then lexeme
+            else lexeme ^ "u32"))
   | Binary (op, a, b) ->
       let p = binop_prec op in
       let left_prec =
