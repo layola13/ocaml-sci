@@ -3473,6 +3473,47 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
             end else if line.[pos] = '\'' then begin
               let value_text =
                 if
+                  pos + 4 < String.length line
+                  && line.[pos + 1] = '\\'
+                  && line.[pos + 2] = 'u'
+                  && line.[pos + 3] = '{'
+                then begin
+                  let rec find_close j =
+                    if j + 1 >= String.length line then None
+                    else if
+                      line.[j] = '}' && line.[j + 1] = '\''
+                    then Some j
+                    else find_close (j + 1)
+                  in
+                  match find_close (pos + 4) with
+                  | Some close ->
+                      let hex =
+                        String.sub line (pos + 4)
+                          (close - pos - 4)
+                      in
+                      (match int_of_string_opt ("0x" ^ hex) with
+                       | Some value ->
+                           Some
+                             ( value,
+                               String.sub line pos
+                                 (close - pos + 2),
+                               close + 2 )
+                       | None -> None)
+                  | None -> None
+                end else if
+                  pos + 5 < String.length line
+                  && line.[pos + 1] = '\\'
+                  && line.[pos + 2] = 'x'
+                  && line.[pos + 5] = '\''
+                then
+                  match
+                    int_of_string_opt
+                      ("0x" ^ String.sub line (pos + 3) 2)
+                  with
+                  | Some value ->
+                      Some (value, String.sub line pos 6, pos + 6)
+                  | None -> None
+                else if
                   pos + 3 < String.length line
                   && line.[pos + 1] = '\\'
                   && line.[pos + 3] = '\''

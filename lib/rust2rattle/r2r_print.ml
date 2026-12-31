@@ -1356,13 +1356,27 @@ let rec expr_str ind prec (e : expr) : string =
              | None -> false)
         | None -> false
       in
+      let elem_str elem =
+        match elem.edesc, !current_registry with
+        | Ident name, Some reg
+          when Hashtbl.mem reg.char_binders name
+               && List.exists
+                    (fun other ->
+                       match other.edesc with
+                       | Int_lit _ -> true
+                       | _ -> false)
+                    elems ->
+            "char::from_u32(" ^ expr_str ind 0 elem
+            ^ ").unwrap()"
+        | _ -> expr_str ind 0 elem
+      in
       if is_tuple then
         Printf.sprintf "(%s)"
           (String.concat ", "
              (List.map (unit_arg_str ind e) elems))
       else
         Printf.sprintf "[%s]"
-          (String.concat ", " (List.map (expr_str ind 0) elems))
+          (String.concat ", " (List.map elem_str elems))
   | Array_repeat (v, n) ->
       let len =
         match !current_registry with
@@ -1724,6 +1738,21 @@ let rec expr_str ind prec (e : expr) : string =
                then
                  "|strand| -> Result<Ends, &'static str> "
                  ^ String.sub text 9 (String.length text - 9)
+               else text
+             in
+             let text =
+               if
+                 mname = "push"
+                 && String.length text > 3
+                 && String.sub text 0 2 = "[\""
+                 && text.[String.length text - 1] = ']'
+                 && (contains_sub text ", false]"
+                     || contains_sub text
+                          ", __r2rx_is_x86_feature_detected(")
+               then
+                 "("
+                 ^ String.sub text 1 (String.length text - 2)
+                 ^ ")"
                else text
              in
              let text =
