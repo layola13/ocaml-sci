@@ -1,0 +1,18 @@
+// Probe 07 (direct .rt, shim layer): Vec4::select / Vec3::select
+// exist in the shim but the converter parser currently rejects
+// `Vec4::select` in .rs input (select is a reserved word there;
+// 27 call sites in symplect3d src).  This probe compiles the
+// shim surface directly with rattle until the converter wall
+// falls; then it should become a .rs probe.
+pub mod glam;
+
+use glam::{Vec3, Vec4};
+
+pub fn main() {
+    let a = Vec4::new(1.0, 2.0, 3.0, 4.0);
+    let sel = Vec4::select(a.cmpgt(Vec4::splat(2.0)), a, Vec4::ZERO);
+    println!("{} {} {} {}", sel.x as i32, sel.y as i32, sel.z as i32, sel.w as i32);
+    let v = Vec3::new(-1.0, 2.0, -3.0);
+    let clamped = Vec3::select(v.cmpge(Vec3::ZERO), v, Vec3::ZERO);
+    println!("{} {} {}", clamped.x as i32, clamped.y as i32, clamped.z as i32);
+}

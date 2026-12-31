@@ -94,5 +94,37 @@ for rs in "$here"/probe*.rs; do
     fi
 done
 
+# Direct .rt probes (shim layer): compile as-is, no conversion.
+# Used for shim surface the converter parser cannot yet accept
+# from .rs input (e.g. Vec4::select); see probe07 header.
+for rt in "$here"/probe*.rt; do
+    [ -e "$rt" ] || continue
+    name=$(basename "$rt" .rt)
+    echo "== $name (direct .rt)"
+    cp "$rt" "$work/$name.rt"
+    cp "$here/../shims/glam.rt" "$work/glam.rt"
+    if ! build_and_run "$name"; then
+        echo "FAIL $name: rattle build failed"
+        cat "$work/$name.build.log"
+        fail=$((fail + 1))
+        continue
+    fi
+    "$work/$name.bin" >"$work/$name.out" 2>"$work/$name.err"
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "FAIL $name: run exit $rc"
+        cat "$work/$name.out" "$work/$name.err"
+        fail=$((fail + 1))
+    elif diff -u "$here/$name.expected" "$work/$name.out" \
+        >"$work/$name.diff"; then
+        echo "PASS $name"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $name: output differs"
+        cat "$work/$name.diff"
+        fail=$((fail + 1))
+    fi
+done
+
 echo "probes: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

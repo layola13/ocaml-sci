@@ -1,21 +1,76 @@
-// glam shim (rust2rattle first batch): Vec2 / Vec3 / DVec3 subset.
+// glam shim (rust2rattle): scalar subset covering the glam
+// surface symplect3d src actually uses (census 2026-12-31,
+// src/ 70 files; see shims/GLAM-CENSUS.md for counts).
 //
-// Hand-written replacement for the glam crate surface that
-// symplect3d uses (see CENSUS: Vec3/Vec2/DVec3 first).  No
-// vendoring.  symplect3d builds glam with
-// default-features=false + std, i.e. the scalar path, so plain
-// per-component f32/f64 arithmetic is the right shape; no SIMD.
-// Bit-exactness audit against glam's scalar formulas (e.g.
-// normalize division vs reciprocal multiply) is a later batch.
+// Hand-written replacement, no vendoring.  symplect3d builds
+// glam with default-features=false + std, i.e. the scalar path,
+// so plain per-component f32/f64 arithmetic is the right shape;
+// no SIMD.  Operation order follows glam's scalar formulas as
+// far as known; the unaudited list (normalize division vs
+// reciprocal multiply, dot summation order, from_angle /
+// from_axis_angle sin_cos pairing, any_orthonormal_vector
+// branch, Mat inverse adjugate order, Quat mul_vec3 form) is
+// registered in GLAM-CENSUS.md -- bit-exactness against glam
+// 0.30 scalar is NOT yet audited.
 //
 // Use: put this file in the output crate as `glam.rt`, declare
 // `pub mod glam;` in the crate root, and converted
 // `use glam::Vec3;` lines resolve here.
 
-use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
+use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, Div, DivAssign, Index, Mul, MulAssign, Neg, Not, Shr, Sub, SubAssign};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BVec2 { pub x: bool, pub y: bool }
+impl BVec2 {
+    pub const FALSE: Self = Self { x: false, y: false };
+    pub const TRUE: Self = Self { x: true, y: true };
+    pub fn new(x: bool, y: bool) -> Self { Self { x, y } }
+    pub fn splat(v: bool) -> Self { Self { x: v, y: v } }
+    pub fn all(self) -> bool { self.x && self.y }
+    pub fn any(self) -> bool { self.x || self.y }
+}
+impl BitAnd for BVec2 { type Output = Self; fn bitand(self, other: Self) -> Self { Self { x: self.x & other.x, y: self.y & other.y } } }
+impl BitOr for BVec2 { type Output = Self; fn bitor(self, other: Self) -> Self { Self { x: self.x | other.x, y: self.y | other.y } } }
+impl BitXor for BVec2 { type Output = Self; fn bitxor(self, other: Self) -> Self { Self { x: self.x ^ other.x, y: self.y ^ other.y } } }
+impl BitAndAssign for BVec2 { fn bitand_assign(&mut self, other: Self) { self.x &= other.x; self.y &= other.y; } }
+impl BitOrAssign for BVec2 { fn bitor_assign(&mut self, other: Self) { self.x |= other.x; self.y |= other.y; } }
+impl Not for BVec2 { type Output = Self; fn not(self) -> Self { Self { x: !self.x, y: !self.y } } }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BVec3 { pub x: bool, pub y: bool, pub z: bool }
+impl BVec3 {
+    pub const FALSE: Self = Self { x: false, y: false, z: false };
+    pub const TRUE: Self = Self { x: true, y: true, z: true };
+    pub fn new(x: bool, y: bool, z: bool) -> Self { Self { x, y, z } }
+    pub fn splat(v: bool) -> Self { Self { x: v, y: v, z: v } }
+    pub fn all(self) -> bool { self.x && self.y && self.z }
+    pub fn any(self) -> bool { self.x || self.y || self.z }
+}
+impl BitAnd for BVec3 { type Output = Self; fn bitand(self, other: Self) -> Self { Self { x: self.x & other.x, y: self.y & other.y, z: self.z & other.z } } }
+impl BitOr for BVec3 { type Output = Self; fn bitor(self, other: Self) -> Self { Self { x: self.x | other.x, y: self.y | other.y, z: self.z | other.z } } }
+impl BitXor for BVec3 { type Output = Self; fn bitxor(self, other: Self) -> Self { Self { x: self.x ^ other.x, y: self.y ^ other.y, z: self.z ^ other.z } } }
+impl BitAndAssign for BVec3 { fn bitand_assign(&mut self, other: Self) { self.x &= other.x; self.y &= other.y; self.z &= other.z; } }
+impl BitOrAssign for BVec3 { fn bitor_assign(&mut self, other: Self) { self.x |= other.x; self.y |= other.y; self.z |= other.z; } }
+impl Not for BVec3 { type Output = Self; fn not(self) -> Self { Self { x: !self.x, y: !self.y, z: !self.z } } }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BVec4 { pub x: bool, pub y: bool, pub z: bool, pub w: bool }
+impl BVec4 {
+    pub const FALSE: Self = Self { x: false, y: false, z: false, w: false };
+    pub const TRUE: Self = Self { x: true, y: true, z: true, w: true };
+    pub fn new(x: bool, y: bool, z: bool, w: bool) -> Self { Self { x, y, z, w } }
+    pub fn splat(v: bool) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub fn all(self) -> bool { self.x && self.y && self.z && self.w }
+    pub fn any(self) -> bool { self.x || self.y || self.z || self.w }
+}
+impl BitAnd for BVec4 { type Output = Self; fn bitand(self, other: Self) -> Self { Self { x: self.x & other.x, y: self.y & other.y, z: self.z & other.z, w: self.w & other.w } } }
+impl BitOr for BVec4 { type Output = Self; fn bitor(self, other: Self) -> Self { Self { x: self.x | other.x, y: self.y | other.y, z: self.z | other.z, w: self.w | other.w } } }
+impl BitXor for BVec4 { type Output = Self; fn bitxor(self, other: Self) -> Self { Self { x: self.x ^ other.x, y: self.y ^ other.y, z: self.z ^ other.z, w: self.w ^ other.w } } }
+impl BitAndAssign for BVec4 { fn bitand_assign(&mut self, other: Self) { self.x &= other.x; self.y &= other.y; self.z &= other.z; self.w &= other.w; } }
+impl BitOrAssign for BVec4 { fn bitor_assign(&mut self, other: Self) { self.x |= other.x; self.y |= other.y; self.z |= other.z; self.w |= other.w; } }
+impl Not for BVec4 { type Output = Self; fn not(self) -> Self { Self { x: !self.x, y: !self.y, z: !self.z, w: !self.w } } }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec2 {
     pub x: f32,
     pub y: f32,
@@ -24,171 +79,84 @@ pub struct Vec2 {
 impl Vec2 {
     pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
     pub const ONE: Self = Self { x: 1.0, y: 1.0 };
+    pub const NAN: Self = Self { x: f32::NAN, y: f32::NAN };
+    pub const INFINITY: Self = Self { x: f32::INFINITY, y: f32::INFINITY };
+    pub const NEG_INFINITY: Self = Self { x: f32::NEG_INFINITY, y: f32::NEG_INFINITY };
     pub const X: Self = Self { x: 1.0, y: 0.0 };
+    pub const NEG_X: Self = Self { x: -1.0, y: 0.0 };
     pub const Y: Self = Self { x: 0.0, y: 1.0 };
+    pub const NEG_Y: Self = Self { x: 0.0, y: -1.0 };
 
-    pub fn new(x: f32, y: f32) -> Self {
-        Self { x, y }
-    }
-
-    pub fn splat(v: f32) -> Self {
-        Self { x: v, y: v }
-    }
-
-    pub fn dot(self, other: Self) -> f32 {
-        self.x * other.x + self.y * other.y
-    }
-
-
-    pub fn length_squared(self) -> f32 {
-        self.dot(self)
-    }
-
-    pub fn length(self) -> f32 {
-        self.length_squared().sqrt()
-    }
-
-    pub fn normalize(self) -> Self {
-        self / self.length()
-    }
-
-    pub fn normalize_or_zero(self) -> Self {
-        let len = self.length();
-        if len > 0.0 { self / len } else { Self::ZERO }
-    }
-
-    pub fn distance(self, other: Self) -> f32 {
-        (self - other).length()
-    }
-
-    pub fn lerp(self, other: Self, t: f32) -> Self {
-        self + (other - self) * t
-    }
-
-    pub fn abs(self) -> Self {
-        Self { x: self.x.abs(), y: self.y.abs() }
-    }
-
-    pub fn min(self, other: Self) -> Self {
-        Self { x: self.x.min(other.x), y: self.y.min(other.y) }
-    }
-
-    pub fn max(self, other: Self) -> Self {
-        Self { x: self.x.max(other.x), y: self.y.max(other.y) }
-    }
-
-    pub fn clamp(self, min: Self, max: Self) -> Self {
-        Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y) }
-    }
-
-    pub fn to_array(self) -> [f32; 2] {
-        [self.x, self.y]
-    }
-
-
-    pub fn extend(self, z: f32) -> Vec3 {
-        Vec3 { x: self.x, y: self.y, z }
-    }
-
+    pub fn new(x: f32, y: f32) -> Self { Self { x, y } }
+    pub fn splat(v: f32) -> Self { Self { x: v, y: v } }
+    pub fn from_array(a: [f32; 2]) -> Self { Self { x: a[0], y: a[1] } }
+    pub fn from_slice(s: &[f32]) -> Self { Self { x: s[0], y: s[1] } }
+    pub fn to_array(self) -> [f32; 2] { [self.x, self.y] }
+    pub fn dot(self, other: Self) -> f32 { self.x * other.x + self.y * other.y }
+    pub fn length_squared(self) -> f32 { self.dot(self) }
+    pub fn length(self) -> f32 { self.length_squared().sqrt() }
+    pub fn length_recip(self) -> f32 { self.length().recip() }
+    pub fn normalize(self) -> Self { self / self.length() }
+    pub fn normalize_or_zero(self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { Self::ZERO } }
+    pub fn normalize_or(self, fallback: Self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { fallback } }
+    pub fn try_normalize(self) -> Option<Self> { let len = self.length(); if len > 0.0 && len.is_finite() { Some(self / len) } else { None } }
+    pub fn is_normalized(self) -> bool { (self.length_squared() - 1.0).abs() <= 1e-4 }
+    pub fn distance(self, other: Self) -> f32 { (self - other).length() }
+    pub fn distance_squared(self, other: Self) -> f32 { (self - other).length_squared() }
+    pub fn lerp(self, other: Self, t: f32) -> Self { self + (other - self) * t }
+    pub fn abs(self) -> Self { Self { x: self.x.abs(), y: self.y.abs() } }
+    pub fn floor(self) -> Self { Self { x: self.x.floor(), y: self.y.floor() } }
+    pub fn ceil(self) -> Self { Self { x: self.x.ceil(), y: self.y.ceil() } }
+    pub fn round(self) -> Self { Self { x: self.x.round(), y: self.y.round() } }
+    pub fn trunc(self) -> Self { Self { x: self.x.trunc(), y: self.y.trunc() } }
+    pub fn fract(self) -> Self { Self { x: self.x.fract(), y: self.y.fract() } }
+    pub fn signum(self) -> Self { Self { x: self.x.signum(), y: self.y.signum() } }
+    pub fn recip(self) -> Self { Self { x: self.x.recip(), y: self.y.recip() } }
+    pub fn min(self, other: Self) -> Self { Self { x: self.x.min(other.x), y: self.y.min(other.y) } }
+    pub fn max(self, other: Self) -> Self { Self { x: self.x.max(other.x), y: self.y.max(other.y) } }
+    pub fn clamp(self, min: Self, max: Self) -> Self { Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y) } }
+    pub fn clamp_length(self, min: f32, max: f32) -> Self { let len = self.length(); if len > max { self * (max / len) } else if len < min && len > 0.0 { self * (min / len) } else { self } }
+    pub fn min_element(self) -> f32 { self.x .min(self.y) }
+    pub fn max_element(self) -> f32 { self.x .max(self.y) }
+    pub fn element_sum(self) -> f32 { self.x + self.y }
+    pub fn element_product(self) -> f32 { self.x * self.y }
+    pub fn is_finite(self) -> bool { self.x.is_finite() && self.y.is_finite() }
+    pub fn is_nan(self) -> bool { self.x.is_nan() || self.y.is_nan() }
+    pub fn cmpeq(self, other: Self) -> BVec2 { BVec2 { x: self.x == other.x, y: self.y == other.y } }
+    pub fn cmpne(self, other: Self) -> BVec2 { BVec2 { x: self.x != other.x, y: self.y != other.y } }
+    pub fn cmpgt(self, other: Self) -> BVec2 { BVec2 { x: self.x > other.x, y: self.y > other.y } }
+    pub fn cmpge(self, other: Self) -> BVec2 { BVec2 { x: self.x >= other.x, y: self.y >= other.y } }
+    pub fn cmplt(self, other: Self) -> BVec2 { BVec2 { x: self.x < other.x, y: self.y < other.y } }
+    pub fn cmple(self, other: Self) -> BVec2 { BVec2 { x: self.x <= other.x, y: self.y <= other.y } }
+    pub fn select(mask: BVec2, if_true: Self, if_false: Self) -> Self { Self { x: if mask.x { if_true.x } else { if_false.x }, y: if mask.y { if_true.y } else { if_false.y } } }
 }
 
+impl Add<Self> for Vec2 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y } } }
+impl Add<f32> for Vec2 { type Output = Self; fn add(self, other: f32) -> Self { Self { x: self.x + other, y: self.y + other } } }
+impl Sub<Self> for Vec2 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y } } }
+impl Sub<f32> for Vec2 { type Output = Self; fn sub(self, other: f32) -> Self { Self { x: self.x - other, y: self.y - other } } }
+impl Mul<Self> for Vec2 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y } } }
+impl Mul<f32> for Vec2 { type Output = Self; fn mul(self, other: f32) -> Self { Self { x: self.x * other, y: self.y * other } } }
+impl Div<Self> for Vec2 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y } } }
+impl Div<f32> for Vec2 { type Output = Self; fn div(self, other: f32) -> Self { Self { x: self.x / other, y: self.y / other } } }
+impl Mul<Vec2> for f32 { type Output = Vec2; fn mul(self, other: Vec2) -> Vec2 { Vec2 { x: self * other.x, y: self * other.y } } }
+impl Add<Vec2> for f32 { type Output = Vec2; fn add(self, other: Vec2) -> Vec2 { Vec2 { x: self + other.x, y: self + other.y } } }
+impl Sub<Vec2> for f32 { type Output = Vec2; fn sub(self, other: Vec2) -> Vec2 { Vec2 { x: self - other.x, y: self - other.y } } }
+impl Div<Vec2> for f32 { type Output = Vec2; fn div(self, other: Vec2) -> Vec2 { Vec2 { x: self / other.x, y: self / other.y } } }
+impl Neg for Vec2 { type Output = Self; fn neg(self) -> Self { Self { x: -self.x, y: -self.y } } }
+impl AddAssign for Vec2 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; } }
+impl AddAssign<f32> for Vec2 { fn add_assign(&mut self, other: f32) { self.x += other; self.y += other; } }
+impl SubAssign for Vec2 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; } }
+impl SubAssign<f32> for Vec2 { fn sub_assign(&mut self, other: f32) { self.x -= other; self.y -= other; } }
+impl MulAssign for Vec2 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; } }
+impl MulAssign<f32> for Vec2 { fn mul_assign(&mut self, other: f32) { self.x *= other; self.y *= other; } }
+impl DivAssign for Vec2 { fn div_assign(&mut self, other: Self) { self.x /= other.x; self.y /= other.y; } }
+impl DivAssign<f32> for Vec2 { fn div_assign(&mut self, other: f32) { self.x /= other; self.y /= other; } }
+impl Index<usize> for Vec2 { type Output = f32; fn index(&self, i: usize) -> &f32 { match i { 0 => &self.x, 1 => &self.y, _ => panic!("index out of bounds") } } }
+impl From<[f32; 2]> for Vec2 { fn from(a: [f32; 2]) -> Self { Self::from_array(a) } }
+impl From<Vec2> for [f32; 2] { fn from(v: Vec2) -> Self { v.to_array() } }
 
-impl Add for Vec2 {
-    type Output = Self;
-    fn add(self, other: Self) -> Self {
-        Self { x: self.x + other.x, y: self.y + other.y }
-    }
-}
-
-
-impl Sub for Vec2 {
-    type Output = Self;
-    fn sub(self, other: Self) -> Self {
-        Self { x: self.x - other.x, y: self.y - other.y }
-    }
-}
-
-
-impl Mul for Vec2 {
-    type Output = Self;
-    fn mul(self, other: Self) -> Self {
-        Self { x: self.x * other.x, y: self.y * other.y }
-    }
-}
-
-
-impl Div for Vec2 {
-    type Output = Self;
-    fn div(self, other: Self) -> Self {
-        Self { x: self.x / other.x, y: self.y / other.y }
-    }
-}
-
-
-impl Mul<f32> for Vec2 {
-    type Output = Self;
-    fn mul(self, other: f32) -> Self {
-        Self { x: self.x * other, y: self.y * other }
-    }
-}
-
-
-impl Div<f32> for Vec2 {
-    type Output = Self;
-    fn div(self, other: f32) -> Self {
-        Self { x: self.x / other, y: self.y / other }
-    }
-}
-
-
-impl Mul<Vec2> for f32 {
-    type Output = Vec2;
-    fn mul(self, other: Vec2) -> Vec2 {
-        Vec2 { x: self * other.x, y: self * other.y }
-    }
-}
-
-impl Neg for Vec2 {
-    type Output = Self;
-    fn neg(self) -> Self {
-        Self { x: -self.x, y: -self.y }
-    }
-}
-
-
-impl AddAssign for Vec2 {
-    fn add_assign(&mut self, other: Self) {
-        self.x += other.x;
-        self.y += other.y;
-    }
-}
-
-
-impl SubAssign for Vec2 {
-    fn sub_assign(&mut self, other: Self) {
-        self.x -= other.x;
-        self.y -= other.y;
-    }
-}
-
-
-impl MulAssign<f32> for Vec2 {
-    fn mul_assign(&mut self, other: f32) {
-        self.x *= other;
-        self.y *= other;
-    }
-}
-
-
-impl DivAssign<f32> for Vec2 {
-    fn div_assign(&mut self, other: f32) {
-        self.x /= other;
-        self.y /= other;
-    }
-}
-
-
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec3 {
     pub x: f32,
     pub y: f32,
@@ -198,185 +166,271 @@ pub struct Vec3 {
 impl Vec3 {
     pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0 };
     pub const ONE: Self = Self { x: 1.0, y: 1.0, z: 1.0 };
+    pub const NAN: Self = Self { x: f32::NAN, y: f32::NAN, z: f32::NAN };
+    pub const INFINITY: Self = Self { x: f32::INFINITY, y: f32::INFINITY, z: f32::INFINITY };
+    pub const NEG_INFINITY: Self = Self { x: f32::NEG_INFINITY, y: f32::NEG_INFINITY, z: f32::NEG_INFINITY };
     pub const X: Self = Self { x: 1.0, y: 0.0, z: 0.0 };
+    pub const NEG_X: Self = Self { x: -1.0, y: 0.0, z: 0.0 };
     pub const Y: Self = Self { x: 0.0, y: 1.0, z: 0.0 };
+    pub const NEG_Y: Self = Self { x: 0.0, y: -1.0, z: 0.0 };
     pub const Z: Self = Self { x: 0.0, y: 0.0, z: 1.0 };
+    pub const NEG_Z: Self = Self { x: 0.0, y: 0.0, z: -1.0 };
+    pub const AXES: [Self; 3] = [Self::X, Self::Y, Self::Z];
 
-    pub fn new(x: f32, y: f32, z: f32) -> Self {
-        Self { x, y, z }
-    }
-
-    pub fn splat(v: f32) -> Self {
-        Self { x: v, y: v, z: v }
-    }
-
-    pub fn dot(self, other: Self) -> f32 {
-        self.x * other.x + self.y * other.y + self.z * other.z
-    }
-
-
-    pub fn cross(self, other: Self) -> Self {
-        Self {
-            x: self.y * other.z - self.z * other.y,
-            y: self.z * other.x - self.x * other.z,
-            z: self.x * other.y - self.y * other.x,
-        }
-    }
-
-
-    pub fn length_squared(self) -> f32 {
-        self.dot(self)
-    }
-
-    pub fn length(self) -> f32 {
-        self.length_squared().sqrt()
-    }
-
-    pub fn normalize(self) -> Self {
-        self / self.length()
-    }
-
-    pub fn normalize_or_zero(self) -> Self {
-        let len = self.length();
-        if len > 0.0 { self / len } else { Self::ZERO }
-    }
-
-    pub fn distance(self, other: Self) -> f32 {
-        (self - other).length()
-    }
-
-    pub fn lerp(self, other: Self, t: f32) -> Self {
-        self + (other - self) * t
-    }
-
-    pub fn abs(self) -> Self {
-        Self { x: self.x.abs(), y: self.y.abs(), z: self.z.abs() }
-    }
-
-    pub fn min(self, other: Self) -> Self {
-        Self { x: self.x.min(other.x), y: self.y.min(other.y), z: self.z.min(other.z) }
-    }
-
-    pub fn max(self, other: Self) -> Self {
-        Self { x: self.x.max(other.x), y: self.y.max(other.y), z: self.z.max(other.z) }
-    }
-
-    pub fn clamp(self, min: Self, max: Self) -> Self {
-        Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y), z: self.z.clamp(min.z, max.z) }
-    }
-
-    pub fn to_array(self) -> [f32; 3] {
-        [self.x, self.y, self.z]
-    }
-
-
-    pub fn truncate(self) -> Vec2 {
-        Vec2 { x: self.x, y: self.y }
-    }
-
+    pub fn new(x: f32, y: f32, z: f32) -> Self { Self { x, y, z } }
+    pub fn splat(v: f32) -> Self { Self { x: v, y: v, z: v } }
+    pub fn from_array(a: [f32; 3]) -> Self { Self { x: a[0], y: a[1], z: a[2] } }
+    pub fn from_slice(s: &[f32]) -> Self { Self { x: s[0], y: s[1], z: s[2] } }
+    pub fn to_array(self) -> [f32; 3] { [self.x, self.y, self.z] }
+    pub fn dot(self, other: Self) -> f32 { self.x * other.x + self.y * other.y + self.z * other.z }
+    pub fn cross(self, other: Self) -> Self { Self { x: self.y * other.z - self.z * other.y, y: self.z * other.x - self.x * other.z, z: self.x * other.y - self.y * other.x } }
+    pub fn length_squared(self) -> f32 { self.dot(self) }
+    pub fn length(self) -> f32 { self.length_squared().sqrt() }
+    pub fn length_recip(self) -> f32 { self.length().recip() }
+    pub fn normalize(self) -> Self { self / self.length() }
+    pub fn normalize_or_zero(self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { Self::ZERO } }
+    pub fn normalize_or(self, fallback: Self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { fallback } }
+    pub fn try_normalize(self) -> Option<Self> { let len = self.length(); if len > 0.0 && len.is_finite() { Some(self / len) } else { None } }
+    pub fn is_normalized(self) -> bool { (self.length_squared() - 1.0).abs() <= 1e-4 }
+    pub fn distance(self, other: Self) -> f32 { (self - other).length() }
+    pub fn distance_squared(self, other: Self) -> f32 { (self - other).length_squared() }
+    pub fn lerp(self, other: Self, t: f32) -> Self { self + (other - self) * t }
+    pub fn abs(self) -> Self { Self { x: self.x.abs(), y: self.y.abs(), z: self.z.abs() } }
+    pub fn floor(self) -> Self { Self { x: self.x.floor(), y: self.y.floor(), z: self.z.floor() } }
+    pub fn ceil(self) -> Self { Self { x: self.x.ceil(), y: self.y.ceil(), z: self.z.ceil() } }
+    pub fn round(self) -> Self { Self { x: self.x.round(), y: self.y.round(), z: self.z.round() } }
+    pub fn trunc(self) -> Self { Self { x: self.x.trunc(), y: self.y.trunc(), z: self.z.trunc() } }
+    pub fn fract(self) -> Self { Self { x: self.x.fract(), y: self.y.fract(), z: self.z.fract() } }
+    pub fn signum(self) -> Self { Self { x: self.x.signum(), y: self.y.signum(), z: self.z.signum() } }
+    pub fn recip(self) -> Self { Self { x: self.x.recip(), y: self.y.recip(), z: self.z.recip() } }
+    pub fn min(self, other: Self) -> Self { Self { x: self.x.min(other.x), y: self.y.min(other.y), z: self.z.min(other.z) } }
+    pub fn max(self, other: Self) -> Self { Self { x: self.x.max(other.x), y: self.y.max(other.y), z: self.z.max(other.z) } }
+    pub fn clamp(self, min: Self, max: Self) -> Self { Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y), z: self.z.clamp(min.z, max.z) } }
+    pub fn clamp_length(self, min: f32, max: f32) -> Self { let len = self.length(); if len > max { self * (max / len) } else if len < min && len > 0.0 { self * (min / len) } else { self } }
+    pub fn min_element(self) -> f32 { self.x .min(self.y .min(self.z)) }
+    pub fn max_element(self) -> f32 { self.x .max(self.y .max(self.z)) }
+    pub fn element_sum(self) -> f32 { self.x + self.y + self.z }
+    pub fn element_product(self) -> f32 { self.x * self.y * self.z }
+    pub fn is_finite(self) -> bool { self.x.is_finite() && self.y.is_finite() && self.z.is_finite() }
+    pub fn is_nan(self) -> bool { self.x.is_nan() || self.y.is_nan() || self.z.is_nan() }
+    pub fn cmpeq(self, other: Self) -> BVec3 { BVec3 { x: self.x == other.x, y: self.y == other.y, z: self.z == other.z } }
+    pub fn cmpne(self, other: Self) -> BVec3 { BVec3 { x: self.x != other.x, y: self.y != other.y, z: self.z != other.z } }
+    pub fn cmpgt(self, other: Self) -> BVec3 { BVec3 { x: self.x > other.x, y: self.y > other.y, z: self.z > other.z } }
+    pub fn cmpge(self, other: Self) -> BVec3 { BVec3 { x: self.x >= other.x, y: self.y >= other.y, z: self.z >= other.z } }
+    pub fn cmplt(self, other: Self) -> BVec3 { BVec3 { x: self.x < other.x, y: self.y < other.y, z: self.z < other.z } }
+    pub fn cmple(self, other: Self) -> BVec3 { BVec3 { x: self.x <= other.x, y: self.y <= other.y, z: self.z <= other.z } }
+    pub fn select(mask: BVec3, if_true: Self, if_false: Self) -> Self { Self { x: if mask.x { if_true.x } else { if_false.x }, y: if mask.y { if_true.y } else { if_false.y }, z: if mask.z { if_true.z } else { if_false.z } } }
+    pub fn reflect(self, normal: Self) -> Self { self - normal * (2.0 * self.dot(normal)) }
+    pub fn project_onto(self, rhs: Self) -> Self { rhs * (self.dot(rhs) / rhs.length_squared()) }
+    pub fn reject_from(self, rhs: Self) -> Self { self - self.project_onto(rhs) }
+    pub fn any_orthonormal_vector(self) -> Self { if self.x.abs() > self.y.abs() { Self::new(-self.z, 0.0, self.x).normalize() } else { Self::new(0.0, self.z, -self.y).normalize() } }
+    pub fn angle_between(self, other: Self) -> f32 { (self.dot(other) / (self.length() * other.length())).clamp(-1.0, 1.0).acos() }
 }
 
+impl Add<Self> for Vec3 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z } } }
+impl Add<f32> for Vec3 { type Output = Self; fn add(self, other: f32) -> Self { Self { x: self.x + other, y: self.y + other, z: self.z + other } } }
+impl Sub<Self> for Vec3 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z } } }
+impl Sub<f32> for Vec3 { type Output = Self; fn sub(self, other: f32) -> Self { Self { x: self.x - other, y: self.y - other, z: self.z - other } } }
+impl Mul<Self> for Vec3 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y, z: self.z * other.z } } }
+impl Mul<f32> for Vec3 { type Output = Self; fn mul(self, other: f32) -> Self { Self { x: self.x * other, y: self.y * other, z: self.z * other } } }
+impl Div<Self> for Vec3 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y, z: self.z / other.z } } }
+impl Div<f32> for Vec3 { type Output = Self; fn div(self, other: f32) -> Self { Self { x: self.x / other, y: self.y / other, z: self.z / other } } }
+impl Mul<Vec3> for f32 { type Output = Vec3; fn mul(self, other: Vec3) -> Vec3 { Vec3 { x: self * other.x, y: self * other.y, z: self * other.z } } }
+impl Add<Vec3> for f32 { type Output = Vec3; fn add(self, other: Vec3) -> Vec3 { Vec3 { x: self + other.x, y: self + other.y, z: self + other.z } } }
+impl Sub<Vec3> for f32 { type Output = Vec3; fn sub(self, other: Vec3) -> Vec3 { Vec3 { x: self - other.x, y: self - other.y, z: self - other.z } } }
+impl Div<Vec3> for f32 { type Output = Vec3; fn div(self, other: Vec3) -> Vec3 { Vec3 { x: self / other.x, y: self / other.y, z: self / other.z } } }
+impl Neg for Vec3 { type Output = Self; fn neg(self) -> Self { Self { x: -self.x, y: -self.y, z: -self.z } } }
+impl AddAssign for Vec3 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; self.z += other.z; } }
+impl AddAssign<f32> for Vec3 { fn add_assign(&mut self, other: f32) { self.x += other; self.y += other; self.z += other; } }
+impl SubAssign for Vec3 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; self.z -= other.z; } }
+impl SubAssign<f32> for Vec3 { fn sub_assign(&mut self, other: f32) { self.x -= other; self.y -= other; self.z -= other; } }
+impl MulAssign for Vec3 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; self.z *= other.z; } }
+impl MulAssign<f32> for Vec3 { fn mul_assign(&mut self, other: f32) { self.x *= other; self.y *= other; self.z *= other; } }
+impl DivAssign for Vec3 { fn div_assign(&mut self, other: Self) { self.x /= other.x; self.y /= other.y; self.z /= other.z; } }
+impl DivAssign<f32> for Vec3 { fn div_assign(&mut self, other: f32) { self.x /= other; self.y /= other; self.z /= other; } }
+impl Index<usize> for Vec3 { type Output = f32; fn index(&self, i: usize) -> &f32 { match i { 0 => &self.x, 1 => &self.y, 2 => &self.z, _ => panic!("index out of bounds") } } }
+impl From<[f32; 3]> for Vec3 { fn from(a: [f32; 3]) -> Self { Self::from_array(a) } }
+impl From<Vec3> for [f32; 3] { fn from(v: Vec3) -> Self { v.to_array() } }
 
-impl Add for Vec3 {
-    type Output = Self;
-    fn add(self, other: Self) -> Self {
-        Self { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vec4 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
 }
 
+impl Vec4 {
+    pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 0.0 };
+    pub const ONE: Self = Self { x: 1.0, y: 1.0, z: 1.0, w: 1.0 };
+    pub const NAN: Self = Self { x: f32::NAN, y: f32::NAN, z: f32::NAN, w: f32::NAN };
+    pub const INFINITY: Self = Self { x: f32::INFINITY, y: f32::INFINITY, z: f32::INFINITY, w: f32::INFINITY };
+    pub const NEG_INFINITY: Self = Self { x: f32::NEG_INFINITY, y: f32::NEG_INFINITY, z: f32::NEG_INFINITY, w: f32::NEG_INFINITY };
+    pub const X: Self = Self { x: 1.0, y: 0.0, z: 0.0, w: 0.0 };
+    pub const NEG_X: Self = Self { x: -1.0, y: 0.0, z: 0.0, w: 0.0 };
+    pub const Y: Self = Self { x: 0.0, y: 1.0, z: 0.0, w: 0.0 };
+    pub const NEG_Y: Self = Self { x: 0.0, y: -1.0, z: 0.0, w: 0.0 };
+    pub const Z: Self = Self { x: 0.0, y: 0.0, z: 1.0, w: 0.0 };
+    pub const NEG_Z: Self = Self { x: 0.0, y: 0.0, z: -1.0, w: 0.0 };
+    pub const W: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    pub const NEG_W: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: -1.0 };
 
-impl Sub for Vec3 {
-    type Output = Self;
-    fn sub(self, other: Self) -> Self {
-        Self { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z }
-    }
+    pub fn new(x: f32, y: f32, z: f32, w: f32) -> Self { Self { x, y, z, w } }
+    pub fn splat(v: f32) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub fn from_array(a: [f32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub fn from_slice(s: &[f32]) -> Self { Self { x: s[0], y: s[1], z: s[2], w: s[3] } }
+    pub fn to_array(self) -> [f32; 4] { [self.x, self.y, self.z, self.w] }
+    pub fn dot(self, other: Self) -> f32 { self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w }
+    pub fn length_squared(self) -> f32 { self.dot(self) }
+    pub fn length(self) -> f32 { self.length_squared().sqrt() }
+    pub fn length_recip(self) -> f32 { self.length().recip() }
+    pub fn normalize(self) -> Self { self / self.length() }
+    pub fn normalize_or_zero(self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { Self::ZERO } }
+    pub fn normalize_or(self, fallback: Self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { fallback } }
+    pub fn try_normalize(self) -> Option<Self> { let len = self.length(); if len > 0.0 && len.is_finite() { Some(self / len) } else { None } }
+    pub fn is_normalized(self) -> bool { (self.length_squared() - 1.0).abs() <= 1e-4 }
+    pub fn distance(self, other: Self) -> f32 { (self - other).length() }
+    pub fn distance_squared(self, other: Self) -> f32 { (self - other).length_squared() }
+    pub fn lerp(self, other: Self, t: f32) -> Self { self + (other - self) * t }
+    pub fn abs(self) -> Self { Self { x: self.x.abs(), y: self.y.abs(), z: self.z.abs(), w: self.w.abs() } }
+    pub fn floor(self) -> Self { Self { x: self.x.floor(), y: self.y.floor(), z: self.z.floor(), w: self.w.floor() } }
+    pub fn ceil(self) -> Self { Self { x: self.x.ceil(), y: self.y.ceil(), z: self.z.ceil(), w: self.w.ceil() } }
+    pub fn round(self) -> Self { Self { x: self.x.round(), y: self.y.round(), z: self.z.round(), w: self.w.round() } }
+    pub fn trunc(self) -> Self { Self { x: self.x.trunc(), y: self.y.trunc(), z: self.z.trunc(), w: self.w.trunc() } }
+    pub fn fract(self) -> Self { Self { x: self.x.fract(), y: self.y.fract(), z: self.z.fract(), w: self.w.fract() } }
+    pub fn signum(self) -> Self { Self { x: self.x.signum(), y: self.y.signum(), z: self.z.signum(), w: self.w.signum() } }
+    pub fn recip(self) -> Self { Self { x: self.x.recip(), y: self.y.recip(), z: self.z.recip(), w: self.w.recip() } }
+    pub fn min(self, other: Self) -> Self { Self { x: self.x.min(other.x), y: self.y.min(other.y), z: self.z.min(other.z), w: self.w.min(other.w) } }
+    pub fn max(self, other: Self) -> Self { Self { x: self.x.max(other.x), y: self.y.max(other.y), z: self.z.max(other.z), w: self.w.max(other.w) } }
+    pub fn clamp(self, min: Self, max: Self) -> Self { Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y), z: self.z.clamp(min.z, max.z), w: self.w.clamp(min.w, max.w) } }
+    pub fn clamp_length(self, min: f32, max: f32) -> Self { let len = self.length(); if len > max { self * (max / len) } else if len < min && len > 0.0 { self * (min / len) } else { self } }
+    pub fn min_element(self) -> f32 { self.x .min(self.y .min(self.z .min(self.w))) }
+    pub fn max_element(self) -> f32 { self.x .max(self.y .max(self.z .max(self.w))) }
+    pub fn element_sum(self) -> f32 { self.x + self.y + self.z + self.w }
+    pub fn element_product(self) -> f32 { self.x * self.y * self.z * self.w }
+    pub fn is_finite(self) -> bool { self.x.is_finite() && self.y.is_finite() && self.z.is_finite() && self.w.is_finite() }
+    pub fn is_nan(self) -> bool { self.x.is_nan() || self.y.is_nan() || self.z.is_nan() || self.w.is_nan() }
+    pub fn cmpeq(self, other: Self) -> BVec4 { BVec4 { x: self.x == other.x, y: self.y == other.y, z: self.z == other.z, w: self.w == other.w } }
+    pub fn cmpne(self, other: Self) -> BVec4 { BVec4 { x: self.x != other.x, y: self.y != other.y, z: self.z != other.z, w: self.w != other.w } }
+    pub fn cmpgt(self, other: Self) -> BVec4 { BVec4 { x: self.x > other.x, y: self.y > other.y, z: self.z > other.z, w: self.w > other.w } }
+    pub fn cmpge(self, other: Self) -> BVec4 { BVec4 { x: self.x >= other.x, y: self.y >= other.y, z: self.z >= other.z, w: self.w >= other.w } }
+    pub fn cmplt(self, other: Self) -> BVec4 { BVec4 { x: self.x < other.x, y: self.y < other.y, z: self.z < other.z, w: self.w < other.w } }
+    pub fn cmple(self, other: Self) -> BVec4 { BVec4 { x: self.x <= other.x, y: self.y <= other.y, z: self.z <= other.z, w: self.w <= other.w } }
+    pub fn select(mask: BVec4, if_true: Self, if_false: Self) -> Self { Self { x: if mask.x { if_true.x } else { if_false.x }, y: if mask.y { if_true.y } else { if_false.y }, z: if mask.z { if_true.z } else { if_false.z }, w: if mask.w { if_true.w } else { if_false.w } } }
 }
 
+impl Add<Self> for Vec4 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z, w: self.w + other.w } } }
+impl Add<f32> for Vec4 { type Output = Self; fn add(self, other: f32) -> Self { Self { x: self.x + other, y: self.y + other, z: self.z + other, w: self.w + other } } }
+impl Sub<Self> for Vec4 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z, w: self.w - other.w } } }
+impl Sub<f32> for Vec4 { type Output = Self; fn sub(self, other: f32) -> Self { Self { x: self.x - other, y: self.y - other, z: self.z - other, w: self.w - other } } }
+impl Mul<Self> for Vec4 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y, z: self.z * other.z, w: self.w * other.w } } }
+impl Mul<f32> for Vec4 { type Output = Self; fn mul(self, other: f32) -> Self { Self { x: self.x * other, y: self.y * other, z: self.z * other, w: self.w * other } } }
+impl Div<Self> for Vec4 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y, z: self.z / other.z, w: self.w / other.w } } }
+impl Div<f32> for Vec4 { type Output = Self; fn div(self, other: f32) -> Self { Self { x: self.x / other, y: self.y / other, z: self.z / other, w: self.w / other } } }
+impl Mul<Vec4> for f32 { type Output = Vec4; fn mul(self, other: Vec4) -> Vec4 { Vec4 { x: self * other.x, y: self * other.y, z: self * other.z, w: self * other.w } } }
+impl Add<Vec4> for f32 { type Output = Vec4; fn add(self, other: Vec4) -> Vec4 { Vec4 { x: self + other.x, y: self + other.y, z: self + other.z, w: self + other.w } } }
+impl Sub<Vec4> for f32 { type Output = Vec4; fn sub(self, other: Vec4) -> Vec4 { Vec4 { x: self - other.x, y: self - other.y, z: self - other.z, w: self - other.w } } }
+impl Div<Vec4> for f32 { type Output = Vec4; fn div(self, other: Vec4) -> Vec4 { Vec4 { x: self / other.x, y: self / other.y, z: self / other.z, w: self / other.w } } }
+impl Neg for Vec4 { type Output = Self; fn neg(self) -> Self { Self { x: -self.x, y: -self.y, z: -self.z, w: -self.w } } }
+impl AddAssign for Vec4 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; self.z += other.z; self.w += other.w; } }
+impl AddAssign<f32> for Vec4 { fn add_assign(&mut self, other: f32) { self.x += other; self.y += other; self.z += other; self.w += other; } }
+impl SubAssign for Vec4 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; self.z -= other.z; self.w -= other.w; } }
+impl SubAssign<f32> for Vec4 { fn sub_assign(&mut self, other: f32) { self.x -= other; self.y -= other; self.z -= other; self.w -= other; } }
+impl MulAssign for Vec4 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; self.z *= other.z; self.w *= other.w; } }
+impl MulAssign<f32> for Vec4 { fn mul_assign(&mut self, other: f32) { self.x *= other; self.y *= other; self.z *= other; self.w *= other; } }
+impl DivAssign for Vec4 { fn div_assign(&mut self, other: Self) { self.x /= other.x; self.y /= other.y; self.z /= other.z; self.w /= other.w; } }
+impl DivAssign<f32> for Vec4 { fn div_assign(&mut self, other: f32) { self.x /= other; self.y /= other; self.z /= other; self.w /= other; } }
+impl Index<usize> for Vec4 { type Output = f32; fn index(&self, i: usize) -> &f32 { match i { 0 => &self.x, 1 => &self.y, 2 => &self.z, 3 => &self.w, _ => panic!("index out of bounds") } } }
+impl From<[f32; 4]> for Vec4 { fn from(a: [f32; 4]) -> Self { Self::from_array(a) } }
+impl From<Vec4> for [f32; 4] { fn from(v: Vec4) -> Self { v.to_array() } }
 
-impl Mul for Vec3 {
-    type Output = Self;
-    fn mul(self, other: Self) -> Self {
-        Self { x: self.x * other.x, y: self.y * other.y, z: self.z * other.z }
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DVec2 {
+    pub x: f64,
+    pub y: f64,
 }
 
+impl DVec2 {
+    pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
+    pub const ONE: Self = Self { x: 1.0, y: 1.0 };
+    pub const NAN: Self = Self { x: f64::NAN, y: f64::NAN };
+    pub const INFINITY: Self = Self { x: f64::INFINITY, y: f64::INFINITY };
+    pub const NEG_INFINITY: Self = Self { x: f64::NEG_INFINITY, y: f64::NEG_INFINITY };
+    pub const X: Self = Self { x: 1.0, y: 0.0 };
+    pub const NEG_X: Self = Self { x: -1.0, y: 0.0 };
+    pub const Y: Self = Self { x: 0.0, y: 1.0 };
+    pub const NEG_Y: Self = Self { x: 0.0, y: -1.0 };
 
-impl Div for Vec3 {
-    type Output = Self;
-    fn div(self, other: Self) -> Self {
-        Self { x: self.x / other.x, y: self.y / other.y, z: self.z / other.z }
-    }
+    pub fn new(x: f64, y: f64) -> Self { Self { x, y } }
+    pub fn splat(v: f64) -> Self { Self { x: v, y: v } }
+    pub fn from_array(a: [f64; 2]) -> Self { Self { x: a[0], y: a[1] } }
+    pub fn from_slice(s: &[f64]) -> Self { Self { x: s[0], y: s[1] } }
+    pub fn to_array(self) -> [f64; 2] { [self.x, self.y] }
+    pub fn dot(self, other: Self) -> f64 { self.x * other.x + self.y * other.y }
+    pub fn length_squared(self) -> f64 { self.dot(self) }
+    pub fn length(self) -> f64 { self.length_squared().sqrt() }
+    pub fn length_recip(self) -> f64 { self.length().recip() }
+    pub fn normalize(self) -> Self { self / self.length() }
+    pub fn normalize_or_zero(self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { Self::ZERO } }
+    pub fn normalize_or(self, fallback: Self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { fallback } }
+    pub fn try_normalize(self) -> Option<Self> { let len = self.length(); if len > 0.0 && len.is_finite() { Some(self / len) } else { None } }
+    pub fn is_normalized(self) -> bool { (self.length_squared() - 1.0).abs() <= 1e-4 }
+    pub fn distance(self, other: Self) -> f64 { (self - other).length() }
+    pub fn distance_squared(self, other: Self) -> f64 { (self - other).length_squared() }
+    pub fn lerp(self, other: Self, t: f64) -> Self { self + (other - self) * t }
+    pub fn abs(self) -> Self { Self { x: self.x.abs(), y: self.y.abs() } }
+    pub fn floor(self) -> Self { Self { x: self.x.floor(), y: self.y.floor() } }
+    pub fn ceil(self) -> Self { Self { x: self.x.ceil(), y: self.y.ceil() } }
+    pub fn round(self) -> Self { Self { x: self.x.round(), y: self.y.round() } }
+    pub fn trunc(self) -> Self { Self { x: self.x.trunc(), y: self.y.trunc() } }
+    pub fn fract(self) -> Self { Self { x: self.x.fract(), y: self.y.fract() } }
+    pub fn signum(self) -> Self { Self { x: self.x.signum(), y: self.y.signum() } }
+    pub fn recip(self) -> Self { Self { x: self.x.recip(), y: self.y.recip() } }
+    pub fn min(self, other: Self) -> Self { Self { x: self.x.min(other.x), y: self.y.min(other.y) } }
+    pub fn max(self, other: Self) -> Self { Self { x: self.x.max(other.x), y: self.y.max(other.y) } }
+    pub fn clamp(self, min: Self, max: Self) -> Self { Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y) } }
+    pub fn clamp_length(self, min: f64, max: f64) -> Self { let len = self.length(); if len > max { self * (max / len) } else if len < min && len > 0.0 { self * (min / len) } else { self } }
+    pub fn min_element(self) -> f64 { self.x .min(self.y) }
+    pub fn max_element(self) -> f64 { self.x .max(self.y) }
+    pub fn element_sum(self) -> f64 { self.x + self.y }
+    pub fn element_product(self) -> f64 { self.x * self.y }
+    pub fn is_finite(self) -> bool { self.x.is_finite() && self.y.is_finite() }
+    pub fn is_nan(self) -> bool { self.x.is_nan() || self.y.is_nan() }
+    pub fn cmpeq(self, other: Self) -> BVec2 { BVec2 { x: self.x == other.x, y: self.y == other.y } }
+    pub fn cmpne(self, other: Self) -> BVec2 { BVec2 { x: self.x != other.x, y: self.y != other.y } }
+    pub fn cmpgt(self, other: Self) -> BVec2 { BVec2 { x: self.x > other.x, y: self.y > other.y } }
+    pub fn cmpge(self, other: Self) -> BVec2 { BVec2 { x: self.x >= other.x, y: self.y >= other.y } }
+    pub fn cmplt(self, other: Self) -> BVec2 { BVec2 { x: self.x < other.x, y: self.y < other.y } }
+    pub fn cmple(self, other: Self) -> BVec2 { BVec2 { x: self.x <= other.x, y: self.y <= other.y } }
+    pub fn select(mask: BVec2, if_true: Self, if_false: Self) -> Self { Self { x: if mask.x { if_true.x } else { if_false.x }, y: if mask.y { if_true.y } else { if_false.y } } }
 }
 
+impl Add<Self> for DVec2 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y } } }
+impl Add<f64> for DVec2 { type Output = Self; fn add(self, other: f64) -> Self { Self { x: self.x + other, y: self.y + other } } }
+impl Sub<Self> for DVec2 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y } } }
+impl Sub<f64> for DVec2 { type Output = Self; fn sub(self, other: f64) -> Self { Self { x: self.x - other, y: self.y - other } } }
+impl Mul<Self> for DVec2 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y } } }
+impl Mul<f64> for DVec2 { type Output = Self; fn mul(self, other: f64) -> Self { Self { x: self.x * other, y: self.y * other } } }
+impl Div<Self> for DVec2 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y } } }
+impl Div<f64> for DVec2 { type Output = Self; fn div(self, other: f64) -> Self { Self { x: self.x / other, y: self.y / other } } }
+impl Mul<DVec2> for f64 { type Output = DVec2; fn mul(self, other: DVec2) -> DVec2 { DVec2 { x: self * other.x, y: self * other.y } } }
+impl Add<DVec2> for f64 { type Output = DVec2; fn add(self, other: DVec2) -> DVec2 { DVec2 { x: self + other.x, y: self + other.y } } }
+impl Sub<DVec2> for f64 { type Output = DVec2; fn sub(self, other: DVec2) -> DVec2 { DVec2 { x: self - other.x, y: self - other.y } } }
+impl Div<DVec2> for f64 { type Output = DVec2; fn div(self, other: DVec2) -> DVec2 { DVec2 { x: self / other.x, y: self / other.y } } }
+impl Neg for DVec2 { type Output = Self; fn neg(self) -> Self { Self { x: -self.x, y: -self.y } } }
+impl AddAssign for DVec2 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; } }
+impl AddAssign<f64> for DVec2 { fn add_assign(&mut self, other: f64) { self.x += other; self.y += other; } }
+impl SubAssign for DVec2 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; } }
+impl SubAssign<f64> for DVec2 { fn sub_assign(&mut self, other: f64) { self.x -= other; self.y -= other; } }
+impl MulAssign for DVec2 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; } }
+impl MulAssign<f64> for DVec2 { fn mul_assign(&mut self, other: f64) { self.x *= other; self.y *= other; } }
+impl DivAssign for DVec2 { fn div_assign(&mut self, other: Self) { self.x /= other.x; self.y /= other.y; } }
+impl DivAssign<f64> for DVec2 { fn div_assign(&mut self, other: f64) { self.x /= other; self.y /= other; } }
+impl Index<usize> for DVec2 { type Output = f64; fn index(&self, i: usize) -> &f64 { match i { 0 => &self.x, 1 => &self.y, _ => panic!("index out of bounds") } } }
+impl From<[f64; 2]> for DVec2 { fn from(a: [f64; 2]) -> Self { Self::from_array(a) } }
+impl From<DVec2> for [f64; 2] { fn from(v: DVec2) -> Self { v.to_array() } }
 
-impl Mul<f32> for Vec3 {
-    type Output = Self;
-    fn mul(self, other: f32) -> Self {
-        Self { x: self.x * other, y: self.y * other, z: self.z * other }
-    }
-}
-
-
-impl Div<f32> for Vec3 {
-    type Output = Self;
-    fn div(self, other: f32) -> Self {
-        Self { x: self.x / other, y: self.y / other, z: self.z / other }
-    }
-}
-
-
-impl Mul<Vec3> for f32 {
-    type Output = Vec3;
-    fn mul(self, other: Vec3) -> Vec3 {
-        Vec3 { x: self * other.x, y: self * other.y, z: self * other.z }
-    }
-}
-
-impl Neg for Vec3 {
-    type Output = Self;
-    fn neg(self) -> Self {
-        Self { x: -self.x, y: -self.y, z: -self.z }
-    }
-}
-
-
-impl AddAssign for Vec3 {
-    fn add_assign(&mut self, other: Self) {
-        self.x += other.x;
-        self.y += other.y;
-        self.z += other.z;
-    }
-}
-
-
-impl SubAssign for Vec3 {
-    fn sub_assign(&mut self, other: Self) {
-        self.x -= other.x;
-        self.y -= other.y;
-        self.z -= other.z;
-    }
-}
-
-
-impl MulAssign<f32> for Vec3 {
-    fn mul_assign(&mut self, other: f32) {
-        self.x *= other;
-        self.y *= other;
-        self.z *= other;
-    }
-}
-
-
-impl DivAssign<f32> for Vec3 {
-    fn div_assign(&mut self, other: f32) {
-        self.x /= other;
-        self.y /= other;
-        self.z /= other;
-    }
-}
-
-
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DVec3 {
     pub x: f64,
     pub y: f64,
@@ -386,174 +440,1015 @@ pub struct DVec3 {
 impl DVec3 {
     pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0 };
     pub const ONE: Self = Self { x: 1.0, y: 1.0, z: 1.0 };
+    pub const NAN: Self = Self { x: f64::NAN, y: f64::NAN, z: f64::NAN };
+    pub const INFINITY: Self = Self { x: f64::INFINITY, y: f64::INFINITY, z: f64::INFINITY };
+    pub const NEG_INFINITY: Self = Self { x: f64::NEG_INFINITY, y: f64::NEG_INFINITY, z: f64::NEG_INFINITY };
     pub const X: Self = Self { x: 1.0, y: 0.0, z: 0.0 };
+    pub const NEG_X: Self = Self { x: -1.0, y: 0.0, z: 0.0 };
     pub const Y: Self = Self { x: 0.0, y: 1.0, z: 0.0 };
+    pub const NEG_Y: Self = Self { x: 0.0, y: -1.0, z: 0.0 };
     pub const Z: Self = Self { x: 0.0, y: 0.0, z: 1.0 };
+    pub const NEG_Z: Self = Self { x: 0.0, y: 0.0, z: -1.0 };
+    pub const AXES: [Self; 3] = [Self::X, Self::Y, Self::Z];
 
-    pub fn new(x: f64, y: f64, z: f64) -> Self {
-        Self { x, y, z }
-    }
-
-    pub fn splat(v: f64) -> Self {
-        Self { x: v, y: v, z: v }
-    }
-
-    pub fn dot(self, other: Self) -> f64 {
-        self.x * other.x + self.y * other.y + self.z * other.z
-    }
-
-
-    pub fn cross(self, other: Self) -> Self {
-        Self {
-            x: self.y * other.z - self.z * other.y,
-            y: self.z * other.x - self.x * other.z,
-            z: self.x * other.y - self.y * other.x,
-        }
-    }
-
-
-    pub fn length_squared(self) -> f64 {
-        self.dot(self)
-    }
-
-    pub fn length(self) -> f64 {
-        self.length_squared().sqrt()
-    }
-
-    pub fn normalize(self) -> Self {
-        self / self.length()
-    }
-
-    pub fn normalize_or_zero(self) -> Self {
-        let len = self.length();
-        if len > 0.0 { self / len } else { Self::ZERO }
-    }
-
-    pub fn distance(self, other: Self) -> f64 {
-        (self - other).length()
-    }
-
-    pub fn lerp(self, other: Self, t: f64) -> Self {
-        self + (other - self) * t
-    }
-
-    pub fn abs(self) -> Self {
-        Self { x: self.x.abs(), y: self.y.abs(), z: self.z.abs() }
-    }
-
-    pub fn min(self, other: Self) -> Self {
-        Self { x: self.x.min(other.x), y: self.y.min(other.y), z: self.z.min(other.z) }
-    }
-
-    pub fn max(self, other: Self) -> Self {
-        Self { x: self.x.max(other.x), y: self.y.max(other.y), z: self.z.max(other.z) }
-    }
-
-    pub fn clamp(self, min: Self, max: Self) -> Self {
-        Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y), z: self.z.clamp(min.z, max.z) }
-    }
-
-    pub fn to_array(self) -> [f64; 3] {
-        [self.x, self.y, self.z]
-    }
-
+    pub fn new(x: f64, y: f64, z: f64) -> Self { Self { x, y, z } }
+    pub fn splat(v: f64) -> Self { Self { x: v, y: v, z: v } }
+    pub fn from_array(a: [f64; 3]) -> Self { Self { x: a[0], y: a[1], z: a[2] } }
+    pub fn from_slice(s: &[f64]) -> Self { Self { x: s[0], y: s[1], z: s[2] } }
+    pub fn to_array(self) -> [f64; 3] { [self.x, self.y, self.z] }
+    pub fn dot(self, other: Self) -> f64 { self.x * other.x + self.y * other.y + self.z * other.z }
+    pub fn cross(self, other: Self) -> Self { Self { x: self.y * other.z - self.z * other.y, y: self.z * other.x - self.x * other.z, z: self.x * other.y - self.y * other.x } }
+    pub fn length_squared(self) -> f64 { self.dot(self) }
+    pub fn length(self) -> f64 { self.length_squared().sqrt() }
+    pub fn length_recip(self) -> f64 { self.length().recip() }
+    pub fn normalize(self) -> Self { self / self.length() }
+    pub fn normalize_or_zero(self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { Self::ZERO } }
+    pub fn normalize_or(self, fallback: Self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { fallback } }
+    pub fn try_normalize(self) -> Option<Self> { let len = self.length(); if len > 0.0 && len.is_finite() { Some(self / len) } else { None } }
+    pub fn is_normalized(self) -> bool { (self.length_squared() - 1.0).abs() <= 1e-4 }
+    pub fn distance(self, other: Self) -> f64 { (self - other).length() }
+    pub fn distance_squared(self, other: Self) -> f64 { (self - other).length_squared() }
+    pub fn lerp(self, other: Self, t: f64) -> Self { self + (other - self) * t }
+    pub fn abs(self) -> Self { Self { x: self.x.abs(), y: self.y.abs(), z: self.z.abs() } }
+    pub fn floor(self) -> Self { Self { x: self.x.floor(), y: self.y.floor(), z: self.z.floor() } }
+    pub fn ceil(self) -> Self { Self { x: self.x.ceil(), y: self.y.ceil(), z: self.z.ceil() } }
+    pub fn round(self) -> Self { Self { x: self.x.round(), y: self.y.round(), z: self.z.round() } }
+    pub fn trunc(self) -> Self { Self { x: self.x.trunc(), y: self.y.trunc(), z: self.z.trunc() } }
+    pub fn fract(self) -> Self { Self { x: self.x.fract(), y: self.y.fract(), z: self.z.fract() } }
+    pub fn signum(self) -> Self { Self { x: self.x.signum(), y: self.y.signum(), z: self.z.signum() } }
+    pub fn recip(self) -> Self { Self { x: self.x.recip(), y: self.y.recip(), z: self.z.recip() } }
+    pub fn min(self, other: Self) -> Self { Self { x: self.x.min(other.x), y: self.y.min(other.y), z: self.z.min(other.z) } }
+    pub fn max(self, other: Self) -> Self { Self { x: self.x.max(other.x), y: self.y.max(other.y), z: self.z.max(other.z) } }
+    pub fn clamp(self, min: Self, max: Self) -> Self { Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y), z: self.z.clamp(min.z, max.z) } }
+    pub fn clamp_length(self, min: f64, max: f64) -> Self { let len = self.length(); if len > max { self * (max / len) } else if len < min && len > 0.0 { self * (min / len) } else { self } }
+    pub fn min_element(self) -> f64 { self.x .min(self.y .min(self.z)) }
+    pub fn max_element(self) -> f64 { self.x .max(self.y .max(self.z)) }
+    pub fn element_sum(self) -> f64 { self.x + self.y + self.z }
+    pub fn element_product(self) -> f64 { self.x * self.y * self.z }
+    pub fn is_finite(self) -> bool { self.x.is_finite() && self.y.is_finite() && self.z.is_finite() }
+    pub fn is_nan(self) -> bool { self.x.is_nan() || self.y.is_nan() || self.z.is_nan() }
+    pub fn cmpeq(self, other: Self) -> BVec3 { BVec3 { x: self.x == other.x, y: self.y == other.y, z: self.z == other.z } }
+    pub fn cmpne(self, other: Self) -> BVec3 { BVec3 { x: self.x != other.x, y: self.y != other.y, z: self.z != other.z } }
+    pub fn cmpgt(self, other: Self) -> BVec3 { BVec3 { x: self.x > other.x, y: self.y > other.y, z: self.z > other.z } }
+    pub fn cmpge(self, other: Self) -> BVec3 { BVec3 { x: self.x >= other.x, y: self.y >= other.y, z: self.z >= other.z } }
+    pub fn cmplt(self, other: Self) -> BVec3 { BVec3 { x: self.x < other.x, y: self.y < other.y, z: self.z < other.z } }
+    pub fn cmple(self, other: Self) -> BVec3 { BVec3 { x: self.x <= other.x, y: self.y <= other.y, z: self.z <= other.z } }
+    pub fn select(mask: BVec3, if_true: Self, if_false: Self) -> Self { Self { x: if mask.x { if_true.x } else { if_false.x }, y: if mask.y { if_true.y } else { if_false.y }, z: if mask.z { if_true.z } else { if_false.z } } }
+    pub fn reflect(self, normal: Self) -> Self { self - normal * (2.0 * self.dot(normal)) }
+    pub fn project_onto(self, rhs: Self) -> Self { rhs * (self.dot(rhs) / rhs.length_squared()) }
+    pub fn reject_from(self, rhs: Self) -> Self { self - self.project_onto(rhs) }
+    pub fn any_orthonormal_vector(self) -> Self { if self.x.abs() > self.y.abs() { Self::new(-self.z, 0.0, self.x).normalize() } else { Self::new(0.0, self.z, -self.y).normalize() } }
+    pub fn angle_between(self, other: Self) -> f64 { (self.dot(other) / (self.length() * other.length())).clamp(-1.0, 1.0).acos() }
 }
 
+impl Add<Self> for DVec3 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z } } }
+impl Add<f64> for DVec3 { type Output = Self; fn add(self, other: f64) -> Self { Self { x: self.x + other, y: self.y + other, z: self.z + other } } }
+impl Sub<Self> for DVec3 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z } } }
+impl Sub<f64> for DVec3 { type Output = Self; fn sub(self, other: f64) -> Self { Self { x: self.x - other, y: self.y - other, z: self.z - other } } }
+impl Mul<Self> for DVec3 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y, z: self.z * other.z } } }
+impl Mul<f64> for DVec3 { type Output = Self; fn mul(self, other: f64) -> Self { Self { x: self.x * other, y: self.y * other, z: self.z * other } } }
+impl Div<Self> for DVec3 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y, z: self.z / other.z } } }
+impl Div<f64> for DVec3 { type Output = Self; fn div(self, other: f64) -> Self { Self { x: self.x / other, y: self.y / other, z: self.z / other } } }
+impl Mul<DVec3> for f64 { type Output = DVec3; fn mul(self, other: DVec3) -> DVec3 { DVec3 { x: self * other.x, y: self * other.y, z: self * other.z } } }
+impl Add<DVec3> for f64 { type Output = DVec3; fn add(self, other: DVec3) -> DVec3 { DVec3 { x: self + other.x, y: self + other.y, z: self + other.z } } }
+impl Sub<DVec3> for f64 { type Output = DVec3; fn sub(self, other: DVec3) -> DVec3 { DVec3 { x: self - other.x, y: self - other.y, z: self - other.z } } }
+impl Div<DVec3> for f64 { type Output = DVec3; fn div(self, other: DVec3) -> DVec3 { DVec3 { x: self / other.x, y: self / other.y, z: self / other.z } } }
+impl Neg for DVec3 { type Output = Self; fn neg(self) -> Self { Self { x: -self.x, y: -self.y, z: -self.z } } }
+impl AddAssign for DVec3 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; self.z += other.z; } }
+impl AddAssign<f64> for DVec3 { fn add_assign(&mut self, other: f64) { self.x += other; self.y += other; self.z += other; } }
+impl SubAssign for DVec3 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; self.z -= other.z; } }
+impl SubAssign<f64> for DVec3 { fn sub_assign(&mut self, other: f64) { self.x -= other; self.y -= other; self.z -= other; } }
+impl MulAssign for DVec3 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; self.z *= other.z; } }
+impl MulAssign<f64> for DVec3 { fn mul_assign(&mut self, other: f64) { self.x *= other; self.y *= other; self.z *= other; } }
+impl DivAssign for DVec3 { fn div_assign(&mut self, other: Self) { self.x /= other.x; self.y /= other.y; self.z /= other.z; } }
+impl DivAssign<f64> for DVec3 { fn div_assign(&mut self, other: f64) { self.x /= other; self.y /= other; self.z /= other; } }
+impl Index<usize> for DVec3 { type Output = f64; fn index(&self, i: usize) -> &f64 { match i { 0 => &self.x, 1 => &self.y, 2 => &self.z, _ => panic!("index out of bounds") } } }
+impl From<[f64; 3]> for DVec3 { fn from(a: [f64; 3]) -> Self { Self::from_array(a) } }
+impl From<DVec3> for [f64; 3] { fn from(v: DVec3) -> Self { v.to_array() } }
 
-impl Add for DVec3 {
-    type Output = Self;
-    fn add(self, other: Self) -> Self {
-        Self { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DVec4 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub w: f64,
 }
 
+impl DVec4 {
+    pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 0.0 };
+    pub const ONE: Self = Self { x: 1.0, y: 1.0, z: 1.0, w: 1.0 };
+    pub const NAN: Self = Self { x: f64::NAN, y: f64::NAN, z: f64::NAN, w: f64::NAN };
+    pub const INFINITY: Self = Self { x: f64::INFINITY, y: f64::INFINITY, z: f64::INFINITY, w: f64::INFINITY };
+    pub const NEG_INFINITY: Self = Self { x: f64::NEG_INFINITY, y: f64::NEG_INFINITY, z: f64::NEG_INFINITY, w: f64::NEG_INFINITY };
+    pub const X: Self = Self { x: 1.0, y: 0.0, z: 0.0, w: 0.0 };
+    pub const NEG_X: Self = Self { x: -1.0, y: 0.0, z: 0.0, w: 0.0 };
+    pub const Y: Self = Self { x: 0.0, y: 1.0, z: 0.0, w: 0.0 };
+    pub const NEG_Y: Self = Self { x: 0.0, y: -1.0, z: 0.0, w: 0.0 };
+    pub const Z: Self = Self { x: 0.0, y: 0.0, z: 1.0, w: 0.0 };
+    pub const NEG_Z: Self = Self { x: 0.0, y: 0.0, z: -1.0, w: 0.0 };
+    pub const W: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    pub const NEG_W: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: -1.0 };
 
-impl Sub for DVec3 {
-    type Output = Self;
-    fn sub(self, other: Self) -> Self {
-        Self { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z }
-    }
+    pub fn new(x: f64, y: f64, z: f64, w: f64) -> Self { Self { x, y, z, w } }
+    pub fn splat(v: f64) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub fn from_array(a: [f64; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub fn from_slice(s: &[f64]) -> Self { Self { x: s[0], y: s[1], z: s[2], w: s[3] } }
+    pub fn to_array(self) -> [f64; 4] { [self.x, self.y, self.z, self.w] }
+    pub fn dot(self, other: Self) -> f64 { self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w }
+    pub fn length_squared(self) -> f64 { self.dot(self) }
+    pub fn length(self) -> f64 { self.length_squared().sqrt() }
+    pub fn length_recip(self) -> f64 { self.length().recip() }
+    pub fn normalize(self) -> Self { self / self.length() }
+    pub fn normalize_or_zero(self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { Self::ZERO } }
+    pub fn normalize_or(self, fallback: Self) -> Self { let len = self.length(); if len > 0.0 { self / len } else { fallback } }
+    pub fn try_normalize(self) -> Option<Self> { let len = self.length(); if len > 0.0 && len.is_finite() { Some(self / len) } else { None } }
+    pub fn is_normalized(self) -> bool { (self.length_squared() - 1.0).abs() <= 1e-4 }
+    pub fn distance(self, other: Self) -> f64 { (self - other).length() }
+    pub fn distance_squared(self, other: Self) -> f64 { (self - other).length_squared() }
+    pub fn lerp(self, other: Self, t: f64) -> Self { self + (other - self) * t }
+    pub fn abs(self) -> Self { Self { x: self.x.abs(), y: self.y.abs(), z: self.z.abs(), w: self.w.abs() } }
+    pub fn floor(self) -> Self { Self { x: self.x.floor(), y: self.y.floor(), z: self.z.floor(), w: self.w.floor() } }
+    pub fn ceil(self) -> Self { Self { x: self.x.ceil(), y: self.y.ceil(), z: self.z.ceil(), w: self.w.ceil() } }
+    pub fn round(self) -> Self { Self { x: self.x.round(), y: self.y.round(), z: self.z.round(), w: self.w.round() } }
+    pub fn trunc(self) -> Self { Self { x: self.x.trunc(), y: self.y.trunc(), z: self.z.trunc(), w: self.w.trunc() } }
+    pub fn fract(self) -> Self { Self { x: self.x.fract(), y: self.y.fract(), z: self.z.fract(), w: self.w.fract() } }
+    pub fn signum(self) -> Self { Self { x: self.x.signum(), y: self.y.signum(), z: self.z.signum(), w: self.w.signum() } }
+    pub fn recip(self) -> Self { Self { x: self.x.recip(), y: self.y.recip(), z: self.z.recip(), w: self.w.recip() } }
+    pub fn min(self, other: Self) -> Self { Self { x: self.x.min(other.x), y: self.y.min(other.y), z: self.z.min(other.z), w: self.w.min(other.w) } }
+    pub fn max(self, other: Self) -> Self { Self { x: self.x.max(other.x), y: self.y.max(other.y), z: self.z.max(other.z), w: self.w.max(other.w) } }
+    pub fn clamp(self, min: Self, max: Self) -> Self { Self { x: self.x.clamp(min.x, max.x), y: self.y.clamp(min.y, max.y), z: self.z.clamp(min.z, max.z), w: self.w.clamp(min.w, max.w) } }
+    pub fn clamp_length(self, min: f64, max: f64) -> Self { let len = self.length(); if len > max { self * (max / len) } else if len < min && len > 0.0 { self * (min / len) } else { self } }
+    pub fn min_element(self) -> f64 { self.x .min(self.y .min(self.z .min(self.w))) }
+    pub fn max_element(self) -> f64 { self.x .max(self.y .max(self.z .max(self.w))) }
+    pub fn element_sum(self) -> f64 { self.x + self.y + self.z + self.w }
+    pub fn element_product(self) -> f64 { self.x * self.y * self.z * self.w }
+    pub fn is_finite(self) -> bool { self.x.is_finite() && self.y.is_finite() && self.z.is_finite() && self.w.is_finite() }
+    pub fn is_nan(self) -> bool { self.x.is_nan() || self.y.is_nan() || self.z.is_nan() || self.w.is_nan() }
+    pub fn cmpeq(self, other: Self) -> BVec4 { BVec4 { x: self.x == other.x, y: self.y == other.y, z: self.z == other.z, w: self.w == other.w } }
+    pub fn cmpne(self, other: Self) -> BVec4 { BVec4 { x: self.x != other.x, y: self.y != other.y, z: self.z != other.z, w: self.w != other.w } }
+    pub fn cmpgt(self, other: Self) -> BVec4 { BVec4 { x: self.x > other.x, y: self.y > other.y, z: self.z > other.z, w: self.w > other.w } }
+    pub fn cmpge(self, other: Self) -> BVec4 { BVec4 { x: self.x >= other.x, y: self.y >= other.y, z: self.z >= other.z, w: self.w >= other.w } }
+    pub fn cmplt(self, other: Self) -> BVec4 { BVec4 { x: self.x < other.x, y: self.y < other.y, z: self.z < other.z, w: self.w < other.w } }
+    pub fn cmple(self, other: Self) -> BVec4 { BVec4 { x: self.x <= other.x, y: self.y <= other.y, z: self.z <= other.z, w: self.w <= other.w } }
+    pub fn select(mask: BVec4, if_true: Self, if_false: Self) -> Self { Self { x: if mask.x { if_true.x } else { if_false.x }, y: if mask.y { if_true.y } else { if_false.y }, z: if mask.z { if_true.z } else { if_false.z }, w: if mask.w { if_true.w } else { if_false.w } } }
 }
 
+impl Add<Self> for DVec4 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z, w: self.w + other.w } } }
+impl Add<f64> for DVec4 { type Output = Self; fn add(self, other: f64) -> Self { Self { x: self.x + other, y: self.y + other, z: self.z + other, w: self.w + other } } }
+impl Sub<Self> for DVec4 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z, w: self.w - other.w } } }
+impl Sub<f64> for DVec4 { type Output = Self; fn sub(self, other: f64) -> Self { Self { x: self.x - other, y: self.y - other, z: self.z - other, w: self.w - other } } }
+impl Mul<Self> for DVec4 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y, z: self.z * other.z, w: self.w * other.w } } }
+impl Mul<f64> for DVec4 { type Output = Self; fn mul(self, other: f64) -> Self { Self { x: self.x * other, y: self.y * other, z: self.z * other, w: self.w * other } } }
+impl Div<Self> for DVec4 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y, z: self.z / other.z, w: self.w / other.w } } }
+impl Div<f64> for DVec4 { type Output = Self; fn div(self, other: f64) -> Self { Self { x: self.x / other, y: self.y / other, z: self.z / other, w: self.w / other } } }
+impl Mul<DVec4> for f64 { type Output = DVec4; fn mul(self, other: DVec4) -> DVec4 { DVec4 { x: self * other.x, y: self * other.y, z: self * other.z, w: self * other.w } } }
+impl Add<DVec4> for f64 { type Output = DVec4; fn add(self, other: DVec4) -> DVec4 { DVec4 { x: self + other.x, y: self + other.y, z: self + other.z, w: self + other.w } } }
+impl Sub<DVec4> for f64 { type Output = DVec4; fn sub(self, other: DVec4) -> DVec4 { DVec4 { x: self - other.x, y: self - other.y, z: self - other.z, w: self - other.w } } }
+impl Div<DVec4> for f64 { type Output = DVec4; fn div(self, other: DVec4) -> DVec4 { DVec4 { x: self / other.x, y: self / other.y, z: self / other.z, w: self / other.w } } }
+impl Neg for DVec4 { type Output = Self; fn neg(self) -> Self { Self { x: -self.x, y: -self.y, z: -self.z, w: -self.w } } }
+impl AddAssign for DVec4 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; self.z += other.z; self.w += other.w; } }
+impl AddAssign<f64> for DVec4 { fn add_assign(&mut self, other: f64) { self.x += other; self.y += other; self.z += other; self.w += other; } }
+impl SubAssign for DVec4 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; self.z -= other.z; self.w -= other.w; } }
+impl SubAssign<f64> for DVec4 { fn sub_assign(&mut self, other: f64) { self.x -= other; self.y -= other; self.z -= other; self.w -= other; } }
+impl MulAssign for DVec4 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; self.z *= other.z; self.w *= other.w; } }
+impl MulAssign<f64> for DVec4 { fn mul_assign(&mut self, other: f64) { self.x *= other; self.y *= other; self.z *= other; self.w *= other; } }
+impl DivAssign for DVec4 { fn div_assign(&mut self, other: Self) { self.x /= other.x; self.y /= other.y; self.z /= other.z; self.w /= other.w; } }
+impl DivAssign<f64> for DVec4 { fn div_assign(&mut self, other: f64) { self.x /= other; self.y /= other; self.z /= other; self.w /= other; } }
+impl Index<usize> for DVec4 { type Output = f64; fn index(&self, i: usize) -> &f64 { match i { 0 => &self.x, 1 => &self.y, 2 => &self.z, 3 => &self.w, _ => panic!("index out of bounds") } } }
+impl From<[f64; 4]> for DVec4 { fn from(a: [f64; 4]) -> Self { Self::from_array(a) } }
+impl From<DVec4> for [f64; 4] { fn from(v: DVec4) -> Self { v.to_array() } }
 
-impl Mul for DVec3 {
-    type Output = Self;
-    fn mul(self, other: Self) -> Self {
-        Self { x: self.x * other.x, y: self.y * other.y, z: self.z * other.z }
-    }
+impl Vec2 {
+    pub fn extend(self, z: f32) -> Vec3 { Vec3 { x: self.x, y: self.y, z } }
+    pub fn from_angle(angle: f32) -> Self { Self { x: angle.cos(), y: angle.sin() } }
+    pub fn perp(self) -> Self { Self { x: -self.y, y: self.x } }
+    pub fn as_dvec2(self) -> DVec2 { DVec2 { x: self.x as f64, y: self.y as f64 } }
+    pub fn as_ivec2(self) -> IVec2 { IVec2 { x: self.x as i32, y: self.y as i32 } }
+}
+impl Vec3 {
+    pub fn truncate(self) -> Vec2 { Vec2 { x: self.x, y: self.y } }
+    pub fn extend(self, w: f32) -> Vec4 { Vec4 { x: self.x, y: self.y, z: self.z, w } }
+    pub fn as_dvec3(self) -> DVec3 { DVec3 { x: self.x as f64, y: self.y as f64, z: self.z as f64 } }
+}
+impl Vec4 {
+    pub fn truncate(self) -> Vec3 { Vec3 { x: self.x, y: self.y, z: self.z } }
+    pub fn as_dvec4(self) -> DVec4 { DVec4 { x: self.x as f64, y: self.y as f64, z: self.z as f64, w: self.w as f64 } }
+    pub fn as_ivec4(self) -> IVec4 { IVec4 { x: self.x as i32, y: self.y as i32, z: self.z as i32, w: self.w as i32 } }
+}
+impl DVec2 {
+    pub fn as_vec2(self) -> Vec2 { Vec2 { x: self.x as f32, y: self.y as f32 } }
+}
+impl DVec3 {
+    pub fn truncate(self) -> DVec2 { DVec2 { x: self.x, y: self.y } }
+    pub fn extend(self, w: f64) -> DVec4 { DVec4 { x: self.x, y: self.y, z: self.z, w } }
+    pub fn as_vec3(self) -> Vec3 { Vec3 { x: self.x as f32, y: self.y as f32, z: self.z as f32 } }
+}
+impl DVec4 {
+    pub fn truncate(self) -> DVec3 { DVec3 { x: self.x, y: self.y, z: self.z } }
+    pub fn as_vec4(self) -> Vec4 { Vec4 { x: self.x as f32, y: self.y as f32, z: self.z as f32, w: self.w as f32 } }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct IVec2 { pub x: i32, pub y: i32 }
+impl IVec2 {
+    pub const ZERO: Self = Self { x: 0, y: 0 };
+    pub const ONE: Self = Self { x: 1, y: 1 };
+    pub fn new(x: i32, y: i32) -> Self { Self { x, y } }
+    pub fn splat(v: i32) -> Self { Self { x: v, y: v } }
+    pub fn from_array(a: [i32; 2]) -> Self { Self { x: a[0], y: a[1] } }
+    pub fn to_array(self) -> [i32; 2] { [self.x, self.y] }
+    pub fn wrapping_add(self, other: Self) -> Self { Self { x: self.x.wrapping_add(other.x), y: self.y.wrapping_add(other.y) } }
+    pub fn wrapping_sub(self, other: Self) -> Self { Self { x: self.x.wrapping_sub(other.x), y: self.y.wrapping_sub(other.y) } }
+    pub fn wrapping_mul(self, other: Self) -> Self { Self { x: self.x.wrapping_mul(other.x), y: self.y.wrapping_mul(other.y) } }
+    pub fn min_element(self) -> i32 { self.x .min(self.y) }
+    pub fn max_element(self) -> i32 { self.x .max(self.y) }
+}
+impl Add for IVec2 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y } } }
+impl Add<i32> for IVec2 { type Output = Self; fn add(self, other: i32) -> Self { Self { x: self.x + other, y: self.y + other } } }
+impl Sub for IVec2 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y } } }
+impl Sub<i32> for IVec2 { type Output = Self; fn sub(self, other: i32) -> Self { Self { x: self.x - other, y: self.y - other } } }
+impl Mul for IVec2 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y } } }
+impl Mul<i32> for IVec2 { type Output = Self; fn mul(self, other: i32) -> Self { Self { x: self.x * other, y: self.y * other } } }
+impl Div for IVec2 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y } } }
+impl Div<i32> for IVec2 { type Output = Self; fn div(self, other: i32) -> Self { Self { x: self.x / other, y: self.y / other } } }
+impl BitAnd for IVec2 { type Output = Self; fn bitand(self, other: Self) -> Self { Self { x: self.x & other.x, y: self.y & other.y } } }
+impl BitAnd<i32> for IVec2 { type Output = Self; fn bitand(self, other: i32) -> Self { Self { x: self.x & other, y: self.y & other } } }
+impl BitOr for IVec2 { type Output = Self; fn bitor(self, other: Self) -> Self { Self { x: self.x | other.x, y: self.y | other.y } } }
+impl BitOr<i32> for IVec2 { type Output = Self; fn bitor(self, other: i32) -> Self { Self { x: self.x | other, y: self.y | other } } }
+impl BitXor for IVec2 { type Output = Self; fn bitxor(self, other: Self) -> Self { Self { x: self.x ^ other.x, y: self.y ^ other.y } } }
+impl BitXor<i32> for IVec2 { type Output = Self; fn bitxor(self, other: i32) -> Self { Self { x: self.x ^ other, y: self.y ^ other } } }
+impl Shr<i32> for IVec2 { type Output = Self; fn shr(self, other: i32) -> Self { Self { x: self.x >> other, y: self.y >> other } } }
+impl AddAssign for IVec2 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; } }
+impl AddAssign<i32> for IVec2 { fn add_assign(&mut self, other: i32) { self.x += other; self.y += other; } }
+impl SubAssign for IVec2 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; } }
+impl SubAssign<i32> for IVec2 { fn sub_assign(&mut self, other: i32) { self.x -= other; self.y -= other; } }
+impl MulAssign for IVec2 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; } }
+impl MulAssign<i32> for IVec2 { fn mul_assign(&mut self, other: i32) { self.x *= other; self.y *= other; } }
+impl Index<usize> for IVec2 { type Output = i32; fn index(&self, i: usize) -> &i32 { match i { 0 => &self.x, 1 => &self.y, _ => panic!("index out of bounds") } } }
+impl From<[i32; 2]> for IVec2 { fn from(a: [i32; 2]) -> Self { Self::from_array(a) } }
 
-impl Div for DVec3 {
-    type Output = Self;
-    fn div(self, other: Self) -> Self {
-        Self { x: self.x / other.x, y: self.y / other.y, z: self.z / other.z }
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct IVec4 { pub x: i32, pub y: i32, pub z: i32, pub w: i32 }
+impl IVec4 {
+    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, w: 0 };
+    pub const ONE: Self = Self { x: 1, y: 1, z: 1, w: 1 };
+    pub fn new(x: i32, y: i32, z: i32, w: i32) -> Self { Self { x, y, z, w } }
+    pub fn splat(v: i32) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub fn from_array(a: [i32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub fn to_array(self) -> [i32; 4] { [self.x, self.y, self.z, self.w] }
+    pub fn wrapping_add(self, other: Self) -> Self { Self { x: self.x.wrapping_add(other.x), y: self.y.wrapping_add(other.y), z: self.z.wrapping_add(other.z), w: self.w.wrapping_add(other.w) } }
+    pub fn wrapping_sub(self, other: Self) -> Self { Self { x: self.x.wrapping_sub(other.x), y: self.y.wrapping_sub(other.y), z: self.z.wrapping_sub(other.z), w: self.w.wrapping_sub(other.w) } }
+    pub fn wrapping_mul(self, other: Self) -> Self { Self { x: self.x.wrapping_mul(other.x), y: self.y.wrapping_mul(other.y), z: self.z.wrapping_mul(other.z), w: self.w.wrapping_mul(other.w) } }
+    pub fn min_element(self) -> i32 { self.x .min(self.y .min(self.z .min(self.w))) }
+    pub fn max_element(self) -> i32 { self.x .max(self.y .max(self.z .max(self.w))) }
+}
+impl Add for IVec4 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z, w: self.w + other.w } } }
+impl Add<i32> for IVec4 { type Output = Self; fn add(self, other: i32) -> Self { Self { x: self.x + other, y: self.y + other, z: self.z + other, w: self.w + other } } }
+impl Sub for IVec4 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z, w: self.w - other.w } } }
+impl Sub<i32> for IVec4 { type Output = Self; fn sub(self, other: i32) -> Self { Self { x: self.x - other, y: self.y - other, z: self.z - other, w: self.w - other } } }
+impl Mul for IVec4 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y, z: self.z * other.z, w: self.w * other.w } } }
+impl Mul<i32> for IVec4 { type Output = Self; fn mul(self, other: i32) -> Self { Self { x: self.x * other, y: self.y * other, z: self.z * other, w: self.w * other } } }
+impl Div for IVec4 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y, z: self.z / other.z, w: self.w / other.w } } }
+impl Div<i32> for IVec4 { type Output = Self; fn div(self, other: i32) -> Self { Self { x: self.x / other, y: self.y / other, z: self.z / other, w: self.w / other } } }
+impl BitAnd for IVec4 { type Output = Self; fn bitand(self, other: Self) -> Self { Self { x: self.x & other.x, y: self.y & other.y, z: self.z & other.z, w: self.w & other.w } } }
+impl BitAnd<i32> for IVec4 { type Output = Self; fn bitand(self, other: i32) -> Self { Self { x: self.x & other, y: self.y & other, z: self.z & other, w: self.w & other } } }
+impl BitOr for IVec4 { type Output = Self; fn bitor(self, other: Self) -> Self { Self { x: self.x | other.x, y: self.y | other.y, z: self.z | other.z, w: self.w | other.w } } }
+impl BitOr<i32> for IVec4 { type Output = Self; fn bitor(self, other: i32) -> Self { Self { x: self.x | other, y: self.y | other, z: self.z | other, w: self.w | other } } }
+impl BitXor for IVec4 { type Output = Self; fn bitxor(self, other: Self) -> Self { Self { x: self.x ^ other.x, y: self.y ^ other.y, z: self.z ^ other.z, w: self.w ^ other.w } } }
+impl BitXor<i32> for IVec4 { type Output = Self; fn bitxor(self, other: i32) -> Self { Self { x: self.x ^ other, y: self.y ^ other, z: self.z ^ other, w: self.w ^ other } } }
+impl Shr<i32> for IVec4 { type Output = Self; fn shr(self, other: i32) -> Self { Self { x: self.x >> other, y: self.y >> other, z: self.z >> other, w: self.w >> other } } }
+impl AddAssign for IVec4 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; self.z += other.z; self.w += other.w; } }
+impl AddAssign<i32> for IVec4 { fn add_assign(&mut self, other: i32) { self.x += other; self.y += other; self.z += other; self.w += other; } }
+impl SubAssign for IVec4 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; self.z -= other.z; self.w -= other.w; } }
+impl SubAssign<i32> for IVec4 { fn sub_assign(&mut self, other: i32) { self.x -= other; self.y -= other; self.z -= other; self.w -= other; } }
+impl MulAssign for IVec4 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; self.z *= other.z; self.w *= other.w; } }
+impl MulAssign<i32> for IVec4 { fn mul_assign(&mut self, other: i32) { self.x *= other; self.y *= other; self.z *= other; self.w *= other; } }
+impl Index<usize> for IVec4 { type Output = i32; fn index(&self, i: usize) -> &i32 { match i { 0 => &self.x, 1 => &self.y, 2 => &self.z, 3 => &self.w, _ => panic!("index out of bounds") } } }
+impl From<[i32; 4]> for IVec4 { fn from(a: [i32; 4]) -> Self { Self::from_array(a) } }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UVec4 { pub x: u32, pub y: u32, pub z: u32, pub w: u32 }
+impl UVec4 {
+    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, w: 0 };
+    pub const ONE: Self = Self { x: 1, y: 1, z: 1, w: 1 };
+    pub fn new(x: u32, y: u32, z: u32, w: u32) -> Self { Self { x, y, z, w } }
+    pub fn splat(v: u32) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub fn from_array(a: [u32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub fn to_array(self) -> [u32; 4] { [self.x, self.y, self.z, self.w] }
+    pub fn wrapping_add(self, other: Self) -> Self { Self { x: self.x.wrapping_add(other.x), y: self.y.wrapping_add(other.y), z: self.z.wrapping_add(other.z), w: self.w.wrapping_add(other.w) } }
+    pub fn wrapping_sub(self, other: Self) -> Self { Self { x: self.x.wrapping_sub(other.x), y: self.y.wrapping_sub(other.y), z: self.z.wrapping_sub(other.z), w: self.w.wrapping_sub(other.w) } }
+    pub fn wrapping_mul(self, other: Self) -> Self { Self { x: self.x.wrapping_mul(other.x), y: self.y.wrapping_mul(other.y), z: self.z.wrapping_mul(other.z), w: self.w.wrapping_mul(other.w) } }
+    pub fn min_element(self) -> u32 { self.x .min(self.y .min(self.z .min(self.w))) }
+    pub fn max_element(self) -> u32 { self.x .max(self.y .max(self.z .max(self.w))) }
+}
+impl Add for UVec4 { type Output = Self; fn add(self, other: Self) -> Self { Self { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z, w: self.w + other.w } } }
+impl Add<u32> for UVec4 { type Output = Self; fn add(self, other: u32) -> Self { Self { x: self.x + other, y: self.y + other, z: self.z + other, w: self.w + other } } }
+impl Sub for UVec4 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x: self.x - other.x, y: self.y - other.y, z: self.z - other.z, w: self.w - other.w } } }
+impl Sub<u32> for UVec4 { type Output = Self; fn sub(self, other: u32) -> Self { Self { x: self.x - other, y: self.y - other, z: self.z - other, w: self.w - other } } }
+impl Mul for UVec4 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.x * other.x, y: self.y * other.y, z: self.z * other.z, w: self.w * other.w } } }
+impl Mul<u32> for UVec4 { type Output = Self; fn mul(self, other: u32) -> Self { Self { x: self.x * other, y: self.y * other, z: self.z * other, w: self.w * other } } }
+impl Div for UVec4 { type Output = Self; fn div(self, other: Self) -> Self { Self { x: self.x / other.x, y: self.y / other.y, z: self.z / other.z, w: self.w / other.w } } }
+impl Div<u32> for UVec4 { type Output = Self; fn div(self, other: u32) -> Self { Self { x: self.x / other, y: self.y / other, z: self.z / other, w: self.w / other } } }
+impl BitAnd for UVec4 { type Output = Self; fn bitand(self, other: Self) -> Self { Self { x: self.x & other.x, y: self.y & other.y, z: self.z & other.z, w: self.w & other.w } } }
+impl BitAnd<u32> for UVec4 { type Output = Self; fn bitand(self, other: u32) -> Self { Self { x: self.x & other, y: self.y & other, z: self.z & other, w: self.w & other } } }
+impl BitOr for UVec4 { type Output = Self; fn bitor(self, other: Self) -> Self { Self { x: self.x | other.x, y: self.y | other.y, z: self.z | other.z, w: self.w | other.w } } }
+impl BitOr<u32> for UVec4 { type Output = Self; fn bitor(self, other: u32) -> Self { Self { x: self.x | other, y: self.y | other, z: self.z | other, w: self.w | other } } }
+impl BitXor for UVec4 { type Output = Self; fn bitxor(self, other: Self) -> Self { Self { x: self.x ^ other.x, y: self.y ^ other.y, z: self.z ^ other.z, w: self.w ^ other.w } } }
+impl BitXor<u32> for UVec4 { type Output = Self; fn bitxor(self, other: u32) -> Self { Self { x: self.x ^ other, y: self.y ^ other, z: self.z ^ other, w: self.w ^ other } } }
+impl Shr<u32> for UVec4 { type Output = Self; fn shr(self, other: u32) -> Self { Self { x: self.x >> other, y: self.y >> other, z: self.z >> other, w: self.w >> other } } }
+impl Shr<Self> for UVec4 { type Output = Self; fn shr(self, other: Self) -> Self { Self { x: self.x >> other.x, y: self.y >> other.y, z: self.z >> other.z, w: self.w >> other.w } } }
+impl AddAssign for UVec4 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; self.z += other.z; self.w += other.w; } }
+impl AddAssign<u32> for UVec4 { fn add_assign(&mut self, other: u32) { self.x += other; self.y += other; self.z += other; self.w += other; } }
+impl SubAssign for UVec4 { fn sub_assign(&mut self, other: Self) { self.x -= other.x; self.y -= other.y; self.z -= other.z; self.w -= other.w; } }
+impl SubAssign<u32> for UVec4 { fn sub_assign(&mut self, other: u32) { self.x -= other; self.y -= other; self.z -= other; self.w -= other; } }
+impl MulAssign for UVec4 { fn mul_assign(&mut self, other: Self) { self.x *= other.x; self.y *= other.y; self.z *= other.z; self.w *= other.w; } }
+impl MulAssign<u32> for UVec4 { fn mul_assign(&mut self, other: u32) { self.x *= other; self.y *= other; self.z *= other; self.w *= other; } }
+impl Index<usize> for UVec4 { type Output = u32; fn index(&self, i: usize) -> &u32 { match i { 0 => &self.x, 1 => &self.y, 2 => &self.z, 3 => &self.w, _ => panic!("index out of bounds") } } }
+impl From<[u32; 4]> for UVec4 { fn from(a: [u32; 4]) -> Self { Self::from_array(a) } }
+
+impl IVec2 {
+    pub fn as_vec2(self) -> Vec2 { Vec2 { x: self.x as f32, y: self.y as f32 } }
+}
+impl IVec4 {
+    pub fn as_vec4(self) -> Vec4 { Vec4 { x: self.x as f32, y: self.y as f32, z: self.z as f32, w: self.w as f32 } }
+    pub fn as_dvec4(self) -> DVec4 { DVec4 { x: self.x as f64, y: self.y as f64, z: self.z as f64, w: self.w as f64 } }
+    pub fn as_uvec4(self) -> UVec4 { UVec4 { x: self.x as u32, y: self.y as u32, z: self.z as u32, w: self.w as u32 } }
+}
+impl UVec4 {
+    pub fn as_ivec4(self) -> IVec4 { IVec4 { x: self.x as i32, y: self.y as i32, z: self.z as i32, w: self.w as i32 } }
+    pub fn as_vec4(self) -> Vec4 { Vec4 { x: self.x as f32, y: self.y as f32, z: self.z as f32, w: self.w as f32 } }
 }
 
-
-impl Mul<f64> for DVec3 {
-    type Output = Self;
-    fn mul(self, other: f64) -> Self {
-        Self { x: self.x * other, y: self.y * other, z: self.z * other }
-    }
+pub trait Vec2Swizzles {
+    fn xx(self) -> Vec2;
+    fn xy(self) -> Vec2;
+    fn yx(self) -> Vec2;
+    fn yy(self) -> Vec2;
+}
+impl Vec2Swizzles for Vec2 {
+    fn xx(self) -> Vec2 { Vec2 { x: self.x, y: self.x } }
+    fn xy(self) -> Vec2 { Vec2 { x: self.x, y: self.y } }
+    fn yx(self) -> Vec2 { Vec2 { x: self.y, y: self.x } }
+    fn yy(self) -> Vec2 { Vec2 { x: self.y, y: self.y } }
 }
 
-
-impl Div<f64> for DVec3 {
-    type Output = Self;
-    fn div(self, other: f64) -> Self {
-        Self { x: self.x / other, y: self.y / other, z: self.z / other }
-    }
+pub trait Vec3Swizzles {
+    fn xx(self) -> Vec2;
+    fn xy(self) -> Vec2;
+    fn xz(self) -> Vec2;
+    fn yx(self) -> Vec2;
+    fn yy(self) -> Vec2;
+    fn yz(self) -> Vec2;
+    fn zx(self) -> Vec2;
+    fn zy(self) -> Vec2;
+    fn zz(self) -> Vec2;
+    fn xxx(self) -> Vec3;
+    fn xxy(self) -> Vec3;
+    fn xxz(self) -> Vec3;
+    fn xyx(self) -> Vec3;
+    fn xyy(self) -> Vec3;
+    fn xyz(self) -> Vec3;
+    fn xzx(self) -> Vec3;
+    fn xzy(self) -> Vec3;
+    fn xzz(self) -> Vec3;
+    fn yxx(self) -> Vec3;
+    fn yxy(self) -> Vec3;
+    fn yxz(self) -> Vec3;
+    fn yyx(self) -> Vec3;
+    fn yyy(self) -> Vec3;
+    fn yyz(self) -> Vec3;
+    fn yzx(self) -> Vec3;
+    fn yzy(self) -> Vec3;
+    fn yzz(self) -> Vec3;
+    fn zxx(self) -> Vec3;
+    fn zxy(self) -> Vec3;
+    fn zxz(self) -> Vec3;
+    fn zyx(self) -> Vec3;
+    fn zyy(self) -> Vec3;
+    fn zyz(self) -> Vec3;
+    fn zzx(self) -> Vec3;
+    fn zzy(self) -> Vec3;
+    fn zzz(self) -> Vec3;
+}
+impl Vec3Swizzles for Vec3 {
+    fn xx(self) -> Vec2 { Vec2 { x: self.x, y: self.x } }
+    fn xy(self) -> Vec2 { Vec2 { x: self.x, y: self.y } }
+    fn xz(self) -> Vec2 { Vec2 { x: self.x, y: self.z } }
+    fn yx(self) -> Vec2 { Vec2 { x: self.y, y: self.x } }
+    fn yy(self) -> Vec2 { Vec2 { x: self.y, y: self.y } }
+    fn yz(self) -> Vec2 { Vec2 { x: self.y, y: self.z } }
+    fn zx(self) -> Vec2 { Vec2 { x: self.z, y: self.x } }
+    fn zy(self) -> Vec2 { Vec2 { x: self.z, y: self.y } }
+    fn zz(self) -> Vec2 { Vec2 { x: self.z, y: self.z } }
+    fn xxx(self) -> Vec3 { Vec3 { x: self.x, y: self.x, z: self.x } }
+    fn xxy(self) -> Vec3 { Vec3 { x: self.x, y: self.x, z: self.y } }
+    fn xxz(self) -> Vec3 { Vec3 { x: self.x, y: self.x, z: self.z } }
+    fn xyx(self) -> Vec3 { Vec3 { x: self.x, y: self.y, z: self.x } }
+    fn xyy(self) -> Vec3 { Vec3 { x: self.x, y: self.y, z: self.y } }
+    fn xyz(self) -> Vec3 { Vec3 { x: self.x, y: self.y, z: self.z } }
+    fn xzx(self) -> Vec3 { Vec3 { x: self.x, y: self.z, z: self.x } }
+    fn xzy(self) -> Vec3 { Vec3 { x: self.x, y: self.z, z: self.y } }
+    fn xzz(self) -> Vec3 { Vec3 { x: self.x, y: self.z, z: self.z } }
+    fn yxx(self) -> Vec3 { Vec3 { x: self.y, y: self.x, z: self.x } }
+    fn yxy(self) -> Vec3 { Vec3 { x: self.y, y: self.x, z: self.y } }
+    fn yxz(self) -> Vec3 { Vec3 { x: self.y, y: self.x, z: self.z } }
+    fn yyx(self) -> Vec3 { Vec3 { x: self.y, y: self.y, z: self.x } }
+    fn yyy(self) -> Vec3 { Vec3 { x: self.y, y: self.y, z: self.y } }
+    fn yyz(self) -> Vec3 { Vec3 { x: self.y, y: self.y, z: self.z } }
+    fn yzx(self) -> Vec3 { Vec3 { x: self.y, y: self.z, z: self.x } }
+    fn yzy(self) -> Vec3 { Vec3 { x: self.y, y: self.z, z: self.y } }
+    fn yzz(self) -> Vec3 { Vec3 { x: self.y, y: self.z, z: self.z } }
+    fn zxx(self) -> Vec3 { Vec3 { x: self.z, y: self.x, z: self.x } }
+    fn zxy(self) -> Vec3 { Vec3 { x: self.z, y: self.x, z: self.y } }
+    fn zxz(self) -> Vec3 { Vec3 { x: self.z, y: self.x, z: self.z } }
+    fn zyx(self) -> Vec3 { Vec3 { x: self.z, y: self.y, z: self.x } }
+    fn zyy(self) -> Vec3 { Vec3 { x: self.z, y: self.y, z: self.y } }
+    fn zyz(self) -> Vec3 { Vec3 { x: self.z, y: self.y, z: self.z } }
+    fn zzx(self) -> Vec3 { Vec3 { x: self.z, y: self.z, z: self.x } }
+    fn zzy(self) -> Vec3 { Vec3 { x: self.z, y: self.z, z: self.y } }
+    fn zzz(self) -> Vec3 { Vec3 { x: self.z, y: self.z, z: self.z } }
 }
 
-
-impl Mul<DVec3> for f64 {
-    type Output = DVec3;
-    fn mul(self, other: DVec3) -> DVec3 {
-        DVec3 { x: self * other.x, y: self * other.y, z: self * other.z }
-    }
+pub trait Vec4Swizzles {
+    fn xx(self) -> Vec2;
+    fn xy(self) -> Vec2;
+    fn xz(self) -> Vec2;
+    fn xw(self) -> Vec2;
+    fn yx(self) -> Vec2;
+    fn yy(self) -> Vec2;
+    fn yz(self) -> Vec2;
+    fn yw(self) -> Vec2;
+    fn zx(self) -> Vec2;
+    fn zy(self) -> Vec2;
+    fn zz(self) -> Vec2;
+    fn zw(self) -> Vec2;
+    fn wx(self) -> Vec2;
+    fn wy(self) -> Vec2;
+    fn wz(self) -> Vec2;
+    fn ww(self) -> Vec2;
+    fn xxx(self) -> Vec3;
+    fn xxy(self) -> Vec3;
+    fn xxz(self) -> Vec3;
+    fn xxw(self) -> Vec3;
+    fn xyx(self) -> Vec3;
+    fn xyy(self) -> Vec3;
+    fn xyz(self) -> Vec3;
+    fn xyw(self) -> Vec3;
+    fn xzx(self) -> Vec3;
+    fn xzy(self) -> Vec3;
+    fn xzz(self) -> Vec3;
+    fn xzw(self) -> Vec3;
+    fn xwx(self) -> Vec3;
+    fn xwy(self) -> Vec3;
+    fn xwz(self) -> Vec3;
+    fn xww(self) -> Vec3;
+    fn yxx(self) -> Vec3;
+    fn yxy(self) -> Vec3;
+    fn yxz(self) -> Vec3;
+    fn yxw(self) -> Vec3;
+    fn yyx(self) -> Vec3;
+    fn yyy(self) -> Vec3;
+    fn yyz(self) -> Vec3;
+    fn yyw(self) -> Vec3;
+    fn yzx(self) -> Vec3;
+    fn yzy(self) -> Vec3;
+    fn yzz(self) -> Vec3;
+    fn yzw(self) -> Vec3;
+    fn ywx(self) -> Vec3;
+    fn ywy(self) -> Vec3;
+    fn ywz(self) -> Vec3;
+    fn yww(self) -> Vec3;
+    fn zxx(self) -> Vec3;
+    fn zxy(self) -> Vec3;
+    fn zxz(self) -> Vec3;
+    fn zxw(self) -> Vec3;
+    fn zyx(self) -> Vec3;
+    fn zyy(self) -> Vec3;
+    fn zyz(self) -> Vec3;
+    fn zyw(self) -> Vec3;
+    fn zzx(self) -> Vec3;
+    fn zzy(self) -> Vec3;
+    fn zzz(self) -> Vec3;
+    fn zzw(self) -> Vec3;
+    fn zwx(self) -> Vec3;
+    fn zwy(self) -> Vec3;
+    fn zwz(self) -> Vec3;
+    fn zww(self) -> Vec3;
+    fn wxx(self) -> Vec3;
+    fn wxy(self) -> Vec3;
+    fn wxz(self) -> Vec3;
+    fn wxw(self) -> Vec3;
+    fn wyx(self) -> Vec3;
+    fn wyy(self) -> Vec3;
+    fn wyz(self) -> Vec3;
+    fn wyw(self) -> Vec3;
+    fn wzx(self) -> Vec3;
+    fn wzy(self) -> Vec3;
+    fn wzz(self) -> Vec3;
+    fn wzw(self) -> Vec3;
+    fn wwx(self) -> Vec3;
+    fn wwy(self) -> Vec3;
+    fn wwz(self) -> Vec3;
+    fn www(self) -> Vec3;
+    fn wwww(self) -> Vec4;
+    fn xxxx(self) -> Vec4;
+    fn yyyy(self) -> Vec4;
+    fn zzzz(self) -> Vec4;
+    fn zwzw(self) -> Vec4;
+    fn xxyy(self) -> Vec4;
+    fn zzww(self) -> Vec4;
+    fn xyzw(self) -> Vec4;
+    fn wxyz(self) -> Vec4;
+    fn yxwz(self) -> Vec4;
+}
+impl Vec4Swizzles for Vec4 {
+    fn xx(self) -> Vec2 { Vec2 { x: self.x, y: self.x } }
+    fn xy(self) -> Vec2 { Vec2 { x: self.x, y: self.y } }
+    fn xz(self) -> Vec2 { Vec2 { x: self.x, y: self.z } }
+    fn xw(self) -> Vec2 { Vec2 { x: self.x, y: self.w } }
+    fn yx(self) -> Vec2 { Vec2 { x: self.y, y: self.x } }
+    fn yy(self) -> Vec2 { Vec2 { x: self.y, y: self.y } }
+    fn yz(self) -> Vec2 { Vec2 { x: self.y, y: self.z } }
+    fn yw(self) -> Vec2 { Vec2 { x: self.y, y: self.w } }
+    fn zx(self) -> Vec2 { Vec2 { x: self.z, y: self.x } }
+    fn zy(self) -> Vec2 { Vec2 { x: self.z, y: self.y } }
+    fn zz(self) -> Vec2 { Vec2 { x: self.z, y: self.z } }
+    fn zw(self) -> Vec2 { Vec2 { x: self.z, y: self.w } }
+    fn wx(self) -> Vec2 { Vec2 { x: self.w, y: self.x } }
+    fn wy(self) -> Vec2 { Vec2 { x: self.w, y: self.y } }
+    fn wz(self) -> Vec2 { Vec2 { x: self.w, y: self.z } }
+    fn ww(self) -> Vec2 { Vec2 { x: self.w, y: self.w } }
+    fn xxx(self) -> Vec3 { Vec3 { x: self.x, y: self.x, z: self.x } }
+    fn xxy(self) -> Vec3 { Vec3 { x: self.x, y: self.x, z: self.y } }
+    fn xxz(self) -> Vec3 { Vec3 { x: self.x, y: self.x, z: self.z } }
+    fn xxw(self) -> Vec3 { Vec3 { x: self.x, y: self.x, z: self.w } }
+    fn xyx(self) -> Vec3 { Vec3 { x: self.x, y: self.y, z: self.x } }
+    fn xyy(self) -> Vec3 { Vec3 { x: self.x, y: self.y, z: self.y } }
+    fn xyz(self) -> Vec3 { Vec3 { x: self.x, y: self.y, z: self.z } }
+    fn xyw(self) -> Vec3 { Vec3 { x: self.x, y: self.y, z: self.w } }
+    fn xzx(self) -> Vec3 { Vec3 { x: self.x, y: self.z, z: self.x } }
+    fn xzy(self) -> Vec3 { Vec3 { x: self.x, y: self.z, z: self.y } }
+    fn xzz(self) -> Vec3 { Vec3 { x: self.x, y: self.z, z: self.z } }
+    fn xzw(self) -> Vec3 { Vec3 { x: self.x, y: self.z, z: self.w } }
+    fn xwx(self) -> Vec3 { Vec3 { x: self.x, y: self.w, z: self.x } }
+    fn xwy(self) -> Vec3 { Vec3 { x: self.x, y: self.w, z: self.y } }
+    fn xwz(self) -> Vec3 { Vec3 { x: self.x, y: self.w, z: self.z } }
+    fn xww(self) -> Vec3 { Vec3 { x: self.x, y: self.w, z: self.w } }
+    fn yxx(self) -> Vec3 { Vec3 { x: self.y, y: self.x, z: self.x } }
+    fn yxy(self) -> Vec3 { Vec3 { x: self.y, y: self.x, z: self.y } }
+    fn yxz(self) -> Vec3 { Vec3 { x: self.y, y: self.x, z: self.z } }
+    fn yxw(self) -> Vec3 { Vec3 { x: self.y, y: self.x, z: self.w } }
+    fn yyx(self) -> Vec3 { Vec3 { x: self.y, y: self.y, z: self.x } }
+    fn yyy(self) -> Vec3 { Vec3 { x: self.y, y: self.y, z: self.y } }
+    fn yyz(self) -> Vec3 { Vec3 { x: self.y, y: self.y, z: self.z } }
+    fn yyw(self) -> Vec3 { Vec3 { x: self.y, y: self.y, z: self.w } }
+    fn yzx(self) -> Vec3 { Vec3 { x: self.y, y: self.z, z: self.x } }
+    fn yzy(self) -> Vec3 { Vec3 { x: self.y, y: self.z, z: self.y } }
+    fn yzz(self) -> Vec3 { Vec3 { x: self.y, y: self.z, z: self.z } }
+    fn yzw(self) -> Vec3 { Vec3 { x: self.y, y: self.z, z: self.w } }
+    fn ywx(self) -> Vec3 { Vec3 { x: self.y, y: self.w, z: self.x } }
+    fn ywy(self) -> Vec3 { Vec3 { x: self.y, y: self.w, z: self.y } }
+    fn ywz(self) -> Vec3 { Vec3 { x: self.y, y: self.w, z: self.z } }
+    fn yww(self) -> Vec3 { Vec3 { x: self.y, y: self.w, z: self.w } }
+    fn zxx(self) -> Vec3 { Vec3 { x: self.z, y: self.x, z: self.x } }
+    fn zxy(self) -> Vec3 { Vec3 { x: self.z, y: self.x, z: self.y } }
+    fn zxz(self) -> Vec3 { Vec3 { x: self.z, y: self.x, z: self.z } }
+    fn zxw(self) -> Vec3 { Vec3 { x: self.z, y: self.x, z: self.w } }
+    fn zyx(self) -> Vec3 { Vec3 { x: self.z, y: self.y, z: self.x } }
+    fn zyy(self) -> Vec3 { Vec3 { x: self.z, y: self.y, z: self.y } }
+    fn zyz(self) -> Vec3 { Vec3 { x: self.z, y: self.y, z: self.z } }
+    fn zyw(self) -> Vec3 { Vec3 { x: self.z, y: self.y, z: self.w } }
+    fn zzx(self) -> Vec3 { Vec3 { x: self.z, y: self.z, z: self.x } }
+    fn zzy(self) -> Vec3 { Vec3 { x: self.z, y: self.z, z: self.y } }
+    fn zzz(self) -> Vec3 { Vec3 { x: self.z, y: self.z, z: self.z } }
+    fn zzw(self) -> Vec3 { Vec3 { x: self.z, y: self.z, z: self.w } }
+    fn zwx(self) -> Vec3 { Vec3 { x: self.z, y: self.w, z: self.x } }
+    fn zwy(self) -> Vec3 { Vec3 { x: self.z, y: self.w, z: self.y } }
+    fn zwz(self) -> Vec3 { Vec3 { x: self.z, y: self.w, z: self.z } }
+    fn zww(self) -> Vec3 { Vec3 { x: self.z, y: self.w, z: self.w } }
+    fn wxx(self) -> Vec3 { Vec3 { x: self.w, y: self.x, z: self.x } }
+    fn wxy(self) -> Vec3 { Vec3 { x: self.w, y: self.x, z: self.y } }
+    fn wxz(self) -> Vec3 { Vec3 { x: self.w, y: self.x, z: self.z } }
+    fn wxw(self) -> Vec3 { Vec3 { x: self.w, y: self.x, z: self.w } }
+    fn wyx(self) -> Vec3 { Vec3 { x: self.w, y: self.y, z: self.x } }
+    fn wyy(self) -> Vec3 { Vec3 { x: self.w, y: self.y, z: self.y } }
+    fn wyz(self) -> Vec3 { Vec3 { x: self.w, y: self.y, z: self.z } }
+    fn wyw(self) -> Vec3 { Vec3 { x: self.w, y: self.y, z: self.w } }
+    fn wzx(self) -> Vec3 { Vec3 { x: self.w, y: self.z, z: self.x } }
+    fn wzy(self) -> Vec3 { Vec3 { x: self.w, y: self.z, z: self.y } }
+    fn wzz(self) -> Vec3 { Vec3 { x: self.w, y: self.z, z: self.z } }
+    fn wzw(self) -> Vec3 { Vec3 { x: self.w, y: self.z, z: self.w } }
+    fn wwx(self) -> Vec3 { Vec3 { x: self.w, y: self.w, z: self.x } }
+    fn wwy(self) -> Vec3 { Vec3 { x: self.w, y: self.w, z: self.y } }
+    fn wwz(self) -> Vec3 { Vec3 { x: self.w, y: self.w, z: self.z } }
+    fn www(self) -> Vec3 { Vec3 { x: self.w, y: self.w, z: self.w } }
+    fn wwww(self) -> Vec4 { Vec4 { x: self.w, y: self.w, z: self.w, w: self.w } }
+    fn xxxx(self) -> Vec4 { Vec4 { x: self.x, y: self.x, z: self.x, w: self.x } }
+    fn yyyy(self) -> Vec4 { Vec4 { x: self.y, y: self.y, z: self.y, w: self.y } }
+    fn zzzz(self) -> Vec4 { Vec4 { x: self.z, y: self.z, z: self.z, w: self.z } }
+    fn zwzw(self) -> Vec4 { Vec4 { x: self.z, y: self.w, z: self.z, w: self.w } }
+    fn xxyy(self) -> Vec4 { Vec4 { x: self.x, y: self.x, z: self.y, w: self.y } }
+    fn zzww(self) -> Vec4 { Vec4 { x: self.z, y: self.z, z: self.w, w: self.w } }
+    fn xyzw(self) -> Vec4 { Vec4 { x: self.x, y: self.y, z: self.z, w: self.w } }
+    fn wxyz(self) -> Vec4 { Vec4 { x: self.w, y: self.x, z: self.y, w: self.z } }
+    fn yxwz(self) -> Vec4 { Vec4 { x: self.y, y: self.x, z: self.w, w: self.z } }
 }
 
-impl Neg for DVec3 {
-    type Output = Self;
-    fn neg(self) -> Self {
-        Self { x: -self.x, y: -self.y, z: -self.z }
-    }
+pub trait DVec3Swizzles {
+    fn xx(self) -> DVec2;
+    fn xy(self) -> DVec2;
+    fn xz(self) -> DVec2;
+    fn yx(self) -> DVec2;
+    fn yy(self) -> DVec2;
+    fn yz(self) -> DVec2;
+    fn zx(self) -> DVec2;
+    fn zy(self) -> DVec2;
+    fn zz(self) -> DVec2;
+    fn xxx(self) -> DVec3;
+    fn xxy(self) -> DVec3;
+    fn xxz(self) -> DVec3;
+    fn xyx(self) -> DVec3;
+    fn xyy(self) -> DVec3;
+    fn xyz(self) -> DVec3;
+    fn xzx(self) -> DVec3;
+    fn xzy(self) -> DVec3;
+    fn xzz(self) -> DVec3;
+    fn yxx(self) -> DVec3;
+    fn yxy(self) -> DVec3;
+    fn yxz(self) -> DVec3;
+    fn yyx(self) -> DVec3;
+    fn yyy(self) -> DVec3;
+    fn yyz(self) -> DVec3;
+    fn yzx(self) -> DVec3;
+    fn yzy(self) -> DVec3;
+    fn yzz(self) -> DVec3;
+    fn zxx(self) -> DVec3;
+    fn zxy(self) -> DVec3;
+    fn zxz(self) -> DVec3;
+    fn zyx(self) -> DVec3;
+    fn zyy(self) -> DVec3;
+    fn zyz(self) -> DVec3;
+    fn zzx(self) -> DVec3;
+    fn zzy(self) -> DVec3;
+    fn zzz(self) -> DVec3;
+}
+impl DVec3Swizzles for DVec3 {
+    fn xx(self) -> DVec2 { DVec2 { x: self.x, y: self.x } }
+    fn xy(self) -> DVec2 { DVec2 { x: self.x, y: self.y } }
+    fn xz(self) -> DVec2 { DVec2 { x: self.x, y: self.z } }
+    fn yx(self) -> DVec2 { DVec2 { x: self.y, y: self.x } }
+    fn yy(self) -> DVec2 { DVec2 { x: self.y, y: self.y } }
+    fn yz(self) -> DVec2 { DVec2 { x: self.y, y: self.z } }
+    fn zx(self) -> DVec2 { DVec2 { x: self.z, y: self.x } }
+    fn zy(self) -> DVec2 { DVec2 { x: self.z, y: self.y } }
+    fn zz(self) -> DVec2 { DVec2 { x: self.z, y: self.z } }
+    fn xxx(self) -> DVec3 { DVec3 { x: self.x, y: self.x, z: self.x } }
+    fn xxy(self) -> DVec3 { DVec3 { x: self.x, y: self.x, z: self.y } }
+    fn xxz(self) -> DVec3 { DVec3 { x: self.x, y: self.x, z: self.z } }
+    fn xyx(self) -> DVec3 { DVec3 { x: self.x, y: self.y, z: self.x } }
+    fn xyy(self) -> DVec3 { DVec3 { x: self.x, y: self.y, z: self.y } }
+    fn xyz(self) -> DVec3 { DVec3 { x: self.x, y: self.y, z: self.z } }
+    fn xzx(self) -> DVec3 { DVec3 { x: self.x, y: self.z, z: self.x } }
+    fn xzy(self) -> DVec3 { DVec3 { x: self.x, y: self.z, z: self.y } }
+    fn xzz(self) -> DVec3 { DVec3 { x: self.x, y: self.z, z: self.z } }
+    fn yxx(self) -> DVec3 { DVec3 { x: self.y, y: self.x, z: self.x } }
+    fn yxy(self) -> DVec3 { DVec3 { x: self.y, y: self.x, z: self.y } }
+    fn yxz(self) -> DVec3 { DVec3 { x: self.y, y: self.x, z: self.z } }
+    fn yyx(self) -> DVec3 { DVec3 { x: self.y, y: self.y, z: self.x } }
+    fn yyy(self) -> DVec3 { DVec3 { x: self.y, y: self.y, z: self.y } }
+    fn yyz(self) -> DVec3 { DVec3 { x: self.y, y: self.y, z: self.z } }
+    fn yzx(self) -> DVec3 { DVec3 { x: self.y, y: self.z, z: self.x } }
+    fn yzy(self) -> DVec3 { DVec3 { x: self.y, y: self.z, z: self.y } }
+    fn yzz(self) -> DVec3 { DVec3 { x: self.y, y: self.z, z: self.z } }
+    fn zxx(self) -> DVec3 { DVec3 { x: self.z, y: self.x, z: self.x } }
+    fn zxy(self) -> DVec3 { DVec3 { x: self.z, y: self.x, z: self.y } }
+    fn zxz(self) -> DVec3 { DVec3 { x: self.z, y: self.x, z: self.z } }
+    fn zyx(self) -> DVec3 { DVec3 { x: self.z, y: self.y, z: self.x } }
+    fn zyy(self) -> DVec3 { DVec3 { x: self.z, y: self.y, z: self.y } }
+    fn zyz(self) -> DVec3 { DVec3 { x: self.z, y: self.y, z: self.z } }
+    fn zzx(self) -> DVec3 { DVec3 { x: self.z, y: self.z, z: self.x } }
+    fn zzy(self) -> DVec3 { DVec3 { x: self.z, y: self.z, z: self.y } }
+    fn zzz(self) -> DVec3 { DVec3 { x: self.z, y: self.z, z: self.z } }
 }
 
-
-impl AddAssign for DVec3 {
-    fn add_assign(&mut self, other: Self) {
-        self.x += other.x;
-        self.y += other.y;
-        self.z += other.z;
-    }
+pub trait DVec4Swizzles {
+    fn xx(self) -> DVec2;
+    fn xy(self) -> DVec2;
+    fn xz(self) -> DVec2;
+    fn xw(self) -> DVec2;
+    fn yx(self) -> DVec2;
+    fn yy(self) -> DVec2;
+    fn yz(self) -> DVec2;
+    fn yw(self) -> DVec2;
+    fn zx(self) -> DVec2;
+    fn zy(self) -> DVec2;
+    fn zz(self) -> DVec2;
+    fn zw(self) -> DVec2;
+    fn wx(self) -> DVec2;
+    fn wy(self) -> DVec2;
+    fn wz(self) -> DVec2;
+    fn ww(self) -> DVec2;
+    fn xxx(self) -> DVec3;
+    fn xxy(self) -> DVec3;
+    fn xxz(self) -> DVec3;
+    fn xxw(self) -> DVec3;
+    fn xyx(self) -> DVec3;
+    fn xyy(self) -> DVec3;
+    fn xyz(self) -> DVec3;
+    fn xyw(self) -> DVec3;
+    fn xzx(self) -> DVec3;
+    fn xzy(self) -> DVec3;
+    fn xzz(self) -> DVec3;
+    fn xzw(self) -> DVec3;
+    fn xwx(self) -> DVec3;
+    fn xwy(self) -> DVec3;
+    fn xwz(self) -> DVec3;
+    fn xww(self) -> DVec3;
+    fn yxx(self) -> DVec3;
+    fn yxy(self) -> DVec3;
+    fn yxz(self) -> DVec3;
+    fn yxw(self) -> DVec3;
+    fn yyx(self) -> DVec3;
+    fn yyy(self) -> DVec3;
+    fn yyz(self) -> DVec3;
+    fn yyw(self) -> DVec3;
+    fn yzx(self) -> DVec3;
+    fn yzy(self) -> DVec3;
+    fn yzz(self) -> DVec3;
+    fn yzw(self) -> DVec3;
+    fn ywx(self) -> DVec3;
+    fn ywy(self) -> DVec3;
+    fn ywz(self) -> DVec3;
+    fn yww(self) -> DVec3;
+    fn zxx(self) -> DVec3;
+    fn zxy(self) -> DVec3;
+    fn zxz(self) -> DVec3;
+    fn zxw(self) -> DVec3;
+    fn zyx(self) -> DVec3;
+    fn zyy(self) -> DVec3;
+    fn zyz(self) -> DVec3;
+    fn zyw(self) -> DVec3;
+    fn zzx(self) -> DVec3;
+    fn zzy(self) -> DVec3;
+    fn zzz(self) -> DVec3;
+    fn zzw(self) -> DVec3;
+    fn zwx(self) -> DVec3;
+    fn zwy(self) -> DVec3;
+    fn zwz(self) -> DVec3;
+    fn zww(self) -> DVec3;
+    fn wxx(self) -> DVec3;
+    fn wxy(self) -> DVec3;
+    fn wxz(self) -> DVec3;
+    fn wxw(self) -> DVec3;
+    fn wyx(self) -> DVec3;
+    fn wyy(self) -> DVec3;
+    fn wyz(self) -> DVec3;
+    fn wyw(self) -> DVec3;
+    fn wzx(self) -> DVec3;
+    fn wzy(self) -> DVec3;
+    fn wzz(self) -> DVec3;
+    fn wzw(self) -> DVec3;
+    fn wwx(self) -> DVec3;
+    fn wwy(self) -> DVec3;
+    fn wwz(self) -> DVec3;
+    fn www(self) -> DVec3;
+    fn wwww(self) -> DVec4;
+    fn xxxx(self) -> DVec4;
+    fn yyyy(self) -> DVec4;
+    fn zzzz(self) -> DVec4;
+    fn zwzw(self) -> DVec4;
+    fn xxyy(self) -> DVec4;
+    fn zzww(self) -> DVec4;
+    fn xyzw(self) -> DVec4;
+    fn wxyz(self) -> DVec4;
+    fn yxwz(self) -> DVec4;
+}
+impl DVec4Swizzles for DVec4 {
+    fn xx(self) -> DVec2 { DVec2 { x: self.x, y: self.x } }
+    fn xy(self) -> DVec2 { DVec2 { x: self.x, y: self.y } }
+    fn xz(self) -> DVec2 { DVec2 { x: self.x, y: self.z } }
+    fn xw(self) -> DVec2 { DVec2 { x: self.x, y: self.w } }
+    fn yx(self) -> DVec2 { DVec2 { x: self.y, y: self.x } }
+    fn yy(self) -> DVec2 { DVec2 { x: self.y, y: self.y } }
+    fn yz(self) -> DVec2 { DVec2 { x: self.y, y: self.z } }
+    fn yw(self) -> DVec2 { DVec2 { x: self.y, y: self.w } }
+    fn zx(self) -> DVec2 { DVec2 { x: self.z, y: self.x } }
+    fn zy(self) -> DVec2 { DVec2 { x: self.z, y: self.y } }
+    fn zz(self) -> DVec2 { DVec2 { x: self.z, y: self.z } }
+    fn zw(self) -> DVec2 { DVec2 { x: self.z, y: self.w } }
+    fn wx(self) -> DVec2 { DVec2 { x: self.w, y: self.x } }
+    fn wy(self) -> DVec2 { DVec2 { x: self.w, y: self.y } }
+    fn wz(self) -> DVec2 { DVec2 { x: self.w, y: self.z } }
+    fn ww(self) -> DVec2 { DVec2 { x: self.w, y: self.w } }
+    fn xxx(self) -> DVec3 { DVec3 { x: self.x, y: self.x, z: self.x } }
+    fn xxy(self) -> DVec3 { DVec3 { x: self.x, y: self.x, z: self.y } }
+    fn xxz(self) -> DVec3 { DVec3 { x: self.x, y: self.x, z: self.z } }
+    fn xxw(self) -> DVec3 { DVec3 { x: self.x, y: self.x, z: self.w } }
+    fn xyx(self) -> DVec3 { DVec3 { x: self.x, y: self.y, z: self.x } }
+    fn xyy(self) -> DVec3 { DVec3 { x: self.x, y: self.y, z: self.y } }
+    fn xyz(self) -> DVec3 { DVec3 { x: self.x, y: self.y, z: self.z } }
+    fn xyw(self) -> DVec3 { DVec3 { x: self.x, y: self.y, z: self.w } }
+    fn xzx(self) -> DVec3 { DVec3 { x: self.x, y: self.z, z: self.x } }
+    fn xzy(self) -> DVec3 { DVec3 { x: self.x, y: self.z, z: self.y } }
+    fn xzz(self) -> DVec3 { DVec3 { x: self.x, y: self.z, z: self.z } }
+    fn xzw(self) -> DVec3 { DVec3 { x: self.x, y: self.z, z: self.w } }
+    fn xwx(self) -> DVec3 { DVec3 { x: self.x, y: self.w, z: self.x } }
+    fn xwy(self) -> DVec3 { DVec3 { x: self.x, y: self.w, z: self.y } }
+    fn xwz(self) -> DVec3 { DVec3 { x: self.x, y: self.w, z: self.z } }
+    fn xww(self) -> DVec3 { DVec3 { x: self.x, y: self.w, z: self.w } }
+    fn yxx(self) -> DVec3 { DVec3 { x: self.y, y: self.x, z: self.x } }
+    fn yxy(self) -> DVec3 { DVec3 { x: self.y, y: self.x, z: self.y } }
+    fn yxz(self) -> DVec3 { DVec3 { x: self.y, y: self.x, z: self.z } }
+    fn yxw(self) -> DVec3 { DVec3 { x: self.y, y: self.x, z: self.w } }
+    fn yyx(self) -> DVec3 { DVec3 { x: self.y, y: self.y, z: self.x } }
+    fn yyy(self) -> DVec3 { DVec3 { x: self.y, y: self.y, z: self.y } }
+    fn yyz(self) -> DVec3 { DVec3 { x: self.y, y: self.y, z: self.z } }
+    fn yyw(self) -> DVec3 { DVec3 { x: self.y, y: self.y, z: self.w } }
+    fn yzx(self) -> DVec3 { DVec3 { x: self.y, y: self.z, z: self.x } }
+    fn yzy(self) -> DVec3 { DVec3 { x: self.y, y: self.z, z: self.y } }
+    fn yzz(self) -> DVec3 { DVec3 { x: self.y, y: self.z, z: self.z } }
+    fn yzw(self) -> DVec3 { DVec3 { x: self.y, y: self.z, z: self.w } }
+    fn ywx(self) -> DVec3 { DVec3 { x: self.y, y: self.w, z: self.x } }
+    fn ywy(self) -> DVec3 { DVec3 { x: self.y, y: self.w, z: self.y } }
+    fn ywz(self) -> DVec3 { DVec3 { x: self.y, y: self.w, z: self.z } }
+    fn yww(self) -> DVec3 { DVec3 { x: self.y, y: self.w, z: self.w } }
+    fn zxx(self) -> DVec3 { DVec3 { x: self.z, y: self.x, z: self.x } }
+    fn zxy(self) -> DVec3 { DVec3 { x: self.z, y: self.x, z: self.y } }
+    fn zxz(self) -> DVec3 { DVec3 { x: self.z, y: self.x, z: self.z } }
+    fn zxw(self) -> DVec3 { DVec3 { x: self.z, y: self.x, z: self.w } }
+    fn zyx(self) -> DVec3 { DVec3 { x: self.z, y: self.y, z: self.x } }
+    fn zyy(self) -> DVec3 { DVec3 { x: self.z, y: self.y, z: self.y } }
+    fn zyz(self) -> DVec3 { DVec3 { x: self.z, y: self.y, z: self.z } }
+    fn zyw(self) -> DVec3 { DVec3 { x: self.z, y: self.y, z: self.w } }
+    fn zzx(self) -> DVec3 { DVec3 { x: self.z, y: self.z, z: self.x } }
+    fn zzy(self) -> DVec3 { DVec3 { x: self.z, y: self.z, z: self.y } }
+    fn zzz(self) -> DVec3 { DVec3 { x: self.z, y: self.z, z: self.z } }
+    fn zzw(self) -> DVec3 { DVec3 { x: self.z, y: self.z, z: self.w } }
+    fn zwx(self) -> DVec3 { DVec3 { x: self.z, y: self.w, z: self.x } }
+    fn zwy(self) -> DVec3 { DVec3 { x: self.z, y: self.w, z: self.y } }
+    fn zwz(self) -> DVec3 { DVec3 { x: self.z, y: self.w, z: self.z } }
+    fn zww(self) -> DVec3 { DVec3 { x: self.z, y: self.w, z: self.w } }
+    fn wxx(self) -> DVec3 { DVec3 { x: self.w, y: self.x, z: self.x } }
+    fn wxy(self) -> DVec3 { DVec3 { x: self.w, y: self.x, z: self.y } }
+    fn wxz(self) -> DVec3 { DVec3 { x: self.w, y: self.x, z: self.z } }
+    fn wxw(self) -> DVec3 { DVec3 { x: self.w, y: self.x, z: self.w } }
+    fn wyx(self) -> DVec3 { DVec3 { x: self.w, y: self.y, z: self.x } }
+    fn wyy(self) -> DVec3 { DVec3 { x: self.w, y: self.y, z: self.y } }
+    fn wyz(self) -> DVec3 { DVec3 { x: self.w, y: self.y, z: self.z } }
+    fn wyw(self) -> DVec3 { DVec3 { x: self.w, y: self.y, z: self.w } }
+    fn wzx(self) -> DVec3 { DVec3 { x: self.w, y: self.z, z: self.x } }
+    fn wzy(self) -> DVec3 { DVec3 { x: self.w, y: self.z, z: self.y } }
+    fn wzz(self) -> DVec3 { DVec3 { x: self.w, y: self.z, z: self.z } }
+    fn wzw(self) -> DVec3 { DVec3 { x: self.w, y: self.z, z: self.w } }
+    fn wwx(self) -> DVec3 { DVec3 { x: self.w, y: self.w, z: self.x } }
+    fn wwy(self) -> DVec3 { DVec3 { x: self.w, y: self.w, z: self.y } }
+    fn wwz(self) -> DVec3 { DVec3 { x: self.w, y: self.w, z: self.z } }
+    fn www(self) -> DVec3 { DVec3 { x: self.w, y: self.w, z: self.w } }
+    fn wwww(self) -> DVec4 { DVec4 { x: self.w, y: self.w, z: self.w, w: self.w } }
+    fn xxxx(self) -> DVec4 { DVec4 { x: self.x, y: self.x, z: self.x, w: self.x } }
+    fn yyyy(self) -> DVec4 { DVec4 { x: self.y, y: self.y, z: self.y, w: self.y } }
+    fn zzzz(self) -> DVec4 { DVec4 { x: self.z, y: self.z, z: self.z, w: self.z } }
+    fn zwzw(self) -> DVec4 { DVec4 { x: self.z, y: self.w, z: self.z, w: self.w } }
+    fn xxyy(self) -> DVec4 { DVec4 { x: self.x, y: self.x, z: self.y, w: self.y } }
+    fn zzww(self) -> DVec4 { DVec4 { x: self.z, y: self.z, z: self.w, w: self.w } }
+    fn xyzw(self) -> DVec4 { DVec4 { x: self.x, y: self.y, z: self.z, w: self.w } }
+    fn wxyz(self) -> DVec4 { DVec4 { x: self.w, y: self.x, z: self.y, w: self.z } }
+    fn yxwz(self) -> DVec4 { DVec4 { x: self.y, y: self.x, z: self.w, w: self.z } }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quat { pub x: f32, pub y: f32, pub z: f32, pub w: f32 }
+impl Quat {
+    pub const IDENTITY: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    pub fn from_xyzw(x: f32, y: f32, z: f32, w: f32) -> Self { Self { x, y, z, w } }
+    pub fn from_array(a: [f32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub fn to_array(self) -> [f32; 4] { [self.x, self.y, self.z, self.w] }
+    pub fn from_axis_angle(axis: Vec3, angle: f32) -> Self { let s = (angle * 0.5).sin(); Self { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: (angle * 0.5).cos() } }
+    pub fn from_rotation_x(angle: f32) -> Self { Self { x: (angle * 0.5).sin(), y: 0.0, z: 0.0, w: (angle * 0.5).cos() } }
+    pub fn from_rotation_y(angle: f32) -> Self { Self { x: 0.0, y: (angle * 0.5).sin(), z: 0.0, w: (angle * 0.5).cos() } }
+    pub fn from_rotation_z(angle: f32) -> Self { Self { x: 0.0, y: 0.0, z: (angle * 0.5).sin(), w: (angle * 0.5).cos() } }
+    pub fn dot(self, other: Self) -> f32 { self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w }
+    pub fn length_squared(self) -> f32 { self.dot(self) }
+    pub fn length(self) -> f32 { self.length_squared().sqrt() }
+    pub fn normalize(self) -> Self { let len = self.length(); Self { x: self.x / len, y: self.y / len, z: self.z / len, w: self.w / len } }
+    pub fn conjugate(self) -> Self { Self { x: -self.x, y: -self.y, z: -self.z, w: self.w } }
+    pub fn inverse(self) -> Self { let ls = self.length_squared(); let c = self.conjugate(); Self { x: c.x / ls, y: c.y / ls, z: c.z / ls, w: c.w / ls } }
+    pub fn is_normalized(self) -> bool { (self.length_squared() - 1.0).abs() <= 1e-4 }
+    pub fn mul_vec3(self, v: Vec3) -> Vec3 { let qv = Vec3 { x: self.x, y: self.y, z: self.z }; v + qv.cross(qv.cross(v) + v * self.w) * 2.0 }
+}
+impl Default for Quat { fn default() -> Self { Self::IDENTITY } }
+impl Mul for Quat { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.w * other.x + self.x * other.w + self.y * other.z - self.z * other.y, y: self.w * other.y + self.y * other.w + self.z * other.x - self.x * other.z, z: self.w * other.z + self.z * other.w + self.x * other.y - self.y * other.x, w: self.w * other.w - self.x * other.x - self.y * other.y - self.z * other.z } } }
+impl Mul<Vec3> for Quat { type Output = Vec3; fn mul(self, v: Vec3) -> Vec3 { self.mul_vec3(v) } }
+impl Neg for Quat { type Output = Self; fn neg(self) -> Self { Self { x: -self.x, y: -self.y, z: -self.z, w: -self.w } } }
+impl From<[f32; 4]> for Quat { fn from(a: [f32; 4]) -> Self { Self::from_array(a) } }
 
-impl SubAssign for DVec3 {
-    fn sub_assign(&mut self, other: Self) {
-        self.x -= other.x;
-        self.y -= other.y;
-        self.z -= other.z;
-    }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DQuat { pub x: f64, pub y: f64, pub z: f64, pub w: f64 }
+impl DQuat {
+    pub const IDENTITY: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    pub fn from_xyzw(x: f64, y: f64, z: f64, w: f64) -> Self { Self { x, y, z, w } }
+    pub fn from_array(a: [f64; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub fn to_array(self) -> [f64; 4] { [self.x, self.y, self.z, self.w] }
+    pub fn from_axis_angle(axis: DVec3, angle: f64) -> Self { let s = (angle * 0.5).sin(); Self { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: (angle * 0.5).cos() } }
+    pub fn from_rotation_x(angle: f64) -> Self { Self { x: (angle * 0.5).sin(), y: 0.0, z: 0.0, w: (angle * 0.5).cos() } }
+    pub fn from_rotation_y(angle: f64) -> Self { Self { x: 0.0, y: (angle * 0.5).sin(), z: 0.0, w: (angle * 0.5).cos() } }
+    pub fn from_rotation_z(angle: f64) -> Self { Self { x: 0.0, y: 0.0, z: (angle * 0.5).sin(), w: (angle * 0.5).cos() } }
+    pub fn dot(self, other: Self) -> f64 { self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w }
+    pub fn length_squared(self) -> f64 { self.dot(self) }
+    pub fn length(self) -> f64 { self.length_squared().sqrt() }
+    pub fn normalize(self) -> Self { let len = self.length(); Self { x: self.x / len, y: self.y / len, z: self.z / len, w: self.w / len } }
+    pub fn conjugate(self) -> Self { Self { x: -self.x, y: -self.y, z: -self.z, w: self.w } }
+    pub fn inverse(self) -> Self { let ls = self.length_squared(); let c = self.conjugate(); Self { x: c.x / ls, y: c.y / ls, z: c.z / ls, w: c.w / ls } }
+    pub fn is_normalized(self) -> bool { (self.length_squared() - 1.0).abs() <= 1e-4 }
+    pub fn mul_vec3(self, v: DVec3) -> DVec3 { let qv = DVec3 { x: self.x, y: self.y, z: self.z }; v + qv.cross(qv.cross(v) + v * self.w) * 2.0 }
+}
+impl Default for DQuat { fn default() -> Self { Self::IDENTITY } }
+impl Mul for DQuat { type Output = Self; fn mul(self, other: Self) -> Self { Self { x: self.w * other.x + self.x * other.w + self.y * other.z - self.z * other.y, y: self.w * other.y + self.y * other.w + self.z * other.x - self.x * other.z, z: self.w * other.z + self.z * other.w + self.x * other.y - self.y * other.x, w: self.w * other.w - self.x * other.x - self.y * other.y - self.z * other.z } } }
+impl Mul<DVec3> for DQuat { type Output = DVec3; fn mul(self, v: DVec3) -> DVec3 { self.mul_vec3(v) } }
+impl Neg for DQuat { type Output = Self; fn neg(self) -> Self { Self { x: -self.x, y: -self.y, z: -self.z, w: -self.w } } }
+impl From<[f64; 4]> for DQuat { fn from(a: [f64; 4]) -> Self { Self::from_array(a) } }
+
+impl Quat {
+    pub fn as_dquat(self) -> DQuat { DQuat { x: self.x as f64, y: self.y as f64, z: self.z as f64, w: self.w as f64 } }
+}
+impl DQuat {
+    pub fn as_quat(self) -> Quat { Quat { x: self.x as f32, y: self.y as f32, z: self.z as f32, w: self.w as f32 } }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mat3 { pub x_axis: Vec3, pub y_axis: Vec3, pub z_axis: Vec3 }
+impl Mat3 {
+    pub const ZERO: Self = Self { x_axis: Vec3::ZERO, y_axis: Vec3::ZERO, z_axis: Vec3::ZERO };
+    pub const IDENTITY: Self = Self { x_axis: Vec3::X, y_axis: Vec3::Y, z_axis: Vec3::Z };
+    pub fn from_cols(x_axis: Vec3, y_axis: Vec3, z_axis: Vec3) -> Self { Self { x_axis, y_axis, z_axis } }
+    pub fn from_diagonal(d: Vec3) -> Self { Self { x_axis: Vec3 { x: d.x, y: 0.0, z: 0.0 }, y_axis: Vec3 { x: 0.0, y: d.y, z: 0.0 }, z_axis: Vec3 { x: 0.0, y: 0.0, z: d.z } } }
+    pub fn from_quat(q: Quat) -> Self { let (x, y, z, w) = (q.x, q.y, q.z, q.w); Self { x_axis: Vec3 { x: 1.0 - 2.0 * (y * y + z * z), y: 2.0 * (x * y + z * w), z: 2.0 * (x * z - y * w) }, y_axis: Vec3 { x: 2.0 * (x * y - z * w), y: 1.0 - 2.0 * (x * x + z * z), z: 2.0 * (y * z + x * w) }, z_axis: Vec3 { x: 2.0 * (x * z + y * w), y: 2.0 * (y * z - x * w), z: 1.0 - 2.0 * (x * x + y * y) } } }
+    pub fn transpose(self) -> Self { Self { x_axis: Vec3 { x: self.x_axis.x, y: self.y_axis.x, z: self.z_axis.x }, y_axis: Vec3 { x: self.x_axis.y, y: self.y_axis.y, z: self.z_axis.y }, z_axis: Vec3 { x: self.x_axis.z, y: self.y_axis.z, z: self.z_axis.z } } }
+    pub fn determinant(self) -> f32 { self.x_axis.dot(self.y_axis.cross(self.z_axis)) }
+    pub fn inverse(self) -> Self { let a = self.y_axis.cross(self.z_axis); let b = self.z_axis.cross(self.x_axis); let c = self.x_axis.cross(self.y_axis); let det = self.x_axis.dot(a); Self { x_axis: Vec3 { x: a.x, y: b.x, z: c.x }, y_axis: Vec3 { x: a.y, y: b.y, z: c.y }, z_axis: Vec3 { x: a.z, y: b.z, z: c.z } } * (1.0 / det) }
+    pub fn mul_vec3(self, v: Vec3) -> Vec3 { self.x_axis * v.x + self.y_axis * v.y + self.z_axis * v.z }
+    pub fn to_cols_array(self) -> [f32; 9] { [self.x_axis.x, self.x_axis.y, self.x_axis.z, self.y_axis.x, self.y_axis.y, self.y_axis.z, self.z_axis.x, self.z_axis.y, self.z_axis.z] }
+}
+impl Default for Mat3 { fn default() -> Self { Self::IDENTITY } }
+impl Add for Mat3 { type Output = Self; fn add(self, other: Self) -> Self { Self { x_axis: self.x_axis + other.x_axis, y_axis: self.y_axis + other.y_axis, z_axis: self.z_axis + other.z_axis } } }
+impl AddAssign for Mat3 { fn add_assign(&mut self, other: Self) { self.x_axis += other.x_axis; self.y_axis += other.y_axis; self.z_axis += other.z_axis; } }
+impl Sub for Mat3 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x_axis: self.x_axis - other.x_axis, y_axis: self.y_axis - other.y_axis, z_axis: self.z_axis - other.z_axis } } }
+impl SubAssign for Mat3 { fn sub_assign(&mut self, other: Self) { self.x_axis -= other.x_axis; self.y_axis -= other.y_axis; self.z_axis -= other.z_axis; } }
+impl Mul for Mat3 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x_axis: self.mul_vec3(other.x_axis), y_axis: self.mul_vec3(other.y_axis), z_axis: self.mul_vec3(other.z_axis) } } }
+impl Mul<Vec3> for Mat3 { type Output = Vec3; fn mul(self, v: Vec3) -> Vec3 { self.mul_vec3(v) } }
+impl Mul<f32> for Mat3 { type Output = Self; fn mul(self, s: f32) -> Self { Self { x_axis: self.x_axis * s, y_axis: self.y_axis * s, z_axis: self.z_axis * s } } }
+impl Mul<Mat3> for f32 { type Output = Mat3; fn mul(self, m: Mat3) -> Mat3 { m * self } }
+impl MulAssign<f32> for Mat3 { fn mul_assign(&mut self, s: f32) { self.x_axis *= s; self.y_axis *= s; self.z_axis *= s; } }
 
-impl MulAssign<f64> for DVec3 {
-    fn mul_assign(&mut self, other: f64) {
-        self.x *= other;
-        self.y *= other;
-        self.z *= other;
-    }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DMat3 { pub x_axis: DVec3, pub y_axis: DVec3, pub z_axis: DVec3 }
+impl DMat3 {
+    pub const ZERO: Self = Self { x_axis: DVec3::ZERO, y_axis: DVec3::ZERO, z_axis: DVec3::ZERO };
+    pub const IDENTITY: Self = Self { x_axis: DVec3::X, y_axis: DVec3::Y, z_axis: DVec3::Z };
+    pub fn from_cols(x_axis: DVec3, y_axis: DVec3, z_axis: DVec3) -> Self { Self { x_axis, y_axis, z_axis } }
+    pub fn from_diagonal(d: DVec3) -> Self { Self { x_axis: DVec3 { x: d.x, y: 0.0, z: 0.0 }, y_axis: DVec3 { x: 0.0, y: d.y, z: 0.0 }, z_axis: DVec3 { x: 0.0, y: 0.0, z: d.z } } }
+    pub fn from_quat(q: DQuat) -> Self { let (x, y, z, w) = (q.x, q.y, q.z, q.w); Self { x_axis: DVec3 { x: 1.0 - 2.0 * (y * y + z * z), y: 2.0 * (x * y + z * w), z: 2.0 * (x * z - y * w) }, y_axis: DVec3 { x: 2.0 * (x * y - z * w), y: 1.0 - 2.0 * (x * x + z * z), z: 2.0 * (y * z + x * w) }, z_axis: DVec3 { x: 2.0 * (x * z + y * w), y: 2.0 * (y * z - x * w), z: 1.0 - 2.0 * (x * x + y * y) } } }
+    pub fn transpose(self) -> Self { Self { x_axis: DVec3 { x: self.x_axis.x, y: self.y_axis.x, z: self.z_axis.x }, y_axis: DVec3 { x: self.x_axis.y, y: self.y_axis.y, z: self.z_axis.y }, z_axis: DVec3 { x: self.x_axis.z, y: self.y_axis.z, z: self.z_axis.z } } }
+    pub fn determinant(self) -> f64 { self.x_axis.dot(self.y_axis.cross(self.z_axis)) }
+    pub fn inverse(self) -> Self { let a = self.y_axis.cross(self.z_axis); let b = self.z_axis.cross(self.x_axis); let c = self.x_axis.cross(self.y_axis); let det = self.x_axis.dot(a); Self { x_axis: DVec3 { x: a.x, y: b.x, z: c.x }, y_axis: DVec3 { x: a.y, y: b.y, z: c.y }, z_axis: DVec3 { x: a.z, y: b.z, z: c.z } } * (1.0 / det) }
+    pub fn mul_vec3(self, v: DVec3) -> DVec3 { self.x_axis * v.x + self.y_axis * v.y + self.z_axis * v.z }
+    pub fn to_cols_array(self) -> [f64; 9] { [self.x_axis.x, self.x_axis.y, self.x_axis.z, self.y_axis.x, self.y_axis.y, self.y_axis.z, self.z_axis.x, self.z_axis.y, self.z_axis.z] }
+}
+impl Default for DMat3 { fn default() -> Self { Self::IDENTITY } }
+impl Add for DMat3 { type Output = Self; fn add(self, other: Self) -> Self { Self { x_axis: self.x_axis + other.x_axis, y_axis: self.y_axis + other.y_axis, z_axis: self.z_axis + other.z_axis } } }
+impl AddAssign for DMat3 { fn add_assign(&mut self, other: Self) { self.x_axis += other.x_axis; self.y_axis += other.y_axis; self.z_axis += other.z_axis; } }
+impl Sub for DMat3 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x_axis: self.x_axis - other.x_axis, y_axis: self.y_axis - other.y_axis, z_axis: self.z_axis - other.z_axis } } }
+impl SubAssign for DMat3 { fn sub_assign(&mut self, other: Self) { self.x_axis -= other.x_axis; self.y_axis -= other.y_axis; self.z_axis -= other.z_axis; } }
+impl Mul for DMat3 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x_axis: self.mul_vec3(other.x_axis), y_axis: self.mul_vec3(other.y_axis), z_axis: self.mul_vec3(other.z_axis) } } }
+impl Mul<DVec3> for DMat3 { type Output = DVec3; fn mul(self, v: DVec3) -> DVec3 { self.mul_vec3(v) } }
+impl Mul<f64> for DMat3 { type Output = Self; fn mul(self, s: f64) -> Self { Self { x_axis: self.x_axis * s, y_axis: self.y_axis * s, z_axis: self.z_axis * s } } }
+impl Mul<DMat3> for f64 { type Output = DMat3; fn mul(self, m: DMat3) -> DMat3 { m * self } }
+impl MulAssign<f64> for DMat3 { fn mul_assign(&mut self, s: f64) { self.x_axis *= s; self.y_axis *= s; self.z_axis *= s; } }
+
+impl Mat3 {
+    pub fn as_dmat3(self) -> DMat3 { DMat3 { x_axis: self.x_axis.as_dvec3(), y_axis: self.y_axis.as_dvec3(), z_axis: self.z_axis.as_dvec3() } }
+}
+impl DMat3 {
+    pub fn as_mat3(self) -> Mat3 { Mat3 { x_axis: self.x_axis.as_vec3(), y_axis: self.y_axis.as_vec3(), z_axis: self.z_axis.as_vec3() } }
 }
 
-
-impl DivAssign<f64> for DVec3 {
-    fn div_assign(&mut self, other: f64) {
-        self.x /= other;
-        self.y /= other;
-        self.z /= other;
-    }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mat4 { pub x_axis: Vec4, pub y_axis: Vec4, pub z_axis: Vec4, pub w_axis: Vec4 }
+impl Mat4 {
+    pub const ZERO: Self = Self { x_axis: Vec4::ZERO, y_axis: Vec4::ZERO, z_axis: Vec4::ZERO, w_axis: Vec4::ZERO };
+    pub const IDENTITY: Self = Self { x_axis: Vec4::X, y_axis: Vec4::Y, z_axis: Vec4::Z, w_axis: Vec4::W };
+    pub fn from_cols(x_axis: Vec4, y_axis: Vec4, z_axis: Vec4, w_axis: Vec4) -> Self { Self { x_axis, y_axis, z_axis, w_axis } }
+    pub fn from_diagonal(d: Vec4) -> Self { Self { x_axis: Vec4 { x: d.x, y: 0.0, z: 0.0, w: 0.0 }, y_axis: Vec4 { x: 0.0, y: d.y, z: 0.0, w: 0.0 }, z_axis: Vec4 { x: 0.0, y: 0.0, z: d.z, w: 0.0 }, w_axis: Vec4 { x: 0.0, y: 0.0, z: 0.0, w: d.w } } }
+    pub fn transpose(self) -> Self { Self { x_axis: Vec4 { x: self.x_axis.x, y: self.y_axis.x, z: self.z_axis.x, w: self.w_axis.x }, y_axis: Vec4 { x: self.x_axis.y, y: self.y_axis.y, z: self.z_axis.y, w: self.w_axis.y }, z_axis: Vec4 { x: self.x_axis.z, y: self.y_axis.z, z: self.z_axis.z, w: self.w_axis.z }, w_axis: Vec4 { x: self.x_axis.w, y: self.y_axis.w, z: self.z_axis.w, w: self.w_axis.w } } }
+    pub fn mul_vec4(self, v: Vec4) -> Vec4 { self.x_axis * v.x + self.y_axis * v.y + self.z_axis * v.z + self.w_axis * v.w }
+    pub fn transform_point3(self, v: Vec3) -> Vec3 { self.mul_vec4(v.extend(1.0)).truncate() }
+    pub fn transform_vector3(self, v: Vec3) -> Vec3 { self.mul_vec4(v.extend(0.0)).truncate() }
+    pub fn to_cols_array(self) -> [f32; 16] { [self.x_axis.x, self.x_axis.y, self.x_axis.z, self.x_axis.w, self.y_axis.x, self.y_axis.y, self.y_axis.z, self.y_axis.w, self.z_axis.x, self.z_axis.y, self.z_axis.z, self.z_axis.w, self.w_axis.x, self.w_axis.y, self.w_axis.z, self.w_axis.w] }
 }
+impl Default for Mat4 { fn default() -> Self { Self::IDENTITY } }
+impl Add for Mat4 { type Output = Self; fn add(self, other: Self) -> Self { Self { x_axis: self.x_axis + other.x_axis, y_axis: self.y_axis + other.y_axis, z_axis: self.z_axis + other.z_axis, w_axis: self.w_axis + other.w_axis } } }
+impl Sub for Mat4 { type Output = Self; fn sub(self, other: Self) -> Self { Self { x_axis: self.x_axis - other.x_axis, y_axis: self.y_axis - other.y_axis, z_axis: self.z_axis - other.z_axis, w_axis: self.w_axis - other.w_axis } } }
+impl Mul for Mat4 { type Output = Self; fn mul(self, other: Self) -> Self { Self { x_axis: self.mul_vec4(other.x_axis), y_axis: self.mul_vec4(other.y_axis), z_axis: self.mul_vec4(other.z_axis), w_axis: self.mul_vec4(other.w_axis) } } }
+impl Mul<Vec4> for Mat4 { type Output = Vec4; fn mul(self, v: Vec4) -> Vec4 { self.mul_vec4(v) } }
+impl Mul<f32> for Mat4 { type Output = Self; fn mul(self, s: f32) -> Self { Self { x_axis: self.x_axis * s, y_axis: self.y_axis * s, z_axis: self.z_axis * s, w_axis: self.w_axis * s } } }
+
