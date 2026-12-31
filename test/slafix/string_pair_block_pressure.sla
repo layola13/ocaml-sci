@@ -1,0 +1,11 @@
+fn append(out: &mut String) { *out = format!("{}x", *out); }
+fn main() -> i32 {
+    for i in 0..1000 {
+        let mut out = String::new();
+        let alias = &mut out;
+        for j in 0..1000 { append(alias); }
+        if out.len() != 1000 { return 1; }
+        if out.as_bytes()[999] != 120 { return 2; }
+    }
+    42
+}

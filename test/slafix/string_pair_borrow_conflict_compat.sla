@@ -1,0 +1,11 @@
+@rattle_compat;
+fn append(out: &mut String) { *out = format!("{}x", *out); }
+fn main() -> i32 {
+    let mut out = String::from("head");
+    let a = &mut out;
+    let b = &mut out;
+    append(a);
+    append(b);
+    if !str_eq(out, "headxx") { return 1; }
+    42
+}

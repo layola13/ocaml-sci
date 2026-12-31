@@ -1,0 +1,15 @@
+@rattle_compat;
+fn length(out: &String) -> u64 { out.len() }
+fn check(which: i32) -> i32 {
+    let mut out = String::from("head");
+    if which == 1 { if length(&out) != 4 { return 1; } }
+    if out.len() != 4 { return 2; }
+    if which != 1 && length(&out) != 4 { return 3; }
+    if which == 1 || length(&out) == 4 { } else { return 4; }
+    for i in 0..0 { if length(&out) != 4 { return 5; } }
+    if str_eq(out, "head") { 42 } else { 6 }
+}
+fn main() -> i32 {
+    if check(0) != 42 { return 1; }
+    check(1)
+}

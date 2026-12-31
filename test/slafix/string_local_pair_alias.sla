@@ -1,0 +1,10 @@
+fn append(out: &mut String) { *out = format!("{}-tail", *out); }
+fn main() -> i32 {
+    let mut out = String::from("head");
+    let alias: &mut String = &mut out;
+    append(alias);
+    if out.len() != 9 { return 1; }
+    append(alias);
+    if out.len() != 14 { return 2; }
+    if str_eq(out, "head-tail-tail") { 42 } else { 3 }
+}
