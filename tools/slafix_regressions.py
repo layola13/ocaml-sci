@@ -7,6 +7,14 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "drop_builtin_cached_one": (42, None),
+    "drop_builtin_cached_stmt_scalar": (42, None),
+    "drop_builtin_cached_repeat_implicit": (42, None),
+    "drop_builtin_rc": (42, None),
+    "drop_builtin_arc": (42, None),
+    "drop_builtin_box": (42, None),
+    "drop_builtin_refcell": (42, None),
+
     "guard_loop_break_compat": (42, None),
     "guard_loop_break_native": (42, None),
     "guard_loop_continue_compat": (42, None),

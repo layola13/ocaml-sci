@@ -33684,8 +33684,12 @@ and lower_call ctx env ~expected (e : expr) name args =
     | [ arg ] ->
         let (opnd, ty) = lower_expr ctx env ~expected:None arg in
         (match ty with
+         | Rc_ty (kind, elem) ->
+             rc_drop_base ctx kind (operand_text opnd) elem
+         | Box_ty elem | Refcell_ty elem ->
+             release_box_base ctx (operand_text opnd) elem
          | Vec_ty _ | Struct_ty _ | Enum_ty _ | Array_ty _
-         | Box_ty _ | Refcell_ty _ | Rc_ty _ | Map_ty _
+         | Map_ty _
          | Set_ty _ ->
              release_at ctx (operand_text opnd) ty
          | _ -> ());
