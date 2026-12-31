@@ -16174,6 +16174,38 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_cr_hkdf" ], false)
       | "sa_host_is_bun" when n >= 0 ->
           Some ([], false)
+      (* segment184 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_http3_constants_json/sa_std_last_error/
+         sa_md5/sa_parse_float/sa_pbkdf2_hmac_sha256/
+         sa_pem_decode/sa_sha1/sa_sha384/sa_sha512/
+         ui_username (10 names), the segment164-183
+         residual shape (core bodies with no
+         extern_core registration, fam_uncovered=1
+         each off-corpus); 10 single-helper value
+         arms (sa_std_last_error body is the variable
+         sa_cx_std_last_error, no call), no status
+         arm, arity guards mirror emit_core *)
+      | "sa_std_http3_constants_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
+      | "sa_std_last_error" when n >= 0 ->
+          Some ([ "sa_cx_std_last_error" ], false)
+      | "sa_md5" when n >= 3 ->
+          Some ([ "sa_cx_cr_hash" ], false)
+      | "sa_parse_float" when n >= 2 ->
+          Some ([ "sa_cx_parse_float" ], false)
+      | "sa_pbkdf2_hmac_sha256" when n >= 7 ->
+          Some ([ "sa_cx_cr_pbkdf2" ], false)
+      | "sa_pem_decode" when n >= 7 ->
+          Some ([ "sa_cx_cr_pem_decode" ], false)
+      | "sa_sha1" when n >= 3 ->
+          Some ([ "sa_cx_cr_hash" ], false)
+      | "sa_sha384" when n >= 3 ->
+          Some ([ "sa_cx_cr_hash" ], false)
+      | "sa_sha512" when n >= 3 ->
+          Some ([ "sa_cx_cr_hash" ], false)
+      | "ui_username" when n >= 4 ->
+          Some ([ "sa_cx_ui_username" ], false)
       | _ -> None
     in
     match arm with
