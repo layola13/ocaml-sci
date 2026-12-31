@@ -8,7 +8,7 @@
 
 let usage () =
   prerr_endline
-    "usage: rust2rattle <in.rs> -o <out.rt> [--dump-decls] [--quiet]";
+    "usage: rust2rattle <in.rs> -o <out.rt> [--dump-decls] [--quiet] [--keep-self-crate]";
   exit 2
 
 let read_file path =
@@ -29,6 +29,7 @@ let () =
   let output = ref None in
   let dump = ref false in
   let quiet = ref false in
+  let keep_self_crate = ref false in
   let args = Array.to_list Sys.argv |> List.tl in
   let rec parse = function
     | [] -> ()
@@ -40,6 +41,9 @@ let () =
         parse rest
     | "--quiet" :: rest ->
         quiet := true;
+        parse rest
+    | "--keep-self-crate" :: rest ->
+        keep_self_crate := true;
         parse rest
     | ("-h" | "--help") :: _ -> usage ()
     | path :: rest ->
@@ -57,7 +61,10 @@ let () =
         (R2r_convert.dump_decls ~filename:input src)
     else begin
       let output = match !output with Some p -> p | None -> usage () in
-      let result = R2r_convert.convert ~filename:input src in
+      let result =
+        R2r_convert.convert ~filename:input
+          ~keep_self_crate:!keep_self_crate src
+      in
       if not !quiet then
         List.iter (fun n -> prerr_endline ("note: " ^ n)) result.notes;
       write_file output result.output

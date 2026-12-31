@@ -378,7 +378,7 @@ let strip_vis t =
     (Some "pub", trim (String.sub t 4 (String.length t - 4)))
   else (None, t)
 
-let map_use ~filename ~line ~local_mods text reg =
+let map_use ~filename ~line ~local_mods ?(keep_self_crate = false) text reg =
   let body =
     let _, t = strip_vis (trim text) in
     (* t starts with "use " *)
@@ -402,7 +402,7 @@ let map_use ~filename ~line ~local_mods text reg =
          crate; the converted output is one crate, so the
          crate name maps to the module path root [crate::] *)
       let use_text =
-        if first = "symplect3d" then begin
+        if first = "symplect3d" && not keep_self_crate then begin
           let t = trim text in
           let rec find pos =
             if pos + 10 > String.length t then t
@@ -415,9 +415,61 @@ let map_use ~filename ~line ~local_mods text reg =
           find 0
         end else trim text
       in
-      reg.R2r_print.use_lines :=
-        !(reg.R2r_print.use_lines) @ [ use_text ];
-      if first = "symplect3d" then
+      (* assembly mappings: rattle std has no PoisonError
+         re-export (Mutex::lock returns the guard, no
+         poison Result) and math::any is a macro whose
+         definition is injected where any! is used, so
+         neither name can be imported *)
+      let drop_segment name text =
+        let replace needle repl s =
+          let m = String.length needle in
+          let rec go pos acc =
+            if pos + m > String.length s then
+              acc ^ String.sub s pos (String.length s - pos)
+            else if String.sub s pos m = needle then
+              go (pos + m) (acc ^ repl)
+            else go (pos + 1) (acc ^ String.make 1 s.[pos])
+          in
+          go 0 ""
+        in
+        text
+        |> replace (name ^ ", ") ""
+        |> replace (", " ^ name) ""
+        |> replace ("{" ^ name ^ "}") "{}"
+      in
+      let use_text =
+        if contains_sub use_text "PoisonError" then begin
+          reg.R2r_print.notes :=
+            !(reg.R2r_print.notes)
+            @ [ Printf.sprintf
+                  "%s:%d: PoisonError dropped from use (rattle Mutex has no poison)"
+                  filename line ];
+          drop_segment "PoisonError" use_text
+        end else use_text
+      in
+      let use_text =
+        if
+          contains_sub use_text "math::"
+          && (contains_sub use_text "{any,"
+              || contains_sub use_text ", any"
+              || contains_sub use_text "::any;")
+        then begin
+          reg.R2r_print.notes :=
+            !(reg.R2r_print.notes)
+            @ [ Printf.sprintf
+                  "%s:%d: math::any macro import dropped (definition injected at any! use sites)"
+                  filename line ];
+          drop_segment "any" use_text
+        end else use_text
+      in
+      if
+        not
+          (contains_sub use_text "::{};"
+           || contains_sub use_text "::any;")
+      then
+        reg.R2r_print.use_lines :=
+          !(reg.R2r_print.use_lines) @ [ use_text ];
+      if first = "symplect3d" && not keep_self_crate then
         reg.R2r_print.notes :=
           !(reg.R2r_print.notes)
           @ [ Printf.sprintf
@@ -601,7 +653,7 @@ type prescan = {
   registry : R2r_print.registry;
 }
 
-let prescan ~filename ?(verbatim_consts = []) src =
+let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
   let src, cont_count, cont_line =
     join_string_continuations src
   in
@@ -654,17 +706,31 @@ let prescan ~filename ?(verbatim_consts = []) src =
           preceded by an identifier letter, [)] or []] -- a
           digit before the dot is a float like [9.0], batch
           9B) *)
-       let tup = ref 0 in
-       for pos = 1 to String.length line - 2 do
+       let kinds = ref [] in
+       for pos = 0 to String.length line - 1 do
          if
-           line.[pos] = '.'
+           line.[pos] = '['
+           && pos + 1 < String.length line
+           && line.[pos + 1] >= '0' && line.[pos + 1] <= '9'
+         then begin
+           let rec go k =
+             if
+               k < String.length line
+               && line.[k] >= '0' && line.[k] <= '9'
+             then go (k + 1)
+             else k
+           in
+           let k = go (pos + 1) in
+           if k < String.length line && line.[k] = ']' then
+             kinds := !kinds @ [ false ]
+         end else if
+           pos >= 1 && pos + 1 < String.length line
+           && line.[pos] = '.'
            && line.[pos + 1] >= '0' && line.[pos + 1] <= '9'
            && ((line.[pos - 1] >= 'a' && line.[pos - 1] <= 'z')
                || (line.[pos - 1] >= 'A' && line.[pos - 1] <= 'Z')
                || line.[pos - 1] = '_'
                || line.[pos - 1] = ')' || line.[pos - 1] = ']'
-               (* [j1.0]: digit run preceded by a letter is
-                  an identifier, not a float (batch 9C) *)
                || (line.[pos - 1] >= '0'
                    && line.[pos - 1] <= '9'
                    && begin
@@ -685,14 +751,15 @@ let prescan ~filename ?(verbatim_consts = []) src =
            && not
                 (pos + 2 < String.length line
                  && is_ident_char line.[pos + 2])
-         then incr tup
+         then kinds := !kinds @ [ true ]
        done;
-       if !tup > 0 then
+       if !kinds <> [] then
          Hashtbl.replace reg.R2r_print.tuple_access_lines
-           (idx + 1) !tup;
+           (idx + 1) (ref !kinds);
        let unit_ctors =
          count_occ "Ok(())" + count_occ "Err(())"
-         + count_occ "Some(())"
+         + count_occ "Some(())" + count_occ ">(())"
+         + count_occ ", ())" + count_occ "(()"
        in
        if unit_ctors > 0 then
          Hashtbl.replace reg.R2r_print.unit_ctor_lines
@@ -1068,8 +1135,70 @@ let prescan ~filename ?(verbatim_consts = []) src =
     (match const_fn_pos with
      | Some pos ->
          blank_cols idx pos (pos + 5);
-         Hashtbl.replace reg.R2r_print.fn_const line_no ();
-         note "%s:%d: const fn registered for re-emit" filename line_no
+         (* a const fn whose body repeats [const { E }; N]
+            with generic N cannot stay const in Rattle
+            (from_fn lowering, assembly batch) *)
+         let generic_repeat =
+           let buf = Buffer.create 512 in
+           let j = ref idx in
+           while !j < n && !j < idx + 40 do
+             Buffer.add_string buf lines.(!j);
+             Buffer.add_char buf '\n';
+             incr j
+           done;
+           let text = Buffer.contents buf in
+           let rec scan p =
+             if p + 8 > String.length text then false
+             else if String.sub text p 8 = "[const {" then
+               (* find the matching [};] then check length *)
+               let rec find_close q depth =
+                 if q >= String.length text then None
+                 else if text.[q] = '{' then
+                   find_close (q + 1) (depth + 1)
+                 else if text.[q] = '}' then
+                   if depth = 1 then Some q
+                   else find_close (q + 1) (depth - 1)
+                 else find_close (q + 1) depth
+               in
+               (match find_close (p + 7) 0 with
+                | Some close ->
+                    let k = ref (close + 1) in
+                    while
+                      !k < String.length text
+                      && (text.[!k] = ' ' || text.[!k] = '\n'
+                          || text.[!k] = '\t')
+                    do
+                      incr k
+                    done;
+                    if
+                      !k < String.length text && text.[!k] = ';'
+                    then begin
+                      incr k;
+                      while
+                        !k < String.length text
+                        && (text.[!k] = ' ' || text.[!k] = '\n'
+                            || text.[!k] = '\t')
+                      do
+                        incr k
+                      done;
+                      !k < String.length text
+                      && not
+                           (text.[!k] >= '0' && text.[!k] <= '9')
+                    end else scan (p + 1)
+                | None -> false)
+             else scan (p + 1)
+           in
+           scan 0
+         in
+         if generic_repeat then
+           note
+             "%s:%d: const fn downgraded to fn (generic const-repeat body lowers to from_fn)"
+             filename line_no
+         else begin
+           Hashtbl.replace reg.R2r_print.fn_const line_no ();
+           note "%s:%d: const fn registered for re-emit" filename
+             line_no
+         end
      | None -> ());
     (* pub(crate)/pub(super)/pub(in ...) -> pub, registered *)
     let rec scan_vis pos =
@@ -1523,6 +1652,39 @@ let prescan ~filename ?(verbatim_consts = []) src =
             (match balanced_angle s !p with
              | Some e -> p := e
              | None -> ());
+          (* Fn sugar: dyn Fn(A) -> B + Drop *)
+          if !p < n && s.[!p] = '(' then begin
+            let depth = ref 0 in
+            while !p < n && (!depth > 0 || s.[!p] = '(') do
+              (match s.[!p] with
+               | '(' -> incr depth
+               | ')' -> decr depth
+               | _ -> ());
+              incr p
+            done;
+            let q = ref !p in
+            while !q < n && s.[!q] = ' ' do incr q done;
+            if
+              !q + 2 <= n && String.sub s !q 2 = "->"
+            then begin
+              p := !q + 2;
+              let depth = ref 0 in
+              while
+                !p < n
+                && not
+                     (!depth = 0
+                      && List.mem s.[!p]
+                           [ '+'; ','; ')'; '>'; ';'; '=' ])
+              do
+                (match s.[!p] with
+                 | '(' | '[' | '<' -> incr depth
+                 | ')' | ']' | '>' -> decr depth
+                 | _ -> ());
+                incr p
+              done;
+              while !p > 0 && s.[!p - 1] = ' ' do decr p done
+            end
+          end;
           let has_drop = ref false in
           let rec bounds () =
             let q = ref !p in
@@ -1602,6 +1764,11 @@ let prescan ~filename ?(verbatim_consts = []) src =
                 Hashtbl.replace reg.R2r_print.fn_generics line_no "")
        | None -> ());
       register_where ();
+      if
+        contains_sub header "(mut self"
+        || contains_sub header ", mut self"
+      then
+        Hashtbl.replace reg.R2r_print.mut_self_lines line_no ();
       (match term with
        | Some ';' -> Hashtbl.replace reg.R2r_print.fn_proto line_no ()
        | Some '{' -> Hashtbl.replace reg.R2r_print.fn_body line_no ()
@@ -1642,9 +1809,18 @@ let prescan ~filename ?(verbatim_consts = []) src =
                   String.sub header (open_paren + 1)
                     (close_paren - open_paren - 1)
                 in
+                let param_idx = ref 0 in
                 List.iter
                   (fun p ->
                      let p = trim p in
+                     let is_self_param =
+                       p = "self" || p = "&self" || p = "&mut self"
+                       || p = "mut self"
+                       || starts_with p "self:"
+                       || starts_with p "&self:"
+                     in
+                     let my_idx = !param_idx in
+                     if not is_self_param then incr param_idx;
                      let p =
                        if starts_with p "mut " then begin
                          let name, _ = ident_at p 4 in
@@ -1673,6 +1849,40 @@ let prescan ~filename ?(verbatim_consts = []) src =
                                  (trim
                                     (String.sub rest 1
                                        (String.length rest - 1)))))
+                     end;
+                     (* pattern parameter ([[a, b]: [&[T]; 2]] /
+                        [(a, b): (&[T], &[U])]): the parser
+                        renames it __pat_paramNNN and drops
+                        reference layers in the type; register
+                        verbatim by position (assembly batch) *)
+                     if
+                       (starts_with p "[" || starts_with p "("
+                        || starts_with p "_:")
+                       && not is_self_param
+                     then begin
+                       let rec find_colon j depth =
+                         if j >= String.length p then None
+                         else
+                           match p.[j] with
+                           | '(' | '[' | '{' ->
+                               find_colon (j + 1) (depth + 1)
+                           | ')' | ']' | '}' ->
+                               find_colon (j + 1) (depth - 1)
+                           | ':' when depth = 0 -> Some j
+                           | _ -> find_colon (j + 1) depth
+                       in
+                       match find_colon 0 0 with
+                       | Some c ->
+                           Hashtbl.replace
+                             reg.R2r_print.fn_param_types_idx
+                             (line_no, my_idx)
+                             (impl_trait_drop
+                                (strip_sized_bound
+                                   (trim
+                                      (String.sub p (c + 1)
+                                         (String.length p - c
+                                          - 1)))))
+                       | None -> ()
                      end)
                   (split_top_commas params);
                 (* verbatim return type: after the parameter
@@ -1732,6 +1942,169 @@ let prescan ~filename ?(verbatim_consts = []) src =
             | None -> ())
        | None -> ());
       register_where ();
+      (* struct/enum with lifetime generics or Cell fields:
+         verbatim declaration (AST drops lifetimes, prints
+         &'a [T] as [T] and Cell as RefCell; assembly
+         batch).  Full decl text from source lines. *)
+      if
+        depth = 0
+        && (starts_with body "struct "
+            || starts_with body "enum ")
+      then begin
+        let j = ref idx in
+        let brace = ref 0 in
+        let bracket = ref 0 in
+        let seen_brace = ref false in
+        let finished = ref false in
+        while !j < n && not !finished do
+          let line = lines.(!j) in
+          String.iter
+            (fun c ->
+               match c with
+               | '{' ->
+                   seen_brace := true;
+                   incr brace
+               | '}' -> decr brace
+               | '[' -> incr bracket
+               | ']' -> decr bracket
+               | ';'
+                 when (not !seen_brace) && !bracket <= 0 ->
+                   finished := true
+               | _ -> ())
+            line;
+          if !seen_brace && !brace <= 0 then finished := true;
+          if not !finished then incr j
+        done;
+        if !finished then begin
+          let text =
+            trim
+              (String.concat "\n"
+                 (List.map
+                    (fun k -> orig_lines.(k))
+                    (let rec range a b =
+                       if a > b then [] else a :: range (a + 1) b
+                     in
+                     range idx !j)))
+          in
+          let has_cell =
+            let rec go pos =
+              if pos + 5 > String.length text then false
+              else if
+                String.sub text pos 5 = "Cell<"
+                && (pos = 0
+                    || not (is_ident_char text.[pos - 1]))
+              then true
+              else go (pos + 1)
+            in
+            go 0
+          in
+          if contains_sub text "'" || has_cell then begin
+            (* rattle rejects ?Sized (all types sized) *)
+            let text =
+              let replace needle repl s =
+                let m = String.length needle in
+                let rec go pos acc =
+                  if pos + m > String.length s then
+                    acc
+                    ^ String.sub s pos (String.length s - pos)
+                  else if String.sub s pos m = needle then
+                    go (pos + m) (acc ^ repl)
+                  else
+                    go (pos + 1) (acc ^ String.make 1 s.[pos])
+                in
+                go 0 ""
+              in
+              text
+              |> replace "+ ?Sized" ""
+              |> replace ": ?Sized" ": Drop"
+              |> replace "?Sized" "Drop"
+            in
+            (* dyn trait objects need a Drop bound in Rattle
+               ([Vec<Box<dyn SceneFrame + 'a>>] field) *)
+            let text =
+              let rec go s =
+                let n = String.length s in
+                let rec find p =
+                  if p + 4 > n then None
+                  else if
+                    String.sub s p 4 = "dyn "
+                    && (p = 0 || not (is_ident_char s.[p - 1]))
+                  then Some p
+                  else find (p + 1)
+                in
+                match find 0 with
+                | None -> s
+                | Some p ->
+                    let rec seg_end q angle paren bracket =
+                      if q >= n then n
+                      else
+                        match s.[q] with
+                        | '<' ->
+                            seg_end (q + 1) (angle + 1) paren
+                              bracket
+                        | '>' ->
+                            if angle = 0 then q
+                            else
+                              seg_end (q + 1) (angle - 1) paren
+                                bracket
+                        | '(' ->
+                            seg_end (q + 1) angle (paren + 1)
+                              bracket
+                        | ')' ->
+                            if paren = 0 then q
+                            else
+                              seg_end (q + 1) angle (paren - 1)
+                                bracket
+                        | '[' ->
+                            seg_end (q + 1) angle paren
+                              (bracket + 1)
+                        | ']' ->
+                            if bracket = 0 then q
+                            else
+                              seg_end (q + 1) angle paren
+                                (bracket - 1)
+                        | (',' | ';' | '}')
+                          when angle = 0 && paren = 0
+                               && bracket = 0 ->
+                            q
+                        | _ -> seg_end (q + 1) angle paren bracket
+                    in
+                    let e = seg_end (p + 4) 0 0 0 in
+                    let seg = String.sub s p (e - p) in
+                    if contains_sub seg "Drop" then
+                      String.sub s 0 e
+                      ^ go (String.sub s e (n - e))
+                    else begin
+                      (* insert before a trailing lifetime
+                         bound ([+ 'a]) when present *)
+                      let insert_at =
+                        let rec last_lt q acc =
+                          if q + 4 > String.length seg then acc
+                          else if
+                            String.sub seg q 4 = "+ '"
+                          then last_lt (q + 1) (Some q)
+                          else last_lt (q + 1) acc
+                        in
+                        match last_lt 0 None with
+                        | Some q -> p + q - 1
+                        | None -> e
+                      in
+                      String.sub s 0 insert_at ^ " + Drop"
+                      ^ String.sub s insert_at (e - insert_at)
+                      ^ go (String.sub s e (n - e))
+                    end
+              in
+              go text
+            in
+            if starts_with body "struct " then
+              Hashtbl.replace reg.R2r_print.struct_verbatim
+                name text
+            else
+              Hashtbl.replace reg.R2r_print.enum_verbatim name
+                text
+          end
+        end
+      end;
       if starts_with body "trait " then
         current_trait := Some (name, depth);
       if starts_with body "struct " then begin
@@ -1847,18 +2220,103 @@ let prescan ~filename ?(verbatim_consts = []) src =
       if target <> "" then
         Hashtbl.replace reg.R2r_print.impl_head line_no
           (generics, trait_opt, target)
-    end else if starts_with body "type " && depth >= 1 then begin
-      (* associated type declaration inside a trait *)
+    end else if starts_with body "type " && depth = 0 then begin
+      (* simple alias: register for verbatim-type expansion;
+         lifetime/dyn/path alias: verbatim declaration *)
+      let name, stop = ident_at body 5 in
+      let rest =
+        trim (String.sub header (String.length "type " + 0)
+                (String.length header - String.length "type "))
+      in
+      let _ = (name, stop, rest) in
+      if
+        contains_sub header "'" || contains_sub header "dyn "
+        || contains_sub header "::"
+      then begin
+        if name <> "" then
+          Hashtbl.replace reg.R2r_print.alias_verbatim name
+            (trim header ^ ";")
+      end else begin
+        (* [type Name = RHS] with plain RHS *)
+        match String.index_opt header '=' with
+        | Some eq ->
+            let rhs =
+              trim
+                (String.sub header (eq + 1)
+                   (String.length header - eq - 1))
+            in
+            let lhs =
+              trim (String.sub header 0 eq)
+            in
+            (* only plain [type Name] lhs (no generics) *)
+            if
+              name <> "" && not (contains_sub lhs "<")
+              && rhs <> ""
+            then
+              Hashtbl.replace reg.R2r_print.alias_expand name rhs
+        | None -> ()
+      end
+    end else if
+      false
+      && starts_with body "type " && depth = 0
+      && (contains_sub header "'" || contains_sub header "dyn "
+          || contains_sub header "::")
+    then begin
+      (* lifetime/dyn type alias: verbatim declaration
+         (AST drops lifetimes and mangles dyn Fn shapes,
+         film Block / hdr Channel, assembly batch) *)
       let name, _ = ident_at body 5 in
-      match !current_trait with
-      | Some (tname, _) ->
-          Hashtbl.replace reg.R2r_print.assoc_types (tname, name)
-            (trim orig_lines.(idx))
-      | None -> ()
+      if name <> "" then
+        Hashtbl.replace reg.R2r_print.alias_verbatim name
+          (trim header ^ ";")
+    end else if
+      starts_with body "const "
+      && not (starts_with body "const fn ")
+      && depth >= 1
+    then begin
+      (* associated const visibility (pub const ALL /
+         pub(crate) const RIPPLE_OCTAVES): printer emits
+         bare const otherwise, cross-module use then reads
+         private (assembly batch) *)
+      (match vis with
+       | Some _ ->
+           Hashtbl.replace reg.R2r_print.assoc_const_vis line_no
+             "pub ";
+           let cname, _ = ident_at body 6 in
+           if cname <> "" then
+             Hashtbl.replace reg.R2r_print.assoc_const_vis_name
+               cname "pub "
+       | None -> ())
+    end else if starts_with body "type " && depth >= 1 then begin
+      (* associated type declaration inside a trait / impl *)
+      let name, _ = ident_at body 5 in
+      (match !current_trait with
+       | Some (tname, _) ->
+           Hashtbl.replace reg.R2r_print.assoc_types (tname, name)
+             (trim orig_lines.(idx))
+       | None -> ());
+      if contains_sub body "=" && !current_trait = None then begin
+        let queue =
+          match
+            Hashtbl.find_opt reg.R2r_print.assoc_types_impl name
+          with
+          | Some q -> q
+          | None ->
+              let q = ref [] in
+              Hashtbl.replace reg.R2r_print.assoc_types_impl name
+                q;
+              q
+        in
+        queue := !queue @ [ trim orig_lines.(idx) ]
+      end
     end;
-    if starts_with body "let " then begin
+    if starts_with body "let " || starts_with body "const " then begin
       (* let [mut] name: Type = ... : verbatim type text *)
-      let rest = trim (String.sub body 4 (String.length body - 4)) in
+      let kw_len = if starts_with body "let " then 4 else 6 in
+      let rest =
+        trim
+          (String.sub body kw_len (String.length body - kw_len))
+      in
       let rest =
         if starts_with rest "mut " then
           trim (String.sub rest 4 (String.length rest - 4))
@@ -2309,7 +2767,8 @@ let prescan ~filename ?(verbatim_consts = []) src =
        let t = trim line in
        let tuple_pat =
          starts_with t "let (" || starts_with t "let mut ("
-         || starts_with t "for (" || contains_sub line "|("
+         || starts_with t "for (" || contains_sub line "for &("
+         || contains_sub line "let &(" || contains_sub line "|("
          || contains_sub line "|&("
          || contains_sub line "|&&("
          || contains_sub line "Some(("
@@ -2329,7 +2788,379 @@ let prescan ~filename ?(verbatim_consts = []) src =
          || (starts_with t "["
              && (contains_sub line "] =>"
                  || contains_sub line "] = "))
+         || contains_sub line "let (["
+         || contains_sub line ", ["
+         (* array-pattern parameter ([fn f([a, b]: [T; 2])]):
+            destructure binds take [[0]], and the tuple
+            pattern on the next line must not claim this
+            line via the line-above rule (math corners2) *)
+         || (contains_sub line "(["
+             && contains_sub line "]: [")
        in
+       if array_pat then
+         Hashtbl.replace reg.R2r_print.array_destr_lines
+           (idx + 1) ();
+       (* move closures: AST drops the move flag; count per
+          line for the printer (assembly batch) *)
+       let move_count =
+         let rec count pos acc =
+           if pos + 6 > String.length line then acc
+           else if
+             String.sub line pos 6 = "move |"
+             && (pos = 0 || not (is_ident_char line.[pos - 1]))
+           then count (pos + 6) (acc + 1)
+           else count (pos + 1) acc
+         in
+         count 0 0
+       in
+       if move_count > 0 then
+         Hashtbl.replace reg.R2r_print.move_closure_lines
+           (idx + 1) move_count;
+       (* inclusive ranges / byte strings (assembly batch) *)
+       let inclusive_count =
+         let rec count pos acc =
+           if pos + 3 > String.length line then acc
+           else if String.sub line pos 3 = "..=" then
+             let prev =
+               let rec back j =
+                 if j < 0 then None
+                 else if line.[j] = ' ' || line.[j] = '\t' then
+                   back (j - 1)
+                 else Some line.[j]
+               in
+               back (pos - 1)
+             in
+             count (pos + 3)
+               (if prev = Some '[' then acc else acc + 1)
+           else count (pos + 1) acc
+         in
+         count 0 0
+       in
+       if inclusive_count > 0 then
+         Hashtbl.replace reg.R2r_print.inclusive_range_lines
+           (idx + 1) inclusive_count;
+       let byte_cols =
+         let orig = orig_lines.(idx) in
+         let rec count pos acc =
+           if pos + 2 > String.length orig then List.rev acc
+           else if
+             (String.sub orig pos 2 = "b\""
+              || (pos + 3 <= String.length orig
+                  && String.sub orig pos 3 = "br\""))
+             && (pos = 0 || not (is_ident_char orig.[pos - 1]))
+             && not
+                  (contains_sub
+                     (String.sub orig 0 pos) "r#\"")
+           then count (pos + 2) (pos :: acc)
+           else count (pos + 1) acc
+         in
+         count 0 []
+       in
+       if byte_cols <> [] then
+         Hashtbl.replace reg.R2r_print.byte_str_lines (idx + 1)
+           byte_cols;
+       (* [let Some(x) = &mut expr else] reference scrutinee *)
+       (if
+          contains_sub line "let Some("
+          || contains_sub line "let Ok("
+          || contains_sub line "let Err("
+        then
+          if contains_sub line "= &mut " then
+            Hashtbl.replace reg.R2r_print.letelse_ref_lines
+              (idx + 1) "&mut"
+          else if contains_sub line "= &" then
+            Hashtbl.replace reg.R2r_print.letelse_ref_lines
+              (idx + 1) "&");
+       (* [match &expr { Some((a, b)) => .. }] binders are
+          references; body [*a] derefs copy *)
+       (if contains_sub line "match &" then
+          let names = ref [] in
+          let rec scan_all pos =
+            if pos < String.length line then begin
+              let name, stop = ident_at line pos in
+              if
+                name <> "" && name <> "mut" && name <> "match"
+                && name.[0] >= 'a' && name.[0] <= 'z'
+              then names := name :: !names;
+              scan_all (max (pos + 1) stop)
+            end
+          in
+          scan_all 0;
+          if idx + 1 < Array.length lines then begin
+            let next = lines.(idx + 1) in
+            let rec scan_next pos =
+              if pos < String.length next then begin
+                let name, stop = ident_at next pos in
+                if
+                  name <> "" && name <> "mut"
+                  && name.[0] >= 'a' && name.[0] <= 'z'
+                then names := name :: !names;
+                scan_next (max (pos + 1) stop)
+              end
+            in
+            scan_next 0
+          end;
+          if !names <> [] then
+            for k = 0 to 3 do
+              Hashtbl.replace reg.R2r_print.for_ref_binders
+                (idx + 1 + k) !names
+            done);
+       (* [for &name in ..] / [for (.., &name) in ..] Copy
+          binders *)
+       (let rec find_for pos =
+          if pos + 4 > String.length line then None
+          else if
+            String.sub line pos 4 = "for "
+            && (pos = 0 || not (is_ident_char line.[pos - 1]))
+          then Some (pos + 4)
+          else find_for (pos + 1)
+        in
+        match find_for 0 with
+        | Some pat_start ->
+            let rec find_in pos depth =
+              if pos + 4 > String.length line then None
+              else
+                match line.[pos] with
+                | '(' | '[' | '{' -> find_in (pos + 1) (depth + 1)
+                | ')' | ']' | '}' ->
+                    find_in (pos + 1) (max 0 (depth - 1))
+                | ' '
+                  when depth = 0
+                       && pos + 4 <= String.length line
+                       && String.sub line pos 4 = " in " ->
+                    Some pos
+                | _ -> find_in (pos + 1) depth
+            in
+            (match find_in pat_start 0 with
+             | Some pat_end ->
+                 let pat =
+                   String.sub line pat_start (pat_end - pat_start)
+                 in
+                 let names = ref [] in
+                 let rec scan pos =
+                   if pos + 1 < String.length pat then begin
+                     if pat.[pos] = '&' then begin
+                       let name, stop = ident_at pat (pos + 1) in
+                       if name <> "" && name <> "mut" then
+                         names := name :: !names;
+                       scan (max (pos + 1) stop)
+                     end else scan (pos + 1)
+                   end
+                 in
+                 scan 0;
+                 let pat_t = trim pat in
+                 let top_binders =
+                   if
+                     String.length pat_t >= 2
+                     && (pat_t.[0] = '(' || pat_t.[0] = '[')
+                   then
+                     let inner =
+                       String.sub pat_t 1
+                         (String.length pat_t - 2)
+                     in
+                     List.filter_map
+                       (fun elem ->
+                          let e = trim elem in
+                          let e =
+                            if
+                              String.length e > 1 && e.[0] = '&'
+                            then
+                              trim
+                                (String.sub e 1
+                                   (String.length e - 1))
+                            else e
+                          in
+                          let e =
+                            if starts_with e "mut " then
+                              trim
+                                (String.sub e 4
+                                   (String.length e - 4))
+                            else e
+                          in
+                          if
+                            e <> ""
+                            && String.for_all is_ident_char e
+                          then Some e
+                          else None)
+                       (split_top_commas_brace inner)
+                   else []
+                 in
+                 if top_binders <> [] then begin
+                   Hashtbl.replace
+                     reg.R2r_print.for_pattern_binders (idx + 1)
+                     top_binders;
+                   Hashtbl.replace
+                     reg.R2r_print.for_pattern_binders (idx + 2)
+                     top_binders
+                 end;
+                 let names =
+                   if
+                     contains_sub pat "&("
+                     || contains_sub pat "&["
+                   then
+                     (* [&(a, b)] Copy binders *)
+                     let all = ref [] in
+                     let rec scan_all pos =
+                       if pos < String.length pat then begin
+                         let name, stop = ident_at pat pos in
+                         if
+                           name <> "" && name <> "mut"
+                           && name.[0] >= 'a' && name.[0] <= 'z'
+                         then all := name :: !all;
+                         scan_all (max (pos + 1) stop)
+                       end
+                     in
+                     scan_all 0;
+                     !all
+                   else !names
+                 in
+                 if names <> [] then begin
+                   Hashtbl.replace reg.R2r_print.for_ref_binders
+                     (idx + 1) names;
+                   Hashtbl.replace reg.R2r_print.for_ref_binders
+                     (idx + 2) names
+                 end
+             | None -> ())
+        | None -> ());
+       (* pattern container kinds preorder for destr binds *)
+       (let pat_start =
+          let find_sub needle =
+            let m = String.length needle in
+            let rec go pos =
+              if pos + m > String.length line then None
+              else if String.sub line pos m = needle then
+                Some (pos + m)
+              else go (pos + 1)
+            in
+            go 0
+          in
+          match
+            (let first =
+               List.fold_left
+                 (fun acc needle ->
+                    match acc with
+                    | Some _ -> acc
+                    | None -> find_sub needle)
+                 None
+                 [ "let mut "; "let "; "for "; "|"; "if let ";
+                   "while let " ]
+             in
+             match first with
+             | Some p ->
+                 let rec skip_ws j =
+                   if
+                     j < String.length line
+                     && (line.[j] = ' ' || line.[j] = '\t')
+                   then skip_ws (j + 1)
+                   else j
+                 in
+                 let q = skip_ws p in
+                 if
+                   q < String.length line
+                   && (line.[q] = '(' || line.[q] = '[')
+                 then first
+                 else
+                   (match find_sub ", (" with
+                    | Some p -> Some (p - 1)
+                    | None ->
+                        (match find_sub ", [" with
+                         | Some p -> Some (p - 1)
+                         | None ->
+                             (match find_sub "@ (" with
+                              | Some p -> Some (p + 1)
+                              | None ->
+                                  (match find_sub "@ [" with
+                                   | Some p -> Some (p + 1)
+                                   | None -> None))))
+             | None -> None)
+          with
+          | Some p ->
+              let rec skip_ws j =
+                if
+                  j < String.length line
+                  && (line.[j] = ' ' || line.[j] = '\t')
+                then skip_ws (j + 1)
+                else j
+              in
+              Some (skip_ws p)
+          | None ->
+              if starts_with t "(" || starts_with t "[" then
+                Some (String.length line - String.length t)
+              else if contains_sub line "fn " then
+                (match find_sub "fn " with
+                 | Some _ ->
+                     List.fold_left
+                       (fun acc needle ->
+                          match acc with
+                          | Some _ -> acc
+                          | None ->
+                              (match find_sub needle with
+                               | Some p -> Some (p - 1)
+                               | None -> None))
+                       None [ "([ "; "(["; "(( "; "(("; ", ["; ", (" ]
+                 | None -> None)
+              else None
+        in
+        match pat_start with
+        | Some p
+          when p < String.length line
+               && (line.[p] = '(' || line.[p] = '[') ->
+            let kinds = ref [] in
+            let arities = ref [] in
+            let arity_at j =
+              let open_ch = line.[j] in
+              let close_ch = if open_ch = '(' then ')' else ']' in
+              let rec find k depth =
+                if k >= String.length line then
+                  String.length line
+                else if line.[k] = open_ch then
+                  find (k + 1) (depth + 1)
+                else if line.[k] = close_ch then
+                  if depth = 1 then k else find (k + 1) (depth - 1)
+                else find (k + 1) depth
+              in
+              let close = find j 0 in
+              let inner =
+                String.sub line (j + 1) (close - j - 1)
+              in
+              List.length
+                (List.filter
+                   (fun e -> trim e <> "")
+                   (split_top_commas_brace inner))
+            in
+            let rec parse j =
+              if j < String.length line then
+                match line.[j] with
+                | '(' ->
+                    kinds := !kinds @ [ true ];
+                    arities := !arities @ [ arity_at j ];
+                    parse (j + 1)
+                | '[' ->
+                    kinds := !kinds @ [ false ];
+                    arities := !arities @ [ arity_at j ];
+                    parse (j + 1)
+                | ')' | ']' -> parse (j + 1)
+                | '=' when j + 1 < String.length line
+                           && line.[j + 1] = '>' ->
+                    ()
+                | '=' -> ()
+                | '|' -> ()
+                | ' ' ->
+                    if
+                      j + 4 <= String.length line
+                      && String.sub line j 4 = " in "
+                    then ()
+                    else parse (j + 1)
+                | _ -> parse (j + 1)
+            in
+            parse p;
+            if List.length !kinds >= 1 then begin
+              Hashtbl.replace reg.R2r_print.destr_kinds (idx + 1)
+                !kinds;
+              Hashtbl.replace reg.R2r_print.destr_arity (idx + 1)
+                !arities
+            end
+        | _ -> ());
        if tuple_pat && not array_pat then begin
          Hashtbl.replace reg.R2r_print.tuple_destr_lines
            (idx + 1) ();
@@ -2497,6 +3328,22 @@ let prescan ~filename ?(verbatim_consts = []) src =
       "::__r2r_var(";
     replace_all "var path segment rename" "::var::<"
       "::__r2r_var::<";
+    (* rattle Mutex/RwLock have no poison: lock/read/write
+       return the guard and into_inner the value, where
+       Rust returns Result (assembly batch) *)
+    replace_all "mutex poison mapping"
+      ".lock().unwrap_or_else(PoisonError::into_inner)"
+      ".lock()";
+    replace_all "mutex poison mapping" ".lock().unwrap()"
+      ".lock()";
+    replace_all "mutex poison mapping" ".lock().ok()?"
+      ".lock()";
+    replace_all "mutex poison mapping" ".read().unwrap()"
+      ".read()";
+    replace_all "mutex poison mapping" ".write().unwrap()"
+      ".write()";
+    replace_all "mutex poison mapping"
+      ".into_inner().unwrap()" ".into_inner()";
 
     List.iter
       (fun m ->
@@ -2971,11 +3818,13 @@ let prescan ~filename ?(verbatim_consts = []) src =
         if s.[i] = '(' then begin
           (match paren_match s i with
            | Some close ->
-               let body = String.sub s (i + 1) (close - i - 1) in
+               let body =
+                 String.sub cleaned (i + 1) (close - i - 1)
+               in
                let elems =
                  List.filter
                    (fun e -> trim e <> "")
-                   (split_top_commas body)
+                   (split_top_commas_brace body)
                in
                if List.length elems >= 2 then begin
                  let prev =
@@ -3011,8 +3860,28 @@ let prescan ~filename ?(verbatim_consts = []) src =
                          (* [=> (a, b)] arm value registers;
                             [-> (A, B)] return type does not *)
                          j >= 1 && s.[j - 1] = '='
+                       else if s.[j] = ':' then
+                         (* struct field value [x: (a, b)] vs
+                            type annotation [x: (i64, i64)] *)
+                         let rec back k =
+                           if k < 0 then 0
+                           else if
+                             s.[k] = ';' || s.[k] = '{'
+                             || s.[k] = '}'
+                           then k + 1
+                           else back (k - 1)
+                         in
+                         let seg =
+                           String.sub s (back (j - 1))
+                             (j - back (j - 1))
+                         in
+                         not
+                           (contains_sub seg "let "
+                            || contains_sub seg "fn "
+                            || contains_sub seg "const "
+                            || contains_sub seg "static ")
                        else
-                         not (List.mem s.[j] [ ':'; '<'; '.' ])
+                         not (List.mem s.[j] [ '<'; '.' ])
                  in
                  let after =
                    let rec skip j =
@@ -3030,7 +3899,11 @@ let prescan ~filename ?(verbatim_consts = []) src =
                      after + 1 < n
                      && String.sub s after 2 = "=>"
                    then false
-                   else if s.[after] = '|' then false
+                   else if
+                     s.[after] = '|'
+                     && not
+                          (after + 1 < n && s.[after + 1] = '|')
+                   then false
                    else if
                      s.[after] = '='
                      && not
@@ -3040,24 +3913,163 @@ let prescan ~filename ?(verbatim_consts = []) src =
                      let word, _ = ident_at s after in
                      word <> "if"
                  in
-                 if
-                   prev_ok && after_ok
+                 (* closure parameter pattern ([|((x, y), z)|]):
+                   the inner tuple is a pattern, not a literal;
+                   registering it makes the body array literal
+                   print as a tuple (math chunks_mut) *)
+                let in_closure_params =
+                  let rec back j =
+                    if j < 0 then false
+                    else
+                      match s.[j] with
+                      | ' ' | '\t' | '\n' | '(' | ',' -> back (j - 1)
+                      | '|' ->
+                          (* opening pipe unless a previous pipe
+                             on this segment makes it the closing
+                             pipe ([|x| (x, 1)] body tuple) *)
+                          let rec prev_pipe k =
+                            if k < 0 then false
+                            else
+                              match s.[k] with
+                              | '|' -> true
+                              | ';' | '{' | '}' | '=' -> false
+                              | _ -> prev_pipe (k - 1)
+                          in
+                          not (prev_pipe (j - 1))
+                      | c when is_ident_char c -> back (j - 1)
+                      | _ -> false
+                  in
+                  back (i - 1)
+                in
+                let in_let_pattern =
+                  let rec back j =
+                    if j < 0 then 0
+                    else if
+                      s.[j] = ';' || s.[j] = '{'
+                      || s.[j] = '}'
+                    then j + 1
+                    else back (j - 1)
+                  in
+                  let seg_start = back (i - 1) in
+                  let seg =
+                    String.sub s seg_start (i - seg_start)
+                  in
+                  (contains_sub seg "let "
+                   || contains_sub seg "for ")
+                  && not (contains_sub seg "=")
+                  && not (contains_sub seg " in ")
+                in
+                if
+                   prev_ok && after_ok && not in_closure_params
+                   && not in_let_pattern
                    && not (List.for_all type_shaped elems)
                  then begin
                    let line = line_of i in
-                   let count =
+                   let queue =
                      match
                        Hashtbl.find_opt
                          reg.R2r_print.tuple_lit_lines line
                      with
-                     | Some c -> c
-                     | None -> 0
+                     | Some q -> q
+                     | None ->
+                         let q = ref [] in
+                         Hashtbl.replace
+                           reg.R2r_print.tuple_lit_lines line q;
+                         q
                    in
-                   Hashtbl.replace reg.R2r_print.tuple_lit_lines
-                     line (count + 1)
+                   queue :=
+                     !queue
+                     @ [ ( true,
+                           List.length elems,
+                           i
+                           - (try String.rindex_from s i '\n'
+                              with Not_found -> -1)
+                           - 1 ) ]
                  end
                end
            | None -> ());
+          scan_tuple_lit (i + 1)
+        end else if s.[i] = '[' then begin
+          (* array literal registration in the same queue:
+             [(a, b), (c, d)] outer array arity equals inner
+             tuple arity, so kind+arity in opening order is
+             what disambiguates (assembly batch) *)
+          let prev =
+            let rec back j =
+              if j < 0 then None
+              else if
+                s.[j] = ' ' || s.[j] = '\t' || s.[j] = '\n'
+              then back (j - 1)
+              else Some j
+            in
+            back (i - 1)
+          in
+          let prev_ok =
+            match prev with
+            | None -> false
+            | Some j ->
+                if is_ident_char s.[j] then begin
+                  let rec word_start k =
+                    if k >= 0 && is_ident_char s.[k] then
+                      word_start (k - 1)
+                    else k + 1
+                  in
+                  let ws = word_start j in
+                  let word = String.sub s ws (j - ws + 1) in
+                  List.mem word [ "return"; "else"; "in" ]
+                end else
+                  List.mem s.[j]
+                    [ '='; '('; ','; ':'; '{'; ';'; '!'; '&'; '|';
+                      '+'; '-'; '*'; '/'; '%'; '<'; '>'; '?' ]
+          in
+          if prev_ok then begin
+            let rec bracket_close j depth =
+              if j >= n then None
+              else if s.[j] = '[' then
+                bracket_close (j + 1) (depth + 1)
+              else if s.[j] = ']' then
+                if depth = 1 then Some j
+                else bracket_close (j + 1) (depth - 1)
+              else bracket_close (j + 1) depth
+            in
+            match bracket_close i 0 with
+            | Some close ->
+                let body =
+                  String.sub cleaned (i + 1) (close - i - 1)
+                in
+                let elems =
+                  List.filter
+                    (fun e -> trim e <> "")
+                    (split_top_commas_brace body)
+                in
+                if
+                  elems <> []
+                  && not (contains_sub body ";")
+                then begin
+                  let line = line_of i in
+                  let queue =
+                    match
+                      Hashtbl.find_opt
+                        reg.R2r_print.tuple_lit_lines line
+                    with
+                    | Some q -> q
+                    | None ->
+                        let q = ref [] in
+                        Hashtbl.replace
+                          reg.R2r_print.tuple_lit_lines line q;
+                        q
+                  in
+                  queue :=
+                    !queue
+                    @ [ ( false,
+                          List.length elems,
+                          i
+                          - (try String.rindex_from s i '\n'
+                             with Not_found -> -1)
+                          - 1 ) ]
+                end
+            | None -> ()
+          end;
           scan_tuple_lit (i + 1)
         end else scan_tuple_lit (i + 1)
       end
@@ -3601,6 +4613,29 @@ let prescan ~filename ?(verbatim_consts = []) src =
                     match find_colon a 0 with
                     | Some colon ->
                         let ty_start = skip_ws_from (colon + 1) in
+                        (* verbatim closure parameter type
+                           ([|items: &[Item]|] prints [Item]
+                           otherwise, assembly batch) *)
+                        (let line = line_of i in
+                         let queue =
+                           match
+                             Hashtbl.find_opt
+                               reg.R2r_print.closure_param_tys
+                               line
+                           with
+                           | Some q -> q
+                           | None ->
+                               let q = ref [] in
+                               Hashtbl.replace
+                                 reg.R2r_print.closure_param_tys
+                                 line q;
+                               q
+                         in
+                         queue :=
+                           !queue
+                           @ [ trim
+                                 (String.sub cleaned ty_start
+                                    (b - ty_start)) ]);
                         if
                           ty_start + 1 < b
                           && s.[ty_start] = '&'
@@ -3633,9 +4668,55 @@ let prescan ~filename ?(verbatim_consts = []) src =
                        then skip_ws_from (q + 3)
                        else q
                      in
-                     if q < b && (s.[q] = '[' || s.[q] = '(') then
+                     if q < b && (s.[q] = '[' || s.[q] = '(') then begin
+                       (* [&(x, y)] Copy binders: register for
+                          destructure shadow deref *)
+                       let pat =
+                         String.sub cleaned q (b - q)
+                       in
+                       let names = ref [] in
+                       let rec scan_all pos =
+                         if pos < String.length pat then begin
+                           let name, stop =
+                             ident_at pat pos
+                           in
+                           if
+                             name <> "" && name <> "mut"
+                             && name.[0] >= 'a'
+                             && name.[0] <= 'z'
+                           then names := name :: !names;
+                           scan_all (max (pos + 1) stop)
+                         end
+                       in
+                       scan_all 0;
+                       if !names <> [] then begin
+                         Hashtbl.replace
+                           reg.R2r_print.for_ref_binders
+                           (line_of p) !names;
+                         Hashtbl.replace
+                           reg.R2r_print.for_ref_binders
+                           (line_of p + 1) !names
+                       end;
                        add "closure ref-pattern parameter" p q
                          (newlines_between p q)
+                     end
+                     else if
+                       q < b && s.[q] <> '&'
+                       && fst (word_at q) <> ""
+                       && fst (word_at q) <> "mut"
+                     then begin
+                       (* [&s] parameter (filter |&s|): rename
+                          to a temp, bind [let s = *temp;] *)
+                       let name, name_stop = word_at q in
+                       incr closure_ref_counter;
+                       let temp =
+                         Printf.sprintf "__r2r_ref%d"
+                           !closure_ref_counter
+                       in
+                       add "closure ref-pattern parameter" p
+                         name_stop temp;
+                       renames := (name, temp, "*") :: !renames
+                     end
                      else if q < b && s.[q] = '&' then begin
                        let r = skip_ws_from (q + 1) in
                        if r < b && (s.[r] = '[' || s.[r] = '(')
@@ -3652,7 +4733,8 @@ let prescan ~filename ?(verbatim_consts = []) src =
                            in
                            add "closure ref-pattern parameter" p
                              name_stop temp;
-                           renames := (name, temp) :: !renames
+                           renames :=
+                             (name, temp, "**") :: !renames
                          end else
                            add "closure ref-pattern parameter" p
                              (p + 1) ""
@@ -3666,8 +4748,9 @@ let prescan ~filename ?(verbatim_consts = []) src =
                    let lets =
                      String.concat " "
                        (List.map
-                          (fun (name, temp) ->
-                             Printf.sprintf "let %s = **%s;" name temp)
+                          (fun (name, temp, stars) ->
+                             Printf.sprintf "let %s = %s%s;" name
+                               stars temp)
                           (List.rev !renames))
                    in
                    let body = skip_ws_from (close + 1) in
@@ -3689,11 +4772,15 @@ let prescan ~filename ?(verbatim_consts = []) src =
                      in
                      let e = body_end body 0 in
                      let e =
+                       (* trim on [cleaned], not the blanked
+                          text: a byte literal [b' '] blanks to
+                          spaces and the trim would eat into it *)
                        let rec back k =
                          if
                            k > body
-                           && (s.[k - 1] = ' ' || s.[k - 1] = '\t'
-                               || s.[k - 1] = '\n')
+                           && (cleaned.[k - 1] = ' '
+                               || cleaned.[k - 1] = '\t'
+                               || cleaned.[k - 1] = '\n')
                          then back (k - 1)
                          else k
                        in
@@ -4303,7 +5390,7 @@ let prescan ~filename ?(verbatim_consts = []) src =
         end else scan_self_crate (i + 1)
       end
     in
-    scan_self_crate 0;
+    if not keep_self_crate then scan_self_crate 0;
     (* 20. array length const expressions / cross-module
        consts ([0; 3 * BLOCK], [[u32; N]], [f64; DEGREE + 1],
        [points; OCTAVES]): sentinel literal near the parser
@@ -5294,6 +6381,32 @@ let prescan ~filename ?(verbatim_consts = []) src =
                    ^ newlines_between lb (rb + 1));
                 scan_const_block (rb + 1)
             | None ->
+                (* [const { E }; N] with non-literal N: keep
+                   the const-repeat shape for Rattle (plain
+                   repeat demands Copy; math Fbm3Slots
+                   [const { Cell::new(..) }; SLOTS]) *)
+                (match prev_non_ws i with
+                 | Some lb when s.[lb] = '[' -> (
+                     match bracket_match '{' '}' j with
+                     | Some close ->
+                         let k = skip_ws_from (close + 1) in
+                         if k < n && s.[k] = ';' then begin
+                           let line = line_of lb in
+                           let prev =
+                             match
+                               Hashtbl.find_opt
+                                 reg.R2r_print.const_repeat_lines
+                                 line
+                             with
+                             | Some c -> c
+                             | None -> 0
+                           in
+                           Hashtbl.replace
+                             reg.R2r_print.const_repeat_lines line
+                             (prev + 1)
+                         end
+                     | None -> ())
+                 | _ -> ());
                 add "const block expression" i stop "";
                 (* statement position ([const { assert!(..) };],
                    math Fbm2Table::new): the parser rejects a
@@ -5317,6 +6430,512 @@ let prescan ~filename ?(verbatim_consts = []) src =
       end
     in
     scan_const_block 0;
+    (* 23b. reference destructure ([let [a, b] = &mut arr;],
+       [let (a, b) = &pair;], [NOISE.with(|[x, y, z]| ..)]):
+       match ergonomics binds references, but the parser
+       desugar moves out of the array / double-borrows
+       (assembly batch).  Rewrite to explicit reference
+       binds; [&mut] arrays split with split_at_mut. *)
+    let ref_destr_counter = ref 0 in
+    let simple_binders text =
+      let parts =
+        List.filter
+          (fun e -> trim e <> "")
+          (split_top_commas text)
+      in
+      let binders =
+        List.map
+          (fun e ->
+             let e = trim e in
+             let mut_kw, e =
+               if starts_with e "mut " then
+                 ("mut ", trim (String.sub e 4 (String.length e - 4)))
+               else ("", e)
+             in
+             (mut_kw, e))
+          parts
+      in
+      if
+        binders <> []
+        && List.for_all
+             (fun (_, e) ->
+                e = "_"
+                || (e <> ""
+                    && String.for_all
+                         (fun c -> is_ident_char c)
+                         e
+                    && not (e.[0] >= '0' && e.[0] <= '9')))
+             binders
+      then Some binders
+      else None
+    in
+    let ref_binds temp is_array mut_ref binders =
+      String.concat " "
+        (List.mapi
+           (fun idx (mut_kw, name) ->
+              if name = "_" then ""
+              else if is_array && mut_ref then
+                Printf.sprintf
+                  "let (__r2r_head, %s) = %s.split_at_mut(1); \
+                   let %s%s = &mut __r2r_head[0];"
+                  temp temp mut_kw name
+              else if is_array then
+                Printf.sprintf "let %s%s = &%s[%d];" mut_kw name
+                  temp idx
+              else if mut_ref then
+                Printf.sprintf "let %s%s = &mut %s.%d;" mut_kw
+                  name temp idx
+              else
+                Printf.sprintf "let %s%s = &%s.%d;" mut_kw name
+                  temp idx)
+           binders)
+    in
+    let rec scan_ref_destr i =
+      if i < n then begin
+        if is_word_start i && fst (word_at i) = "let" then begin
+          let _, stop = word_at i in
+          let p = skip_ws_from stop in
+          let p =
+            if
+              p + 3 <= n && String.sub s p 3 = "mut"
+              && (p + 3 >= n || not (is_ident_char s.[p + 3]))
+            then skip_ws_from (p + 3)
+            else p
+          in
+          let handled =
+            if p < n && (s.[p] = '[' || s.[p] = '(') then
+              let is_array = s.[p] = '[' in
+              match
+                bracket_match s.[p]
+                  (if is_array then ']' else ')')
+                  p
+              with
+              | Some close ->
+                  let pat_text =
+                    String.sub cleaned (p + 1) (close - p - 1)
+                  in
+                  (match simple_binders pat_text with
+                   | Some binders ->
+                       let q = skip_ws_from (close + 1) in
+                       if
+                         q < n && s.[q] = '='
+                         && not (q + 1 < n && s.[q + 1] = '=')
+                       then begin
+                         let r = skip_ws_from (q + 1) in
+                         if r < n && s.[r] = '&' then begin
+                           let r2 = skip_ws_from (r + 1) in
+                           let mut_ref, expr_start =
+                             if
+                               r2 + 3 <= n
+                               && String.sub s r2 3 = "mut"
+                               && (r2 + 3 >= n
+                                   || not
+                                        (is_ident_char
+                                           s.[r2 + 3]))
+                             then (true, skip_ws_from (r2 + 3))
+                             else (false, r2)
+                           in
+                           (* expression up to [;] at depth 0 *)
+                           let rec expr_end j depth =
+                             if j >= n then None
+                             else
+                               match s.[j] with
+                               | '(' | '[' | '{' ->
+                                   expr_end (j + 1) (depth + 1)
+                               | ')' | ']' | '}' ->
+                                   if depth = 0 then None
+                                   else expr_end (j + 1) (depth - 1)
+                               | ';' when depth = 0 -> Some j
+                               | _ -> expr_end (j + 1) depth
+                           in
+                           match expr_end expr_start 0 with
+                           | Some semi ->
+                               let expr =
+                                 trim
+                                   (String.sub cleaned expr_start
+                                      (semi - expr_start))
+                               in
+                               incr ref_destr_counter;
+                               let temp =
+                                 Printf.sprintf "__r2r_refd%d"
+                                   !ref_destr_counter
+                               in
+                               let replacement =
+                                 Printf.sprintf
+                                   "let %s%s = &%s%s; %s"
+                                   (if is_array && mut_ref then
+                                      "mut "
+                                    else "")
+                                   temp
+                                   (if mut_ref then "mut " else "")
+                                   expr
+                                   (ref_binds temp is_array
+                                      mut_ref binders)
+                                 ^ newlines_between i (semi + 1)
+                               in
+                               if is_array && mut_ref then
+                                 Hashtbl.replace
+                                   reg.R2r_print.tuple_destr_lines
+                                   (line_of i) ();
+                               add "reference destructure" i
+                                 (semi + 1) replacement;
+                               Some (semi + 1)
+                           | None -> None
+                         end else None
+                       end else None
+                   | None -> None)
+              | None -> None
+            else None
+          in
+          match handled with
+          | Some next -> scan_ref_destr next
+          | None -> scan_ref_destr stop
+        end else if
+          i + 6 <= n && String.sub s i 6 = ".with("
+        then begin
+          let p = skip_ws_from (i + 6) in
+          let handled =
+            if p < n && s.[p] = '|' then begin
+              let q = skip_ws_from (p + 1) in
+              if q < n && (s.[q] = '[' || s.[q] = '(') then
+                let is_array = s.[q] = '[' in
+                match
+                  bracket_match s.[q]
+                    (if is_array then ']' else ')')
+                    q
+                with
+                | Some close ->
+                    let pat_text =
+                      String.sub cleaned (q + 1) (close - q - 1)
+                    in
+                    (match simple_binders pat_text with
+                     | Some binders ->
+                         let r = skip_ws_from (close + 1) in
+                         if r < n && s.[r] = '|' then
+                           match paren_match s (i + 5) with
+                           | Some with_close ->
+                               let body =
+                                 String.sub cleaned (r + 1)
+                                   (with_close - r - 1)
+                               in
+                               incr ref_destr_counter;
+                               let temp =
+                                 Printf.sprintf "__r2r_refd%d"
+                                   !ref_destr_counter
+                               in
+                               let replacement =
+                                 Printf.sprintf
+                                   ".with(|%s| { %s %s })" temp
+                                   (ref_binds temp is_array false
+                                      binders)
+                                   (trim body)
+                                 ^ newlines_between i
+                                     (with_close + 1)
+                               in
+                               add "with reference destructure" i
+                                 (with_close + 1) replacement;
+                               Some (with_close + 1)
+                           | None -> None
+                         else None
+                     | None -> None)
+                | None -> None
+              else None
+            end else None
+          in
+          match handled with
+          | Some next -> scan_ref_destr next
+          | None -> scan_ref_destr (i + 1)
+        end else scan_ref_destr (i + 1)
+      end
+    in
+    scan_ref_destr 0;
+    (* for iterable verbatim text for place-enumerate
+       reconstruction in the printer *)
+    let rec scan_for_iter i =
+      if i < n then begin
+        if is_word_start i && fst (word_at i) = "for" then begin
+          let _, stop = word_at i in
+          let rec find_in j depth =
+            if j + 4 > n then None
+            else
+              match s.[j] with
+              | '(' | '[' | '{' -> find_in (j + 1) (depth + 1)
+              | ')' | ']' | '}' ->
+                  find_in (j + 1) (max 0 (depth - 1))
+              | ' '
+                when depth = 0 && String.sub s j 4 = " in " ->
+                  Some (j + 4)
+              | _ -> find_in (j + 1) depth
+          in
+          (match find_in stop 0 with
+           | Some iter_start ->
+               let rec find_brace j paren bracket =
+                 if j >= n then None
+                 else
+                   match s.[j] with
+                   | '(' -> find_brace (j + 1) (paren + 1) bracket
+                   | ')' ->
+                       find_brace (j + 1) (max 0 (paren - 1))
+                         bracket
+                   | '[' -> find_brace (j + 1) paren (bracket + 1)
+                   | ']' ->
+                       find_brace (j + 1) paren
+                         (max 0 (bracket - 1))
+                   | '{' when paren = 0 && bracket = 0 -> Some j
+                   | ';' when paren = 0 && bracket = 0 -> None
+                   | _ -> find_brace (j + 1) paren bracket
+               in
+               (match find_brace iter_start 0 0 with
+                | Some brace ->
+                    let text =
+                      trim
+                        (String.sub cleaned iter_start
+                           (brace - iter_start))
+                    in
+                    if text <> "" then begin
+                      let line = line_of i in
+                      let queue =
+                        match
+                          Hashtbl.find_opt
+                            reg.R2r_print.for_iter_text line
+                        with
+                        | Some q -> q
+                        | None ->
+                            let q = ref [] in
+                            Hashtbl.replace
+                              reg.R2r_print.for_iter_text line q;
+                            q
+                      in
+                      queue := !queue @ [ text ]
+                    end;
+                    scan_for_iter (brace + 1)
+                | None -> scan_for_iter stop)
+           | None -> scan_for_iter stop)
+        end else scan_for_iter (i + 1)
+      end
+    in
+    scan_for_iter 0;
+    (* 23c. let-else with an array/tuple pattern holding
+       [Some]/[Ok]/[Err] binders: the parser desugar binds
+       the constructor name itself.  Rewrite to a match
+       returning the binder tuple. *)
+    let rec scan_letelse_pat i =
+      if i < n then begin
+        let w, stop = word_at i in
+        if
+          w = "let"
+          && (match prev_non_ws i with
+              | Some p -> not (is_ident_char s.[p])
+              | None -> true)
+        then begin
+          let pat_start = skip_ws_from stop in
+          let pat_start =
+            let w2, stop2 = word_at pat_start in
+            if w2 = "mut" then skip_ws_from stop2 else pat_start
+          in
+          if
+            pat_start < n
+            && (s.[pat_start] = '[' || s.[pat_start] = '(')
+          then begin
+            (* pattern end: matching bracket *)
+            let close_ch =
+              if s.[pat_start] = '[' then ']' else ')'
+            in
+            let rec find_close j depth =
+              if j >= n then None
+              else if s.[j] = s.[pat_start] then
+                find_close (j + 1) (depth + 1)
+              else if s.[j] = close_ch then
+                if depth = 1 then Some j
+                else find_close (j + 1) (depth - 1)
+              else find_close (j + 1) depth
+            in
+            match find_close pat_start 0 with
+            | None -> scan_letelse_pat stop
+            | Some pat_close ->
+                let pat_text =
+                  String.sub cleaned pat_start
+                    (pat_close + 1 - pat_start)
+                in
+                let has_ctor =
+                  contains_sub pat_text "Some("
+                  || contains_sub pat_text "Ok("
+                  || contains_sub pat_text "Err("
+                in
+                let eq = skip_ws_from (pat_close + 1) in
+                if
+                  has_ctor && eq < n && s.[eq] = '='
+                  && not (eq + 1 < n && s.[eq + 1] = '=')
+                then begin
+                  (* find [else] at depth 0 *)
+                  let rec find_else j depth =
+                    if j >= n then None
+                    else
+                      match s.[j] with
+                      | '(' | '[' | '{' ->
+                          find_else (j + 1) (depth + 1)
+                      | ')' | ']' | '}' ->
+                          find_else (j + 1) (depth - 1)
+                      | ';' when depth = 0 -> None
+                      | _ ->
+                          if depth = 0 then begin
+                            let w3, stop3 = word_at j in
+                            if w3 = "else" then Some (j, stop3)
+                            else find_else (j + 1) depth
+                          end else find_else (j + 1) depth
+                  in
+                  match find_else (eq + 1) 0 with
+                  | None -> scan_letelse_pat stop
+                  | Some (else_pos, else_stop) ->
+                      let expr_text =
+                        trim
+                          (String.sub cleaned (eq + 1)
+                             (else_pos - eq - 1))
+                      in
+                      let brace = skip_ws_from else_stop in
+                      if brace < n && s.[brace] = '{' then begin
+                        let rec find_brace j depth =
+                          if j >= n then None
+                          else if s.[j] = '{' then
+                            find_brace (j + 1) (depth + 1)
+                          else if s.[j] = '}' then
+                            if depth = 1 then Some j
+                            else find_brace (j + 1) (depth - 1)
+                          else find_brace (j + 1) depth
+                        in
+                        match find_brace brace 0 with
+                        | None -> scan_letelse_pat stop
+                        | Some brace_close ->
+                            let else_text =
+                              String.sub cleaned brace
+                                (brace_close + 1 - brace)
+                            in
+                            let semi =
+                              skip_ws_from (brace_close + 1)
+                            in
+                            let stmt_end =
+                              if semi < n && s.[semi] = ';' then
+                                semi + 1
+                              else brace_close + 1
+                            in
+                            (* binders: idents inside ctor
+                               parens and plain elements *)
+                            let binders = ref [] in
+                            let rec collect j =
+                              if j < String.length pat_text then
+                                begin
+                                  let w4, stop4 =
+                                    let m =
+                                      String.length pat_text
+                                    in
+                                    let rec go k =
+                                      if
+                                        k < m
+                                        && is_ident_char
+                                             pat_text.[k]
+                                      then go (k + 1)
+                                      else k
+                                    in
+                                    let e = go j in
+                                    (String.sub pat_text j
+                                       (e - j), e)
+                                  in
+                                  if
+                                    w4 <> ""
+                                    && w4 <> "Some"
+                                    && w4 <> "Ok" && w4 <> "Err"
+                                    && w4 <> "mut"
+                                    && w4.[0] >= 'a'
+                                    && w4.[0] <= 'z'
+                                  then
+                                    binders := w4 :: !binders;
+                                  collect (max (j + 1) stop4)
+                                end
+                            in
+                            collect 0;
+                            let binders = List.rev !binders in
+                            let ref_binders = ref [] in
+                            let pat_text =
+                              let buf = Buffer.create 64 in
+                              let m = String.length pat_text in
+                              let rec go j =
+                                if j < m then begin
+                                  if
+                                    pat_text.[j] = '&'
+                                    && j + 1 < m
+                                    && pat_text.[j + 1] >= 'a'
+                                    && pat_text.[j + 1] <= 'z'
+                                  then begin
+                                    let rec go2 k =
+                                      if
+                                        k < m
+                                        && is_ident_char
+                                             pat_text.[k]
+                                      then go2 (k + 1)
+                                      else k
+                                    in
+                                    let e = go2 (j + 1) in
+                                    ref_binders :=
+                                      String.sub pat_text (j + 1)
+                                        (e - j - 1)
+                                      :: !ref_binders;
+                                    go (j + 1)
+                                  end else begin
+                                    Buffer.add_char buf
+                                      pat_text.[j];
+                                    go (j + 1)
+                                  end
+                                end
+                              in
+                              go 0;
+                              Buffer.contents buf
+                            in
+                            let derefs =
+                              String.concat ""
+                                (List.map
+                                   (fun b ->
+                                      Printf.sprintf
+                                        " let %s = *%s;" b b)
+                                   (List.rev !ref_binders))
+                            in
+                            let tuple =
+                              "("
+                              ^ String.concat ", " binders
+                              ^ (if List.length binders = 1 then
+                                   ","
+                                 else "")
+                              ^ ")"
+                            in
+                            let repl =
+                              Printf.sprintf
+                                "let %s = match %s { %s => %s, _ => %s };%s"
+                                tuple expr_text pat_text tuple
+                                else_text derefs
+                            in
+                            let repl_nl =
+                              String.fold_left
+                                (fun acc c ->
+                                   if c = '\n' then acc + 1
+                                   else acc)
+                                0 repl
+                            in
+                            let orig_nl =
+                              String.length
+                                (newlines_between i stmt_end)
+                            in
+                            add "let-else ctor pattern" i stmt_end
+                              (repl
+                               ^ String.make
+                                   (max 0 (orig_nl - repl_nl))
+                                   '\n');
+                            scan_letelse_pat stmt_end
+                      end else scan_letelse_pat stop
+                end else scan_letelse_pat stop
+          end else scan_letelse_pat stop
+        end else scan_letelse_pat (i + 1)
+      end
+    in
+    scan_letelse_pat 0;
     (* 24. match / if-let pattern residuals: reference
        binders ([Some(&v)], [ref v]) and bare struct
        patterns ([S { x, y: 0, .. }]), which the parser
@@ -5505,7 +7124,24 @@ let prescan ~filename ?(verbatim_consts = []) src =
         in
         if List.length parts = 1 then
           analyze_pat ~line base (List.hd parts)
-        else
+        else begin
+          (* generated [.0] extraction binds: register so
+             the printer keeps tuple fields *)
+          let queue =
+            match
+              Hashtbl.find_opt reg.R2r_print.tuple_access_lines
+                line
+            with
+            | Some q -> q
+            | None ->
+                let q = ref [] in
+                Hashtbl.replace
+                  reg.R2r_print.tuple_access_lines line q;
+                q
+          in
+          queue :=
+            !queue
+            @ List.init (List.length parts) (fun _ -> true);
           List.fold_left
             (fun (conds, lets) (idx, sub) ->
                let c, l =
@@ -5515,6 +7151,7 @@ let prescan ~filename ?(verbatim_consts = []) src =
                (conds @ c, lets @ l))
             ([], [])
             (List.mapi (fun idx sub -> (idx, sub)) parts)
+        end
       else if starts_with pat "[" && pat.[String.length pat - 1] = ']'
       then
         let inner = String.sub pat 1 (String.length pat - 2) in
@@ -8475,6 +10112,222 @@ let prescan ~filename ?(verbatim_consts = []) src =
           end else check_names (pos + 1)
       in
       check_names 0;
+      (* fn-local consts the hoisted block references
+         ([const GROUPS] in march_clouds, assembly batch):
+         hoist renamed copies ahead of the block,
+         transitively *)
+      let text =
+        if start_depth = 0 then text
+        else begin
+          let boundary = ref (!i - 1) in
+          while
+            !boundary >= 0 && depth_at.(!boundary) >= start_depth
+          do
+            decr boundary
+          done;
+          let local_consts = ref [] in
+          for k = !boundary + 1 to !i - 1 do
+            let lt = trim lines.(k) in
+            if
+              starts_with lt "const "
+              && not (starts_with lt "const fn ")
+              && contains_sub lt ";"
+            then begin
+              let name, _ = ident_at lt 6 in
+              if name <> "" then
+                local_consts :=
+                  (name, trim orig_lines.(k)) :: !local_consts
+            end
+          done;
+          let word_present name s =
+            let m = String.length name in
+            let rec go pos =
+              if pos + m > String.length s then false
+              else if
+                String.sub s pos m = name
+                && (pos = 0
+                    || not (is_ident_char s.[pos - 1]))
+                && (pos + m >= String.length s
+                    || not (is_ident_char s.[pos + m]))
+              then true
+              else go (pos + 1)
+            in
+            go 0
+          in
+          let rename_word name repl s =
+            let m = String.length name in
+            let buf = Buffer.create (String.length s + 16) in
+            let rec go pos =
+              if pos >= String.length s then ()
+              else if
+                pos + m <= String.length s
+                && String.sub s pos m = name
+                && (pos = 0
+                    || not (is_ident_char s.[pos - 1]))
+                && (pos + m >= String.length s
+                    || not (is_ident_char s.[pos + m]))
+              then begin
+                Buffer.add_string buf repl;
+                go (pos + m)
+              end else begin
+                Buffer.add_char buf s.[pos];
+                go (pos + 1)
+              end
+            in
+            go 0;
+            Buffer.contents buf
+          in
+          let needed = ref [] in
+          let rec collect s =
+            List.iter
+              (fun (name, decl) ->
+                 if
+                   word_present name s
+                   && not (List.mem_assoc name !needed)
+                 then begin
+                   needed := (name, decl) :: !needed;
+                   collect decl
+                 end)
+              !local_consts
+          in
+          collect text;
+          match !needed with
+          | [] -> text
+          | needed ->
+              let static_name =
+                match !thread_local_names with
+                | name :: _ -> name
+                | [] -> "tl"
+              in
+              let renamed =
+                List.map
+                  (fun (name, decl) ->
+                     ( name,
+                       "__r2rx_tl_" ^ static_name ^ "_" ^ name,
+                       decl ))
+                  needed
+              in
+              let subst s =
+                List.fold_left
+                  (fun acc (name, repl, _) ->
+                     rename_word name repl acc)
+                  s renamed
+              in
+              let decls =
+                List.map
+                  (fun (_, _, decl) -> subst decl)
+                  (List.rev renamed)
+              in
+              note
+                "%s:%d: thread_local hoist captured fn-local const(s) %s"
+                filename line_no
+                (String.concat ", "
+                   (List.map (fun (name, _, _) -> name) renamed));
+              String.concat "\n" decls ^ "\n" ^ subst text
+        end
+      in
+      (* const-repeat / const-init lowering inside the
+         verbatim block: a downgraded const fn (generic
+         const-repeat body) is no longer callable from a
+         const initializer, and thread_local init is lazy,
+         so expand [const { E }; N] and drop the const
+         wrapper (assembly batch) *)
+      let text =
+        let rec expand s =
+          let n = String.length s in
+          let rec find p =
+            if p + 8 > n then None
+            else if String.sub s p 8 = "[const {" then Some p
+            else find (p + 1)
+          in
+          match find 0 with
+          | None -> s
+          | Some p ->
+              let rec find_close q depth =
+                if q >= n then None
+                else if s.[q] = '{' then
+                  find_close (q + 1) (depth + 1)
+                else if s.[q] = '}' then
+                  if depth = 1 then Some q
+                  else find_close (q + 1) (depth - 1)
+                else find_close (q + 1) depth
+              in
+              (match find_close (p + 7) 0 with
+               | Some close ->
+                   let elem =
+                     trim (String.sub s (p + 8) (close - p - 8))
+                   in
+                   let k = ref (close + 1) in
+                   while
+                     !k < n
+                     && (s.[!k] = ' ' || s.[!k] = '\n'
+                         || s.[!k] = '\t')
+                   do
+                     incr k
+                   done;
+                   if !k < n && s.[!k] = ';' then begin
+                     incr k;
+                     while
+                       !k < n
+                       && (s.[!k] = ' ' || s.[!k] = '\n'
+                           || s.[!k] = '\t')
+                     do
+                       incr k
+                     done;
+                     let len_start = !k in
+                     while
+                       !k < n && s.[!k] <> ']'
+                     do
+                       incr k
+                     done;
+                     if !k < n then begin
+                       let len_text =
+                         trim
+                           (String.sub s len_start
+                              (!k - len_start))
+                       in
+                       let replacement =
+                         match int_of_string_opt len_text with
+                         | Some count
+                           when count >= 1 && count <= 256 ->
+                             "["
+                             ^ String.concat ", "
+                                 (List.init count
+                                    (fun _ -> elem))
+                             ^ "]"
+                         | _ ->
+                             "std::array::from_fn(|_| " ^ elem
+                             ^ ")"
+                       in
+                       expand
+                         (String.sub s 0 p ^ replacement
+                          ^ String.sub s (!k + 1)
+                              (n - !k - 1))
+                     end else s
+                   end else s
+               | None -> s)
+        in
+        let text = expand text in
+        (* drop remaining [const {] init wrappers *)
+        let rec strip s =
+          let n = String.length s in
+          let rec find p =
+            if p + 7 > n then None
+            else if
+              String.sub s p 7 = "const {"
+              && (p = 0 || not (is_ident_char s.[p - 1]))
+            then Some p
+            else find (p + 1)
+          in
+          match find 0 with
+          | None -> s
+          | Some p ->
+              strip
+                (String.sub s 0 p ^ "{"
+                 ^ String.sub s (p + 7) (n - p - 7))
+        in
+        strip text
+      in
       reg.R2r_print.macro_items :=
         !(reg.R2r_print.macro_items) @ [ trim text ];
       for k = !i to !j - 1 do
@@ -8499,13 +10352,56 @@ let prescan ~filename ?(verbatim_consts = []) src =
       in
       if depth = 0 && starts_with body "use " then begin
         let used_name, _ = ident_at body 4 in
+        (* multi-line use ([use crate::yarn::{ .. };],
+           assembly batch): accumulate until the [;] at
+           brace depth 0, blank continuation lines *)
+        let use_text, last =
+          if contains_sub t ";" then (orig_lines.(!i), !i)
+          else begin
+            let j = ref (!i + 1) in
+            let depth_b =
+              ref
+                (count_char lines.(!i) '{'
+                 - count_char lines.(!i) '}')
+            in
+            let done_ = ref false in
+            while !j < n && not !done_ do
+              depth_b :=
+                !depth_b + count_char lines.(!j) '{'
+                - count_char lines.(!j) '}';
+              if
+                !depth_b <= 0 && contains_sub lines.(!j) ";"
+              then done_ := true
+              else incr j
+            done;
+            if not !done_ then
+              error line_no "unterminated multi-line use";
+            let text =
+              String.concat " "
+                (List.map
+                   (fun k -> trim orig_lines.(k))
+                   (let rec range a b =
+                      if a > b then [] else a :: range (a + 1) b
+                    in
+                    range !i !j))
+            in
+            cleaned.(!i) <- text;
+            for k = !i + 1 to !j do
+              cleaned.(k) <- ""
+            done;
+            note "%s:%d: multi-line use joined (%d lines)"
+              filename line_no (!j - !i + 1);
+            (text, !j)
+          end
+        in
         if List.mem used_name local_macros then begin
           note "%s:%d: use of file-local macro %s stripped (calls expand in the parser; cross-file uses get the injected definition)"
             filename line_no used_name;
           cleaned.(!i) <- ""
         end else
-          map_use ~filename ~line:line_no ~local_mods orig_lines.(!i) reg;
-        incr i
+          map_use ~filename ~line:line_no ~local_mods
+            ~keep_self_crate use_text reg;
+        i := last + 1
       end else if depth = 0 && starts_with body "mod " then begin
         if contains_sub t "{" then begin
           (* inline [mod name { ... }]: extract the block;
@@ -8583,7 +10479,39 @@ let prescan ~filename ?(verbatim_consts = []) src =
         end
       end else if
         depth = 0 && const_decl_name <> ""
-        && List.mem const_decl_name verbatim_consts
+        && (List.mem const_decl_name verbatim_consts
+            (* assembly batch: [&str] consts print as String
+               (AST erases the reference) and tuple-array
+               consts mis-register tuple shapes; capture
+               verbatim like parser-unevaluable consts *)
+            || (let buf = Buffer.create 256 in
+                let j = ref !i in
+                let brace = ref 0 in
+                let bracket = ref 0 in
+                let finished = ref false in
+                while !j < n && !j < !i + 60 && not !finished do
+                  Buffer.add_string buf lines.(!j);
+                  Buffer.add_char buf '\n';
+                  String.iter
+                    (fun c ->
+                       match c with
+                       | '{' -> incr brace
+                       | '}' -> decr brace
+                       | '[' -> incr bracket
+                       | ']' -> decr bracket
+                       | ';'
+                         when !brace = 0 && !bracket = 0 ->
+                           finished := true
+                       | _ -> ())
+                    lines.(!j);
+                  incr j
+                done;
+                let text = Buffer.contents buf in
+                contains_sub text "&str"
+                || contains_sub text "&'static"
+                || contains_sub text "[("
+                || contains_sub text "[[("
+                || contains_sub text "[["))
       then begin
         (* const the parser cannot const-evaluate (assoc-call
            / aggregate initializer): capture verbatim,
@@ -8952,7 +10880,7 @@ let const_eval_retry_name src line =
   done;
   !found
 
-let rec convert_depth ~filename ~depth src =
+let rec convert_depth ~filename ~depth ?(keep_self_crate = false) src =
   if depth > 8 then
     raise
       (Convert_error
@@ -8961,8 +10889,14 @@ let rec convert_depth ~filename ~depth src =
             filename));
   let rec attempt verbatim_consts tries =
     let { cleaned; registry } =
-      prescan ~filename ~verbatim_consts src
+      prescan ~filename ~verbatim_consts ~keep_self_crate src
     in
+    (match Sys.getenv_opt "R2R_DUMP_CLEANED" with
+     | Some path ->
+         let oc = open_out path in
+         output_string oc cleaned;
+         close_out oc
+     | None -> ());
     Sla_error.set_filename filename;
     Sla_error.reset_warnings ();
     Sla_error.set_rattle_compat true;
@@ -9006,7 +10940,7 @@ let rec convert_depth ~filename ~depth src =
              let inner_result =
                convert_depth
                  ~filename:(filename ^ "::" ^ name)
-                 ~depth:(depth + 1) inner
+                 ~depth:(depth + 1) ~keep_self_crate inner
              in
              inner_notes := !inner_notes @ inner_result.notes;
              let body =
@@ -9224,7 +11158,8 @@ let rec convert_depth ~filename ~depth src =
   in
   attempt [] 0
 
-let convert ~filename src = convert_depth ~filename ~depth:0 src
+let convert ~filename ?(keep_self_crate = false) src =
+  convert_depth ~filename ~depth:0 ~keep_self_crate src
 
 (* Debug dump of the parsed decl surface (parser loss probe). *)
 let dump_decls ~filename src =

@@ -6,10 +6,10 @@
 // see shims/PNG-CRC-CENSUS.md and docs/rust2rattle-assembly.md.
 // Corpus surface (symplect3d src/, encode-only, no decode):
 //   png::Encoder::new(writer, width, height)   render.rs/hdr.rs/motion.rs
-//   encoder.set_color(png::ColorType::Rgb | Grayscale)
-//   encoder.set_depth(png::BitDepth::Eight | Sixteen)
-//   encoder.set_filter(png::FilterType::Paeth)              hdr.rs only
-//   encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric)
+//   encoder.set_color(png::ColorType::Rgb() | Grayscale)
+//   encoder.set_depth(png::BitDepth::Eight() | Sixteen)
+//   encoder.set_filter(png::FilterType::Paeth())              hdr.rs only
+//   encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric())
 //   encoder.write_header() -> Result<Writer, EncodingError>
 //   writer.write_chunk(png::chunk::ChunkType(*b"cICP"), &[9,16,0,1])
 //   writer.write_image_data(&bytes); writer.finish()
