@@ -1,0 +1,11 @@
+(library
+ (name rust2rattle)
+ (wrapped false)
+ (modules r2r_convert r2r_print)
+ (libraries sla))
+
+(executable
+ (name rust2rattle)
+ (public_name rust2rattle)
+ (modules rust2rattle)
+ (libraries rust2rattle sla))

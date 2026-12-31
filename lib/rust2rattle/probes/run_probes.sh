@@ -1,0 +1,98 @@
+#!/bin/sh
+# rust2rattle probe runner: convert each probe .rs, compile the
+# .rt with rattle --unproved against the prebuilt std .rti set,
+# run, and diff against the .expected output.
+# probe04_unsupported is a negative probe: conversion must fail
+# loudly with file:line.
+#
+# Environment:
+#   RUST2RATTLE          converter binary
+#                        (default: <repo>/_build/default/lib/rust2rattle/rust2rattle.exe)
+#   RATTLE               rattle compiler binary (required)
+#   RATTLE_STD_PREBUILT  dir with the 7 prebuilt std crates
+#                        (.rti/.rtc/.rtg/.rts sets, required)
+#   PROBE_WORK           scratch dir (default: mktemp -d)
+set -u
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$here/../../.." && pwd)
+RUST2RATTLE=${RUST2RATTLE:-$repo/_build/default/lib/rust2rattle/rust2rattle.exe}
+RATTLE=${RATTLE:?set RATTLE to the rattle compiler binary}
+P=${RATTLE_STD_PREBUILT:?set RATTLE_STD_PREBUILT to the prebuilt std dir}
+work=${PROBE_WORK:-$(mktemp -d)}
+mkdir -p "$work"
+echo "work dir: $work"
+
+pass=0
+fail=0
+
+build_and_run() {
+    name=$1
+    "$RATTLE" build --crate-name "$name" --output "$work/$name.bin" \
+        --unproved \
+        --library-crates core,os,global,access,alloc,heap,std \
+        core="$P/core.rti" \
+        os="$P/os.rti,core" \
+        global="$P/global.rti,core" \
+        access="$P/access.rti,core,os" \
+        alloc="$P/alloc.rti,core,global" \
+        heap="$P/heap.rti,core,access,os" \
+        std="$P/std.rti,core,access,alloc,global,heap,os" \
+        "$name=$work/$name.rt,core,std" \
+        >"$work/$name.build.log" 2>&1
+}
+
+for rs in "$here"/probe*.rs; do
+    name=$(basename "$rs" .rs)
+    echo "== $name"
+    if [ "$name" = "probe04_unsupported" ]; then
+        if "$RUST2RATTLE" "$rs" -o "$work/$name.rt" \
+            >"$work/$name.convert.log" 2>&1; then
+            echo "FAIL $name: conversion succeeded, expected loud error"
+            fail=$((fail + 1))
+        elif grep -q "probe04_unsupported.rs:3:" "$work/$name.convert.log"; then
+            echo "PASS $name (loud error with file:line)"
+            cat "$work/$name.convert.log"
+            pass=$((pass + 1))
+        else
+            echo "FAIL $name: error without file:line"
+            cat "$work/$name.convert.log"
+            fail=$((fail + 1))
+        fi
+        continue
+    fi
+    if ! "$RUST2RATTLE" "$rs" -o "$work/$name.rt" \
+        >"$work/$name.convert.log" 2>&1; then
+        echo "FAIL $name: conversion failed"
+        cat "$work/$name.convert.log"
+        fail=$((fail + 1))
+        continue
+    fi
+    cat "$work/$name.convert.log"
+    # glam shim module sits beside the converted crate root
+    cp "$here/../shims/glam.rt" "$work/glam.rt"
+    if ! build_and_run "$name"; then
+        echo "FAIL $name: rattle build failed"
+        cat "$work/$name.build.log"
+        fail=$((fail + 1))
+        continue
+    fi
+    "$work/$name.bin" >"$work/$name.out" 2>"$work/$name.err"
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "FAIL $name: run exit $rc"
+        cat "$work/$name.out" "$work/$name.err"
+        fail=$((fail + 1))
+    elif diff -u "$here/$name.expected" "$work/$name.out" \
+        >"$work/$name.diff"; then
+        echo "PASS $name"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $name: output differs"
+        cat "$work/$name.diff"
+        fail=$((fail + 1))
+    fi
+done
+
+echo "probes: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
