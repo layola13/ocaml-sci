@@ -172,6 +172,7 @@ type registry = {
   char_binders : (string, unit) Hashtbl.t;
   array_destr_binders : (string, unit) Hashtbl.t;
   array_lit_binders : (string, unit) Hashtbl.t;
+  char_lit_lines : (int, (int * string) list ref) Hashtbl.t;
   mutable dyn_fn_usize_f32 : bool;
   destr_arity : (int, int list) Hashtbl.t;
   letelse_ref_lines : (int, string) Hashtbl.t;
@@ -296,6 +297,7 @@ let make_registry () =
     char_binders = Hashtbl.create 16;
     array_destr_binders = Hashtbl.create 16;
     array_lit_binders = Hashtbl.create 16;
+    char_lit_lines = Hashtbl.create 16;
     dyn_fn_usize_f32 = false;
     destr_arity = Hashtbl.create 16;
     letelse_ref_lines = Hashtbl.create 16;
@@ -838,6 +840,65 @@ let decode_assoc_qualifier tname =
 let rec expr_str ind prec (e : expr) : string =
   let wrap p s = if p < prec then "(" ^ s ^ ")" else s in
   match e.edesc with
+  | Int_lit (lexeme, _suffix)
+    when (match !current_registry with
+          | Some reg ->
+              Hashtbl.fold
+                (fun line queue acc ->
+                   acc
+                   || (abs (line - e.espan.line) <= 20
+                       && List.exists
+                            (fun (value, _) ->
+                               lexeme = string_of_int value
+                               || lexeme
+                                  = string_of_int value
+                                    ^ "char"
+                               || lexeme
+                                  = string_of_int value
+                                    ^ "u32")
+                            !queue))
+                reg.char_lit_lines false
+          | None -> false) ->
+      (match !current_registry with
+       | Some reg ->
+           let best =
+             Hashtbl.fold
+               (fun line queue best ->
+                  if abs (line - e.espan.line) > 20 then best
+                  else
+                    List.fold_left
+                      (fun best (value, text) ->
+                         if
+                           lexeme = string_of_int value
+                           || lexeme
+                              = string_of_int value ^ "char"
+                           || lexeme
+                              = string_of_int value ^ "u32"
+                         then
+                           let dist =
+                             abs (line - e.espan.line)
+                           in
+                           match best with
+                           | Some (d, _, _, _) when d <= dist ->
+                               best
+                           | _ ->
+                               Some (dist, queue, value, text)
+                         else best)
+                      best !queue)
+               reg.char_lit_lines None
+           in
+           (match best with
+            | Some (_, queue, value, text) ->
+                let rec remove = function
+                  | [] -> []
+                  | (v, t) :: rest when v = value && t = text ->
+                      rest
+                  | x :: rest -> x :: remove rest
+                in
+                queue := remove !queue;
+                text
+            | None -> lexeme)
+       | None -> lexeme)
   | Int_lit (lexeme, suffix) ->
       (* the lexeme already carries the written suffix
          ([1i32], [0x3f33_0000u32]); appending [prim_name]

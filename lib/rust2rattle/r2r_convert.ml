@@ -3458,6 +3458,66 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 reg.R2r_print.array_destr_binders name ()
           | _ -> ()
         end);
+       (* char literals ([\'e\']) parse as [u32] ints *)
+       (let line = orig_lines.(idx) in
+        let rec scan pos =
+          if pos < String.length line then begin
+            if line.[pos] = '"' then begin
+              let rec skip_str j =
+                if j >= String.length line then j
+                else if line.[j] = '\\' then skip_str (j + 2)
+                else if line.[j] = '"' then j + 1
+                else skip_str (j + 1)
+              in
+              scan (skip_str (pos + 1))
+            end else if line.[pos] = '\'' then begin
+              let value_text =
+                if
+                  pos + 3 < String.length line
+                  && line.[pos + 1] = '\\'
+                  && line.[pos + 3] = '\''
+                then
+                  let value =
+                    match line.[pos + 2] with
+                    | 'n' -> 10
+                    | 't' -> 9
+                    | 'r' -> 13
+                    | '0' -> 0
+                    | c -> Char.code c
+                  in
+                  Some (value, String.sub line pos 4, pos + 4)
+                else if
+                  pos + 2 < String.length line
+                  && line.[pos + 2] = '\''
+                  && line.[pos + 1] <> '\\'
+                then
+                  Some
+                    ( Char.code line.[pos + 1],
+                      String.sub line pos 3, pos + 3 )
+                else None
+              in
+              match value_text with
+              | Some (value, text, next) ->
+                  let queue =
+                    match
+                      Hashtbl.find_opt
+                        reg.R2r_print.char_lit_lines (idx + 1)
+                    with
+                    | Some q -> q
+                    | None ->
+                        let q = ref [] in
+                        Hashtbl.replace
+                          reg.R2r_print.char_lit_lines (idx + 1)
+                          q;
+                        q
+                  in
+                  queue := !queue @ [ (value, text) ];
+                  scan next
+              | None -> scan (pos + 1)
+            end else scan (pos + 1)
+          end
+        in
+        scan 0);
        (* [for c in s.chars()] binder is [u32] in the AST *)
        (if contains_sub line ".chars()" then begin
           let rec find_for pos =
