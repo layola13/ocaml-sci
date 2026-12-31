@@ -452,6 +452,36 @@ let () =
          st.Obj_parse.sk_lines = 7 && st.Obj_parse.sk_generic >= 1
          && st.Obj_parse.sk_fast >= 1 && st.Obj_parse.sk_chunks = 1
      | Error _ -> false);
+  (* komodo v0.1.88: --strip separate emit-obj must accept
+     .pushsection/.popsection + COMDAT .section + .hidden and
+     emit a real SHT_GROUP (17) instead of falling back to as *)
+  check "pushsection comdat group encodes"
+    (match
+       Obj_encode.encode_string
+         (".intel_syntax noprefix\n.text\n"
+          ^ "    .pushsection .text.sa_f_main,\"ax\",@progbits\n"
+          ^ ".globl sa_f_main\nsa_f_main:\n"
+          ^ "    lea rax, [rip + sa_k_abc]\n    ret\n"
+          ^ "    .popsection\n"
+          ^ "    .section .rodata.sa_k_abc,\"aG\",@progbits,sa_k_abc,comdat\n"
+          ^ ".globl sa_k_abc\n.hidden sa_k_abc\nsa_k_abc:\n"
+          ^ "    .ascii \"same\\n\"\n"
+          ^ "    .section .note.GNU-stack,\"\",@progbits\n")
+     with
+     | Ok bytes ->
+         let has sub =
+           let rec go i =
+             i + String.length sub <= String.length bytes
+             && (String.sub bytes i (String.length sub) = sub || go (i + 1))
+           in go 0 in
+         has ".group.sa_k_abc" && has ".text.sa_f_main"
+         && has ".rodata.sa_k_abc"
+     | Error _ -> false);
+  check "popsection without push falls back"
+    (match
+       Obj_encode.encode_string
+         ".intel_syntax noprefix\n.text\n    .popsection\n"
+     with Error _ -> true | Ok _ -> false);
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1

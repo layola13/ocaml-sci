@@ -146364,9 +146364,22 @@ sa_memmove_rcx:
        e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii s));
        e "    .byte 0")
     texts;
+  (* komodo v0.1.88: same-content consts in one unit map to the
+     same sa_k_<md5> COMDAT symbol; emitting it twice in one
+     file is a duplicate-definition assembler error (object-text
+     runtime.s).  Emit each sa_k label once per unit; cross-unit
+     dedup stays the linker's COMDAT job. *)
+  let emitted_sa_k : (string, unit) Hashtbl.t = Hashtbl.create 16 in
   List.iter
     (fun c ->
-       if not (Hashtbl.mem dce_result.Dce.dead_consts c.cname) then begin
+       let dup_sa_k =
+         match Hashtbl.find_opt const_alias c.cname with
+         | Some k ->
+             if Hashtbl.mem emitted_sa_k k then true
+             else (Hashtbl.replace emitted_sa_k k (); false)
+         | None -> false in
+       if not dup_sa_k
+          && not (Hashtbl.mem dce_result.Dce.dead_consts c.cname) then begin
        (* U0 hygiene: function-pointer tables need dynamic relocations
           in PIE mode; .rodata would force TEXTREL.  Static output
           keeps the historical .rodata placement byte-for-byte. *)
