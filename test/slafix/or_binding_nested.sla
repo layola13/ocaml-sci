@@ -1,0 +1,21 @@
+@rattle_compat;
+enum Expr { A(i32), B(i32), None }
+fn read(e: Option<&Expr>) -> i32 {
+    match e {
+        Some(Expr::A(n) | Expr::B(n)) => *n,
+        _ => 0,
+    }
+}
+fn pair(a: i32, b: i32) -> i32 {
+    match (a, b) {
+        (0, n) | (n, 0) => n,
+        _ => 0,
+    }
+}
+fn main() -> i32 {
+    if read(Some(&Expr::B(42))) != 42 { return 1; }
+    if read(Some(&Expr::A(42))) != 42 || read(None) != 0 { return 2; }
+    if pair(0, 42) != 42 || pair(42, 0) != 42 { return 3; }
+    if pair(0, 0) != 0 || pair(3, 4) != 0 { return 4; }
+    42
+}

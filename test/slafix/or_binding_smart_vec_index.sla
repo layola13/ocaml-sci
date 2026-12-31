@@ -1,0 +1,20 @@
+@rattle_compat;
+enum Value { List(Box<Vec<i32>>), Shared(Rc<Vec<i32>>), Cell(RefCell<Vec<i32>>), None }
+fn read(v: &Value) -> i32 {
+    match v {
+        Value::List(xs) => { if xs.len() != 3 { return 1; } xs[0] + xs[1] + xs[2] },
+        Value::Shared(xs) => { if xs.len() != 3 { return 2; } xs[0] + xs[1] + xs[2] },
+        Value::Cell(xs) => xs[0] + xs[1] + xs[2],
+        _ => 0,
+    }
+}
+fn main() -> i32 {
+    for _ in 0..300 {
+        let mut xs = Vec::new(); xs.push(10); xs.push(12); xs.push(20);
+        let a = Value::List(Box::new(xs.clone()));
+        let b = Value::Shared(Rc::new(xs.clone()));
+        let c = Value::Cell(RefCell::new(xs.clone()));
+        if read(&a) != 42 || read(&b) != 42 || read(&c) != 42 { return 1; }
+    }
+    42
+}

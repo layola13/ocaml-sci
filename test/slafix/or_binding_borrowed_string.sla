@@ -1,0 +1,17 @@
+@rattle_compat;
+enum Value { Str(Box<String>), Sym(Box<String>), None }
+fn word(v: &Value) -> &str {
+    match v {
+        Value::Str(s) | Value::Sym(s) => s.as_str(),
+        _ => "",
+    }
+}
+fn main() -> i32 {
+    for _ in 0..200 {
+        let a = Value::Str(Box::new(String::from("alpha")));
+        let b = Value::Sym(Box::new(String::from("beta")));
+        if !str_eq(word(&a), "alpha") || !str_eq(word(&b), "beta") { return 1; }
+        if !str_eq(word(&Value::None), "") { return 2; }
+    }
+    42
+}

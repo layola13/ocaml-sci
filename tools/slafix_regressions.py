@@ -7,6 +7,20 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "or_binding_variant": (42, None),
+    "or_binding_variant_compat": (42, None),
+    "or_binding_guard": (42, None),
+    "or_binding_nested": (42, None),
+    "or_binding_overlap": (42, None),
+    "or_binding_borrowed_string": (42, None),
+    "or_binding_owned_escape_reject": (None, 'BorrowEscape'),
+    "or_binding_names_reject": (None, 'or-pattern alternatives must bind the same names'),
+    "or_binding_rc_pressure": (42, None),
+    "or_binding_multiple": (42, None),
+    "or_binding_direct_borrowed_rc": (42, None),
+    "or_binding_owned_inside_borrow": (42, None),
+    "or_binding_smart_arg": (42, None),
+    "or_binding_smart_vec_index": (42, None),
     "smart_vec_slice_option_box": (42, None),
     "smart_vec_slice_option_rc": (42, None),
     "smart_vec_slice_result_box": (42, None),

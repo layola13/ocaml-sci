@@ -4803,8 +4803,7 @@ and match_scrut_is_borrowed ctx env (scrut : expr) =
                | Ident name when Hashtbl.mem ctx.ref_params name -> true
                | _ -> match_scrut_is_borrowed ctx env inner)
           | Ident name ->
-              (String.starts_with ~prefix:"__sla_pat_" name
-               && Hashtbl.mem ctx.ref_params name)
+              Hashtbl.mem ctx.ref_params name
               || (match List.assoc_opt name env with
                   | Some (reg, _, _) -> Hashtbl.mem ctx.ref_slots reg
                       || reg = "__sla_static_borrow"
@@ -13584,6 +13583,14 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                 [Vec<Box<dyn Fn>>]) resolves to the slot
                 holding the box base, so load it. *)
              match inner.edesc with
+             | Deref { edesc = Ident name; _ }
+               when (match List.assoc_opt name env with
+                     | Some (reg, _, _) -> Hashtbl.mem ctx.ref_slots reg
+                     | None -> false) ->
+                 let r = fresh_reg ctx in
+                 emit ctx
+                   (Printf.sprintf "%s = load %s+0 as ptr" r addr);
+                 r
              | Deref { edesc = Deref { edesc = Ident _; _ }; _ } ->
                  let r = fresh_reg ctx in
                  emit ctx
@@ -13591,7 +13598,18 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                  r
              | _ -> addr)
          | Rc_ty (_, elem), _ when elem = p.pty ->
-             addr_of ctx addr 16
+             let base =
+               match inner.edesc with
+               | Deref { edesc = Ident name; _ }
+                 when (match List.assoc_opt name env with
+                       | Some (reg, _, _) -> Hashtbl.mem ctx.ref_slots reg
+                       | None -> false) ->
+                   let r = fresh_reg ctx in
+                   emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r addr);
+                   r
+               | _ -> addr
+             in
+             addr_of ctx base 16
          | _, _
            when Sla_error.is_rattle_compat ()
                 && (let rec strip = function
@@ -16298,8 +16316,9 @@ and lower_vec_value ctx env ?expected (e : expr) : string * ty =
            (* slabob r9r: [box_vec[i]] auto-derefs like
               [*box_vec] -- the Vec home is the payload home
               inside the block. *)
-           let (addr, _pointee) = deref_pointer ctx env e in
-           (addr, elem)
+           let (home, _) = lower_vec_value ctx env
+             { edesc = Deref e; espan = e.espan } in
+           (home, elem)
        | Some (_, ty, _) ->
            err e.espan
              ("'" ^ (name) ^ "' has type " ^ ((ty_name ty)) ^ ", not a Vec")
@@ -39556,8 +39575,11 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
   let place_arms = ref [] in
   let ref_params_pre_match = Hashtbl.copy ctx.ref_params in
   let scrut_borrowed = match_scrut_is_borrowed ctx env scrut in
-  if scrut_borrowed then
-    ctx.match_borrow_depth <- ctx.match_borrow_depth + 1;
+  (* Payload ownership belongs to this scrutinee, not an enclosing
+     match. An owned result matched inside a borrowed arm must still
+     transfer its handles and keep its owned result home. *)
+  let saved_match_borrow_depth = ctx.match_borrow_depth in
+  ctx.match_borrow_depth <- (if scrut_borrowed then 1 else 0);
   List.iter
     (fun (arm : match_arm) ->
        place_restore ctx place_pre_match;
@@ -39670,8 +39692,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
          emit_terminator ctx ("jmp " ^ (l_end));
        emit_label ctx l_next)
     arms;
-  if scrut_borrowed then
-    ctx.match_borrow_depth <- ctx.match_borrow_depth - 1;
+  ctx.match_borrow_depth <- saved_match_borrow_depth;
   restore_table ctx.ref_params ref_params_pre_match;
   place_merge ctx place_pre_match !place_arms;
   (* Exhaustiveness makes the fallthrough unreachable; panic

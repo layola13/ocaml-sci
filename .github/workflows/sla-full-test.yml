@@ -117,6 +117,13 @@ jobs:
           smart_vec_slice_result_rc smart_vec_slice_option_refcell smart_vec_slice_direct
           smart_vec_slice_nested smart_vec_slice_pressure
           smart_vec_slice_native_gate smart_vec_slice_move_reject
+          or_binding_variant or_binding_variant_compat or_binding_guard or_binding_nested
+          or_binding_overlap or_binding_borrowed_string or_binding_owned_escape_reject
+          or_binding_names_reject or_binding_rc_pressure or_binding_multiple
+          or_binding_direct_borrowed_rc
+          or_binding_owned_inside_borrow
+          or_binding_smart_arg
+          or_binding_smart_vec_index
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

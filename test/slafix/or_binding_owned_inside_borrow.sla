@@ -1,0 +1,25 @@
+@rattle_compat;
+enum Stmt { Assign(i32), None }
+enum Value { Item(Rc<i32>), None }
+fn make(p: &Rc<i32>) -> Value { Value::Item(p.clone()) }
+fn run(s: &Stmt, p: &Rc<i32>) -> i32 {
+    let n = {
+    match s {
+        Stmt::Assign(_) => {
+            let v = make(p);
+            match v { Value::Item(m) => *m, _ => 1 }
+        }
+        _ => 2,
+    }
+    };
+    n
+}
+fn main() -> i32 {
+    let p = Rc::new(42);
+    let s = Stmt::Assign(0);
+    for _ in 0..300 {
+        if run(&s, &p) != 42 { return 3; }
+        if p.strong_count() != 1 { return 4; }
+    }
+    42
+}
