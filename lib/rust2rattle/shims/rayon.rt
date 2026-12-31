@@ -14,7 +14,14 @@
 //     exactly find_map_first's contract;
 //   - ThreadPoolBuilder::new().num_threads(n).build()
 //       .install(f)                            -> f() inline;
-//   - current_num_threads() / max_num_threads() -> 1.
+//   - current_num_threads() -> 1 (serial, reported as-is);
+//   - max_num_threads() -> rayon's supported cap (32768),
+//     NOT the actual parallelism: the corpus validates
+//     --threads against min(max, 4096), and returning 1
+//     rejected every documented --threads > 1 and any
+//     RAYON_NUM_THREADS > 1.  Requests are accepted and
+//     run serially; current_num_threads() stays 1 so
+//     info/progress/proof report the truth.
 // The converter rewrites the par_* method names to the serial
 // iterator forms and strips `use rayon::prelude::*;`; this
 // module provides the ThreadPool / ThreadPoolBuilder /
@@ -81,5 +88,8 @@ pub fn current_num_threads() -> usize {
 }
 
 pub fn max_num_threads() -> usize {
-    1
+    // Rayon's supported cap, not actual parallelism (see
+    // header): validation bounds use this, execution is
+    // serial and current_num_threads() reports 1.
+    32768
 }

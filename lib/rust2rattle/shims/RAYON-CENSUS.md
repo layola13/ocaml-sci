@@ -13,7 +13,7 @@ symplect3d `src/` 70 文件实测用面（含 `#[cfg(test)]` 代码，
 | `pool.install(closure)` / `install(&f)` / `install(fn)` | 12 | 内联调用 `f()` |
 | `rayon::ThreadPool` 类型位（参数/返回/闭包参数） | 14（含 Builder） | 垫片类型 |
 | `rayon::current_num_threads()` | 5 | `1`（串行如实） |
-| `rayon::max_num_threads()` | 1 | `1` |
+| `rayon::max_num_threads()` | 1 | `32768`（rayon 支持上限，非实际并行度；语料以 min(max,4096) 校验 --threads，返 1 会拒掉文档面 1..=4096 与 RAYON_NUM_THREADS>1；执行仍串行、current 如实 1） |
 | `rayon::ThreadPoolBuildError` | 1（main.rs 错误形参） | 垫片类型 + Display |
 | `par_chunks`/`par_sort`/`par_windows`/`par_extend`/`par_bridge`/`par_drain` | 0 | 转换器响亮拒（不在串行面） |
 
