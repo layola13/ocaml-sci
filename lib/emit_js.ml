@@ -12563,9 +12563,9 @@ function __timing_safe_equal(aptr, alen, bptr, blen, out) {
 const __b64url_tbl =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 function __b64url_encode(ptr, len, out, cap, outlen) {
-  len = $t(len);
-  if (len < 0 || (len > 0 && $t(ptr) === 0)) return 1;
-  if ($t(outlen) === 0) return 1;
+  len = $t(len); cap = $t(cap);
+  if (len < 0 || cap < 0 || (len > 0 && $t(ptr) === 0)) return 1;
+  if ($t(outlen) === 0 || !__io_dest_ok(outlen, 8)) return 1;
   try {
     const data = __crypto_bytes(ptr, len);
     let enc = "";
@@ -12589,8 +12589,10 @@ function __b64url_encode(ptr, len, out, cap, outlen) {
         + __b64url_tbl[(b1 & 15) << 2];
     }
     const encb = __encoder.encode(enc);
+    if (encb.length <= cap && $t(out) !== 0
+        && !__io_dest_ok(out, encb.length)) return 1;
     $w($t(outlen), "u64", encb.length);
-    if (encb.length > __u($t(cap))) return 9;
+    if (encb.length > cap) return 9;
     if ($t(out) === 0) return 1;
     __crypto_write(out, encb);
     return 0;
@@ -12605,17 +12607,19 @@ function __b64url_val(c) {
   return -1;
 }
 function __b64url_decode(ptr, len, out, cap, outlen) {
-  len = $t(len);
-  if (len < 0 || (len > 0 && $t(ptr) === 0)) return 1;
+  len = $t(len); cap = $t(cap);
+  if (len < 0 || cap < 0 || (len > 0 && $t(ptr) === 0)) return 1;
   try {
     const raw = __crypto_bytes(ptr, len);
     let n = raw.length;
     while (n > 0 && raw[n - 1] === 61) n--;
-    if ($t(outlen) === 0) return 1;
+    if ($t(outlen) === 0 || !__io_dest_ok(outlen, 8)) return 1;
     if (n % 4 === 1) return 1;
     const need = Math.floor(n / 4) * 3 + (n % 4 === 2 ? 1 : n % 4 === 3 ? 2 : 0);
+    if (need <= cap && $t(out) !== 0
+        && !__io_dest_ok(out, need)) return 1;
     $w($t(outlen), "u64", need);
-    if (need > __u($t(cap))) return 9;
+    if (need > cap) return 9;
     if ($t(out) === 0) return 1;
     const dec = [];
     let bad = false;
@@ -12636,8 +12640,9 @@ function __b64url_decode(ptr, len, out, cap, outlen) {
       }
       i += take;
     }
+    if (bad) return 1;
     __crypto_write(out, new Uint8Array(dec));
-    return bad ? 1 : 0;
+    return 0;
   } catch (e) { return 1; }
 }
 function __aes_gcm(encrypt, kptr, klen, nonce, aptr, alen, dptr, dlen, out, cap, outlen) {
@@ -12648,11 +12653,17 @@ function __aes_gcm(encrypt, kptr, klen, nonce, aptr, alen, dptr, dlen, out, cap,
       || dlen < 0 || (dlen > 0 && $t(dptr) === 0)
       || $t(outlen) === 0) return 1;
   if (!encrypt && dlen < 16) return 1;
+  if (klen !== 16 && klen !== 32) return 1;
+  if (!__io_dest_ok(kptr, klen) || !__io_dest_ok(nonce, 12)
+      || (alen > 0 && !__io_dest_ok(aptr, alen))
+      || (dlen > 0 && !__io_dest_ok(dptr, dlen))
+      || !__io_dest_ok(outlen, 8)) return 1;
   const olen = encrypt ? dlen + 16 : dlen - 16;
-  try { $w($t(outlen), "u64", olen); } catch (e) { return 1; }
+  if (olen <= cap && $t(out) !== 0
+      && !__io_dest_ok(out, olen)) return 1;
+  $w($t(outlen), "u64", olen);
   if (olen > cap) return 9;
   if ($t(out) === 0) return 1;
-  if (klen !== 16 && klen !== 32) return 1;
   const crypto = __node_crypto();
   if (!crypto)
     throw new Error("sa-js: sa_aes_gcm_" + (encrypt ? "encrypt" : "decrypt")
@@ -12828,8 +12839,12 @@ function __bcrypt_format(minor, cost, salt, ciphertext) {
 }
 function __bcrypt_hash(pptr, plen, cost, out, cap, outlen) {
   plen = $t(plen); cap = $t(cap);
-  if ($t(outlen) === 0) return 1;
-  try { $w($t(outlen), "u64", 0); } catch (e) { return 1; }
+  if ($t(outlen) === 0 || !__io_dest_ok(outlen, 8)) return 1;
+  if (plen > 0 && $t(pptr) !== 0 && !__io_dest_ok(pptr, plen))
+    return 1;
+  if (cap >= 60 && $t(out) !== 0 && !__io_dest_ok(out, 60))
+    return 1;
+  $w($t(outlen), "u64", 0);
   const c = $t(cost) >>> 0;
   if ($t(pptr) === 0 || plen <= 0) return 1;
   if (c < 4 || c > 31) return 1;
@@ -12856,6 +12871,9 @@ function __bcrypt_verify(pptr, plen, hptr, hlen, out) {
   if ($t(out) === 0) return 1;
   try { $w($t(out), "u32", 0); } catch (e) { return 1; }
   if ($t(pptr) === 0 || $t(hptr) === 0) return 1;
+  if (plen < 0 || hlen < 0
+      || (plen > 0 && !__io_dest_ok(pptr, plen))
+      || (hlen > 0 && !__io_dest_ok(hptr, hlen))) return 1;
   const pw = __crypto_bytes(pptr, plen);
   const hashBytes = __crypto_bytes(hptr, hlen);
   let hash = "";
