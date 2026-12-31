@@ -32,8 +32,22 @@ type registry = {
   (* names declared [pub] at top level (struct/enum/const/alias);
      the AST only records [pub] on functions *)
   pub_names : (string, unit) Hashtbl.t;
-  (* pub field names per struct: struct -> field -> unit *)
-  pub_fields : (string, (string, unit) Hashtbl.t) Hashtbl.t;
+  (* restricted visibility by decl name: [pub(crate)] /
+     [pub(super)] / [pub(in path)], re-emitted verbatim
+     (Rattle accepts all three forms; widening to [pub]
+     would change the public API surface) *)
+  vis_names : (string, string) Hashtbl.t;
+  (* restricted visibility of a fn, by its source line *)
+  fn_vis : (int, string) Hashtbl.t;
+  (* attributes to re-emit before the item starting on a
+     source line (repr/non_exhaustive/inline/cold/
+     track_caller/must_use/allow/default/...), in order *)
+  line_attrs : (int, string list) Hashtbl.t;
+  (* [const fn] by source line (the AST drops [const]) *)
+  fn_const : (int, unit) Hashtbl.t;
+  (* pub field names per struct: struct -> field -> visibility
+     text ([pub] / [pub(crate)] / ...) *)
+  pub_fields : (string, (string, string) Hashtbl.t) Hashtbl.t;
   (* warnings to report (derive stripped etc.), file:line text *)
   notes : string list ref;
   (* lines containing [as usize] / [as isize]: the AST prim
@@ -50,6 +64,10 @@ let make_registry () =
     use_lines = ref [];
     mod_decls = ref [];
     pub_names = Hashtbl.create 16;
+    vis_names = Hashtbl.create 16;
+    fn_vis = Hashtbl.create 16;
+    line_attrs = Hashtbl.create 16;
+    fn_const = Hashtbl.create 16;
     pub_fields = Hashtbl.create 16;
     notes = ref [];
     usize_cast_lines = Hashtbl.create 16;
@@ -475,7 +493,18 @@ let derive_line reg name =
   | _ -> ""
 
 let pub_prefix reg name =
-  if Hashtbl.mem reg.pub_names name then "pub " else ""
+  match Hashtbl.find_opt reg.vis_names name with
+  | Some vis -> vis ^ " "
+  | None -> if Hashtbl.mem reg.pub_names name then "pub " else ""
+
+(* Registered attributes for the item starting on [line],
+   one per line at indent [ind], each newline-terminated. *)
+let attrs_line reg ind line =
+  match Hashtbl.find_opt reg.line_attrs line with
+  | Some (_ :: _ as attrs) ->
+      String.concat ""
+        (List.map (fun a -> indent_str ind ^ a ^ "\n") attrs)
+  | _ -> ""
 
 let func_str ind reg (f : func_decl) (self : self_kind) : string =
   if f.is_async then
@@ -504,9 +533,16 @@ let func_str ind reg (f : func_decl) (self : self_kind) : string =
           "&mut return not supported (frozen; symplect3d has none)"
     | t -> " -> " ^ ty_str f.fspan t
   in
-  let _ = reg in
-  Printf.sprintf "%s%sfn %s%s(%s)%s %s" (indent_str ind)
-    (if f.fpub then "pub " else "")
+  let vis =
+    match Hashtbl.find_opt reg.fn_vis f.fspan.line with
+    | Some v -> v ^ " "
+    | None -> if f.fpub then "pub " else ""
+  in
+  let const_kw =
+    if Hashtbl.mem reg.fn_const f.fspan.line then "const " else ""
+  in
+  Printf.sprintf "%s%s%s%sfn %s%s(%s)%s %s"
+    (attrs_line reg ind f.fspan.line) (indent_str ind) vis const_kw
     f.fname (tparams_str f.ftparams)
     (String.concat ", " params) ret (block_str ind f.body)
 
@@ -534,31 +570,48 @@ let decl_str reg (d : decl) : string option =
         List.map
           (fun (fname, fty) ->
              Printf.sprintf "    %s%s: %s,"
-               (if Hashtbl.mem pub_fields fname then "pub " else "")
+               (match Hashtbl.find_opt pub_fields fname with
+                | Some vis -> vis ^ " "
+                | None -> "")
                fname (ty_str s.sspan fty))
           s.sfields
       in
       Some
-        (derive_line reg s.sname ^ pub_prefix reg s.sname ^ "struct "
+        (attrs_line reg 0 s.sspan.line ^ derive_line reg s.sname
+         ^ pub_prefix reg s.sname ^ "struct "
          ^ s.sname ^ tparams_str s.stparams ^ " {\n"
          ^ String.concat "\n" fields ^ "\n}")
   | Enum e ->
       let variant_str (v : enum_variant) =
-        if v.vfields = [] then "    " ^ v.vname ^ ","
-        else if v.vtuple then
-          Printf.sprintf "    %s(%s)," v.vname
-            (String.concat ", "
-               (List.map (fun (_, t) -> ty_str v.vspan t) v.vfields))
-        else
-          Printf.sprintf "    %s { %s }," v.vname
-            (String.concat ", "
-               (List.map
-                  (fun (fname, fty) ->
-                     Printf.sprintf "%s: %s" fname (ty_str v.vspan fty))
-                  v.vfields))
+        (* explicit discriminants are semantic (repr(u8) enums
+           are cast [v as u8]); the AST carries them in vdisc *)
+        let disc =
+          match v.vdisc with
+          | Some d -> Printf.sprintf " = %Ld" d
+          | None -> ""
+        in
+        let body =
+          if v.vfields = [] then "    " ^ v.vname ^ disc ^ ","
+          else if v.vtuple then
+            Printf.sprintf "    %s(%s)%s," v.vname
+              (String.concat ", "
+                 (List.map (fun (_, t) -> ty_str v.vspan t) v.vfields))
+              disc
+          else
+            Printf.sprintf "    %s { %s }%s," v.vname
+              (String.concat ", "
+                 (List.map
+                    (fun (fname, fty) ->
+                       Printf.sprintf "%s: %s" fname
+                         (ty_str v.vspan fty))
+                    v.vfields))
+              disc
+        in
+        attrs_line reg 1 v.vspan.line ^ body
       in
       Some
-        (derive_line reg e.ename ^ pub_prefix reg e.ename ^ "enum "
+        (attrs_line reg 0 e.espan.line ^ derive_line reg e.ename
+         ^ pub_prefix reg e.ename ^ "enum "
          ^ e.ename ^ tparams_str e.etparams ^ " {\n"
          ^ String.concat "\n" (List.map variant_str e.evariants)
          ^ "\n}")
@@ -666,7 +719,8 @@ let decl_str reg (d : decl) : string option =
             i.imethods
         in
         Some
-          (Printf.sprintf "impl%s %s%s {\n%s\n}"
+          (attrs_line reg 0 i.ispan.line
+           ^ Printf.sprintf "impl%s %s%s {\n%s\n}"
              (tparams_str
                 (match i.imethods with
                  | (f, _) :: _ -> f.ftparams
@@ -675,12 +729,15 @@ let decl_str reg (d : decl) : string option =
              (String.concat "\n\n" methods))
   | Const c ->
       Some
-        (Printf.sprintf "%sconst %s: %s = %s;" (pub_prefix reg c.cname)
-           c.cname (ty_str c.cspan c.cty) (expr_str 0 0 c.cvalue))
+        (attrs_line reg 0 c.cspan.line
+         ^ Printf.sprintf "%sconst %s: %s = %s;"
+             (pub_prefix reg c.cname) c.cname (ty_str c.cspan c.cty)
+             (expr_str 0 0 c.cvalue))
   | Type_alias a ->
       Some
-        (Printf.sprintf "%stype %s%s = %s;" (pub_prefix reg a.aname)
-           a.aname (tparams_str a.atparams) (ty_str a.aspan a.arhs))
+        (attrs_line reg 0 a.aspan.line
+         ^ Printf.sprintf "%stype %s%s = %s;" (pub_prefix reg a.aname)
+             a.aname (tparams_str a.atparams) (ty_str a.aspan a.arhs))
   | Import (path, span) ->
       unsupported span
         (Printf.sprintf "@import %s not supported in rust2rattle" path)

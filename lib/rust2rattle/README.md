@@ -1,4 +1,4 @@
-# rust2rattle（首批骨架，2026-12-31）
+# rust2rattle（首批骨架 + 批2 cfg/属性/可见性，2026-12-31）
 
 Rust 源码 → Rattle `.rt` 源码转换器。设计见
 `docs/rust2rattle-design.md`（OCaml 实现，复用 `lib/sla`
@@ -23,11 +23,28 @@ dune build lib/rust2rattle/rust2rattle.exe
 1. **预扫描**（`r2r_convert.ml`）：回收 SLA parser 记录后跳过
    的面——`use` 行、`mod name;` 声明、`#[derive(...)]`、
    顶层/字段 `pub`、`impl Trait for Type` 头、`as usize/isize`
-   cast 站点（AST prim 类型擦除 usize→u64）；剥离
-   `#[cfg(test)]` 整项与 derive 属性（保行号），逐项登记。
+   cast 站点（AST prim 类型擦除 usize→u64）；逐项登记。
    未知外部 crate 的 `use`（rayon/png/crc32fast/wgpu…）响亮
    报错——垫片未到之前不假装支持。文件内子模块的相对
    `use bsdf::...` 按本地 mod 名放行。
+   **cfg 求值（批2）**：验收口径 = 默认 feature（Cargo 无
+   default；`wgpu`/`adult-motion` 关）+ unix/x86_64/gnu +
+   release（`debug_assertions` 关）+ 非 test/doctest。
+   `#[cfg(...)]`（含 all/any/not、feature/target_*）对
+   项/语句/字段/结构体初始化字段/let/块/尾表达式求值：
+   真保留、假整项剥离（保行号）；`cfg_attr` 同理；
+   `cfg!(...)` 折叠为布尔字面量（macro_rules 内 `$` 形
+   留给宏展开）。未知 cfg 名/键/feature 响亮报错，绝不
+   静默按 false 丢代码。
+   **属性（批2）**：derive/repr（C/transparent/align/packed/
+   整数判别形，未知参数响亮拒）/non_exhaustive/inline/
+   cold/track_caller/must_use/default/allow 等登记后由
+   打印器原样重发（Rattle 全收，实测）；枚举显式判别值
+   一并重发（`repr(u8)` + `v as u8` 语义）；doc/rustfmt::skip
+   剥离登记；未知属性响亮报错。**可见性（批2）**：
+   `pub(crate)`/`pub(super)`/`pub(in path)` 对 fn/类型/
+   const/type/trait/字段/use/mod 登记原样重发，不拓宽
+   为 `pub`；`const fn` 同理登记重发。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -66,12 +83,19 @@ RATTLE=<rattle 二进制> RATTLE_STD_PREBUILT=<预编译 std 目录> \
 首批 5/5：01 基础（struct/enum/impl/Add/let mut/循环/match）、
 02 glam 垫片、03 String/format!/Vec/Option/Result/`?`、
 04 不支持 crate 响亮报错（负探针）、05 cfg(test) 剥离 +
-derive 登记 + type alias + const。
+derive 登记 + type alias + const。批2：20 cfg 求值/属性
+重发/pub(crate)/const fn、21 cfg 项/字段/let/块/尾表达式
+剥离；负探针 `reject20-23`（未知 cfg/feature/属性/repr
+参数）+ pub(super)/pub(in) 仅转换校验走
+`probes/run_reject_probes.sh`。
 
 ## 已知差距（symplect3d 首墙普查，2026-12-31）
 
-顶层 `src/*.rs` 51 文件逐个转换：1 个整文件通过
-（camera.rs，357 行），其余首墙分类（每文件只记第一堵）：
+顶层 `src/*.rs` 51 文件逐个转换：首批 1 个整文件通过
+（camera.rs），批2 后 5/51、含子目录 9/70（新增 device/
+lib/material/refraction/scenes/mod + soft_tissue 三件）。
+首批首墙分类（每文件只记第一堵；批2 已清 cfg/属性/可见性
+三类，余墙见各批）：
 
 - parser 宏面：`write!`/`assert_eq!`/`debug_assert_eq!`/
   `unreachable!` 未知宏（~8 文件）——预扫描改写或 parser

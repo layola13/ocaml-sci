@@ -119,14 +119,23 @@ let known_crates = [ "std"; "core"; "alloc"; "crate"; "super"; "self"; "glam" ]
 (* Map one [use] line.  Unknown external crates are a loud
    error: their shim does not exist yet (rayon/png/crc32fast
    are later batches, wgpu is excluded). *)
+(* Strip a leading visibility ([pub], [pub(crate)],
+   [pub(super)], [pub(in path)]) from trimmed text.
+   Returns (visibility text option, rest). *)
+let strip_vis t =
+  if starts_with t "pub(" then
+    match String.index_opt t ')' with
+    | Some j ->
+        ( Some (String.sub t 0 (j + 1)),
+          trim (String.sub t (j + 1) (String.length t - j - 1)) )
+    | None -> (None, t)
+  else if starts_with t "pub " then
+    (Some "pub", trim (String.sub t 4 (String.length t - 4)))
+  else (None, t)
+
 let map_use ~filename ~line ~local_mods text reg =
   let body =
-    let t = trim text in
-    let t =
-      if starts_with t "pub " then
-        trim (String.sub t 4 (String.length t - 4))
-      else t
-    in
+    let _, t = strip_vis (trim text) in
     (* t starts with "use " *)
     trim (String.sub t 4 (String.length t - 4))
   in
@@ -146,6 +155,158 @@ let map_use ~filename ~line ~local_mods text reg =
             "%s:%d: unsupported use of crate `%s` (no shim yet; known: %s + file-local mods)"
             filename line first (String.concat ", " known_crates)))
 
+(* ---- cfg evaluation (batch 2) ----
+
+   Acceptance caliber: symplect3d default features (Cargo.toml
+   has no [default] feature; [wgpu] and [adult-motion] are
+   off), unix/x86_64/gnu target, release profile
+   (debug_assertions off), not test/doctest.  Unknown cfg
+   names/keys/features are a loud error, never silently
+   false: a typo'd cfg must not quietly drop code. *)
+let cfg_error ~filename ~line msg =
+  raise
+    (Convert_error
+       (Printf.sprintf "%s:%d: cfg: %s" filename line msg))
+
+let eval_cfg ~filename ~line (s : string) : bool =
+  let n = String.length s in
+  let pos = ref 0 in
+  let skip_ws () =
+    while !pos < n && (s.[!pos] = ' ' || s.[!pos] = '\t') do
+      incr pos
+    done
+  in
+  let peek () =
+    skip_ws ();
+    if !pos < n then Some s.[!pos] else None
+  in
+  let ident () =
+    skip_ws ();
+    let start = !pos in
+    while !pos < n && is_ident_char s.[!pos] do
+      incr pos
+    done;
+    if !pos = start then
+      cfg_error ~filename ~line (Printf.sprintf "expected a cfg name in cfg(%s)" s);
+    String.sub s start (!pos - start)
+  in
+  let string_lit () =
+    skip_ws ();
+    if !pos >= n || s.[!pos] <> '"' then
+      cfg_error ~filename ~line
+        (Printf.sprintf "expected a string value in cfg(%s)" s);
+    incr pos;
+    let start = !pos in
+    while !pos < n && s.[!pos] <> '"' do
+      incr pos
+    done;
+    if !pos >= n then
+      cfg_error ~filename ~line (Printf.sprintf "unterminated string in cfg(%s)" s);
+    let v = String.sub s start (!pos - start) in
+    incr pos;
+    v
+  in
+  let known_feature = function
+    | "wgpu" | "adult-motion" -> false
+    | f ->
+        cfg_error ~filename ~line
+          (Printf.sprintf
+             "unknown feature %S (symplect3d features: wgpu, adult-motion; both off by default)"
+             f)
+  in
+  let key_value key value =
+    match key with
+    | "feature" -> known_feature value
+    | "target_os" -> value = "linux"
+    | "target_arch" -> value = "x86_64"
+    | "target_env" -> value = "gnu"
+    | "target_family" -> value = "unix"
+    | "target_pointer_width" -> value = "64"
+    | "target_endian" -> value = "little"
+    | "target_vendor" -> value = "unknown"
+    | "panic" -> value = "unwind"
+    | "target_feature" ->
+        cfg_error ~filename ~line
+          "cfg(target_feature = ...) is not modelled (CPU feature set not pinned)"
+    | _ ->
+        cfg_error ~filename ~line
+          (Printf.sprintf "unknown cfg key %S" key)
+  in
+  let bare name =
+    match name with
+    | "test" | "doctest" | "debug_assertions" | "windows" -> false
+    | "unix" -> true
+    | _ ->
+        cfg_error ~filename ~line
+          (Printf.sprintf
+             "unknown cfg name %S (modelled: test/doctest/debug_assertions/unix/windows)"
+             name)
+  in
+  let rec expr () =
+    let name = ident () in
+    match peek () with
+    | Some '(' when name = "all" || name = "any" || name = "not" ->
+        incr pos;
+        let rec args acc =
+          match peek () with
+          | Some ')' ->
+              incr pos;
+              List.rev acc
+          | _ ->
+              let v = expr () in
+              (match peek () with
+               | Some ',' -> incr pos
+               | _ -> ());
+              args (v :: acc)
+        in
+        let vs = args [] in
+        (match name with
+         | "all" -> List.for_all (fun v -> v) vs
+         | "any" -> List.exists (fun v -> v) vs
+         | _ ->
+             (match vs with
+              | [ v ] -> not v
+              | _ ->
+                  cfg_error ~filename ~line
+                    (Printf.sprintf "cfg(not(...)) takes one argument in cfg(%s)" s)))
+    | Some '=' ->
+        incr pos;
+        key_value name (string_lit ())
+    | _ -> bare name
+  in
+  let v = expr () in
+  skip_ws ();
+  if !pos < n then
+    cfg_error ~filename ~line
+      (Printf.sprintf "trailing text in cfg(%s)" s);
+  v
+
+(* Split [a, b, c] at top-level commas (paren/bracket/angle
+   depth zero, string literals skipped). *)
+let split_top_commas s =
+  let n = String.length s in
+  let rec go i depth start acc =
+    if i >= n then
+      List.rev (trim (String.sub s start (n - start)) :: acc)
+    else
+      match s.[i] with
+      | '"' ->
+          let rec str j =
+            if j >= n then j
+            else if s.[j] = '\\' then str (j + 2)
+            else if s.[j] = '"' then j + 1
+            else str (j + 1)
+          in
+          go (str (i + 1)) depth start acc
+      | '(' | '[' | '<' -> go (i + 1) (depth + 1) start acc
+      | ')' | ']' | '>' -> go (i + 1) (depth - 1) start acc
+      | ',' when depth = 0 ->
+          go (i + 1) depth (i + 1)
+            (trim (String.sub s start (i - start)) :: acc)
+      | _ -> go (i + 1) depth start acc
+  in
+  if trim s = "" then [] else go 0 0 0 []
+
 type prescan = {
   cleaned : string; (* source with strips blanked, lines preserved *)
   registry : R2r_print.registry;
@@ -161,6 +322,12 @@ let prescan ~filename src =
   let note fmt =
     Printf.ksprintf
       (fun s -> reg.R2r_print.notes := !(reg.R2r_print.notes) @ [ s ])
+      fmt
+  in
+  let error line fmt =
+    Printf.ksprintf
+      (fun s ->
+         raise (Convert_error (Printf.sprintf "%s:%d: %s" filename line s)))
       fmt
   in
   (* brace depth at start of each line *)
@@ -188,218 +355,702 @@ let prescan ~filename src =
        if i_ > 0 then
          Hashtbl.replace reg.R2r_print.isize_cast_lines (idx + 1) i_)
     lines;
+  (* cfg!(...) expression macro: fold to a boolean literal
+     under the acceptance caliber.  The SLA parser evaluates
+     cfg! with an empty cfg set (unix would read false), so
+     folding here is the correct mapping.  Occurrences with
+     a [$] metavariable (inside macro_rules) are left for
+     macro expansion. *)
+  let fold_cfg_bang () =
+    for idx = 0 to n - 1 do
+      let line = lines.(idx) in
+      let rec scan pos =
+        if pos + 5 <= String.length line then
+          if String.sub line pos 5 = "cfg!(" then begin
+            (* find matching close paren in the original line *)
+            let orig = orig_lines.(idx) in
+            let rec close j depth =
+              if j >= String.length orig then None
+              else if orig.[j] = '(' then close (j + 1) (depth + 1)
+              else if orig.[j] = ')' then
+                if depth = 1 then Some j else close (j + 1) (depth - 1)
+              else close (j + 1) depth
+            in
+            match close (pos + 4) 0 with
+            | Some j ->
+                let inner =
+                  String.sub orig (pos + 5) (j - pos - 5)
+                in
+                if contains_sub inner "$" then scan (pos + 5)
+                else begin
+                  let v =
+                    eval_cfg ~filename ~line:(idx + 1) inner
+                  in
+                  let lit = if v then "true" else "false" in
+                  let width = j - pos + 1 in
+                  let padded =
+                    lit ^ String.make (width - String.length lit) ' '
+                  in
+                  let splice s =
+                    String.sub s 0 pos ^ padded
+                    ^ String.sub s (j + 1)
+                        (String.length s - j - 1)
+                  in
+                  cleaned.(idx) <- splice cleaned.(idx);
+                  lines.(idx) <- splice lines.(idx);
+                  note "%s:%d: cfg!(%s) folded to %s (default features, unix/x86_64, release)"
+                    filename (idx + 1) (trim inner) lit;
+                  scan (j + 1)
+                end
+            | None ->
+                error (idx + 1) "unterminated cfg!(...) on one line"
+          end else scan (pos + 1)
+      in
+      scan 0
+    done
+  in
+  fold_cfg_bang ();
   (* file-local submodule names: [use bsdf::...] inside
      material.rs refers to its own [mod bsdf;] *)
   let local_mods =
     Array.fold_left
       (fun acc line ->
-         let t = trim line in
-         let t =
-           if starts_with t "pub " then
-             trim (String.sub t 4 (String.length t - 4))
-           else t
-         in
+         let _, t = strip_vis (trim line) in
          if starts_with t "mod " then
            let name, _ = ident_at t 4 in
            if name = "" then acc else name :: acc
          else acc)
       [] lines
   in
+  (* Blank cleaned.(idx) columns [a, b) with spaces. *)
+  let blank_cols idx a b =
+    let s = cleaned.(idx) in
+    let b = min b (String.length s) in
+    if a < b then
+      cleaned.(idx) <-
+        String.sub s 0 a ^ String.make (b - a) ' '
+        ^ String.sub s b (String.length s - b)
+  in
+  (* Strip the item starting at line [start] (the first line
+     after a false cfg attribute): blank it in [cleaned] and
+     return the first line after the item.  The item ends at
+     a top-level [;] or [,] (use/mod/field/variant/let), at
+     the closing brace of its block (fn/struct/impl/if/match
+     arm block, plus a trailing [;] or [,]), or before the
+     enclosing block's [}] (tail expression). *)
+  let strip_item start =
+    let brace = ref 0 in
+    let paren = ref 0 in
+    let bracket = ref 0 in
+    let seen_brace = ref false in
+    let started = ref false in
+    let result = ref n in
+    let idx = ref start in
+    let finished = ref false in
+    while !idx < n && not !finished do
+      let line = lines.(!idx) in
+      let len = String.length line in
+      let col = ref 0 in
+      while !col < len && not !finished do
+        let c = line.[!col] in
+        (match c with
+         | ' ' | '\t' | '\r' -> ()
+         | '{' ->
+             started := true;
+             seen_brace := true;
+             incr brace
+         | '}' ->
+             if !brace = 0 then begin
+               (* enclosing block closes: item was a tail
+                  expression ending on the previous line *)
+               result := !idx;
+               finished := true
+             end else begin
+               decr brace;
+               if !brace = 0 && !paren = 0 && !bracket = 0 then begin
+                 (* block item ends here; consume a trailing
+                    [;] or [,] on the same line if present *)
+                 let j = ref (!col + 1) in
+                 while
+                   !j < len && (line.[!j] = ' ' || line.[!j] = '\t')
+                 do
+                   incr j
+                 done;
+                 if
+                   !j < len
+                   && (line.[!j] = ';' || line.[!j] = ',')
+                 then begin
+                   blank_cols !idx 0 (!j + 1);
+                   if trim (String.sub line (!j + 1) (len - !j - 1)) = ""
+                   then result := !idx + 1
+                   else result := !idx
+                 end else begin
+                   blank_cols !idx 0 (!col + 1);
+                   if trim (String.sub line (!col + 1) (len - !col - 1)) = ""
+                   then result := !idx + 1
+                   else result := !idx
+                 end;
+                 finished := true
+               end
+             end
+         | '(' ->
+             started := true;
+             incr paren
+         | ')' -> decr paren
+         | '[' ->
+             started := true;
+             incr bracket
+         | ']' -> decr bracket
+         | ';' | ','
+           when !started && !brace = 0 && !paren = 0 && !bracket = 0
+                && not !seen_brace ->
+             blank_cols !idx 0 (!col + 1);
+             if trim (String.sub line (!col + 1) (len - !col - 1)) = ""
+             then result := !idx + 1
+             else result := !idx;
+             finished := true
+         | _ -> started := true);
+        incr col
+      done;
+      if not !finished then begin
+        cleaned.(!idx) <- "";
+        incr idx
+      end
+    done;
+    !result
+  in
+  (* Pending attributes waiting for their item: derive names
+     and verbatim attribute texts, in source order. *)
   let pending_derive = ref [] in
-  let pending_cfg_test = ref false in
-  let current_struct = ref None in
+  let pending_attrs = ref [] in
+  let current_struct = ref None (* (name, brace depth of decl) *) in
+  let register_field sname fname vis =
+    let tbl =
+      match Hashtbl.find_opt reg.R2r_print.pub_fields sname with
+      | Some tbl -> tbl
+      | None ->
+          let tbl = Hashtbl.create 8 in
+          Hashtbl.replace reg.R2r_print.pub_fields sname tbl;
+          tbl
+    in
+    Hashtbl.replace tbl fname vis
+  in
+  (* Validate + classify one attribute (inner text, without
+     the #[ ]).  Returns [`Derive names | `Reemit text |
+     `Strip note-text | `Cfg expr | `Cfg_attr (cond, attr)]. *)
+  let classify_attr ~line inner =
+    let inner = trim inner in
+    let name, rest =
+      (* path up to '(' or '=' or end *)
+      let rec take i =
+        if i < String.length inner
+           && (is_ident_char inner.[i] || inner.[i] = ':')
+        then take (i + 1)
+        else i
+      in
+      let j = take 0 in
+      ( String.sub inner 0 j,
+        trim (String.sub inner j (String.length inner - j)) )
+    in
+    let args =
+      if starts_with rest "("
+         && String.length rest > 0
+         && rest.[String.length rest - 1] = ')'
+      then Some (String.sub rest 1 (String.length rest - 2))
+      else None
+    in
+    match name with
+    | "cfg" ->
+        (match args with
+         | Some a -> `Cfg a
+         | None -> error line "malformed #[cfg] attribute")
+    | "cfg_attr" ->
+        (match args with
+         | Some a ->
+             (match split_top_commas a with
+              | cond :: attr_parts when attr_parts <> [] ->
+                  `Cfg_attr (cond, String.concat ", " attr_parts)
+              | _ -> error line "malformed #[cfg_attr] attribute")
+         | None -> error line "malformed #[cfg_attr] attribute")
+    | "derive" ->
+        (match args with
+         | Some a ->
+             `Derive
+               (List.filter (fun s -> s <> "") (split_top_commas a))
+         | None -> error line "malformed #[derive] attribute")
+    | "repr" ->
+        (match args with
+         | Some a ->
+             let parts = split_top_commas a in
+             List.iter
+               (fun p ->
+                  let base, _ = ident_at p 0 in
+                  if
+                    not
+                      (List.mem base
+                         [ "C"; "transparent"; "align"; "packed";
+                           "Rust"; "u8"; "u16"; "u32"; "u64"; "u128";
+                           "usize"; "i8"; "i16"; "i32"; "i64"; "i128";
+                           "isize" ])
+                  then
+                    error line
+                      "unsupported repr(%s): unknown repr argument %s (layout semantics must not be dropped silently)"
+                      a base)
+               parts;
+             `Reemit ("#[" ^ inner ^ "]")
+         | None -> error line "malformed #[repr] attribute")
+    | "non_exhaustive" | "inline" | "cold" | "track_caller"
+    | "must_use" | "default" | "allow" | "deny" | "warn"
+    | "forbid" | "deprecated" ->
+        `Reemit ("#[" ^ inner ^ "]")
+    | "doc" ->
+        if inner = "doc(hidden)" then `Reemit ("#[" ^ inner ^ "]")
+        else `Strip "doc attribute (documentation only)"
+    | "rustfmt::skip" -> `Strip "rustfmt::skip (formatting only)"
+    | "test" | "ignore" ->
+        error line
+          "#[%s] outside a cfg(test) item: test items are not converted (strip via cfg(test) or exclude the file)"
+          name
+    | _ ->
+        error line
+          "unsupported attribute #[%s]: not in the rust2rattle attribute surface (cfg/cfg_attr/derive/repr/non_exhaustive/inline/cold/track_caller/must_use/default/allow/doc); refusing to drop it silently"
+          inner
+  in
+  (* Attach pending derive/attrs to the item on [line_no]
+     whose trimmed code text is [t]. *)
+  let attach_pending ~line_no t =
+    let _, body = strip_vis t in
+    let is_type_decl =
+      starts_with body "struct " || starts_with body "enum "
+      || starts_with body "trait " || starts_with body "union "
+    in
+    let is_fn =
+      starts_with body "fn " || starts_with body "const fn "
+      || starts_with body "async fn " || starts_with body "unsafe fn "
+    in
+    if !pending_derive <> [] then begin
+      if is_type_decl then begin
+        let kw_len =
+          if starts_with body "struct " then 7
+          else if starts_with body "enum " then 5
+          else if starts_with body "trait " then 6
+          else 6
+        in
+        let name, _ = ident_at body kw_len in
+        let prev =
+          match Hashtbl.find_opt reg.R2r_print.derives name with
+          | Some l -> l
+          | None -> []
+        in
+        Hashtbl.replace reg.R2r_print.derives name
+          (prev @ !pending_derive)
+      end else
+        error line_no
+          "#[derive(...)] on a non-type item is not supported: %s" t;
+      pending_derive := []
+    end;
+    if !pending_attrs <> [] then begin
+      let keep =
+        List.filter
+          (fun a ->
+             (* allow/doc on fields and other items the printer
+                has no span for: strip with a note (lint/doc
+                only).  Everything else must re-emit. *)
+             let lint_only =
+               starts_with a "#[allow" || starts_with a "#[deny"
+               || starts_with a "#[warn" || starts_with a "#[forbid"
+               || starts_with a "#[doc"
+             in
+             if
+               (not is_type_decl) && (not is_fn)
+               && (starts_with a "#[repr" || starts_with a "#[inline"
+                   || starts_with a "#[cold"
+                   || starts_with a "#[track_caller"
+                   || starts_with a "#[must_use")
+             then
+               error line_no
+                 "attribute %s on an item the printer cannot attach it to: %s"
+                 a t;
+             if
+               (not is_type_decl) && (not is_fn)
+               && not (starts_with a "#[default]")
+               && not (starts_with a "#[non_exhaustive]")
+               && lint_only
+             then begin
+               note "%s:%d: attribute stripped (lint/doc only, no printer span for this item): %s"
+                 filename line_no a;
+               false
+             end else true)
+          !pending_attrs
+      in
+      (match keep with
+       | [] -> ()
+       | _ ->
+           let prev =
+             match Hashtbl.find_opt reg.R2r_print.line_attrs line_no with
+             | Some l -> l
+             | None -> []
+           in
+           Hashtbl.replace reg.R2r_print.line_attrs line_no
+             (prev @ keep));
+      pending_attrs := []
+    end
+  in
+  (* Rewrite restricted visibility and [const fn] on one
+     line for the parser, registering the exact form.
+     [depth] is the brace depth at the line start. *)
+  let rewrite_vis_const ~line_no ~depth idx =
+    let code_line = lines.(idx) in
+    let t = trim code_line in
+    (* const fn -> fn, registered *)
+    let const_fn_pos =
+      let rec find pos =
+        if pos + 8 > String.length code_line then None
+        else if String.sub code_line pos 8 = "const fn" then
+          let before_ok =
+            pos = 0
+            || (let c = code_line.[pos - 1] in
+                c = ' ' || c = '\t' || c = ')')
+          in
+          let after_ok =
+            pos + 8 >= String.length code_line
+            || code_line.[pos + 8] = ' '
+            || code_line.[pos + 8] = '<'
+          in
+          if before_ok && after_ok then Some pos else find (pos + 1)
+        else find (pos + 1)
+      in
+      find 0
+    in
+    (match const_fn_pos with
+     | Some pos ->
+         blank_cols idx pos (pos + 5);
+         Hashtbl.replace reg.R2r_print.fn_const line_no ();
+         note "%s:%d: const fn registered for re-emit" filename line_no
+     | None -> ());
+    (* pub(crate)/pub(super)/pub(in ...) -> pub, registered *)
+    let rec scan_vis pos =
+      if pos + 4 <= String.length code_line then
+        if String.sub code_line pos 4 = "pub(" then begin
+          match String.index_from_opt code_line pos ')' with
+          | Some j ->
+              let vis =
+                trim (String.sub orig_lines.(idx) pos (j - pos + 1))
+              in
+              (* register by item context *)
+              let after =
+                trim
+                  (String.sub code_line (j + 1)
+                     (String.length code_line - j - 1))
+              in
+              let decl_name kw =
+                if starts_with after kw then
+                  let name, _ = ident_at after (String.length kw) in
+                  Some name
+                else None
+              in
+              let registered =
+                if
+                  starts_with after "fn "
+                  || starts_with after "const fn "
+                  || starts_with after "async fn "
+                  || starts_with after "unsafe fn "
+                then begin
+                  Hashtbl.replace reg.R2r_print.fn_vis line_no vis;
+                  true
+                end else
+                  match
+                    List.fold_left
+                      (fun acc kw ->
+                         match acc with
+                         | Some _ -> acc
+                         | None -> decl_name kw)
+                      None
+                      [ "struct "; "enum "; "trait "; "union ";
+                        "const "; "static "; "type " ]
+                  with
+                  | Some name when name <> "" ->
+                      Hashtbl.replace reg.R2r_print.vis_names name vis;
+                      true
+                  | _ ->
+                      if starts_with after "mod " || starts_with after "use "
+                      then true (* original line is re-emitted *)
+                      else
+                        (* field: pub(crate) name: Type *)
+                        let fname, fend = ident_at after 0 in
+                        let rest =
+                          if fend < String.length after then
+                            trim
+                              (String.sub after fend
+                                 (String.length after - fend))
+                          else ""
+                        in
+                        if fname <> "" && starts_with rest ":" then begin
+                          (match !current_struct with
+                           | Some (sname, _) ->
+                               register_field sname fname vis
+                           | None ->
+                               note "%s:%d: %s field %s outside a tracked struct; visibility registered by name only"
+                                 filename line_no vis fname);
+                          true
+                        end else false
+              in
+              if not registered then
+                note "%s:%d: %s in unregistered context rewritten to pub (visibility widened): %s"
+                  filename line_no vis t;
+              blank_cols idx (pos + 3) (j + 1);
+              scan_vis (j + 1)
+          | None -> error line_no "unterminated pub(...) visibility"
+        end else scan_vis (pos + 1)
+    in
+    scan_vis 0;
+    let _ = depth in
+    ()
+  in
   let i = ref 0 in
   while !i < n do
     let line_no = !i + 1 in
     let code_line = lines.(!i) in
     let t = trim code_line in
     let depth = depth_at.(!i) in
-    if !pending_cfg_test then begin
-      (* strip the whole cfg(test) item: blank lines until the
-         brace depth returns to the item's start depth *)
-      let start_depth = depth in
-      let j = ref !i in
-      let seen_brace = ref false in
-      while
-        !j < n
-        && not
-             (!seen_brace && depth_at.(!j) <= start_depth)
-      do
-        if count_char lines.(!j) '{' > 0 then seen_brace := true;
-        cleaned.(!j) <- "";
-        incr j
-      done;
-      note "%s:%d: cfg(test) item stripped (%d lines)"
-        filename line_no (!j - !i);
-      pending_cfg_test := false;
-      i := !j
-    end else if starts_with t "#[cfg(test)]" || starts_with t "#[cfg(all(test" then begin
-      cleaned.(!i) <- "";
-      pending_cfg_test := true;
-      incr i
-    end else if starts_with t "#[cfg(" then begin
-      raise
-        (Convert_error
-           (Printf.sprintf
-              "%s:%d: unsupported cfg attribute (only cfg(test) stripping in first batch): %s"
-              filename line_no t))
-    end else if starts_with t "#[derive(" then begin
-      (* register derive names; strip the attribute before
-         parse so the parser does not synthesize marker impls;
-         the printer re-emits #[derive(...)] on the type *)
+    if starts_with t "#![" then begin
+      (* inner attribute: cfg_attr / lint only *)
+      let orig_t = trim orig_lines.(!i) in
       let inner =
-        let a = String.index t '(' + 1 in
-        let b = String.rindex t ')' in
-        String.sub t a (b - a)
+        match String.rindex_opt orig_t ']' with
+        | Some j -> String.sub orig_t 3 (j - 3)
+        | None -> error line_no "unterminated inner attribute"
       in
-      let names =
-        List.map trim (String.split_on_char ',' inner)
-        |> List.filter (fun s -> s <> "")
-      in
-      pending_derive := names;
-      cleaned.(!i) <- "";
-      note "%s:%d: derive(%s) stripped from AST, registered for re-emit"
-        filename line_no (String.concat ", " names);
+      (match classify_attr ~line:line_no inner with
+       | `Cfg_attr (cond, attr) ->
+           let v = eval_cfg ~filename ~line:line_no cond in
+           note "%s:%d: #![cfg_attr(%s, %s)] evaluated to %b (inner lint/doc attr %s)"
+             filename line_no cond attr v
+             (if v then "applies, stripped as lint/doc only"
+              else "does not apply");
+           cleaned.(!i) <- ""
+       | `Strip why ->
+           note "%s:%d: inner attribute stripped (%s): %s" filename
+             line_no why orig_t;
+           cleaned.(!i) <- ""
+       | `Reemit a ->
+           note "%s:%d: inner attribute stripped (lint/doc only): %s"
+             filename line_no a;
+           cleaned.(!i) <- ""
+       | `Cfg _ | `Derive _ ->
+           error line_no "unsupported inner attribute: %s" orig_t);
       incr i
     end else if starts_with t "#[" then begin
-      (* other attributes (inline/allow/repr/...): the parser
-         records and skips them; register the strip *)
-      note "%s:%d: attribute stripped: %s" filename line_no t;
-      incr i
-    end else if depth = 0 && (starts_with t "use " || starts_with t "pub use ") then begin
-      map_use ~filename ~line:line_no ~local_mods orig_lines.(!i) reg;
-      incr i
-    end else if depth = 0
-              && (starts_with t "pub mod " || starts_with t "mod ")
-    then begin
-      if contains_sub t "{" then
-        raise
-          (Convert_error
-             (Printf.sprintf
-                "%s:%d: inline `mod name { ... }` not supported in first batch (use `mod name;` file modules)"
-                filename line_no));
-      reg.R2r_print.mod_decls :=
-        !(reg.R2r_print.mod_decls) @ [ trim orig_lines.(!i) ];
-      incr i
-    end else if depth = 0
-              && (starts_with t "pub struct " || starts_with t "struct "
-                  || starts_with t "pub enum " || starts_with t "enum "
-                  || starts_with t "pub const " || starts_with t "pub type "
-                  || starts_with t "pub trait " || starts_with t "trait ")
-    then begin
-      let is_pub = starts_with t "pub " in
-      let kw_end =
-        let kw =
-          if contains_sub t "struct " then "struct "
-          else if contains_sub t "enum " then "enum "
-          else if contains_sub t "const " then "const "
-          else if contains_sub t "trait " then "trait "
-          else "type "
+      let orig_t = trim orig_lines.(!i) in
+      let inner =
+        (* up to the matching ] (trailing comment allowed) *)
+        let rec find j depth =
+          if j >= String.length orig_t then None
+          else if orig_t.[j] = '[' then find (j + 1) (depth + 1)
+          else if orig_t.[j] = ']' then
+            if depth = 1 then Some j else find (j + 1) (depth - 1)
+          else find (j + 1) depth
         in
-        let rec find i =
-          if i + String.length kw <= String.length t
-             && String.sub t i (String.length kw) = kw
-          then i + String.length kw
-          else find (i + 1)
-        in
-        find 0
+        match find 1 0 with
+        | Some j -> String.sub orig_t 2 (j - 2)
+        | None ->
+            error line_no
+              "multi-line attribute is not supported (one attribute per line): %s"
+              orig_t
       in
-      let name, _ = ident_at t kw_end in
-      if is_pub then Hashtbl.replace reg.R2r_print.pub_names name ();
-      if !pending_derive <> [] then begin
-        Hashtbl.replace reg.R2r_print.derives name !pending_derive;
-        pending_derive := []
-      end;
-      if contains_sub t "struct " then begin
-        current_struct := Some name;
-        (* same-line fields: pub struct S { pub x: f32, ... } *)
-        let rec scan_pub pos =
-          if pos + 4 <= String.length t then
-            if String.sub t pos 4 = "pub " then begin
-              let fname, fend = ident_at t (pos + 4) in
-              let rest =
-                if fend < String.length t then
-                  trim (String.sub t fend (String.length t - fend))
-                else ""
-              in
-              if fname <> "" && starts_with rest ":" then begin
-                let tbl =
-                  match Hashtbl.find_opt reg.R2r_print.pub_fields name with
-                  | Some tbl -> tbl
-                  | None ->
-                      let tbl = Hashtbl.create 8 in
-                      Hashtbl.replace reg.R2r_print.pub_fields name tbl;
-                      tbl
-                in
-                Hashtbl.replace tbl fname ()
-              end;
-              scan_pub (pos + 4)
-            end else scan_pub (pos + 1)
-        in
-        scan_pub 0
-      end;
-      incr i
-    end else if depth = 0 && starts_with t "impl" then begin
-      (* impl [Trait for] Type : register trait heads; the AST
-         impl_decl only carries the type name *)
-      let body = trim (String.sub t 4 (String.length t - 4)) in
-      let body =
-        if starts_with body "<" then
-          (* skip generic params <...> *)
-          let rec skip d j =
-            if j >= String.length body then j
-            else if body.[j] = '<' then skip (d + 1) (j + 1)
-            else if body.[j] = '>' then
-              if d = 1 then j + 1 else skip (d - 1) (j + 1)
-            else skip d (j + 1)
-          in
-          trim (String.sub body (skip 0 0)
-                  (String.length body - skip 0 0))
-        else body
+      let rec handle inner =
+        match classify_attr ~line:line_no inner with
+        | `Cfg expr ->
+            let v = eval_cfg ~filename ~line:line_no expr in
+            cleaned.(!i) <- "";
+            if v then begin
+              note "%s:%d: cfg(%s) is true (default features, unix/x86_64, release); item kept"
+                filename line_no (trim expr);
+              incr i
+            end else begin
+              (* pending attrs on the stripped item go with it *)
+              pending_derive := [];
+              pending_attrs := [];
+              let next = strip_item (!i + 1) in
+              note "%s:%d: cfg(%s) is false (default features, unix/x86_64, release); item stripped (%d lines)"
+                filename line_no (trim expr) (next - !i - 1);
+              i := next
+            end
+        | `Cfg_attr (cond, attr) ->
+            let v = eval_cfg ~filename ~line:line_no cond in
+            if v then begin
+              note "%s:%d: cfg_attr(%s, %s) applies" filename line_no
+                cond attr;
+              handle attr
+            end else begin
+              note "%s:%d: cfg_attr(%s, %s) does not apply; attribute stripped"
+                filename line_no cond attr;
+              cleaned.(!i) <- "";
+              incr i
+            end
+        | `Derive names ->
+            pending_derive := !pending_derive @ names;
+            cleaned.(!i) <- "";
+            note "%s:%d: derive(%s) registered for re-emit" filename
+              line_no (String.concat ", " names);
+            incr i
+        | `Reemit text ->
+            pending_attrs := !pending_attrs @ [ text ];
+            cleaned.(!i) <- "";
+            note "%s:%d: attribute registered for re-emit: %s" filename
+              line_no text;
+            incr i
+        | `Strip why ->
+            note "%s:%d: attribute stripped (%s): #[%s]" filename
+              line_no why (trim inner);
+            cleaned.(!i) <- "";
+            incr i
       in
-      (match
-         let rec find_for j =
-           if j + 5 <= String.length body
-              && String.sub body j 5 = " for "
-           then Some j
-           else if j < String.length body then find_for (j + 1)
-           else None
-         in
-         find_for 0
-       with
-       | Some j ->
-           let trait_path = trim (String.sub body 0 j) in
-           let type_part =
-             trim
-               (String.sub body (j + 5)
-                  (String.length body - j - 5))
-           in
-           let type_name, _ = ident_at type_part 0 in
-           reg.R2r_print.trait_impls :=
-             !(reg.R2r_print.trait_impls) @ [ (type_name, trait_path) ];
-           note "%s:%d: impl %s for %s registered (AST carries type only)"
-             filename line_no trait_path type_name
-       | None -> ());
+      handle inner
+    end else if t = "" then begin
+      (* blank/comment/doc line: pending attrs survive *)
       incr i
     end else begin
-      (* struct field pub registration at depth 1 *)
-      (match !current_struct with
-       | Some sname when depth = 1 && starts_with t "pub " ->
-           let fname, _ = ident_at t 4 in
-           let tbl =
-             match Hashtbl.find_opt reg.R2r_print.pub_fields sname with
-             | Some tbl -> tbl
-             | None ->
-                 let tbl = Hashtbl.create 8 in
-                 Hashtbl.replace reg.R2r_print.pub_fields sname tbl;
-                 tbl
-           in
-           Hashtbl.replace tbl fname ()
-       | _ -> ());
-      if depth = 0 && t = "}" then current_struct := None;
-      incr i
+      attach_pending ~line_no t;
+      rewrite_vis_const ~line_no ~depth !i;
+      let vis, body = strip_vis t in
+      if depth = 0 && starts_with body "use " then begin
+        map_use ~filename ~line:line_no ~local_mods orig_lines.(!i) reg;
+        incr i
+      end else if depth = 0 && starts_with body "mod " then begin
+        if contains_sub t "{" then
+          error line_no
+            "inline `mod name { ... }` not supported yet (use `mod name;` file modules)";
+        reg.R2r_print.mod_decls :=
+          !(reg.R2r_print.mod_decls) @ [ trim orig_lines.(!i) ];
+        incr i
+      end else begin
+        if
+          starts_with body "struct " || starts_with body "enum "
+          || starts_with body "const " || starts_with body "type "
+          || starts_with body "trait " || starts_with body "static "
+        then begin
+          let kw =
+            if starts_with body "struct " then "struct "
+            else if starts_with body "enum " then "enum "
+            else if starts_with body "const " then "const "
+            else if starts_with body "trait " then "trait "
+            else if starts_with body "static " then "static "
+            else "type "
+          in
+          let name, _ = ident_at body (String.length kw) in
+          (match vis with
+           | Some "pub" ->
+               if depth = 0 then
+                 Hashtbl.replace reg.R2r_print.pub_names name ()
+           | Some v -> Hashtbl.replace reg.R2r_print.vis_names name v
+           | None -> ());
+          if starts_with body "struct " then begin
+            current_struct := Some (name, depth);
+            (* same-line fields: pub struct S { pub x: f32, ... } *)
+            let rec scan_pub pos =
+              if pos + 4 <= String.length t then
+                if String.sub t pos 4 = "pub " then begin
+                  let fname, fend = ident_at t (pos + 4) in
+                  let rest =
+                    if fend < String.length t then
+                      trim (String.sub t fend (String.length t - fend))
+                    else ""
+                  in
+                  if fname <> "" && starts_with rest ":" then
+                    register_field name fname "pub";
+                  scan_pub (pos + 4)
+                end else scan_pub (pos + 1)
+            in
+            scan_pub 0;
+            (* same-line restricted-vis fields:
+               struct S { pub(super) x: i32 } *)
+            let rec scan_vis_field pos =
+              if pos + 4 <= String.length t then
+                if String.sub t pos 4 = "pub(" then begin
+                  match String.index_from_opt t pos ')' with
+                  | Some j ->
+                      let vis = String.sub t pos (j - pos + 1) in
+                      let fname, fend = ident_at t (j + 1) in
+                      let rest =
+                        if fend < String.length t then
+                          trim (String.sub t fend (String.length t - fend))
+                        else ""
+                      in
+                      if fname <> "" && starts_with rest ":" then
+                        register_field name fname vis;
+                      scan_vis_field (j + 1)
+                  | None -> ()
+                end else scan_vis_field (pos + 1)
+            in
+            scan_vis_field 0
+          end
+        end;
+        if depth = 0 && starts_with body "impl" then begin
+          (* impl [Trait for] Type: register trait heads; the
+             AST impl_decl only carries the type name *)
+          let ibody = trim (String.sub body 4 (String.length body - 4)) in
+          let ibody =
+            if starts_with ibody "<" then
+              let rec skip d j =
+                if j >= String.length ibody then j
+                else if ibody.[j] = '<' then skip (d + 1) (j + 1)
+                else if ibody.[j] = '>' then
+                  if d = 1 then j + 1 else skip (d - 1) (j + 1)
+                else skip d (j + 1)
+              in
+              let k = skip 0 0 in
+              trim (String.sub ibody k (String.length ibody - k))
+            else ibody
+          in
+          (match
+             let rec find_for j =
+               if j + 5 <= String.length ibody
+                  && String.sub ibody j 5 = " for "
+               then Some j
+               else if j < String.length ibody then find_for (j + 1)
+               else None
+             in
+             find_for 0
+           with
+           | Some j ->
+               let trait_path = trim (String.sub ibody 0 j) in
+               let type_part =
+                 trim
+                   (String.sub ibody (j + 5)
+                      (String.length ibody - j - 5))
+               in
+               let type_name, _ = ident_at type_part 0 in
+               reg.R2r_print.trait_impls :=
+                 !(reg.R2r_print.trait_impls)
+                 @ [ (type_name, trait_path) ];
+               note "%s:%d: impl %s for %s registered (AST carries type only)"
+                 filename line_no trait_path type_name
+           | None -> ())
+        end;
+        (* struct field pub registration *)
+        (match !current_struct with
+         | Some (sname, sdepth)
+           when depth = sdepth + 1 && starts_with t "pub " ->
+             let fname, fend = ident_at t 4 in
+             let rest =
+               if fend < String.length t then
+                 trim (String.sub t fend (String.length t - fend))
+               else ""
+             in
+             if fname <> "" && starts_with rest ":" then
+               register_field sname fname "pub"
+         | _ -> ());
+         (match !current_struct with
+         | Some (_, sdepth) when depth = sdepth && t = "}" ->
+             current_struct := None
+         | _ -> ());
+        incr i
+      end
     end
   done;
+  if !pending_derive <> [] || !pending_attrs <> [] then
+    error n "attribute(s) at end of file with no following item";
   { cleaned = String.concat "\n" (Array.to_list cleaned);
     registry = reg }
 
