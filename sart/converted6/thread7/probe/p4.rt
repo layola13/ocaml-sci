@@ -1,0 +1,6 @@
+unsafe extern "C" { fn system(cmd: *const u8) -> i32; }
+fn main() -> u8 {
+    let cmd = b"echo hi-from-system; exit 3\0";
+    let rc = unsafe { system(cmd.as_ptr()) };
+    if rc == 3 * 256 { 42 } else { 1 }
+}

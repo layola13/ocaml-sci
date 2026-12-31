@@ -1,0 +1,118 @@
+
+// ===== sab + compile: REAL conversion (round4 thread7) =====
+// Sources (read-only): sart-wt/lib/sab.ml (19 lines, itself a loud
+// DEFERRED stub) and sart-wt/lib/compile.ml (32 lines, full).
+// Replaces the CLI stub compile module (round3 thread8
+// src/cli_body.rtfrag pub mod compile: line-counting placeholder
+// Module/Sig/Inst + header scan + stub verify gas=inst count).
+// Now: load_path = Flattener.parse_file / Sab.decode (.sab),
+// load_source = Flattener.parse_string, verify = Referee.verify
+// (which runs cap_contract::check first), fn-size thresholds are
+// referee's own statics. Default immutable; no let mut needed here.
+//
+// CLI drop-in surface kept identical to the stub where the stub had
+// one: load_path(path), load_source(filename, src), verify(&m)->i64,
+// has_body(&Sig), fn_size_warn/limit(), set_fn_size_*(n)->Result.
+// Type aliases change meaning (that is the point): Module/Sig/Inst
+// are now syntax::Module/FuncSig/Instruction, so CLI call sites
+// reading stub fields must adapt: Sig.kind:String -> fkind:FuncKind
+// (do_test `s.kind == "test"` -> `s.fkind == FuncKind::Test_func` or
+// syntax::is_test(s)); Sig.return_ty:String -> PrimType; Inst gains
+// body/source_line/expanded_line/upstream/from_macro beside
+// raw_text/origin_file. fname/ignored/should_panic keep names/types.
+// OCaml optional args become explicit *_full / *_opt variants:
+// load_path_full(extra_paths, contents, root_lines, path) mirrors
+// Compile.load_path ?extra_paths ?contents ?root_lines;
+// load_source_opt(filename: Option, src) mirrors ?filename
+// (None -> "<string>"); load_source_extra adds ?extra_paths.
+// OCaml invalid_arg in set_fn_size_* -> Err(String) with the exact
+// message (stub/CLI Result shape; threshold NOT changed on error,
+// 0 does not disable the guard, same as source).
+// OCaml Sab.Deferred exception / Sys_error -> panic! (uncatchable,
+// same adaptation as trap::raise_report); message text exact.
+
+pub mod sab {
+    // lib/sab.ml: every entry point fails loudly (deferred phase 3).
+    pub fn deferred() -> ! {
+        panic!("SAB support is deferred in ocaml-sci (see docs/MIGRATION.md phase 3)")
+    }
+    pub fn encode(_m: &crate::syntax::Module) -> ! { deferred() }
+    pub fn decode(_s: &str) -> ! { deferred() }
+    pub fn disasm(_s: &str) -> ! { deferred() }
+    pub fn module_to_text(_m: &crate::syntax::Module) -> ! { deferred() }
+}
+
+pub mod compile {
+    use std::collections::HashMap;
+
+    pub type Module = crate::syntax::Module;
+    pub type Sig = crate::syntax::FuncSig;
+    pub type Inst = crate::syntax::Instruction;
+
+    pub fn has_body(s: &Sig) -> bool { crate::syntax::has_body(s) }
+
+    // Compile.load_path ?extra_paths ?contents ?root_lines path
+    pub fn load_path_full(extra_paths: &Vec<String>,
+                          contents: Option<HashMap<String, String>>,
+                          root_lines: Option<Vec<crate::flattener::Line>>,
+                          path: &str) -> Module {
+        if crate::util::ends_with(path, ".sab") {
+            // OCaml: open_in_bin + Util.read_channel_capped + close +
+            // Sab.decode. read_file_capped is the converted capped
+            // read (same cap/env); open failure was uncaught
+            // Sys_error in OCaml, panic with its text here.
+            match crate::util::read_file_capped(path) {
+                Ok(s) => crate::sab::decode(&s),
+                Err(e) => panic!("{}", e),
+            }
+        } else {
+            crate::flattener::parse_file(extra_paths, contents,
+                                         root_lines, path)
+        }
+    }
+
+    // CLI stub signature: defaults extra_paths=[] contents/root=None.
+    pub fn load_path(path: &str) -> Module {
+        let noextra: Vec<String> = Vec::new();
+        load_path_full(&noextra, None, None, path)
+    }
+
+    // Compile.load_source ?filename source (extra_paths default []).
+    pub fn load_source_opt(filename: Option<&str>, source: &str) -> Module {
+        let f = match filename { Some(f) => f, None => "<string>" };
+        let noextra: Vec<String> = Vec::new();
+        crate::flattener::parse_string(f, &noextra, source)
+    }
+
+    pub fn load_source_extra(filename: &str, extra_paths: &Vec<String>,
+                             source: &str) -> Module {
+        crate::flattener::parse_string(filename, extra_paths, source)
+    }
+
+    // CLI stub signature.
+    pub fn load_source(filename: &str, source: &str) -> Module {
+        load_source_opt(Some(filename), source)
+    }
+
+    // Compile.verify = Referee.verify (gas total; cap check inside).
+    pub fn verify(m: &Module) -> i64 { crate::referee::verify(m) }
+
+    pub fn default_fn_size_warn() -> i64 {
+        crate::referee::DEFAULT_FN_SIZE_WARN }
+    pub fn default_fn_size_limit() -> i64 {
+        crate::referee::DEFAULT_FN_SIZE_LIMIT }
+    pub fn fn_size_warn() -> i64 { *crate::referee::FN_SIZE_WARN.lock() }
+    pub fn fn_size_limit() -> i64 { *crate::referee::FN_SIZE_LIMIT.lock() }
+
+    // Thresholds must be positive: 0 does not disable the guard.
+    pub fn set_fn_size_warn(n: i64) -> Result<(), String> {
+        if n <= 0 { return Err(String::from(
+            "fn-size warn threshold must be positive")); }
+        *crate::referee::FN_SIZE_WARN.lock() = n;
+        Ok(()) }
+    pub fn set_fn_size_limit(n: i64) -> Result<(), String> {
+        if n <= 0 { return Err(String::from(
+            "fn-size error threshold must be positive")); }
+        *crate::referee::FN_SIZE_LIMIT.lock() = n;
+        Ok(()) }
+}

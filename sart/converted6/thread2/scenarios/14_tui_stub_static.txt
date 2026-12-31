@@ -1,0 +1,24 @@
+link static
+mode whole
+env xmm15 0
+sig sa_std_tui_supported extern 2 i64 0
+sig sa_std_tui_create extern 2 i64 0
+sig sa_std_tui_destroy extern 2 i64 0
+sig sa_std_tui_enter extern 2 i64 0
+sig sa_std_tui_leave extern 2 i64 0
+sig sa_std_tui_resize extern 2 i64 0
+sig sa_std_tui_size extern 2 i64 0
+sig sa_std_tui_clear extern 2 i64 0
+sig sa_std_tui_invalidate extern 2 i64 0
+sig sa_std_tui_set_cell extern 2 i64 0
+sig sa_std_tui_write_text extern 2 i64 0
+sig sa_std_tui_render extern 2 i64 0
+sig sa_std_tui_flush extern 2 i64 0
+sig sa_std_tui_feed extern 2 i64 0
+sig sa_std_tui_poll_event extern 2 i64 0
+sig sa_std_tui_set_cursor extern 2 i64 0
+sig unknown_extern_xyz extern 2 i64 0
+sig cross_unit_thing export_decl 2 i64 0
+sig foo-bar.baz extern 2 i64 0
+sig weird-name export_decl 2 i64 0
+sig sa_std_tui_supported normal 2 i64 0

@@ -1,0 +1,24 @@
+gate1 template sha: 207/207 ok
+gate1 stats_gap accounted 7712/7712
+gate1 stats_helper accounted 2673/2673
+gate2 rattle probe exit=42 stdout_bytes=2083042
+scenarios parsed: ['01_empty', '02_mega_only_static', '03_mega_only_dynamic', '04_all_extern_static', '05_all_extern_dynamic', '06_all_defined_static', '07_all_normal_runtime', '08_subset_mixed', '09_called_only', '10_one_name_static', '11_dtls_only_static', '12_inner_only_static', '13_shaped_declared_defined', '14_gate_http_server_v2_defined', '15_outer_defined_mega', '16_one_name_dynamic']
+gate1b template emission coverage: 207/207
+01_empty: gap=0B oracle_seg=0B oracle_full=49509B shape=outer-off byte_diff=OK sha=e3b0c44298fc1c14 (tui_needed=false bytes=49509)
+02_mega_only_static: gap=0B oracle_seg=0B oracle_full=92812B shape=outer-off byte_diff=OK sha=e3b0c44298fc1c14 (tui_needed=false bytes=92812)
+03_mega_only_dynamic: gap=0B oracle_seg=0B oracle_full=92812B shape=outer-off byte_diff=OK sha=e3b0c44298fc1c14 (tui_needed=false bytes=92812)
+04_all_extern_static: gap=220363B oracle_seg=220363B oracle_full=1402948B shape=segment byte_diff=OK sha=c824908a9217ad7f (tui_needed=false bytes=1402948)
+05_all_extern_dynamic: gap=218408B oracle_seg=218408B oracle_full=1540155B shape=segment byte_diff=OK sha=58003ac077174abc (tui_needed=false bytes=1540155)
+06_all_defined_static: gap=167901B oracle_seg=167901B oracle_full=991917B shape=segment byte_diff=OK sha=dd12526a137bf8f9 (tui_needed=false bytes=991917)
+07_all_normal_runtime: gap=220363B oracle_seg=220363B oracle_full=1402761B shape=segment byte_diff=OK sha=c824908a9217ad7f (tui_needed=false bytes=1402761)
+08_subset_mixed: gap=220363B oracle_seg=220363B oracle_full=1361642B shape=segment byte_diff=OK sha=c824908a9217ad7f (tui_needed=false bytes=1361642)
+09_called_only: gap=0B oracle_seg=0B oracle_full=49509B shape=outer-off byte_diff=OK sha=e3b0c44298fc1c14 (tui_needed=false bytes=49509)
+10_one_name_static: gap=163241B oracle_seg=163241B oracle_full=922440B shape=segment byte_diff=OK sha=644849fab9b8571c (tui_needed=false bytes=922440)
+11_dtls_only_static: gap=215703B oracle_seg=215703B oracle_full=1077439B shape=segment byte_diff=OK sha=ebf7cc9c9a70993c (tui_needed=false bytes=1077439)
+12_inner_only_static: gap=163241B oracle_seg=163241B oracle_full=904026B shape=segment byte_diff=OK sha=644849fab9b8571c (tui_needed=false bytes=904026)
+13_shaped_declared_defined: gap=167901B oracle_seg=167901B oracle_full=908686B shape=segment byte_diff=OK sha=dd12526a137bf8f9 (tui_needed=false bytes=908686)
+14_gate_http_server_v2_defined: gap=163241B oracle_seg=163241B oracle_full=942502B shape=segment byte_diff=OK sha=644849fab9b8571c (tui_needed=false bytes=942502)
+15_outer_defined_mega: gap=0B oracle_seg=0B oracle_full=92812B shape=outer-off byte_diff=OK sha=e3b0c44298fc1c14 (tui_needed=false bytes=92812)
+16_one_name_dynamic: gap=161286B oracle_seg=161286B oracle_full=915810B shape=segment byte_diff=OK sha=43b6d51fcdc1fee3 (tui_needed=false bytes=915810)
+negative control: 1-byte mutation caught OK
+ALL GATES PASS

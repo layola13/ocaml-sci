@@ -1,0 +1,13 @@
+// round6 thread5 self-written batch5 trigger: unix sockets + mlkem768 gates
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(a: i64) -> i64
+@extern sa_mlkem768_keygen(a: i64, b: i64) -> i64
+@const OK_MSG = utf8:"b5 ok\n"
+@main() -> i32:
+L_ENTRY:
+    x = call @sa_std_net_unix_listen(0)
+    y = call @sa_mlkem768_keygen(0, 0)
+    !x
+    !y
+    call @sa_print_bytes(&OK_MSG, 6)
+    return 0

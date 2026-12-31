@@ -1,0 +1,8 @@
+fn main() -> u8 {
+    let mut cmd = std::process::Command::new("echo");
+    cmd.arg("hi");
+    match cmd.status() {
+        Ok(s) => { println!("status {:?}", s); 42 }
+        Err(e) => { println!("err {}", e); 1 }
+    }
+}

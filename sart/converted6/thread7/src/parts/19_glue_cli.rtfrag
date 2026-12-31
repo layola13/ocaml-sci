@@ -1,0 +1,1758 @@
+
+// sart round5 thread8: dynamic/object/runtime assembly + remaining
+// ASM CLI subcommands spliced onto the round4 thread6 whole chain.
+// Modes mirror emit_asm_to (lib/emit_asm.ml 145494-146801) order and
+// main.ml do_build_asm/do_emit_runtime validation text; templates in
+// 21_modes_consts.rtfrag are mechanically extracted. Builtins are
+// still batch1 only, so whole/dynamic/runtime .s is a byte prefix of
+// the OCaml original (batches 2+ missing), never claimed equal.
+// Round6 thread7 splices --c-float/--rattle-float=on, --cache-dir
+// and the fork-pool batch (22_float_cache_fork.rtfrag).
+// NOT spliced (loud rc2, never silent): DCE/inline/constprop passes,
+// --strip density, interp (run/test execution),
+// build/build-sla/build-js/wasm/c/ll, sla/init/lint.
+// Default immutable + let mut only where OCaml has ref/Hashtbl.
+use std::collections::HashMap;
+
+fn env_is(name: &str, val: &str) -> bool {
+    match std::env::var(name) { Ok(v) => v == val, Err(_) => false }
+}
+fn env_set(name: &str) -> bool {
+    match std::env::var(name) { Ok(v) => v != "" && v != "0", Err(_) => false }
+}
+fn heap_bytes() -> i64 {
+    match std::env::var("SA_HEAP_MB") {
+        Ok(v) if v != "" => {
+            match v.parse::<i64>() {
+                Ok(mb) if mb >= 4 && mb <= 8192 => mb * 1048576,
+                _ => panic!("SA_HEAP_MB must be an integer in 4..8192, got {}", v),
+            }
+        }
+        _ => 268435456,
+    }
+}
+fn str_contains(v: &Vec<String>, s: &str) -> bool {
+    let mut i: usize = 0;
+    while i < v.len() { if v[i] == s { return true; } i += 1; }
+    false
+}
+fn err2(msg: String) -> ! {
+    eprintln!("error: {}", msg);
+    std::process::exit(2)
+}
+fn pure_callees(m: &syntax::Module) -> HashMap<String, bool> {
+    let mut impure: HashMap<String, bool> = HashMap::new();
+    let mut callers: HashMap<String, Vec<String>> = HashMap::new();
+    let mut si: usize = 0;
+    while si < m.sigs.len() {
+        let fsig = &m.sigs[si];
+        let candidate = syntax::has_body(fsig)
+            && (fsig.fkind == sa_types::FuncKind::Normal
+                || fsig.fkind == sa_types::FuncKind::Exported);
+        if !candidate {
+            impure.insert(fsig.fname.clone(), true);
+        } else {
+            let (lo, hi) = syntax::func_range(m, fsig);
+            let mut i = lo;
+            while i < hi {
+                match &m.insts[i as usize].body {
+                    syntax::Body::Call_indirect { .. }
+                    | syntax::Body::Native(_) => {
+                        impure.insert(fsig.fname.clone(), true);
+                    }
+                    syntax::Body::Call { func, .. } => {
+                        let ok = match syntax::find_sig(m, func) {
+                            Some(cs) => syntax::has_body(&cs)
+                                && (cs.fkind == sa_types::FuncKind::Normal
+                                    || cs.fkind == sa_types::FuncKind::Exported),
+                            None => false,
+                        };
+                        if ok {
+                            match callers.get_mut(func) {
+                                Some(v) => v.push(fsig.fname.clone()),
+                                None => {
+                                    callers.insert(func.clone(),
+                                        vec![fsig.fname.clone()]);
+                                }
+                            }
+                        } else {
+                            impure.insert(fsig.fname.clone(), true);
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        si += 1;
+    }
+    let mut queue: Vec<String> = Vec::new();
+    for (k, _) in impure.iter() { queue.push(k.clone()); }
+    while queue.len() > 0 {
+        let n = queue.pop().unwrap();
+        let cs = match callers.get(&n) {
+            Some(v) => v.clone(),
+            None => Vec::new(),
+        };
+        let mut i: usize = 0;
+        while i < cs.len() {
+            if !impure.contains_key(&cs[i]) {
+                impure.insert(cs[i].clone(), true);
+                queue.push(cs[i].clone());
+            }
+            i += 1;
+        }
+    }
+    let mut pure: HashMap<String, bool> = HashMap::new();
+    let mut si2: usize = 0;
+    while si2 < m.sigs.len() {
+        let fsig = &m.sigs[si2];
+        let candidate = syntax::has_body(fsig)
+            && (fsig.fkind == sa_types::FuncKind::Normal
+                || fsig.fkind == sa_types::FuncKind::Exported);
+        if candidate && !impure.contains_key(&fsig.fname) {
+            pure.insert(fsig.fname.clone(), true);
+        }
+        si2 += 1;
+    }
+    pure
+}
+
+
+// mode: 0=Whole 1=Object 2=Runtime; link dynamic bool.
+fn shipping_opts(m: &syntax::Module, dynamic: bool, object_mode: bool,
+                 crate_ns: &Option<String>) -> emit_function::EmitOpts {
+    let mut o = emit_function::emit_opts_default();
+    o.dynamic = dynamic;
+    o.object_mode = object_mode;
+    o.crate_namespace = crate_ns.clone();
+    o.alloc_inline = !env_set("SA_NO_ALLOC_INLINE");
+    o.flush_elide = !env_set("SA_NO_FLUSH_ELIDE");
+    o.modify_inline = !env_set("SA_NO_MODIFY_INLINE");
+    o.tick_dec_mem = !env_is("SA_TICK_DEC_MEM", "0");
+    o.word_copy = !env_is("SA_WORD_COPY", "0");
+    o.exn_check = !env_is("SA_EXN_CHECK", "0");
+    o.bool_tag = !env_is("SA_BOOL_TAG", "0");
+    o.alloc_st_mode = emit_function::AllocStMode::Hot;
+    o.imm32_mov_on = env_is("SA_IMM32_MOV", "1");
+    o.memcpy_call_on = env_is("SA_MEMCPY_CALL", "1");
+    o.pure_callees = if object_mode || dynamic || true {
+        pure_callees(m) } else { HashMap::new() };
+    o
+}
+
+fn valid_crate_namespace(ns: &str) -> bool {
+    let b = ns.as_bytes();
+    if b.len() == 0 { return false; }
+    let c0 = b[0];
+    if !((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) || c0 == 95) {
+        return false;
+    }
+    let mut i: usize = 1;
+    while i < b.len() {
+        let c = b[i];
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+             || (c >= 48 && c <= 57) || c == 95) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// data/bss tail for whole/runtime: TAIL_ASM is whole/static;
+// dynamic flips sa_heap_mt, adds __dso_handle (before gnu-stack)
+// and the five dyn state skips after sa_str_intern, exactly the
+// conditional lines in emit_asm_to 146434-146720. tui_needed=false
+// (batch1 emits no tui; tail template already omits tui slots).
+fn tail_asm(dynamic: bool) -> String {
+    if !dynamic { return String::from(TAIL_ASM); }
+    let mut out = String::from("");
+    for line in TAIL_ASM.split('\n') {
+        if line == "    .section .note.GNU-stack,\"\",@progbits" {
+            out.push_str("    .section .data.rel.ro\n");
+            out.push_str("    .globl __dso_handle\n");
+            out.push_str("    .hidden __dso_handle\n");
+            out.push_str("__dso_handle: .quad __dso_handle\n");
+            out.push_str(line);
+            out.push_str("\n");
+        } else if line == "sa_heap_mt: .quad 0" {
+            out.push_str("sa_heap_mt: .quad 1\n");
+        } else {
+            out.push_str(line);
+            out.push_str("\n");
+            if line.starts_with("sa_str_intern:") {
+                out.push_str("sa_kr_state: .skip 64\n");
+                out.push_str("sa_quic_state: .skip 1736\n");
+                out.push_str("sa_quic_syms: .skip 488\n");
+                out.push_str("sa_ts_state: .skip 384\n");
+                out.push_str("sa_dlcodec_state: .skip 128\n");
+            }
+        }
+    }
+    out
+}
+
+fn emit_asm_mode(m: &syntax::Module, dynamic: bool, mode: i64,
+                 crate_ns: &Option<String>) -> String {
+    // validation order/text: emit_asm_to 145674-145692
+    if mode == 1 && dynamic {
+        panic!("--object is static-only (link unit objects with one runtime object)");
+    }
+    match crate_ns {
+        Some(ns) => {
+            if mode != 1 {
+                panic!("--crate mangling is --object-only (whole/runtime symbols are the program ABI)");
+            }
+            if !valid_crate_namespace(ns) {
+                panic!("invalid crate namespace '{}' (expected [A-Za-z_][A-Za-z0-9_]*)", ns);
+            }
+        }
+        None => {}
+    }
+    let opts = shipping_opts(m, dynamic, mode == 1, crate_ns);
+    let mut buf = String::from("");
+    buf.push_str("# generated by sart (sa build-asm) -- do not edit\n");
+    buf.push_str("    .intel_syntax noprefix\n");
+    if mode != 1 {
+        buf.push_str(&format!("    .equ SA_HEAP_BYTES, {}\n", heap_bytes()));
+    }
+    buf.push_str("    .text\n");
+    if mode != 1 {
+        buf.push_str("sa_text_begin:\n");
+        let mut bsigs: Vec<builtins::Sig> = Vec::new();
+        let mut si: usize = 0;
+        while si < m.sigs.len() {
+            let s = &m.sigs[si];
+            bsigs.push(builtins::Sig {
+                name: s.fname.clone(),
+                has_body: syntax::has_body(s),
+                nparams: s.params.len() as i64,
+                void: s.return_ty == sa_types::PrimType::Void,
+                fallible: s.return_fallible,
+            });
+            si += 1;
+        }
+        let mut called: Vec<String> = Vec::new();
+        let mut ii: usize = 0;
+        while ii < m.insts.len() {
+            match &m.insts[ii].body {
+                syntax::Body::Call { func, .. } => {
+                    if !called.contains(func) { called.push(func.clone()); }
+                }
+                _ => {}
+            }
+            ii += 1;
+        }
+        let env = builtins::make_env(bsigs, called, dynamic, mode == 2,
+            env_is("SA_XMM15_ZERO", "1"), String::from("sa_f_main"));
+        builtins::emit_batch1(&mut buf, &env);
+        // outline helpers: whole only under SA_ALLOC_OUTLINE/
+        // SA_CLEAR_OUTLINE tiers (not modelled: env set = loud),
+        // runtime always (emit_asm_to 145798/145974).
+        if mode == 2 {
+            buf.push_str(ALLOC_OUTLINE_ASM);
+            buf.push_str(CLEAR_OUTLINE_ASM);
+            buf.push_str(RUNTIME_ALIAS_ASM);
+        } else {
+            if env_set("SA_ALLOC_OUTLINE") {
+                buf.push_str(ALLOC_OUTLINE_ASM);
+            }
+            if env_set("SA_CLEAR_OUTLINE") {
+                buf.push_str(CLEAR_OUTLINE_ASM);
+            }
+        }
+    }
+    // object duplicate-symbol check (146094-146111)
+    if mode == 1 {
+        let mut seen: Vec<String> = Vec::new();
+        let mut si: usize = 0;
+        while si < m.sigs.len() {
+            let fsig = &m.sigs[si];
+            if syntax::has_body(fsig)
+                && fsig.fkind != sa_types::FuncKind::Test_func {
+                let mut lbls: Vec<String> = Vec::new();
+                lbls.push(emit_function::fn_label_in(crate_ns, fsig));
+                if !emit_function::is_crate_mangled(crate_ns, fsig) {
+                    lbls.push(emit_function::sanitize(&fsig.fname));
+                }
+                let mut li: usize = 0;
+                while li < lbls.len() {
+                    if str_contains(&seen, &lbls[li]) {
+                        panic!("--object: symbol {} defined twice (symbol/alias collision)", lbls[li]);
+                    }
+                    seen.push(lbls[li].clone());
+                    li += 1;
+                }
+            }
+            si += 1;
+        }
+    }
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let mut bare_aliases: i64 = 0;
+    if mode != 2 {
+        let mut fi: usize = 0;
+        while fi < m.sigs.len() {
+            let fsig = m.sigs[fi].clone();
+            if syntax::has_body(&fsig)
+                && !(mode == 1
+                     && fsig.fkind == sa_types::FuncKind::Test_func) {
+                let (txt, new_texts) =
+                    emit_function::emit_function(m, &fsig, texts, &opts);
+                texts = new_texts;
+                buf.push_str(&txt);
+                if mode == 1
+                    && (fsig.fkind == sa_types::FuncKind::Exported
+                        || fsig.fkind == sa_types::FuncKind::Ffi_wrapper)
+                    && !emit_function::is_crate_mangled(crate_ns, &fsig) {
+                    bare_aliases += 1;
+                    let bare = emit_function::sanitize(&fsig.fname);
+                    buf.push_str(&format!("    .weak {}\n", bare));
+                    buf.push_str(&format!("    .type {}, @function\n", bare));
+                    buf.push_str(&format!("    .set {}, {}\n", bare,
+                        emit_function::fn_label_in(crate_ns, &fsig)));
+                }
+            }
+            fi += 1;
+        }
+    }
+    if mode == 1 {
+        buf.push_str(&format!(
+            "# bare-name aliases: {} (only @export/@ffi_wrapper definitions keep one)\n",
+            bare_aliases));
+    }
+    if mode != 1 { buf.push_str("sa_text_end:\n"); }
+    buf.push_str("    .section .rodata\n");
+    buf.push_str("    .p2align 3\n");
+    if mode != 1 {
+        buf.push_str("sa_f64_pow63:\n");
+        buf.push_str(&format!("    .quad {}\n",
+            9223372036854775808.0f64.to_bits() as i64));
+        buf.push_str("sa_f64_absmask:\n");
+        buf.push_str("    .quad 0x7fffffffffffffff\n");
+        buf.push_str("sa_f64_ten:\n");
+        buf.push_str(&format!("    .quad {}\n", 10.0f64.to_bits() as i64));
+    }
+    if mode != 2 {
+        let mut text_rows: Vec<(String, String)> = Vec::new();
+        for (s, label) in texts.iter() {
+            text_rows.push((label.clone(), s.clone()));
+        }
+        text_rows.sort();
+        let mut ti: usize = 0;
+        while ti < text_rows.len() {
+            buf.push_str(&format!("{}:\n", text_rows[ti].0));
+            buf.push_str(&format!("    .ascii \"{}\"\n",
+                builtins::escape_ascii(&text_rows[ti].1)));
+            buf.push_str("    .byte 0\n");
+            ti += 1;
+        }
+        let mut ci: usize = 0;
+        while ci < m.consts.len() {
+            let c = &m.consts[ci];
+            if (dynamic || mode == 1)
+                && c.ckind == syntax::ConstKind::VTable {
+                buf.push_str("    .section .data.rel.ro\n");
+            }
+            buf.push_str(&format!("sa_const_{}:\n",
+                emit_function::sanitize(&c.cname)));
+            if c.ckind == syntax::ConstKind::VTable {
+                let mut vi: usize = 0;
+                while vi < c.vtable_slots.len() {
+                    let fname = &c.vtable_slots[vi].1;
+                    let lbl = match syntax::find_sig(m, fname) {
+                        Some(fs) if syntax::has_body(&fs)
+                            || syntax::is_export_decl(&fs) =>
+                            emit_function::fn_label_in(crate_ns, &fs),
+                        _ => emit_function::sanitize(fname),
+                    };
+                    buf.push_str(&format!("    .quad {}\n", lbl));
+                    vi += 1;
+                }
+            } else {
+                buf.push_str(&format!("    .ascii \"{}\"\n",
+                    builtins::escape_ascii(&c.cbytes)));
+                match c.crepeat_count {
+                    Some(n) => {
+                        let b = match c.crepeat_byte {
+                            Some(x) => x, None => 0 };
+                        buf.push_str(&format!("    .fill {}, 1, {}\n", n, b));
+                    }
+                    None => {}
+                }
+            }
+            ci += 1;
+        }
+    }
+    if mode == 1 {
+        buf.push_str("    .section .note.GNU-stack,\"\",@progbits\n");
+    } else {
+        buf.push_str(&tail_asm(dynamic));
+    }
+    if mode == 2 {
+        buf = runtime_globl_rewrite(&buf);
+    }
+    buf
+}
+
+// emit_asm wrapper runtime rewrite (146757-146801): every sa_*
+// label definition and builtin-name label gains a preceding
+// .globl; .L* helpers stay local.
+fn runtime_globl_rewrite(src: &str) -> String {
+    let builtins = builtin_extern_set();
+    let mut out = String::from("");
+    for line in src.split('\n') {
+        let b = line.as_bytes();
+        let mut colon: i64 = -1;
+        let mut i: usize = 0;
+        let mut is_label = b.len() > 4;
+        while i < b.len() && is_label {
+            let c = b[i];
+            if c == 58 { colon = i as i64; if i <= 3 { is_label = false; } break; }
+            if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+                 || (c >= 48 && c <= 57) || c == 95 || c == 46) {
+                is_label = false;
+            }
+            i += 1;
+        }
+        if is_label && colon > 3 {
+            let name = &line[0..colon as usize];
+            if name.starts_with("sa_") || str_contains(&builtins, name) {
+                out.push_str(&format!("    .globl {}\n", name));
+            }
+        }
+        out.push_str(line);
+        out.push_str("\n");
+    }
+    out
+}
+
+fn builtin_extern_set() -> Vec<String> {
+    let mut set: Vec<String> = Vec::new();
+    for w in BUILTIN_EXTERNS_RAW.split(|c: char| c == ' ' || c == '\n') {
+        if w != "" && !str_contains(&set, w) {
+            set.push(String::from(w));
+        }
+    }
+    set
+}
+
+
+fn load_and_verify(path: &str) -> (syntax::Module, i64) {
+    let extra: Vec<String> = Vec::new();
+    let m = flattener::parse_file(&extra, None, None, path);
+    let gas = referee::verify(&m);
+    (m, gas)
+}
+fn load_only(path: &str) -> syntax::Module {
+    let extra: Vec<String> = Vec::new();
+    flattener::parse_file(&extra, None, None, path)
+}
+fn write_out(path: &str, content: &str) -> i64 {
+    match std::fs::write(path, content) {
+        Ok(_) => 0,
+        Err(e) => { eprintln!("error: write {}: {}", path, e); 1 }
+    }
+}
+fn replace_extension(path: &str, ext: &str) -> String {
+    if path.len() > 3 && path.ends_with(".sa") {
+        format!("{}{}", &path[0..path.len() - 3], ext)
+    } else {
+        format!("{}{}", path, ext)
+    }
+}
+fn basename(path: &str) -> String {
+    let mut i = path.len();
+    while i > 0 {
+        if path.as_bytes()[i - 1] == 47 {
+            return String::from(&path[i..]);
+        }
+        i -= 1;
+    }
+    String::from(path)
+}
+
+// split_options (main.ml 195-288) subset for ASM commands: value
+// opts and flags kept as "key=value"/name strings; unknown --x
+// falls to positional exactly like the original.
+fn split_options(args: &Vec<String>) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut opts: Vec<String> = Vec::new();
+    let mut flags: Vec<String> = Vec::new();
+    let mut pos: Vec<String> = Vec::new();
+    let value_keys = ["-o", "--out", "--format", "--name", "--fields",
+        "--target", "--filter", "--emit-sab", "--gas", "--link",
+        "--jobs", "--cache-dir", "--out-dir", "--crate", "--emit",
+        "--dce", "--rattle-float", "--c-float"];
+    let flag_keys = ["--keep-sa", "--dump-sa", "--debug", "--keep-asm",
+        "--strip", "--object", "--emit-obj", "--cold", "--defcache",
+        "--no-sort", "--runtime", "--list", "--dump-ir"];
+    let mut i: usize = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "--" {
+            i += 1;
+            while i < args.len() { pos.push(args[i].clone()); i += 1; }
+            break;
+        }
+        let mut is_value = false;
+        let mut vi: usize = 0;
+        while vi < value_keys.len() {
+            if a == value_keys[vi] { is_value = true; }
+            vi += 1;
+        }
+        if is_value && i + 1 < args.len() {
+            let key = if a == "-o" || a == "--out" { "o" }
+                else { &a[2..] };
+            if key == "dce" || key == "rattle-float" || key == "c-float" {
+                flags.push(format!("{}={}", key, args[i + 1]));
+            } else {
+                opts.push(format!("{}={}", key, args[i + 1]));
+            }
+            i += 2;
+            continue;
+        }
+        if a.starts_with("--") && a.contains('=') {
+            let eq = a.find('=').unwrap();
+            let key = &a[2..eq];
+            if key == "dce" || key == "rattle-float" || key == "c-float"
+                || key == "shrink" || key == "constpool" {
+                flags.push(String::from(&a[2..]));
+            } else {
+                opts.push(format!("{}={}", key, &a[eq + 1..]));
+            }
+            i += 1;
+            continue;
+        }
+        let mut is_flag = false;
+        let mut fi: usize = 0;
+        while fi < flag_keys.len() {
+            if a == flag_keys[fi] { is_flag = true; }
+            fi += 1;
+        }
+        if is_flag {
+            flags.push(String::from(&a[2..]));
+        } else {
+            pos.push(a.clone());
+        }
+        i += 1;
+    }
+    (opts, flags, pos)
+}
+fn opt_value(opts: &Vec<String>, key: &str) -> Option<String> {
+    // original: most recent first (assoc prepended)
+    let mut i = opts.len();
+    while i > 0 {
+        i -= 1;
+        let eq = match opts[i].find('=') { Some(e) => e, None => continue };
+        if &opts[i][0..eq] == key {
+            return Some(String::from(&opts[i][eq + 1..]));
+        }
+    }
+    None
+}
+fn flag_value(flags: &Vec<String>, key: &str) -> Option<String> {
+    // OCaml flags are prepend-built and find_opt scans from the
+    // head, so the last occurrence on argv wins.
+    let mut i = flags.len();
+    while i > 0 {
+        i -= 1;
+        if flags[i].starts_with(&format!("{}=", key)) {
+            return Some(String::from(&flags[i][key.len() + 1..]));
+        }
+    }
+    None
+}
+fn file_arg(pos: &Vec<String>, cmd: &str) -> String {
+    if pos.is_empty() {
+        eprintln!("error: {} requires a file argument", cmd);
+        std::process::exit(2);
+    }
+    pos[0].clone()
+}
+
+fn do_check(opts: &Vec<String>, flags: &Vec<String>,
+            pos: &Vec<String>, json: bool) -> i64 {
+    let path = file_arg(pos, "check");
+    let m = load_only(&path);
+    if str_contains(flags, "dump-ir") {
+        let mut i: usize = 0;
+        while i < m.insts.len() {
+            println!("{}: {} [{}]", i, m.insts[i].raw_text,
+                     m.insts[i].origin_file);
+            i += 1;
+        }
+    }
+    let gas = referee::verify(&m);
+    match opt_value(opts, "emit-sab") {
+        Some(_) => err2(String::from(
+            "--emit-sab: SAB support is deferred (not spliced in sart)")),
+        None => {}
+    }
+    if json {
+        println!("{{\"file\":\"{}\",\"ok\":true,\"instructions\":{},\"gas\":{},\"trap\":null}}",
+                 path, m.insts.len(), gas);
+    } else {
+        println!("{}: OK ({} instructions, gas {})",
+                 path, m.insts.len(), gas);
+    }
+    0
+}
+
+fn do_dump_cap(opts: &Vec<String>, pos: &Vec<String>, json: bool) -> i64 {
+    let path = file_arg(pos, "dump-cap");
+    let format = match opt_value(opts, "format") {
+        Some(f) => f,
+        None => String::from(if json { "json" } else { "text" }),
+    };
+    if format != "text" && format != "json" {
+        eprintln!("error: dump-cap --format expects text|json (got '{}')",
+                  format);
+        return 2;
+    }
+    let m = load_only(&path);
+    let rows = cap_contract::dump_rows(&m);
+    if format == "json" {
+        print!("{}", cap_contract::dump_json(&rows));
+    } else {
+        print!("{}", cap_contract::dump_text(&rows));
+    }
+    if cap_contract::dump_has_uncovered(&rows) { 1 } else { 0 }
+}
+
+fn parse_link(opts: &Vec<String>) -> bool {
+    match opt_value(opts, "link") {
+        None => false,
+        Some(v) if v == "static" => false,
+        Some(v) if v == "dynamic" => true,
+        Some(other) => err2(format!(
+            "unknown --link '{}' (static|dynamic)", other)),
+    }
+}
+
+fn assemble_fallback(src: &str, out: &str, why: &str) -> i64 {
+    eprintln!("[emit-obj] fallback to as for {}: {}", out, why);
+    let tmp = format!("{}/sa_obj_{}.s",
+        match std::env::var("TMPDIR") {
+            Ok(v) => v, Err(_) => String::from("/tmp") },
+        unsafe { getpid() });
+    if write_out(&tmp, src) != 0 { return 1; }
+    let argv = vec![String::from("as"), String::from("-o"),
+                    String::from(out), tmp.clone()];
+    let pid = spawn_argv(&argv);
+    let code = if pid < 0 { 1 } else {
+        let mut st: i32 = 0;
+        let w = unsafe { waitpid(pid, &mut st, 0) };
+        if w < 0 { 1 }
+        else if (st & 0x7f) == 0 { ((st >> 8) & 0xff) as i64 }
+        else { 1 }
+    };
+    let _ = std::fs::remove_file(&tmp);
+    code
+}
+
+// do_build_asm_one full form (main.ml 488-646 minus structured-obj
+// route, which sart does not have): returns
+// (code, cacheable, reject_bucket, src_bytes).
+fn build_asm_one_full(opts: &Vec<String>, flags: &Vec<String>,
+                      path: &str,
+                      contents: Option<HashMap<String, String>>,
+                      root_lines: Option<Vec<flattener::Line>>)
+    -> (i64, bool, Option<String>, i64) {
+    let extra: Vec<String> = Vec::new();
+    let m = flattener::parse_file(&extra, contents, root_lines, path);
+    let _gas = referee::verify(&m);
+    let emit_obj = str_contains(flags, "emit-obj");
+    let out = match (opt_value(opts, "o"), opt_value(opts, "out-dir")) {
+        (Some(o), _) => o,
+        (None, Some(dir)) => format!("{}/{}", dir,
+            basename(&replace_extension(path,
+                if emit_obj { ".o" } else { ".s" }))),
+        (None, None) => replace_extension(path,
+            if emit_obj { ".o" } else { ".s" }),
+    };
+    let dynamic = parse_link(opts);
+    let mode = match (str_contains(flags, "object"),
+                      str_contains(flags, "runtime")) {
+        (true, true) => err2(String::from(
+            "--object and --runtime are exclusive")),
+        (true, false) => 1,
+        (false, true) => 2,
+        (false, false) => 0,
+    };
+    if mode == 1 && dynamic {
+        eprintln!("error: build-asm: --object is static-only (link unit objects with one runtime object)");
+        return (1, false, None, 0);
+    }
+    let crate_ns = match opt_value(opts, "crate") {
+        None => None,
+        Some(ns) => {
+            if mode != 1 {
+                err2(String::from("--crate requires --object"));
+            }
+            if !valid_crate_namespace(&ns) {
+                err2(format!(
+                    "invalid --crate '{}' (expected [A-Za-z_][A-Za-z0-9_]*)",
+                    ns));
+            }
+            Some(ns)
+        }
+    };
+    if emit_obj && mode == 2 {
+        err2(String::from(
+            "--emit-obj is whole/object-only (runtime units use as)"));
+    }
+    let src = emit_asm_mode(&m, dynamic, mode, &crate_ns);
+    let src_bytes = src.len() as i64;
+    if emit_obj {
+        match obj_encode::encode_string_classified(&src) {
+            Ok(bytes) => {
+                match std::fs::write(&out, &bytes) {
+                    Ok(_) => (0, true, None, src_bytes),
+                    Err(e) => {
+                        eprintln!("error: write {}: {}", out, e);
+                        (1, false, None, src_bytes) }
+                }
+            }
+            Err(rj) => {
+                let code = assemble_fallback(&src, &out, &rj.rj_why);
+                (code, false, Some(rj.rj_bucket), src_bytes)
+            }
+        }
+    } else {
+        (write_out(&out, &src), true, None, src_bytes)
+    }
+}
+fn build_asm_one(opts: &Vec<String>, flags: &Vec<String>,
+                 path: &str) -> i64 {
+    build_asm_one_full(opts, flags, path, None, None).0
+}
+
+// ---- jobs / sort (main.ml 294-349) ----
+fn sort_largest_first(flags: &Vec<String>, files: &Vec<String>)
+    -> Vec<String> {
+    if str_contains(flags, "no-sort") || files.len() < 2 {
+        return files.clone();
+    }
+    let mut sized: Vec<(i64, String)> = Vec::new();
+    for f in files { sized.push((file_size(f), f.clone())); }
+    sized.sort_by(|a, b| {
+        if a.0 != b.0 { b.0.cmp(&a.0) } else { a.1.cmp(&b.1) }
+    });
+    let mut out: Vec<String> = Vec::new();
+    for (_, f) in sized { out.push(f); }
+    out
+}
+fn default_jobs(nfiles: usize) -> i64 {
+    let cores = match std::fs::read_to_string("/proc/cpuinfo") {
+        Ok(s) => {
+            let mut n: i64 = 0;
+            for line in s.split('\n') {
+                if line.len() >= 9 && &line[0..9] == "processor" {
+                    n += 1;
+                }
+            }
+            n
+        }
+        Err(_) => 0,
+    };
+    if cores <= 0 { 1 }
+    else {
+        let capped = if cores < 4 { cores } else { 4 };
+        let v = if capped < nfiles as i64 { capped }
+                else { nfiles as i64 };
+        if v < 1 { 1 } else { v }
+    }
+}
+fn batch_jobs(opts: &Vec<String>, files: &Vec<String>) -> i64 {
+    match opt_value(opts, "jobs") {
+        None => default_jobs(files.len()),
+        Some(v) => match v.parse::<i64>() {
+            Ok(n) if n >= 1 => n,
+            _ => err2(String::from("--jobs expects positive int")),
+        },
+    }
+}
+
+// ---- float dispatch (main.ml 1017-1179) ----
+fn float_mode(flags: &Vec<String>, key: &str) -> bool {
+    match flag_value(flags, key) {
+        None => false,
+        Some(v) if v == "off" => false,
+        Some(v) if v == "on" => true,
+        Some(v) => err2(format!(
+            "--{} expects off|on (got '{}')", key, v)),
+    }
+}
+fn do_build_asm_float(opts: &Vec<String>, flags: &Vec<String>,
+                      path: &str, c_float: bool) -> i64 {
+    let label = if c_float { "--c-float" } else { "--rattle-float" };
+    let p = if c_float { c_platform() } else { rattle_platform() };
+    if !supported_platform(&p) {
+        eprintln!("error: {}=on is Linux x86_64 only (this platform: {})",
+                  label, p);
+        std::process::exit(2);
+    }
+    for (flag, why) in [("object", "--object"), ("runtime", "--runtime"),
+                        ("emit-obj", "--emit-obj")] {
+        if str_contains(flags, flag) {
+            eprintln!("error: {}=on conflicts with {}", label, why);
+            std::process::exit(2);
+        }
+    }
+    match opt_value(opts, "link") {
+        None => {}
+        Some(v) if v == "static" => {}
+        Some(other) => {
+            eprintln!("error: {}=on is static-only (--link={} unsupported)",
+                      label, other);
+            std::process::exit(2);
+        }
+    }
+    let (m, _gas) = load_and_verify(path);
+    let sa_obj_asm = emit_asm_mode(&m, false, 1, &None);
+    let sa_runtime_asm = emit_asm_mode(&m, false, 2, &None);
+    let out = match opt_value(opts, "o") {
+        Some(o) => o,
+        None => replace_extension(path, ""),
+    };
+    let result = if c_float {
+        c_float_build(&sa_obj_asm, &sa_runtime_asm, &out)
+    } else {
+        rattle_float_build(&sa_obj_asm, &sa_runtime_asm, &out)
+    };
+    match result {
+        Ok(_) => 0,
+        Err(msg) => {
+            eprintln!("error: {}=on: {}", label, msg);
+            2
+        }
+    }
+}
+
+// ---- batch state + build_one (main.ml 1227-1557) ----
+#[derive(Clone, Drop)]
+struct BatchState {
+    hits: i64,
+    misses: i64,
+    failures: i64,
+    fb_units: i64,
+    direct_units: i64,
+    fb_src_bytes: i64,
+    attempted_src_bytes: i64,
+    last_bucket: String,
+    fb_buckets: Vec<(String, i64)>,
+}
+fn batch_state_new() -> BatchState {
+    BatchState { hits: 0, misses: 0, failures: 0, fb_units: 0,
+                 direct_units: 0, fb_src_bytes: 0,
+                 attempted_src_bytes: 0,
+                 last_bucket: String::from("internal"),
+                 fb_buckets: Vec::new() }
+}
+fn record_outcome(st: &mut BatchState, flags: &Vec<String>,
+                  bucket: &Option<String>, src_bytes: i64) {
+    if str_contains(flags, "emit-obj") {
+        st.attempted_src_bytes += src_bytes;
+        match bucket {
+            None => { st.direct_units += 1; }
+            Some(b) => {
+                st.last_bucket = b.clone();
+                st.fb_units += 1;
+                st.fb_src_bytes += src_bytes;
+                let mut found = false;
+                let mut i: usize = 0;
+                while i < st.fb_buckets.len() {
+                    if st.fb_buckets[i].0 == *b {
+                        st.fb_buckets[i].1 += 1;
+                        found = true;
+                    }
+                    i += 1;
+                }
+                if !found { st.fb_buckets.push((b.clone(), 1)); }
+            }
+        }
+    }
+}
+fn batch_out_path(opts: &Vec<String>, flags: &Vec<String>,
+                  path: &str) -> String {
+    let ext = if str_contains(flags, "emit-obj") { ".o" } else { ".s" };
+    match opt_value(opts, "out-dir") {
+        Some(dir) => format!("{}/{}", dir,
+                             basename(&replace_extension(path, ext))),
+        None => replace_extension(path, ext),
+    }
+}
+fn build_one_batch(opts: &Vec<String>, flags: &Vec<String>,
+                   path: &str, cache: CacheKey,
+                   st: &mut BatchState) -> i64 {
+    let (key, contents, root_lines) = cache;
+    let hit_bytes: Option<Vec<u8>> = match &key {
+        Some(k) if std::path::Path::new(k).exists() => {
+            match read_artifact_opt(k) {
+                Some(b) if !str_contains(flags, "emit-obj")
+                    || (b.len() >= 64 && b[0] == 0x7f && b[1] == b'E'
+                        && b[2] == b'L' && b[3] == b'F' && b[4] == 2
+                        && b[16] == 1 && b[17] == 0
+                        && b[18] == 0x3e && b[19] == 0) => Some(b),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    match hit_bytes {
+        Some(bytes) => {
+            let out = batch_out_path(opts, flags, path);
+            match std::fs::write(&out, &bytes) {
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("error: write {}: {}", out, e);
+                    return 1;
+                }
+            }
+            st.hits += 1;
+            0
+        }
+        None => {
+            let has_contents = contents.is_some();
+            let no_root = root_lines.is_none();
+            let (code, cacheable, bucket, src_bytes) =
+                build_asm_one_full(opts, flags, path, contents,
+                                   root_lines);
+            record_outcome(st, flags, &bucket, src_bytes);
+            let sidecar_appeared = no_root && has_contents
+                && path.ends_with(".sa") && {
+                    let canon = flattener::normalize_path(path);
+                    if canon.len() > 3 {
+                        let stem = &canon[0..canon.len() - 3];
+                        std::path::Path::new(
+                            &format!("{}.sai", stem)).exists()
+                            || std::path::Path::new(
+                                &format!("{}.sal", stem)).exists()
+                    } else { false }
+                };
+            match &key {
+                Some(k) if code == 0 && cacheable
+                    && !sidecar_appeared => {
+                    let out = batch_out_path(opts, flags, path);
+                    if let Some(bytes) = read_artifact_opt(&out) {
+                        let tmp = format!("{}.tmp{}", k,
+                                          unsafe { getpid() });
+                        if std::fs::write(&tmp, &bytes).is_ok() {
+                            let _ = std::fs::rename(&tmp, k);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            code
+        }
+    }
+}
+fn build_one_lazy(opts: &Vec<String>, flags: &Vec<String>,
+                  path: &str, st: &mut BatchState) -> i64 {
+    let cache = cache_key(opts, flags, path);
+    let is_hit = match &cache.0 {
+        Some(k) => std::path::Path::new(k).exists(),
+        None => false,
+    };
+    if !is_hit { st.misses += 1; }
+    build_one_batch(opts, flags, path, cache, st)
+}
+fn snapshot_bytes(contents: &Option<HashMap<String, String>>,
+                  root_lines: &Option<Vec<flattener::Line>>) -> i64 {
+    let mut total: i64 = 0;
+    match contents {
+        Some(t) => {
+            for (k, v) in t.iter() {
+                total += (k.len() + v.len() + 64) as i64;
+            }
+        }
+        None => {}
+    }
+    match root_lines {
+        Some(lines) => {
+            for ln in lines {
+                total += (ln.text.len() + ln.file.len() + 64) as i64;
+            }
+        }
+        None => {}
+    }
+    total
+}
+
+fn do_build_asm(opts: &Vec<String>, flags: &Vec<String>,
+                pos: &Vec<String>) -> i64 {
+    // float gates first, original order (main.ml 1143-1179)
+    let rf_on = float_mode(flags, "rattle-float");
+    let cf_on = float_mode(flags, "c-float");
+    if rf_on && cf_on {
+        err2(String::from(
+            "--rattle-float=on and --c-float=on are mutually exclusive"));
+    }
+    if cf_on {
+        if pos.len() == 1 && opt_value(opts, "jobs").is_none()
+            && opt_value(opts, "cache-dir").is_none() {
+            std::process::exit(
+                do_build_asm_float(opts, flags, &pos[0], true) as i32);
+        }
+        err2(String::from(
+            "--c-float=on is single-file only (no batch/cache/jobs)"));
+    }
+    if rf_on {
+        if pos.len() == 1 && opt_value(opts, "jobs").is_none()
+            && opt_value(opts, "cache-dir").is_none() {
+            std::process::exit(
+                do_build_asm_float(opts, flags, &pos[0], false) as i32);
+        }
+        err2(String::from(
+            "--rattle-float=on is single-file only (no batch/cache/jobs)"));
+    }
+    match flag_value(flags, "dce") {
+        None => {}
+        Some(v) if v == "no" || v == "off" => {}
+        Some(v) if v == "full" || v == "std" => err2(format!(
+            "--dce {}: DCE pass not spliced in sart yet (use --dce no)", v)),
+        Some(v) => err2(format!(
+            "--dce expects full|std|no|off (got '{}')", v)),
+    }
+    if str_contains(flags, "strip") {
+        err2(String::from(
+            "--strip density mode not spliced in sart yet"));
+    }
+    if opt_value(opts, "crate").is_some() && pos.len() > 1 {
+        err2(String::from(
+            "--crate names one unit's namespace; batch units each need their own"));
+    }
+    if str_contains(flags, "emit-obj") {
+        if str_contains(flags, "runtime") {
+            err2(String::from(
+                "--emit-obj is whole/object-only (runtime units use as)"));
+        }
+        match opt_value(opts, "link") {
+            None => {}
+            Some(v) if v == "static" => {}
+            Some(v) if v == "dynamic" => err2(String::from(
+                "--emit-obj is static-only (--link=dynamic unsupported)")),
+            Some(other) => err2(format!(
+                "unknown --link '{}' (static|dynamic)", other)),
+        }
+    }
+    if pos.is_empty() {
+        let _ = file_arg(pos, "build-asm");
+        return 2;
+    }
+    if pos.len() == 1 && opt_value(opts, "jobs").is_none()
+        && opt_value(opts, "cache-dir").is_none() {
+        return build_asm_one(opts, flags, &pos[0]);
+    }
+    // batch / cache mode (main.ml 1204-1557)
+    if opt_value(opts, "o").is_some() {
+        err2(String::from(
+            "-o is single-file only; batch/cache mode writes <unit>.s or --out-dir"));
+    }
+    let files = sort_largest_first(flags, pos);
+    let jobs = batch_jobs(opts, &files);
+    for key in ["cache-dir", "out-dir"] {
+        match opt_value(opts, key) {
+            Some(dir) => {
+                match std::fs::create_dir(&dir) {
+                    Ok(_) => {}
+                    Err(_) if std::path::Path::new(&dir).is_dir() => {}
+                    Err(e) => {
+                        eprintln!("error: mkdir {}: {}", dir, e);
+                        std::process::exit(2);
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    let timing = str_contains(flags, "timing");
+    let t0 = std::time::Instant::now();
+    let mut st = batch_state_new();
+    let total_files = files.len() as i64;
+    let snapshot_budget: i64 = match std::env::var(
+        "SA_BATCH_SNAPSHOT_MB") {
+        Ok(v) => match v.parse::<i64>() {
+            Ok(n) if n >= 0 => n * 1024 * 1024,
+            _ => 128 * 1024 * 1024,
+        },
+        Err(_) => 128 * 1024 * 1024,
+    };
+    let window_cap: usize = {
+        let v = 4 * jobs;
+        if v < 32 { 32 } else { v as usize }
+    };
+    let cold_cache = match opt_value(opts, "cache-dir") {
+        Some(dir) => match std::fs::read_dir(&dir) {
+            Ok(rd) => {
+                let mut n: usize = 0;
+                for _ in rd { n += 1; }
+                n * 2 < files.len()
+            }
+            Err(_) => true,
+        },
+        None => false,
+    };
+    // window items: (file, Some(cache) parent-keyed | None lazy)
+    let mut window: Vec<(String, Option<CacheKey>)> = Vec::new();
+    if jobs > 1 && cold_cache {
+        for f in &files { window.push((f.clone(), None)); }
+        build_window(opts, flags, jobs, true, window, &mut st);
+    } else {
+        let mut window_bytes: i64 = 0;
+        for f in &files {
+            let cache = cache_key(opts, flags, f);
+            let is_hit = match &cache.0 {
+                Some(k) => std::path::Path::new(k).exists(),
+                None => false,
+            };
+            if is_hit {
+                build_one_batch(opts, flags, f, cache, &mut st);
+            } else {
+                st.misses += 1;
+                let bytes = snapshot_bytes(&cache.1, &cache.2);
+                if snapshot_budget > 0 && !window.is_empty()
+                    && (window_bytes + bytes > snapshot_budget
+                        || window.len() >= window_cap) {
+                    let w = std::mem::replace(&mut window, Vec::new());
+                    build_window(opts, flags, jobs, false, w, &mut st);
+                    window_bytes = 0;
+                }
+                window.push((f.clone(), Some(cache)));
+                window_bytes += bytes;
+            }
+        }
+        if !window.is_empty() {
+            build_window(opts, flags, jobs, false, window, &mut st);
+        }
+    }
+    if timing {
+        eprintln!("[timing] build-asm batch files={} jobs={} cache_hits={} misses={} failures={} total={:.3}s",
+                  total_files, jobs, st.hits, st.misses, st.failures,
+                  t0.elapsed().as_secs_f64());
+    }
+    if str_contains(flags, "emit-obj") && (timing || st.fb_units > 0) {
+        let attempted = st.direct_units + st.fb_units;
+        let unit_rate = if attempted == 0 { 0.0 }
+            else { st.fb_units as f64 / attempted as f64 };
+        let byte_rate = if st.attempted_src_bytes == 0 { 0.0 }
+            else { st.fb_src_bytes as f64
+                   / st.attempted_src_bytes as f64 };
+        eprintln!("[emit-obj] batch attempted={} direct={} fallback={} fallback_unit_rate={:.4} fallback_src_bytes={} attempted_src_bytes={} fallback_byte_rate={:.4} cache_hits={}",
+                  attempted, st.direct_units, st.fb_units, unit_rate,
+                  st.fb_src_bytes, st.attempted_src_bytes, byte_rate,
+                  st.hits);
+        let mut buckets = st.fb_buckets.clone();
+        buckets.sort_by(|a, b| b.1.cmp(&a.1));
+        for (bucket, n) in buckets {
+            eprintln!("[emit-obj] reject {} {}", n, bucket);
+        }
+    }
+    if st.failures > 0 { 1 } else { 0 }
+}
+
+// fork pool window (main.ml 1380-1482): outcome pipe per child,
+// one short line; a child that dies without writing is counted
+// in the internal bucket, never silently dropped.
+fn build_window(opts: &Vec<String>, flags: &Vec<String>, jobs: i64,
+                count_miss: bool,
+                window: Vec<(String, Option<CacheKey>)>,
+                st: &mut BatchState) {
+    if jobs <= 1 {
+        for (f, cache) in window {
+            let code = match cache {
+                Some(c) => build_one_batch(opts, flags, &f, c, st),
+                None => build_one_lazy(opts, flags, &f, st),
+            };
+            if code != 0 { st.failures += 1; }
+        }
+        return;
+    }
+    let mut pending = window;
+    let mut running: Vec<(i32, i32)> = Vec::new();
+    while !pending.is_empty() || !running.is_empty() {
+        while !pending.is_empty()
+            && (running.len() as i64) < jobs {
+            let (f, cache) = pending.remove(0);
+            let mut fds: [i32; 2] = [0, 0];
+            if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+                // pipe failure: build serially, loud in counters
+                let code = match cache {
+                    Some(c) => build_one_batch(opts, flags, &f, c, st),
+                    None => build_one_lazy(opts, flags, &f, st),
+                };
+                if code != 0 { st.failures += 1; }
+                continue;
+            }
+            flush_stdio();
+            let pid = unsafe { fork() };
+            if pid == 0 {
+                unsafe { close(fds[0]) };
+                let before_fb = st.fb_units;
+                let before_hits = st.hits;
+                let before_bytes = st.attempted_src_bytes;
+                let code = match cache {
+                    Some(c) => build_one_batch(opts, flags, &f, c, st),
+                    None => build_one_lazy(opts, flags, &f, st),
+                };
+                let src_bytes = st.attempted_src_bytes - before_bytes;
+                let line = if st.hits > before_hits {
+                    String::from("hit\n")
+                } else if st.fb_units > before_fb {
+                    format!("miss fallback {} {}\n", src_bytes,
+                            st.last_bucket)
+                } else if str_contains(flags, "emit-obj") && code == 0 {
+                    format!("miss direct {}\n", src_bytes)
+                } else {
+                    String::from("miss plain\n")
+                };
+                unsafe { write(fds[1], line.as_ptr(), line.len()) };
+                unsafe { close(fds[1]) };
+                flush_stdio();
+                unsafe { _exit(code as i32) };
+            } else if pid > 0 {
+                unsafe { close(fds[1]) };
+                running.push((pid, fds[0]));
+            } else {
+                unsafe { close(fds[0]) };
+                unsafe { close(fds[1]) };
+                let code = match cache {
+                    Some(c) => build_one_batch(opts, flags, &f, c, st),
+                    None => build_one_lazy(opts, flags, &f, st),
+                };
+                if code != 0 { st.failures += 1; }
+            }
+        }
+        if !running.is_empty() {
+            // reap one (main.ml reap)
+            let mut status: i32 = 0;
+            let pid = unsafe { waitpid(-1, &mut status, 0) };
+            if (status & 0x7f) != 0 || ((status >> 8) & 0xff) != 0 {
+                st.failures += 1;
+            }
+            let mut fd: i32 = -1;
+            let mut i: usize = 0;
+            while i < running.len() {
+                if running[i].0 == pid {
+                    fd = running[i].1;
+                    running.remove(i);
+                    break;
+                }
+                i += 1;
+            }
+            let mut line = String::new();
+            if fd >= 0 {
+                let mut buf: [u8; 512] = [0; 512];
+                let n = unsafe { read(fd, buf.as_mut_ptr(), 512) };
+                unsafe { close(fd) };
+                if n > 0 {
+                    line = String::from_utf8_lossy(
+                        &buf[0..n as usize]).to_string();
+                }
+            }
+            let trimmed = line.trim();
+            let parts: Vec<&str> = trimmed.split(' ').collect();
+            if parts.len() == 1 && parts[0] == "hit" {
+                st.hits += 1;
+            } else if parts.len() >= 2 && parts[0] == "miss" {
+                if count_miss { st.misses += 1; }
+                if parts.len() == 3 && parts[1] == "direct" {
+                    let b = parts[2].parse::<i64>().unwrap_or(0);
+                    record_outcome(st, flags, &None, b);
+                } else if parts.len() >= 4 && parts[1] == "fallback" {
+                    let b = parts[2].parse::<i64>().unwrap_or(0);
+                    let bucket = parts[3..].join(" ");
+                    record_outcome(st, flags, &Some(bucket), b);
+                } else if parts.len() == 2 && parts[1] == "plain" {
+                } else {
+                    record_outcome(st, flags,
+                                   &Some(String::from("internal")), 0);
+                }
+            } else {
+                if count_miss { st.misses += 1; }
+                record_outcome(st, flags,
+                               &Some(String::from("internal")), 0);
+            }
+        }
+    }
+}
+
+fn file_size(path: &str) -> i64 {
+    match std::fs::metadata(path) {
+        Ok(md) => md.len() as i64,
+        Err(_) => 0,
+    }
+}
+
+// elf_undef_defined: round3 thread8 port of main.ml 1579-1655, verbatim
+fn elf_bad(path: &str, why: &str) -> ! {
+    eprintln!("error: emit-runtime: {}: {}", path, why);
+    std::process::exit(2)
+}
+fn elf_undef_defined(path: &str) -> (Vec<String>, Vec<String>) {
+    let data = match std::fs::read(path) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("error: cannot open '{}': {}", path, e);
+            std::process::exit(1); } };
+    let n = data.len();
+    if n < 64 || data[0] != 0x7f || data[1] != b'E'
+        || data[2] != b'L' || data[3] != b'F' {
+        elf_bad(path, "not an ELF file"); }
+    if data[4] != 2 { elf_bad(path, "not ELF64"); }
+    if data[5] != 1 { elf_bad(path, "not little-endian"); }
+    let u16le = |off: usize| -> i64 {
+        if off + 2 > n { elf_bad(path, "truncated ELF"); }
+        (data[off] as i64) | ((data[off + 1] as i64) << 8) };
+    let u32le = |off: usize| -> i64 {
+        if off + 4 > n { elf_bad(path, "truncated ELF"); }
+        (data[off] as i64) | ((data[off + 1] as i64) << 8)
+            | ((data[off + 2] as i64) << 16)
+            | ((data[off + 3] as i64) << 24) };
+    let u64le = |off: usize| -> i64 {
+        if off + 8 > n { elf_bad(path, "truncated ELF"); }
+        u32le(off) | (u32le(off + 4) << 32) };
+    let shoff = u64le(0x28) as usize;
+    let shentsize = u16le(0x3a) as usize;
+    let shnum = u16le(0x3c) as usize;
+    if shoff == 0 || shentsize < 64 {
+        elf_bad(path, "no section headers"); }
+    // section(i) = (type, offset, size, link, entsize)
+    let section = |i: usize| -> (i64, usize, usize, usize, usize) {
+        let off = shoff + i * shentsize;
+        (u32le(off + 4), u64le(off + 24) as usize,
+         u64le(off + 32) as usize, u32le(off + 40) as usize,
+         u64le(off + 56) as usize) };
+    let mut undef: Vec<String> = Vec::new();
+    let mut defined: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < shnum {
+        let (shtype, sh_offset, sh_size, sh_link, sh_entsize) =
+            section(i);
+        if shtype == 2 {
+            if sh_entsize < 24 {
+                elf_bad(path, "bad symtab entry size"); }
+            let (_t, str_off, str_size, _l, _e) = section(sh_link);
+            let count = sh_size / sh_entsize;
+            let mut j: usize = 0;
+            while j < count {
+                let off = sh_offset + j * sh_entsize;
+                if off + 24 > n { elf_bad(path, "truncated symtab"); }
+                let noff = u32le(off) as usize;
+                let name = if noff == 0 { String::new() } else {
+                    let start = str_off + noff;
+                    if start >= str_off + str_size || start >= n {
+                        elf_bad(path, "symbol name out of range"); }
+                    let mut stop = start;
+                    while stop < n && data[stop] != 0 { stop += 1; }
+                    if stop >= n {
+                        elf_bad(path, "unterminated symbol name"); }
+                    String::from_utf8_lossy(&data[start..stop])
+                        .to_string() };
+                let bind = (data[off + 4] >> 4) as i64;
+                let shndx = u16le(off + 6);
+                if name != "" && (bind == 1 || bind == 2) {
+                    if shndx == 0 {
+                        if !str_contains(&undef, &name) {
+                            undef.push(name); }
+                    } else if !str_contains(&defined, &name) {
+                        defined.push(name); } }
+                j += 1; } }
+        i += 1; }
+    (undef, defined)
+}
+
+
+
+fn do_emit_runtime(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
+    if pos.is_empty() {
+        eprintln!("error: emit-runtime needs at least one unit .o");
+        return 2;
+    }
+    let mut undef: Vec<String> = Vec::new();
+    let mut defined: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < pos.len() {
+        let (u, d) = elf_undef_defined(&pos[i]);
+        let mut j: usize = 0;
+        while j < u.len() {
+            if !str_contains(&undef, &u[j]) { undef.push(u[j].clone()); }
+            j += 1;
+        }
+        let mut k: usize = 0;
+        while k < d.len() {
+            if !str_contains(&defined, &d[k]) {
+                defined.push(d[k].clone());
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    let builtins = builtin_extern_set();
+    let mut wanted: Vec<String> = Vec::new();
+    let mut other: Vec<String> = Vec::new();
+    let mut i2: usize = 0;
+    while i2 < undef.len() {
+        let name = &undef[i2];
+        if name != "sa_f_main" && !str_contains(&defined, name) {
+            if str_contains(&builtins, name)
+                || name == "sa_heap_alloc" || name == "sa_heap_free"
+                || name == "sa_oom_die" {
+                wanted.push(name.clone());
+            } else {
+                other.push(name.clone());
+            }
+        }
+        i2 += 1;
+    }
+    wanted.sort();
+    other.sort();
+    let mut src = String::from("");
+    let mut wi: usize = 0;
+    while wi < wanted.len() {
+        if wanted[wi] == "mmap" {
+            src.push_str("@extern mmap(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64\n");
+        } else {
+            src.push_str(&format!("@extern {}(x: i64) -> i64\n", wanted[wi]));
+        }
+        wi += 1;
+    }
+    let dynamic = parse_link(opts);
+    // load_source equivalent: synthesized externs via a temp .sa
+    let tmp = format!("{}/sa_emit_runtime_{}.sa",
+        match std::env::var("TMPDIR") {
+            Ok(v) => v, Err(_) => String::from("/tmp") },
+        std::process::id());
+    if write_out(&tmp, &src) != 0 { return 1; }
+    let (m, _gas) = load_and_verify(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let asm = emit_asm_mode(&m, dynamic, 2, &None);
+    let code = match opt_value(opts, "o") {
+        Some(out) => write_out(&out, &asm),
+        None => { print!("{}", asm); 0 }
+    };
+    eprintln!("[emit-runtime] units={} builtins={} unresolved_nonbuiltin={}",
+              pos.len(), wanted.len(), other.len());
+    let mut oi: usize = 0;
+    while oi < other.len() {
+        eprintln!("[emit-runtime] unresolved (not a builtin, left for ld): {}",
+                  other[oi]);
+        oi += 1;
+    }
+    code
+}
+
+fn layout_align(ty: sa_types::PrimType, target_bits: i64) -> i64 {
+    match ty {
+        sa_types::PrimType::I1 | sa_types::PrimType::I8
+        | sa_types::PrimType::U8 => 1,
+        sa_types::PrimType::I16 | sa_types::PrimType::U16 => 2,
+        sa_types::PrimType::I32 | sa_types::PrimType::U32
+        | sa_types::PrimType::F32 => 4,
+        sa_types::PrimType::I64 | sa_types::PrimType::U64
+        | sa_types::PrimType::F64 | sa_types::PrimType::Blob_handle => 8,
+        sa_types::PrimType::Ptr => if target_bits == 32 { 4 } else { 8 },
+        sa_types::PrimType::V128 => 16,
+        sa_types::PrimType::Void => 1,
+    }
+}
+fn do_layout(opts: &Vec<String>) -> i64 {
+    let name = match opt_value(opts, "name") {
+        Some(n) => n,
+        None => err2(String::from("layout requires --name <TypeName>")),
+    };
+    let fields_text = match opt_value(opts, "fields") {
+        Some(f) => f,
+        None => err2(String::from(
+            "layout requires --fields <name:ty,...>")),
+    };
+    let target_bits = match opt_value(opts, "target") {
+        Some(v) if v == "32" => 32,
+        _ => 64,
+    };
+    // layout.ml parse_fields + layout + render_text/json
+    let mut names: Vec<String> = Vec::new();
+    let mut tys: Vec<sa_types::PrimType> = Vec::new();
+    let trimmed = fields_text.trim();
+    if trimmed != "" {
+        for part in trimmed.split(',') {
+            let part = part.trim();
+            match part.find(':') {
+                Some(c) => {
+                    let nm = part[0..c].trim();
+                    let ty = part[c + 1..].trim();
+                    match sa_types::parse_nominal_type(ty) {
+                        Ok((t, _)) => {
+                            names.push(String::from(nm));
+                            tys.push(t);
+                        }
+                        Err(_) => panic!(
+                            "unknown layout field type '{}'", ty),
+                    }
+                }
+                None => panic!(
+                    "layout field must be name:type, got '{}'", part),
+            }
+        }
+    }
+    let mut offset: i64 = 0;
+    let mut max_align: i64 = 1;
+    let mut offs: Vec<i64> = Vec::new();
+    let mut i: usize = 0;
+    while i < names.len() {
+        let al = layout_align(tys[i], target_bits);
+        if al > max_align { max_align = al; }
+        offset = ((offset + al - 1) / al) * al;
+        offs.push(offset);
+        offset += sa_types::prim_type_bytes(tys[i]);
+        i += 1;
+    }
+    let total = ((offset + max_align - 1) / max_align) * max_align;
+    match opt_value(opts, "format") {
+        Some(v) if v == "json" => {
+            let mut fj = String::from("");
+            let mut j: usize = 0;
+            while j < names.len() {
+                if j > 0 { fj.push_str(", "); }
+                fj.push_str(&format!(
+                    "{{\"name\":\"{}\",\"offset\":{},\"size\":{},\"align\":{}}}",
+                    names[j], offs[j],
+                    sa_types::prim_type_bytes(tys[j]),
+                    layout_align(tys[j], target_bits)));
+                j += 1;
+            }
+            println!("{{\"name\":\"{}\",\"size\":{},\"align\":{},\"target_bits\":{},\"fields\":[{}]}}",
+                     name, total, max_align, target_bits, fj);
+        }
+        _ => {
+            print!("#def {}_SIZE = {}\n", name, total);
+            let mut j: usize = 0;
+            while j < names.len() {
+                print!("#def {}_{} = +{}\n", name, names[j], offs[j]);
+                j += 1;
+            }
+        }
+    }
+    0
+}
+
+fn do_explain(pos: &Vec<String>) -> i64 {
+    if pos.is_empty() {
+        eprintln!("usage: sa explain <trap-code-or-name>");
+        return 2;
+    }
+    let arg = &pos[0];
+    let found = match arg.parse::<i64>() {
+        Ok(code) => {
+            let mut hit: Option<trap::Trap> = None;
+            for t in trap::all() {
+                if trap::code(t) == code { hit = Some(t); }
+            }
+            hit
+        }
+        Err(_) => trap::of_name(arg),
+    };
+    match found {
+        Some(t) => { println!("{}", trap::explain(t)); 0 }
+        None => {
+            eprintln!("error: unknown trap code or name '{}'", arg);
+            1
+        }
+    }
+}
+
+fn display_test_name(fname: &str) -> String {
+    let b = fname.as_bytes();
+    if b.len() >= 2 && b[0] == 34 && b[b.len() - 1] == 34 {
+        String::from(&fname[1..fname.len() - 1])
+    } else {
+        String::from(fname)
+    }
+}
+fn do_test(opts: &Vec<String>, flags: &Vec<String>,
+           pos: &Vec<String>) -> i64 {
+    let path = file_arg(pos, "test");
+    let (m, _gas) = load_and_verify(&path);
+    let filter = opt_value(opts, "filter");
+    let mut tests: Vec<syntax::FuncSig> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.sigs.len() {
+        let s = &m.sigs[i];
+        if s.fkind == sa_types::FuncKind::Test_func
+            && syntax::has_body(s) {
+            let keep = match &filter {
+                None => true,
+                Some(sub) => display_test_name(&s.fname).contains(sub),
+            };
+            if keep { tests.push(s.clone()); }
+        }
+        i += 1;
+    }
+    if str_contains(flags, "list") {
+        let mut j: usize = 0;
+        while j < tests.len() {
+            println!("{}", display_test_name(&tests[j].fname));
+            j += 1;
+        }
+        return 0;
+    }
+    // execution needs Interp.call_named: not spliced into the ASM
+    // chain yet; loud, never a fake pass.
+    eprintln!("error: test execution needs the interpreter (not spliced in sart yet); {} test(s) listed by --list", tests.len());
+    2
+}
+
+fn main() -> u8 {
+    let mut args: Vec<String> = Vec::new();
+    for a in std::env::args() { args.push(a); }
+    let mut json = false;
+    // globals (main.ml run/strip_fn_size_flag): --timing and
+    // --fn-size-warn/--fn-size-error are stripped anywhere; values
+    // ride into build-asm opts for the cache tag (fnsize= field).
+    let mut timing = false;
+    let mut fn_warn: i64 = 2000;
+    let mut fn_error: i64 = 5000;
+    let mut rest: Vec<String> = Vec::new();
+    let mut i: usize = 1;
+    while i < args.len() {
+        if args[i] == "--json" { json = true; i += 1; }
+        else if args[i] == "--timing" { timing = true; i += 1; }
+        else if args[i] == "--fn-size-warn"
+            || args[i] == "--fn-size-error" {
+            let flag = args[i].clone();
+            if i + 1 >= args.len() {
+                eprintln!("error: {} expects a positive integer threshold", flag);
+                return 2;
+            }
+            match args[i + 1].parse::<i64>() {
+                Ok(n) if n > 0 => {
+                    if flag == "--fn-size-warn" { fn_warn = n; }
+                    else { fn_error = n; }
+                }
+                _ => {
+                    eprintln!("error: {} expects a positive integer threshold (got '{}'); the fn-size guard cannot be disabled", flag, args[i + 1]);
+                    return 2;
+                }
+            }
+            i += 2;
+        }
+        else if args[i].starts_with("--fn-size-warn=")
+            || args[i].starts_with("--fn-size-error=") {
+            let eq = args[i].find('=').unwrap();
+            let flag = String::from(&args[i][0..eq]);
+            let v = String::from(&args[i][eq + 1..]);
+            match v.parse::<i64>() {
+                Ok(n) if n > 0 => {
+                    if flag == "--fn-size-warn" { fn_warn = n; }
+                    else { fn_error = n; }
+                }
+                _ => {
+                    eprintln!("error: {} expects a positive integer threshold (got '{}'); the fn-size guard cannot be disabled", flag, v);
+                    return 2;
+                }
+            }
+            i += 1;
+        }
+        else { rest.push(args[i].clone()); i += 1; }
+    }
+    if fn_warn >= fn_error {
+        eprintln!("error: fn-size thresholds must satisfy warn < error (got warn={} error={})", fn_warn, fn_error);
+        return 2;
+    }
+    if rest.is_empty() {
+        eprint!("{}", USAGE_TEXT);
+        return 2;
+    }
+    let cmd = rest[0].clone();
+    if cmd == "version" || cmd == "--version" {
+        println!("sa {}", VERSION_STRING);
+        return 0;
+    }
+    if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        print!("{}", USAGE_TEXT);
+        return 0;
+    }
+    let tail: Vec<String> = rest[1..].to_vec();
+    // legacy round4 form: build-asm <f> -o out.s --emit-obj out.o
+    // (original --emit-obj is a flag writing .o to -o/replaced ext;
+    // a following *.o that is not an existing file is taken as the
+    // object path and the .s is still written to -o if given)
+    if cmd == "build-asm" {
+        let mut legacy_obj: Option<String> = None;
+        let mut cleaned: Vec<String> = Vec::new();
+        let mut j: usize = 0;
+        while j < tail.len() {
+            if tail[j] == "--emit-obj" && j + 1 < tail.len()
+                && tail[j + 1].ends_with(".o") {
+                legacy_obj = Some(tail[j + 1].clone());
+                cleaned.push(tail[j].clone());
+                j += 2;
+            } else {
+                cleaned.push(tail[j].clone());
+                j += 1;
+            }
+        }
+        match legacy_obj {
+            Some(obj_path) => {
+                let (mut opts, mut flags, pos) = split_options(&cleaned);
+                opts.push(format!("fn-size-warn={}", fn_warn));
+                opts.push(format!("fn-size-error={}", fn_error));
+                if timing { flags.push(String::from("timing")); }
+                // write .s first (without emit-obj), then .o
+                let mut flags2: Vec<String> = Vec::new();
+                let mut k: usize = 0;
+                while k < flags.len() {
+                    if flags[k] != "emit-obj" {
+                        flags2.push(flags[k].clone());
+                    }
+                    k += 1;
+                }
+                let c1 = do_build_asm(&opts, &flags2, &pos);
+                if c1 != 0 { return c1 as u8; }
+                let mut opts2 = opts.clone();
+                opts2.push(format!("o={}", obj_path));
+                return do_build_asm(&opts2, &flags, &pos) as u8;
+            }
+            None => {
+                let (mut opts, mut flags, pos) = split_options(&tail);
+                opts.push(format!("fn-size-warn={}", fn_warn));
+                opts.push(format!("fn-size-error={}", fn_error));
+                if timing { flags.push(String::from("timing")); }
+                return do_build_asm(&opts, &flags, &pos) as u8;
+            }
+        }
+    }
+    let (opts, flags, pos) = split_options(&tail);
+    let code = match cmd.as_str() {
+        "check" => do_check(&opts, &flags, &pos, json),
+        "dump-cap" => do_dump_cap(&opts, &pos, json),
+        "emit-runtime" => do_emit_runtime(&opts, &pos),
+        "layout" => do_layout(&opts),
+        "explain" => do_explain(&pos),
+        "test" => do_test(&opts, &flags, &pos),
+        "sab-disasm" | "sab" => {
+            let path = file_arg(&pos, "sab-disasm");
+            match std::fs::read(&path) {
+                Ok(_) => {
+                    eprintln!("error: SAB support is deferred in ocaml-sci (see docs/MIGRATION.md phase 3)");
+                    1
+                }
+                Err(e) => {
+                    eprintln!("error: cannot open '{}': {}", path, e);
+                    1
+                }
+            }
+        }
+        "run" | "build" | "build-sla" | "build-js" | "build-wasm"
+        | "build-c" | "build-ll" | "emit-llvm" | "sla" | "init"
+        | "lint" => {
+            eprintln!("error: {} is not spliced in sart yet (ASM chain only: check/dump-cap/build-asm/emit-runtime/layout/explain/test --list)", cmd);
+            2
+        }
+        _ => {
+            eprintln!("error: unknown command '{}'", cmd);
+            eprint!("{}", USAGE_TEXT);
+            2
+        }
+    };
+    code as u8
+}

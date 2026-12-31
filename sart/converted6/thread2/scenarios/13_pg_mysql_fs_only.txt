@@ -1,0 +1,36 @@
+link static
+mode whole
+env xmm15 0
+sig sa_pg_connect extern 2 i64 0
+sig sa_pg_close extern 2 i64 0
+sig sa_pg_server_version extern 2 i64 0
+sig sa_pg_txn_status extern 2 i64 0
+sig sa_pg_last_sqlstate extern 2 i64 0
+sig sa_pg_last_error extern 2 i64 0
+sig sa_pg_last_error_detail extern 2 i64 0
+sig sa_pg_exec extern 2 i64 0
+sig sa_pg_result_rows extern 2 i64 0
+sig sa_pg_result_cols extern 2 i64 0
+sig sa_pg_col_name extern 2 i64 0
+sig sa_pg_col_type_oid extern 2 i64 0
+sig sa_pg_cell_is_null extern 2 i64 0
+sig sa_pg_cell_len extern 2 i64 0
+sig sa_pg_cell_copy extern 2 i64 0
+sig sa_pg_cell_i64 extern 2 i64 0
+sig sa_pg_cell_bool extern 2 i64 0
+sig sa_pg_cell_f64 extern 2 i64 0
+sig sa_pg_rows_affected extern 2 i64 0
+sig sa_pg_prepare extern 2 i64 0
+sig sa_pg_stmt_param_count extern 2 i64 0
+sig sa_pg_stmt_free extern 2 i64 0
+sig sa_pg_bind_null extern 2 i64 0
+sig sa_pg_bind_text extern 2 i64 0
+sig sa_pg_bind_i64 extern 2 i64 0
+sig sa_pg_bind_bool extern 2 i64 0
+sig sa_pg_bind_f64 extern 2 i64 0
+sig sa_pg_execute extern 2 i64 0
+sig sa_mysql_connect extern 2 i64 0
+sig sa_mysql_query extern 2 i64 0
+sig sa_mysql_prepare extern 2 i64 0
+sig sa_mysql_stmt_execute extern 2 i64 0
+sig sa_fs_dir_entries_bulk extern 2 i64 0

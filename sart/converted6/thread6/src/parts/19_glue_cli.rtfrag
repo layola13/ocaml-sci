@@ -1,0 +1,529 @@
+
+// sart round4 thread6: minimal whole-chain CLI glue (new code).
+// Pipeline: flattener::parse_file -> referee::verify (cap_contract
+// check inside, default ON) -> emit_asm_min (builtins batch1 +
+// emit_function per sig + rodata consts + tail) -> optional
+// obj_encode::encode_string for --emit-obj.
+// emit_asm_min mirrors emit_asm_to whole/static order (header, heap
+// equ, .text, sa_text_begin, emit_builtins, functions, sa_text_end,
+// .rodata f64 consts + texts + consts, gnu-stack/data/bss tail) for
+// the subset converted so far. Round5: builtins batch1+2+3 (to src
+// 56198), Alloc arms + fused peepholes, modify/alloc_st inline,
+// relax_text in obj_encode; header line byte-identical to OCaml.
+// Round6: --strip/regalloc density tier wired (strip bundle
+// overlay, slot_share/cs_preserve/pin gates, sa_regalloc post
+// pass + pro/epi stubs; see density section below).
+// NOT yet: DCE, inline, constprop, word-copy/alloc-outline/clear
+// helpers, panic stubs, dynamic/object/runtime modes, emit_builtins
+// 56199..145492 (89,294 lines) + tail stub/tui. Those hit loud
+// panics or missing-symbol link errors, never silent wrong code.
+// Default immutable + let mut.
+use std::collections::HashMap;
+
+fn env_is(name: &str, val: &str) -> bool {
+    match std::env::var(name) { Ok(v) => v == val, Err(_) => false }
+}
+fn env_set(name: &str) -> bool {
+    match std::env::var(name) { Ok(v) => v != "" && v != "0", Err(_) => false }
+}
+// ---- strip/regalloc density tier (round6) ----
+// OCaml bin/main.ml strip_density_reexec (3642-3663): --strip
+// re-execs with the density bundle in env (explicit user env
+// wins; SA_STRIP_DENSITY present = already re-execed, no
+// bundle; SA_XMM15_ZERO excluded for --object/--runtime/
+// --link=dynamic).  rattle std has no set_var, so the bundle is
+// an explicit overlay threaded through eff_* lookups; every
+// bundle-affected read in this chain goes through eff_*
+// (emit_function opts are caller-passed, imm32 static is
+// settable, builtins xmm15 is an env-struct field, sa_regalloc
+// gates are RaCfg fields).  SA_FUNCTION_SECTIONS only affects
+// --object mode (emit_asm 146251) and SA_INLINE_MAX_BODY the
+// inline pass (identity in this chain): both bundle-set here
+// for fidelity, no whole-mode effect, differential-verified.
+fn bundle_default(name: &str, xmm_excluded: bool) -> Option<String> {
+    match name {
+        "SA_STRIP_DENSITY" => Some(String::from("1")),
+        "SA_REGALLOC" => Some(String::from("1")),
+        "SA_SLOT_SHARE" => Some(String::from("1")),
+        "SA_IMM32_MOV" => Some(String::from("1")),
+        "SA_ALLOC_DIE" => Some(String::from("1")),
+        "SA_MEMCPY_CALL" => Some(String::from("1")),
+        "SA_FUNCTION_SECTIONS" => Some(String::from("1")),
+        "SA_INLINE_MAX_BODY" => Some(String::from("32")),
+        "SA_XMM15_ZERO" => if xmm_excluded { None }
+            else { Some(String::from("1")) },
+        _ => None,
+    }
+}
+fn eff_var(name: &str, strip: bool, xmm_excluded: bool)
+    -> Option<String> {
+    match std::env::var(name) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            if strip && !env_present("SA_STRIP_DENSITY") {
+                bundle_default(name, xmm_excluded)
+            } else { None }
+        }
+    }
+}
+fn env_present(name: &str) -> bool {
+    match std::env::var(name) { Ok(_) => true, Err(_) => false }
+}
+fn eff_is(name: &str, val: &str, strip: bool, xmm_excluded: bool)
+    -> bool {
+    match eff_var(name, strip, xmm_excluded) {
+        Some(v) => v == val, None => false,
+    }
+}
+// Sa_regalloc.cs_preserve_all (sa_regalloc.ml 50-55)
+fn ra_cs_preserve(strip: bool, xmm_excluded: bool) -> bool {
+    if env_is("SA_CS_PRESERVE", "0") { false }
+    else if env_is("SA_CS_PRESERVE", "1") { true }
+    else { eff_is("SA_REGALLOC", "1", strip, xmm_excluded) }
+}
+// Emit_asm.cs_preserve_all (emit_asm.ml 685)
+fn emit_cs_preserve(strip: bool, xmm_excluded: bool) -> bool {
+    ra_cs_preserve(strip, xmm_excluded)
+        && (eff_is("SA_REGALLOC", "1", strip, xmm_excluded)
+            || env_is("SA_CS_PRESERVE", "1"))
+}
+fn ra_cfg(strip: bool, xmm_excluded: bool) -> sa_regalloc::RaCfg {
+    let mut c = sa_regalloc::ra_cfg_default();
+    c.cs_preserve = ra_cs_preserve(strip, xmm_excluded);
+    c.xmm15_zero = eff_is("SA_XMM15_ZERO", "1", strip, xmm_excluded);
+    c.zero_pair = !env_is("SA_ZERO_PAIR", "0");
+    c.regalloc_xz_off = env_is("SA_REGALLOC_XZ", "0");
+    c.retarget_far = !env_is("SA_RETARGET_FAR", "0");
+    c.cs_frame = !env_is("SA_CS_FRAME", "0");
+    c.promote = !env_is("SA_REGALLOC_PROMOTE", "0");
+    c.cs_promote = !env_is("SA_CS_PROMOTE", "0");
+    c.cs_min_gain = match std::env::var("SA_CS_MIN_GAIN") {
+        Ok(v) => match v.parse::<i64>() { Ok(x) => x, Err(_) => 6 },
+        Err(_) => 6,
+    };
+    c.dead = !env_is("SA_DEAD", "0");
+    c.remat = !env_is("SA_REMAT", "0");
+    c.noframe = !env_is("SA_NOFRAME", "0");
+    c.rsp_frame = !env_is("SA_RSP_FRAME", "0");
+    c.frame_sort = !env_is("SA_FRAME_SORT", "0");
+    c.frame_shrink = !env_is("SA_FRAME_SHRINK", "0");
+    c.peep = !env_is("SA_PEEP", "0");
+    c.imm32_zx = !env_is("SA_IMM32_ZX", "0");
+    c.xchg = !env_is("SA_XCHG", "0");
+    c.lea_peep = !env_is("SA_LEA_PEEP", "0");
+    c.dup_cond = !env_is("SA_DUP_COND", "0");
+    c.push_imm = !env_is("SA_PUSH_IMM", "0");
+    c.abs32_k = env_is("SA_ABS32_K", "1");
+    c.epi_stub = !env_is("SA_EPI_STUB", "0");
+    c.pro_stub = !env_is("SA_PRO_STUB", "0");
+    c.narrow = !env_is("SA_NARROW", "0");
+    c
+}
+fn heap_bytes() -> i64 {
+    match std::env::var("SA_HEAP_MB") {
+        Ok(v) if v != "" => {
+            match v.parse::<i64>() {
+                Ok(mb) if mb >= 4 && mb <= 8192 => mb * 1048576,
+                _ => panic!("SA_HEAP_MB must be an integer in 4..8192, got {}", v),
+            }
+        }
+        _ => 268435456,
+    }
+}
+
+// pure_callees closure (emit_asm_to): defined Normal/Exported callee
+// whose transitive closure has no extern/unknown/indirect/native call
+// preserves caller pins. Duplicate-name conservative.
+fn pure_callees(m: &syntax::Module) -> HashMap<String, bool> {
+    let mut impure: HashMap<String, bool> = HashMap::new();
+    let mut callers: HashMap<String, Vec<String>> = HashMap::new();
+    let mut si: usize = 0;
+    while si < m.sigs.len() {
+        let fsig = &m.sigs[si];
+        let candidate = syntax::has_body(fsig)
+            && (fsig.fkind == sa_types::FuncKind::Normal
+                || fsig.fkind == sa_types::FuncKind::Exported);
+        if !candidate {
+            impure.insert(fsig.fname.clone(), true);
+        } else {
+            let (lo, hi) = syntax::func_range(m, fsig);
+            let mut i = lo;
+            while i < hi {
+                match &m.insts[i as usize].body {
+                    syntax::Body::Call_indirect { .. }
+                    | syntax::Body::Native(_) => {
+                        impure.insert(fsig.fname.clone(), true);
+                    }
+                    syntax::Body::Call { func, .. } => {
+                        let ok = match syntax::find_sig(m, func) {
+                            Some(cs) => syntax::has_body(&cs)
+                                && (cs.fkind == sa_types::FuncKind::Normal
+                                    || cs.fkind == sa_types::FuncKind::Exported),
+                            None => false,
+                        };
+                        if ok {
+                            match callers.get_mut(func) {
+                                Some(v) => v.push(fsig.fname.clone()),
+                                None => {
+                                    callers.insert(func.clone(),
+                                        vec![fsig.fname.clone()]);
+                                }
+                            }
+                        } else {
+                            impure.insert(fsig.fname.clone(), true);
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        si += 1;
+    }
+    let mut queue: Vec<String> = Vec::new();
+    for (k, _) in impure.iter() { queue.push(k.clone()); }
+    while queue.len() > 0 {
+        let n = queue.pop().unwrap();
+        let cs = match callers.get(&n) {
+            Some(v) => v.clone(),
+            None => Vec::new(),
+        };
+        let mut i: usize = 0;
+        while i < cs.len() {
+            if !impure.contains_key(&cs[i]) {
+                impure.insert(cs[i].clone(), true);
+                queue.push(cs[i].clone());
+            }
+            i += 1;
+        }
+    }
+    let mut pure: HashMap<String, bool> = HashMap::new();
+    let mut si2: usize = 0;
+    while si2 < m.sigs.len() {
+        let fsig = &m.sigs[si2];
+        let candidate = syntax::has_body(fsig)
+            && (fsig.fkind == sa_types::FuncKind::Normal
+                || fsig.fkind == sa_types::FuncKind::Exported);
+        if candidate && !impure.contains_key(&fsig.fname) {
+            pure.insert(fsig.fname.clone(), true);
+        }
+        si2 += 1;
+    }
+    pure
+}
+
+fn shipping_opts(m: &syntax::Module, strip: bool,
+                 xmm_excluded: bool) -> emit_function::EmitOpts {
+    let mut o = emit_function::emit_opts_default();
+    o.alloc_inline = !env_set("SA_NO_ALLOC_INLINE");
+    o.flush_elide = !env_set("SA_NO_FLUSH_ELIDE");
+    o.modify_inline = !env_set("SA_NO_MODIFY_INLINE");
+    o.tick_dec_mem = !env_is("SA_TICK_DEC_MEM", "0");
+    o.word_copy = !env_is("SA_WORD_COPY", "0");
+    o.exn_check = !env_is("SA_EXN_CHECK", "0");
+    o.bool_tag = !env_is("SA_BOOL_TAG", "0");
+    o.alloc_st_mode = if env_set("SA_NO_ALLOC_ST_INLINE") {
+        emit_function::AllocStMode::Off
+    } else if env_is("SA_ALLOC_ST_INLINE", "all")
+        || env_is("SA_ALLOC_ST_INLINE", "1") {
+        emit_function::AllocStMode::All
+    } else if env_is("SA_ALLOC_ST_INLINE", "loop") {
+        emit_function::AllocStMode::Loop
+    } else if env_is("SA_ALLOC_ST_INLINE", "off")
+        || env_is("SA_ALLOC_ST_INLINE", "0") {
+        emit_function::AllocStMode::Off
+    } else { emit_function::AllocStMode::Hot };
+    emit_function::set_alloc_st_census_on(env_set("SA_ALLOC_ST_CENSUS"));
+    emit_function::alloc_st_census_reset();
+    o.alloc_die_on = eff_is("SA_ALLOC_DIE", "1", strip, xmm_excluded);
+    o.zero_elide_on = !env_is("SA_ZERO_ELIDE", "0")
+        && (eff_is("SA_REGALLOC", "1", strip, xmm_excluded)
+            || env_is("SA_ZERO_ELIDE", "1"));
+    o.mem2reg_on = !env_is("SA_MEM2REG", "0");
+    o.index_fusion_on = !env_is("SA_INDEX_FUSION", "0");
+    o.heap_bytes = heap_bytes();
+    o.imm32_mov_on = eff_is("SA_IMM32_MOV", "1", strip, xmm_excluded);
+    o.memcpy_call_on = eff_is("SA_MEMCPY_CALL", "1", strip, xmm_excluded);
+    // density gates previously unwired (round6): slot_share
+    // (emit_asm 4467), cs_preserve (685), pins (4144-4160)
+    o.slot_share = eff_is("SA_SLOT_SHARE", "1", strip, xmm_excluded);
+    o.cs_preserve_all = emit_cs_preserve(strip, xmm_excluded);
+    o.no_regalloc = env_is("SA_NO_REGALLOC", "1");
+    o.pin_across_only = env_is("SA_PIN_ACROSS", "1")
+        && eff_is("SA_REGALLOC", "1", strip, xmm_excluded);
+    o.pin_census = env_is("SA_PIN_CENSUS", "1");
+    o.pure_callees = pure_callees(m);
+    o
+}
+
+fn emit_asm_min(m: &syntax::Module, strip: bool,
+                xmm_excluded: bool) -> String {
+    let opts = shipping_opts(m, strip, xmm_excluded);
+    emit_function::set_imm32_mov_on(opts.imm32_mov_on);
+    let mut buf = String::from("");
+    buf.push_str("# generated by ocaml-sci (sa build-asm) -- do not edit\n");
+    buf.push_str("    .intel_syntax noprefix\n");
+    buf.push_str(&format!("    .equ SA_HEAP_BYTES, {}\n", heap_bytes()));
+    buf.push_str("    .text\n");
+    buf.push_str("sa_text_begin:\n");
+    // builtins batch1 env from module sigs + called set
+    let mut bsigs: Vec<builtins::Sig> = Vec::new();
+    let mut si: usize = 0;
+    while si < m.sigs.len() {
+        let s = &m.sigs[si];
+        bsigs.push(builtins::Sig {
+            name: s.fname.clone(),
+            has_body: syntax::has_body(s),
+            nparams: s.params.len() as i64,
+            void: s.return_ty == sa_types::PrimType::Void,
+            fallible: s.return_fallible,
+        });
+        si += 1;
+    }
+    let mut called: Vec<String> = Vec::new();
+    let mut ii: usize = 0;
+    while ii < m.insts.len() {
+        match &m.insts[ii].body {
+            syntax::Body::Call { func, .. } => {
+                if !called.contains(func) { called.push(func.clone()); }
+            }
+            _ => {}
+        }
+        ii += 1;
+    }
+    let env = builtins::make_env(bsigs, called, false, false,
+        eff_is("SA_XMM15_ZERO", "1", strip, xmm_excluded),
+        String::from("sa_f_main"));
+    builtins::emit_batch1(&mut buf, &env);
+    builtins::emit_batch2(&mut buf, &env);
+    builtins::emit_batch3(&mut buf, &env);
+    // functions (whole mode: every has_body sig; DCE not converted)
+    // density: Sa_regalloc.enabled() post pass per function
+    // (emit_asm_to 146265-146285), pro/epi stubs at module end
+    // (146326-146356, whole mode: no COMDAT wrapper)
+    let regalloc = eff_is("SA_REGALLOC", "1", strip, xmm_excluded);
+    let base_cfg = ra_cfg(strip, xmm_excluded);
+    let mut ra_state = sa_regalloc::ra_state_new();
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let mut fi: usize = 0;
+    while fi < m.sigs.len() {
+        let fsig = m.sigs[fi].clone();
+        if syntax::has_body(&fsig) {
+            emit_function::reset_sa_regalloc_areas();
+            let (txt, new_texts) =
+                emit_function::emit_function(m, &fsig, texts, &opts);
+            texts = new_texts;
+            if regalloc {
+                let mut cfg = base_cfg.clone();
+                cfg.areas = emit_function::sa_regalloc_areas();
+                cfg.ret_void = !env_is("SA_RET_VOID", "0")
+                    && fsig.fkind == sa_types::FuncKind::Normal
+                    && fsig.return_ty == sa_types::PrimType::Void
+                    && !fsig.return_fallible
+                    && fsig.fname != "main";
+                let opt = sa_regalloc::optimize(&cfg, &mut ra_state,
+                                                &txt);
+                buf.push_str(&opt);
+            } else {
+                buf.push_str(&txt);
+            }
+        }
+        fi += 1;
+    }
+    // pro/epi stubs, sorted by key (emit_asm_to 146326-146356)
+    let mut pro_keys: Vec<String> = Vec::new();
+    for (k, _) in ra_state.pro_stubs.iter() { pro_keys.push(k.clone()); }
+    pro_keys.sort();
+    let mut ki: usize = 0;
+    while ki < pro_keys.len() {
+        let cs = ra_state.pro_stubs[&pro_keys[ki]].clone();
+        buf.push_str(&format!("sa_pr_{}:\n", pro_keys[ki]));
+        let mut ci: usize = 0;
+        while ci < cs.len() {
+            buf.push_str(&format!("    push {}\n", cs[ci]));
+            ci += 1;
+        }
+        buf.push_str("    push rbp\n");
+        buf.push_str("    mov rbp, rsp\n");
+        buf.push_str(&format!("    push qword ptr [rsp+{}]\n",
+                              8 * (cs.len() as i64 + 1)));
+        buf.push_str("    ret\n");
+        ki += 1;
+    }
+    let mut epi_keys: Vec<String> = Vec::new();
+    for (k, _) in ra_state.epi_stubs.iter() { epi_keys.push(k.clone()); }
+    epi_keys.sort();
+    ki = 0;
+    while ki < epi_keys.len() {
+        let seq = ra_state.epi_stubs[&epi_keys[ki]].clone();
+        buf.push_str(&format!("sa_ep_{}:\n", epi_keys[ki]));
+        let mut ci: usize = 0;
+        while ci < seq.len() {
+            if seq[ci] == "L" {
+                buf.push_str("    leave\n");
+            } else if seq[ci] == "bp" {
+                buf.push_str("    pop rbp\n");
+            } else {
+                buf.push_str(&format!("    pop {}\n", seq[ci]));
+            }
+            ci += 1;
+        }
+        buf.push_str("    ret\n");
+        ki += 1;
+    }
+    buf.push_str("sa_text_end:\n");
+    buf.push_str("    .section .rodata\n");
+    buf.push_str("    .p2align 3\n");
+    buf.push_str("sa_f64_pow63:\n");
+    buf.push_str(&format!("    .quad {}\n",
+        9223372036854775808.0f64.to_bits() as i64));
+    buf.push_str("sa_f64_absmask:\n");
+    buf.push_str("    .quad 0x7fffffffffffffff\n");
+    buf.push_str("sa_f64_ten:\n");
+    buf.push_str(&format!("    .quad {}\n", 10.0f64.to_bits() as i64));
+    // text literals: OCaml iterates a Hashtbl (order unspecified);
+    // sort by label for determinism (labels carry the index).
+    let mut text_rows: Vec<(String, String)> = Vec::new();
+    for (s, label) in texts.iter() {
+        text_rows.push((label.clone(), s.clone()));
+    }
+    text_rows.sort();
+    let mut ti: usize = 0;
+    while ti < text_rows.len() {
+        buf.push_str(&format!("{}:\n", text_rows[ti].0));
+        buf.push_str(&format!("    .ascii \"{}\"\n",
+            builtins::escape_ascii(&text_rows[ti].1)));
+        buf.push_str("    .byte 0\n");
+        ti += 1;
+    }
+    // consts (whole/static: no COMDAT alias, no DCE filter)
+    let mut ci: usize = 0;
+    while ci < m.consts.len() {
+        let c = &m.consts[ci];
+        buf.push_str(&format!("sa_const_{}:\n",
+            emit_function::sanitize(&c.cname)));
+        if c.ckind == syntax::ConstKind::VTable {
+            let mut vi: usize = 0;
+            while vi < c.vtable_slots.len() {
+                let fname = &c.vtable_slots[vi].1;
+                let lbl = match syntax::find_sig(m, fname) {
+                    Some(fs) if syntax::has_body(&fs)
+                        || syntax::is_export_decl(&fs) =>
+                        emit_function::fn_label_in(&None, &fs),
+                    _ => emit_function::sanitize(fname),
+                };
+                buf.push_str(&format!("    .quad {}\n", lbl));
+                vi += 1;
+            }
+        } else {
+            buf.push_str(&format!("    .ascii \"{}\"\n",
+                builtins::escape_ascii(&c.cbytes)));
+            match c.crepeat_count {
+                Some(n) => {
+                    let b = match c.crepeat_byte { Some(x) => x, None => 0 };
+                    buf.push_str(&format!("    .fill {}, 1, {}\n", n, b));
+                }
+                None => {}
+            }
+        }
+        ci += 1;
+    }
+    buf.push_str(TAIL_ASM);
+    buf
+}
+
+fn load_and_verify(path: &str) -> syntax::Module {
+    let extra: Vec<String> = Vec::new();
+    let m = flattener::parse_file(&extra, None, None, path);
+    let _total = referee::verify(&m);
+    m
+}
+
+fn usage() -> ! {
+    eprintln!("usage: sa build-asm <file.sa> [-o out.s] [--emit-obj out.o] [--strip]");
+    eprintln!("       sa check <file.sa>");
+    std::process::exit(2)
+}
+
+fn main() -> u8 {
+    let mut raw_args: Vec<String> = Vec::new();
+    for a in std::env::args() { raw_args.push(a); }
+    // --strip anywhere in argv (strip_density_reexec): bundle
+    // overlay on, token removed; xmm15 excluded when an
+    // object/runtime/dynamic token is present
+    let mut strip = false;
+    let mut xmm_excluded = false;
+    let mut args: Vec<String> = Vec::new();
+    let mut ai: usize = 0;
+    while ai < raw_args.len() {
+        if raw_args[ai] == "--strip" {
+            strip = true;
+        } else {
+            if raw_args[ai] == "--object" || raw_args[ai] == "--runtime"
+                || raw_args[ai] == "--link=dynamic" {
+                xmm_excluded = true;
+            }
+            args.push(raw_args[ai].clone());
+        }
+        ai += 1;
+    }
+    if args.len() < 3 { usage(); }
+    let cmd = args[1].clone();
+    if cmd == "check" {
+        let m = load_and_verify(&args[2]);
+        println!("ok sigs={} consts={} insts={}",
+            m.sigs.len(), m.consts.len(), m.insts.len());
+        return 0;
+    }
+    if cmd != "build-asm" { usage(); }
+    let file = args[2].clone();
+    let mut out_path: Option<String> = None;
+    let mut obj_path: Option<String> = None;
+    let mut i: usize = 3;
+    while i < args.len() {
+        if args[i] == "-o" && i + 1 < args.len() {
+            out_path = Some(args[i + 1].clone());
+            i += 2;
+        } else if args[i] == "--emit-obj" && i + 1 < args.len() {
+            obj_path = Some(args[i + 1].clone());
+            i += 2;
+        } else {
+            eprintln!("unknown argument: {}", args[i]);
+            usage();
+        }
+    }
+    let m = load_and_verify(&file);
+    let asm = emit_asm_min(&m, strip, xmm_excluded);
+    match &out_path {
+        Some(p) => {
+            match std::fs::write(p, &asm) {
+                Ok(_) => {}
+                Err(e) => { eprintln!("write {}: {}", p, e); return 1; }
+            }
+        }
+        None => { print!("{}", asm); }
+    }
+    match &obj_path {
+        Some(p) => {
+            match obj_encode::encode_string(&asm) {
+                Ok(bytes) => {
+                    match std::fs::write(p, &bytes) {
+                        Ok(_) => {
+                            eprintln!("emit-obj {} bytes={}", p, bytes.len());
+                        }
+                        Err(e) => {
+                            eprintln!("write {}: {}", p, e);
+                            return 1;
+                        }
+                    }
+                }
+                Err(why) => {
+                    eprintln!("emit-obj rejected: {}", why);
+                    return 1;
+                }
+            }
+        }
+        None => {}
+    }
+    0
+}

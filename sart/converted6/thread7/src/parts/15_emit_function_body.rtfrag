@@ -1,0 +1,2709 @@
+// sart round3 thread3/8: emit_function main body subset.
+// Source: sart-wt/lib/emit_asm.ml emit_function 3565-6288 (2724 lines).
+// Round2 thread4 already turned info_of/alloc_slot/assign_slots
+// (3631-3675) + fnctx/pin machine; that core is reused here adapted
+// to the REAL syntax ADT (round2 thread1 syntax.rt/sa_types.rt,
+// copied verbatim into src/) instead of thread4 stubs.
+// Newly translated this round (faithful, source line refs inline):
+//   collect_regs_in_inst 1837-1888, inst_reads_writes 1896-1961,
+//   load/store helpers 644-930 subset, fn_label_in 140-148,
+//   prescan 3675-4091 (fallible/set_ty/loop_bonus/alloc_st_selected/
+//   counters/caches/fused type+count walk incl. duplicate type pass/
+//   status slots/stack areas/frame), is_alloc_root base 4123-4142,
+//   pin selection 4143-4338, label_dirty dataflow 4339-4476,
+//   SA_SLOT_SHARE 4477-4577, ctx+prologue 4578-4615,
+//   next_label_mem/emit_cond_jump/clear_*/cmp_dead_after/pending
+//   helpers 4616-4801, scan_reload_hint 2113-2135,
+//   main-loop dispatch subset 5788-6288 (Load/Store/atomics/Fence/
+//   Borrow/Move/Release/Assign/Ptr_add/Jmp/Br/Br_null/Call_indirect/
+//   Try/Early_return/Panic/Panic_msg/Return/casts/no-ops/Assert_pred/
+//   Memcpy/Memmove/Memset/Rdtsc/Va_op/Label/Native) + epilogue.
+// Stubs (marked STUB, panic if hit): head passes inline/mem2reg/cse/
+//   mirror/index/coalesce/tmp_color/move_elide + constprop (identity),
+//   Release_prov.extend, Alloc arm, Op arm (emit_op, other thread),
+//   Call arm (emit_call/modify/alloc_st inline), fused peepholes
+//   4802-5787 except pending flush at terminators.
+// Env flags (SA_*) become EmitOpts bools passed by caller (thread4
+// precedent); defaults = shipping caliber. Immutable by default;
+// let mut only where OCaml had ref/mutable/Hashtbl/while counters.
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use crate::sa_types::*;
+use crate::syntax::*;
+
+
+
+#[derive(Clone, Drop)]
+pub struct RegInfo {
+    pub slot: String, pub ty: PrimType, pub defs: i64, pub uses: i64, pub br_uses: i64,
+    pub hinted: bool, pub pin: String, pub loop_bonus: i64,
+}
+pub fn reg_info_new() -> RegInfo {
+    RegInfo { slot: String::from(""), ty: PrimType::I64, defs: 0, uses: 0,
+              br_uses: 0, hinted: false, pin: String::from(""), loop_bonus: 0 }
+}
+
+// Stub for Obj_parse.line_sink: records context + flushed chunks.
+#[derive(Clone, Drop)]
+pub struct LineSink { context: String, chunks: Vec<String> }
+
+#[derive(Drop)]
+pub enum OutSink { Text(String), Structured(String, LineSink) }
+
+pub fn out_add_string(out: &mut OutSink, s: &str) {
+    match out { OutSink::Text(b) => b.push_str(s), OutSink::Structured(b, _) => b.push_str(s) }
+}
+pub fn out_add_char(out: &mut OutSink, c: char) {
+    match out { OutSink::Text(b) => b.push(c), OutSink::Structured(b, _) => b.push(c) }
+}
+pub fn flush_out(out: &mut OutSink, context: &str) {
+    match out {
+        OutSink::Text(_) => {}
+        OutSink::Structured(b, sk) => {
+            if b.len() > 0 {
+                sk.context = String::from(context);
+                let chunk = b.clone();
+                sk.chunks.push(chunk);
+                b.clear();
+            }
+        }
+    }
+}
+
+
+#[derive(Drop)]
+pub struct FnCtx {
+    pub buf: OutSink,
+    pub fsig: FuncSig,
+    pub reg_info: HashMap<String, RegInfo>,
+    pub texts: HashMap<String, String>,
+    pub fallible_regs: HashMap<String, bool>,   // OCaml: mutable field
+    pub tmp_counter: i64,                        // OCaml: mutable field
+    pub dynamic: bool,
+    pub object_mode: bool,
+    pub alloc_inline: bool,
+    pub alloc_outline: i64,
+    pub clear_outline: i64,
+    pub flush_elide: bool,
+    pub modify_inline: bool,
+    pub tick_dec_mem: bool,
+    pub word_copy: bool,
+    pub exn_check: bool,
+    pub bool_tag: bool,
+    pub rax_cache: Option<String>,               // OCaml: mutable option field
+    pub pins: Vec<(String, String)>,
+    pub dirty_pins: HashMap<String, bool>,       // OCaml: (string,unit) set
+    pub stale_pins: HashMap<String, bool>,
+    pub reload_hint: HashMap<String, bool>,      // OCaml: mutable, wholesale replaced
+    pub label_dirty: HashMap<String, i64>,
+    pub label_prefix: String,
+    pub ret_label_str: String,
+    pub scratch: Vec<u8>,                        // OCaml: Bytes.t 24
+    pub const_labels: Option<HashMap<String, String>>, // OCaml: table option ref
+}
+
+pub fn is_name_byte(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 46
+}
+pub fn sanitize(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut clean = true;
+    let mut i: usize = 0;
+    while i < bytes.len() { if !is_name_byte(bytes[i]) { clean = false; } i += 1; }
+    if clean { String::from(s) } else {
+        let mut out = String::from("");
+        let mut j: usize = 0;
+        while j < bytes.len() {
+            if is_name_byte(bytes[j]) { out.push(bytes[j] as char); } else { out.push('_'); }
+            j += 1;
+        }
+        out
+    }
+}
+
+// OCaml: let const_alias = Hashtbl.create 64 (module global)
+static CONST_ALIAS: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn const_sym(n: &str) -> String {
+    let g = CONST_ALIAS.lock();
+    match g.get(n) { Some(l) => l.clone(), None => String::from("sa_const_") + &sanitize(n) }
+}
+pub fn const_ref_label(ctx: &mut FnCtx, n: &str) -> String {
+    if ctx.const_labels.is_none() { ctx.const_labels = Some(HashMap::new()); }
+    let tbl = match ctx.const_labels.as_mut() { Some(t) => t, None => panic!("const_labels") };
+    match tbl.get(n) {
+        Some(l) => l.clone(),
+        None => { let l = const_sym(n); tbl.insert(String::from(n), l.clone()); l }
+    }
+}
+
+pub fn fresh_id(ctx: &mut FnCtx) -> i64 { ctx.tmp_counter += 1; ctx.tmp_counter }
+pub fn emit(ctx: &mut FnCtx, s: &str) { out_add_string(&mut ctx.buf, s); out_add_char(&mut ctx.buf, '\n'); }
+pub fn emit2(ctx: &mut FnCtx, a: &str, b: &str) {
+    out_add_string(&mut ctx.buf, a); out_add_string(&mut ctx.buf, b); out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit3(ctx: &mut FnCtx, a: &str, b: &str, c: &str) {
+    out_add_string(&mut ctx.buf, a); out_add_string(&mut ctx.buf, b);
+    out_add_string(&mut ctx.buf, c); out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit4(ctx: &mut FnCtx, a: &str, b: &str, c: &str, d: &str) {
+    out_add_string(&mut ctx.buf, a); out_add_string(&mut ctx.buf, b);
+    out_add_string(&mut ctx.buf, c); out_add_string(&mut ctx.buf, d);
+    out_add_char(&mut ctx.buf, '\n');
+}
+
+// fill_digits: m <= 0 accumulator, writes into scratch ending at 24.
+pub fn fill_digits(b: &mut Vec<u8>, pos: i64, m: i64) -> i64 {
+    if m == 0 { pos } else {
+        b[(pos - 1) as usize] = (48 - (m % 10)) as u8;
+        fill_digits(b, pos - 1, m / 10)
+    }
+}
+pub fn add_int(ctx: &mut FnCtx, n: i64) {
+    let pos = if n == 0 { ctx.scratch[23] = 48; 23 }
+        else {
+            let p = fill_digits(&mut ctx.scratch, 24, if n > 0 { -n } else { n });
+            if n < 0 { ctx.scratch[(p - 1) as usize] = 45; p - 1 } else { p }
+        };
+    let mut i = pos;
+    while i < 24 { let c = ctx.scratch[i as usize] as char; out_add_char(&mut ctx.buf, c); i += 1; }
+}
+pub fn add_int64(ctx: &mut FnCtx, n: i64) {
+    if n >= -4611686018427387904 && n <= 4611686018427387903 { add_int(ctx, n); }
+    else { let s = n.to_string(); out_add_string(&mut ctx.buf, &s); }
+}
+pub fn emit_fresh(ctx: &mut FnCtx, pre: &str, hint: &str, id: i64, post: &str) {
+    out_add_string(&mut ctx.buf, pre);
+    let lp = ctx.label_prefix.clone();
+    out_add_string(&mut ctx.buf, &lp);
+    out_add_string(&mut ctx.buf, hint);
+    out_add_char(&mut ctx.buf, '_');
+    add_int(ctx, id);
+    out_add_string(&mut ctx.buf, post);
+    out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit_imm64(ctx: &mut FnCtx, prefix: &str, n: i64) {
+    out_add_string(&mut ctx.buf, prefix); add_int64(ctx, n); out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit_imm(ctx: &mut FnCtx, prefix: &str, n: i64) {
+    out_add_string(&mut ctx.buf, prefix); add_int(ctx, n); out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit_imm64_3(ctx: &mut FnCtx, a: &str, b: &str, c: &str, n: i64) {
+    out_add_string(&mut ctx.buf, a); out_add_string(&mut ctx.buf, b);
+    out_add_string(&mut ctx.buf, c); add_int64(ctx, n); out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit_imm_3(ctx: &mut FnCtx, a: &str, b: &str, c: &str, n: i64) {
+    out_add_string(&mut ctx.buf, a); out_add_string(&mut ctx.buf, b);
+    out_add_string(&mut ctx.buf, c); add_int(ctx, n); out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit_imm_sfx(ctx: &mut FnCtx, prefix: &str, n: i64, suffix: &str) {
+    out_add_string(&mut ctx.buf, prefix); add_int(ctx, n);
+    out_add_string(&mut ctx.buf, suffix); out_add_char(&mut ctx.buf, '\n');
+}
+
+pub fn slot_op(ctx: &mut FnCtx, name: &str) -> String {
+    let slot = match ctx.reg_info.get(name) { Some(info) => info.slot.clone(), None => String::from("") };
+    if slot == "" {
+        emit2(ctx, "    # WARNING: unallocated slot for ", name);
+        String::from("[rbp0]")
+    } else { slot }
+}
+pub fn status_slot_name(r: &str) -> String { String::from(r) + "\0status" }
+pub fn pin_of(ctx: &FnCtx, name: &str) -> Option<String> {
+    match ctx.reg_info.get(name) {
+        Some(info) => if info.pin != "" { Some(info.pin.clone()) } else { None },
+        None => None,
+    }
+}
+
+// Pin state machine. OCaml iterates ctx.pins (list) mutating tables;
+// rattle: index loop, clone the (name,pin) pair, then mutate ctx freely.
+pub fn flush_pins(ctx: &mut FnCtx) {
+    let mut i: usize = 0;
+    while i < ctx.pins.len() {
+        let (name, pin) = ctx.pins[i].clone();
+        if ctx.dirty_pins.contains_key(&name) && !ctx.stale_pins.contains_key(&name) {
+            out_add_string(&mut ctx.buf, "    mov ");
+            let s = slot_op(ctx, &name);
+            out_add_string(&mut ctx.buf, &s);
+            out_add_string(&mut ctx.buf, ", ");
+            out_add_string(&mut ctx.buf, &pin);
+            out_add_char(&mut ctx.buf, '\n');
+            ctx.dirty_pins.remove(&name);
+        }
+        i += 1;
+    }
+}
+pub fn invalidate_pins(ctx: &mut FnCtx) {
+    let mut i: usize = 0;
+    while i < ctx.pins.len() {
+        let (name, pin) = ctx.pins[i].clone();
+        ctx.dirty_pins.remove(&name);
+        if ctx.reload_hint.contains_key(&name) {
+            ctx.stale_pins.remove(&name);
+            out_add_string(&mut ctx.buf, "    mov ");
+            out_add_string(&mut ctx.buf, &pin);
+            out_add_string(&mut ctx.buf, ", ");
+            let s = slot_op(ctx, &name);
+            out_add_string(&mut ctx.buf, &s);
+            out_add_char(&mut ctx.buf, '\n');
+        } else { ctx.stale_pins.insert(name, true); }
+        i += 1;
+    }
+    ctx.reload_hint = HashMap::new();
+}
+pub fn reload_stale_pins(ctx: &mut FnCtx) {
+    let mut i: usize = 0;
+    while i < ctx.pins.len() {
+        let (name, pin) = ctx.pins[i].clone();
+        if ctx.stale_pins.contains_key(&name) {
+            ctx.stale_pins.remove(&name);
+            out_add_string(&mut ctx.buf, "    mov ");
+            out_add_string(&mut ctx.buf, &pin);
+            out_add_string(&mut ctx.buf, ", ");
+            let s = slot_op(ctx, &name);
+            out_add_string(&mut ctx.buf, &s);
+            out_add_char(&mut ctx.buf, '\n');
+        }
+        i += 1;
+    }
+    ctx.reload_hint = HashMap::new();
+}
+pub fn merge_pins(ctx: &mut FnCtx) { flush_pins(ctx); reload_stale_pins(ctx); }
+pub fn branch_merge_pins(ctx: &mut FnCtx) { reload_stale_pins(ctx); }
+pub fn label_merge_pins(ctx: &mut FnCtx, l: &str) {
+    if ctx.stale_pins.len() > 0 { merge_pins(ctx); }
+    let mask = match ctx.label_dirty.get(l) {
+        Some(m) => *m,
+        None => (1i64 << (ctx.pins.len() as i64)) - 1,
+    };
+    ctx.dirty_pins.clear();
+    let mut i: usize = 0;
+    while i < ctx.pins.len() {
+        if mask & (1i64 << (i as i64)) != 0 {
+            let name = ctx.pins[i].0.clone();
+            ctx.dirty_pins.insert(name, true);
+        }
+        i += 1;
+    }
+    ctx.reload_hint = HashMap::new();
+}
+pub fn pin_operand(ctx: &mut FnCtx, name: &str) -> String {
+    match pin_of(ctx, name) {
+        Some(pin) => {
+            if ctx.stale_pins.contains_key(name) {
+                let mut i: usize = 0;
+                while i < ctx.pins.len() {
+                    let (n, p) = ctx.pins[i].clone();
+                    if ctx.stale_pins.contains_key(&n) {
+                        ctx.stale_pins.remove(&n);
+                        out_add_string(&mut ctx.buf, "    mov ");
+                        out_add_string(&mut ctx.buf, &p);
+                        out_add_string(&mut ctx.buf, ", ");
+                        let s = slot_op(ctx, &n);
+                        out_add_string(&mut ctx.buf, &s);
+                        out_add_char(&mut ctx.buf, '\n');
+                    }
+                    i += 1;
+                }
+            }
+            pin
+        }
+        None => slot_op(ctx, name),
+    }
+}
+pub fn text_label(ctx: &mut FnCtx, s: &str) -> String {
+    match ctx.texts.get(s) {
+        Some(l) => l.clone(),
+        None => {
+            let l = format!("sa_text_{}", ctx.texts.len());
+            ctx.texts.insert(String::from(s), l.clone());
+            l
+        }
+    }
+}
+
+// ---- emit_function core: prescan slot allocation (3631-3675) ----
+// OCaml closures capture reg_info/next_slot/slot_order refs; rattle:
+// explicit SlotAlloc struct, reg_info moved into FnCtx afterwards.
+#[derive(Drop)]
+pub struct SlotAlloc {
+    pub reg_info: HashMap<String, RegInfo>,
+    pub next_slot: i64,              // OCaml: int ref
+    pub slot_order: Vec<String>,     // OCaml: string list ref (cons+rev = push order)
+}
+pub fn slot_alloc_new(n_insts: i64) -> SlotAlloc {
+    let _cap = if n_insts < 64 { 64 } else if n_insts > 8192 { 8192 } else { n_insts };
+    SlotAlloc { reg_info: HashMap::new(), next_slot: 0, slot_order: Vec::new() }
+}
+pub fn info_of<'a>(sa: &'a mut SlotAlloc, name: &str) -> &'a mut RegInfo {
+    if !sa.reg_info.contains_key(name) {
+        sa.reg_info.insert(String::from(name), reg_info_new());
+    }
+    match sa.reg_info.get_mut(name) { Some(v) => v, None => panic!("info_of") }
+}
+pub fn alloc_slot(sa: &mut SlotAlloc, name: &str) {
+    if info_of(sa, name).slot == "" {
+        info_of(sa, name).slot = String::from("\0pending");
+        sa.slot_order.push(String::from(name));
+    }
+}
+pub fn assign_slots(sa: &mut SlotAlloc) {
+    let mut names = sa.slot_order.clone();
+    if names.len() > 16 {
+        let mut scored: Vec<(i64, i64, String)> = Vec::new();
+        let mut i: usize = 0;
+        while i < names.len() {
+            let name = names[i].clone();
+            let score = match sa.reg_info.get(&name) {
+                Some(info) => info.uses + info.br_uses + info.defs + info.loop_bonus,
+                None => 0,
+            };
+            scored.push((score, i as i64, name));
+            i += 1;
+        }
+        scored.sort_by(|x, y| if x.0 != y.0 { y.0.cmp(&x.0) } else { x.1.cmp(&y.1) });
+        names = Vec::new();
+        let mut j: usize = 0;
+        while j < scored.len() { names.push(scored[j].2.clone()); j += 1; }
+    }
+    let mut k: usize = 0;
+    while k < names.len() {
+        sa.next_slot += 8;
+        let slot = format!("[rbp{}]", -sa.next_slot);
+        let name = names[k].clone();
+        info_of(sa, &name).slot = slot;
+        k += 1;
+    }
+}
+pub fn set_ty(sa: &mut SlotAlloc, n: &str, t: PrimType) { info_of(sa, n).ty = t; }
+pub fn ty_of_reg(sa: &SlotAlloc, n: &str) -> PrimType {
+    match sa.reg_info.get(n) { Some(info) => info.ty, None => PrimType::I64 }
+}
+// value_ty_of (3688-3694) on real Syntax.Value.
+pub fn value_ty_of(sa: &SlotAlloc, v: &Value) -> PrimType {
+    match v {
+        Value::Reg(r) => ty_of_reg(sa, r),
+        Value::Const_ref(_) => PrimType::Ptr,
+        Value::Text_lit(_) => PrimType::Ptr,
+        Value::Float_lit(_) => PrimType::F64,
+        Value::Imm(_) => PrimType::I64,
+        Value::Imm_u(_) => PrimType::I64,
+    }
+}
+
+// loop_bonus_at (3700-3736) on real Instruction bodies.
+pub fn loop_bonus_at(insts: &Vec<Instruction>, lo: i64, hi: i64) -> Vec<i64> {
+    let mut label_idx: HashMap<String, i64> = HashMap::new();
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Label(l) => { label_idx.insert(l.clone(), i); }
+            _ => {}
+        }
+        i += 1;
+    }
+    let mut intervals: Vec<(i64, i64)> = Vec::new();
+    let mut j = lo;
+    while j < hi {
+        let mut targets: Vec<String> = Vec::new();
+        match &insts[j as usize].body {
+            Body::Jmp(l) => targets.push(l.clone()),
+            Body::Br { then_label, else_label, .. } => {
+                targets.push(then_label.clone()); targets.push(else_label.clone());
+            }
+            Body::Br_null { null_label, notnull_label, .. } => {
+                targets.push(null_label.clone()); targets.push(notnull_label.clone());
+            }
+            _ => {}
+        }
+        let mut t: usize = 0;
+        while t < targets.len() {
+            match label_idx.get(&targets[t]) {
+                Some(k) => { if *k < j { intervals.push((*k, j)); } }
+                None => {}
+            }
+            t += 1;
+        }
+        j += 1;
+    }
+    if intervals.len() == 0 { return Vec::new(); }
+    let n = hi - lo;
+    let mut diff: Vec<i64> = vec![0i64; (n + 1) as usize];
+    let mut t: usize = 0;
+    while t < intervals.len() {
+        let (a, b) = intervals[t];
+        diff[(a - lo) as usize] += 1;
+        if b + 1 - lo <= n { diff[(b + 1 - lo) as usize] -= 1; }
+        t += 1;
+    }
+    let mut bonus: Vec<i64> = vec![0i64; n as usize];
+    let mut depth: i64 = 0;
+    let mut k: i64 = 0;
+    while k < n {
+        depth += diff[k as usize];
+        bonus[k as usize] = if depth >= 2 { 31 } else if depth == 1 { 7 } else { 0 };
+        k += 1;
+    }
+    bonus
+}
+
+// frame_size (4087-4091) + stack areas (4077-4086).
+// OCaml iterates stack_areas Hashtbl (order unspecified) assigning
+// offsets; 定版: sorted keys so offsets are reproducible across
+// implementations (byte-divergence risk vs OCaml noted in RESULT).
+pub fn frame_size(next_slot: i64) -> i64 {
+    let raw = next_slot;
+    let aligned = ((raw + 15) / 16) * 16;
+    if aligned > 16 { aligned } else { 16 }
+}
+pub fn stack_area_offsets(next_slot0: i64, areas: &HashMap<String, i64>)
+    -> (i64, HashMap<String, (i64, i64)>) {
+    let mut next_slot = next_slot0;
+    let mut off: HashMap<String, (i64, i64)> = HashMap::new();
+    if areas.len() > 0 {
+        next_slot = ((next_slot + 15) / 16) * 16;
+        let mut keys: Vec<String> = Vec::new();
+        for (k, _v) in areas.iter() { keys.push(k.clone()); }
+        keys.sort();
+        let mut i: usize = 0;
+        while i < keys.len() {
+            let sz = match areas.get(&keys[i]) { Some(v) => *v, None => 0 };
+            next_slot += sz;
+            off.insert(keys[i].clone(), (next_slot, sz));
+            i += 1;
+        }
+    }
+    (next_slot, off)
+}
+
+// FnCtx construction as at source 4585-4588 (pins/label_dirty computed
+// by prescan passes not in this subset; passed in).
+pub fn make_ctx(fsig: FuncSig, reg_info: HashMap<String, RegInfo>,
+            texts: HashMap<String, String>, pins: Vec<(String, String)>,
+            label_dirty: HashMap<String, i64>, opts: &EmitOpts) -> FnCtx {
+    let label_prefix = String::from(".L") + &sanitize(&fsig.fname) + "_";
+    let ret_label_str = String::from(".L") + &sanitize(&fsig.fname) + "_ret";
+    FnCtx {
+        buf: OutSink::Text(String::from("")), fsig: fsig, reg_info: reg_info,
+        texts: texts, fallible_regs: HashMap::new(), tmp_counter: 0,
+        dynamic: opts.dynamic, object_mode: opts.object_mode,
+        alloc_inline: opts.alloc_inline, alloc_outline: opts.alloc_outline,
+        clear_outline: opts.clear_outline, flush_elide: opts.flush_elide,
+        modify_inline: opts.modify_inline, tick_dec_mem: opts.tick_dec_mem,
+        word_copy: opts.word_copy, exn_check: opts.exn_check,
+        bool_tag: opts.bool_tag, rax_cache: None, pins: pins,
+        dirty_pins: HashMap::new(), stale_pins: HashMap::new(),
+        reload_hint: HashMap::new(), label_dirty: label_dirty,
+        label_prefix: label_prefix, ret_label_str: ret_label_str,
+        scratch: vec![0u8; 24], const_labels: None,
+    }
+}
+pub fn buf_text(ctx: &FnCtx) -> String {
+    match &ctx.buf { OutSink::Text(b) => b.clone(), OutSink::Structured(b, _) => b.clone() }
+}
+
+// ---- EmitOpts: emit_function labelled args + SA_* env flags ----
+// OCaml: ~link ~mode ~crate_namespace ~inline_plan ~constprop
+// ~alloc_inline ~alloc_outline ~clear_outline ~flush_elide
+// ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~bool_tag
+// ~alloc_st_mode ~pure_callees; env SA_NO_REGALLOC/SA_PIN_ACROSS/
+// SA_PIN_CENSUS/SA_SLOT_SHARE/SA_IMM32_MOV/SA_MEMCPY_CALL and
+// cs_preserve_all (685) are caller-passed bools here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AllocStMode { Off, Loop, Hot, All }
+#[derive(Clone, Drop)]
+pub struct EmitOpts {
+    pub dynamic: bool, pub object_mode: bool,
+    pub crate_namespace: Option<String>,
+    pub constprop: bool, pub alloc_inline: bool,
+    pub alloc_outline: i64, pub clear_outline: i64,
+    pub flush_elide: bool, pub modify_inline: bool,
+    pub tick_dec_mem: bool, pub word_copy: bool,
+    pub exn_check: bool, pub bool_tag: bool,
+    pub alloc_st_mode: AllocStMode,
+    pub pure_callees: HashMap<String, bool>,
+    pub cs_preserve_all: bool, pub no_regalloc: bool,
+    pub pin_across_only: bool, pub pin_census: bool,
+    pub slot_share: bool, pub imm32_mov_on: bool,
+    pub memcpy_call_on: bool,
+    pub ty_hints: Vec<(String, PrimType)>,
+}
+pub fn emit_opts_default() -> EmitOpts {
+    EmitOpts { dynamic: false, object_mode: false, crate_namespace: None,
+        constprop: false, alloc_inline: false, alloc_outline: 0,
+        clear_outline: 0, flush_elide: false, modify_inline: false,
+        tick_dec_mem: false, word_copy: false, exn_check: false,
+        bool_tag: false, alloc_st_mode: AllocStMode::Off,
+        pure_callees: HashMap::new(), cs_preserve_all: false,
+        no_regalloc: false, pin_across_only: false, pin_census: false,
+        slot_share: false, imm32_mov_on: false, memcpy_call_on: false,
+        ty_hints: Vec::new() }
+}
+
+// is_crate_mangled/fn_label_in (136-148)
+pub fn is_crate_mangled(ns: &Option<String>, fsig: &FuncSig) -> bool {
+    match ns {
+        Some(_) => fsig.fkind == FuncKind::Normal && fsig.fname != "main",
+        None => false,
+    }
+}
+pub fn fn_label_in(ns: &Option<String>, fsig: &FuncSig) -> String {
+    if fsig.fkind == FuncKind::Test_func {
+        format!("_sa_test_{}", fsig.fid)
+    } else {
+        match ns {
+            Some(n) if is_crate_mangled(ns, fsig) =>
+                format!("sa_f_{}{}_{}", n.len(), n, sanitize(&fsig.fname)),
+            _ => format!("sa_f_{}", sanitize(&fsig.fname)),
+        }
+    }
+}
+pub fn is_float_ty(t: PrimType) -> bool { t == PrimType::F32 || t == PrimType::F64 }
+pub fn has_nul(s: &str) -> bool {
+    let b = s.as_bytes(); let mut i: usize = 0;
+    while i < b.len() { if b[i] == 0 { return true; } i += 1; }
+    false
+}
+
+// collect_regs_in_inst (1837-1888): add = alloc_slot.
+pub fn collect_regs_in_inst(sa: &mut SlotAlloc, inst: &Instruction) {
+    match &inst.body {
+        Body::Alloc { dst, size, .. } => { alloc_slot(sa, dst); addv(sa, size); }
+        Body::Load { dst, base, .. } => { alloc_slot(sa, dst); alloc_slot(sa, base); }
+        Body::Store { base, value, .. } => { alloc_slot(sa, base); addv(sa, value); }
+        Body::Atomic_load { dst, base, .. } => { alloc_slot(sa, dst); alloc_slot(sa, base); }
+        Body::Atomic_store { base, value, .. } => { alloc_slot(sa, base); addv(sa, value); }
+        Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
+            alloc_slot(sa, dst);
+            match ok { Some(o) => alloc_slot(sa, o), None => {} }
+            alloc_slot(sa, base); addv(sa, expected); addv(sa, new_value);
+        }
+        Body::Atomic_rmw { dst, base, value, .. } => {
+            alloc_slot(sa, dst); alloc_slot(sa, base); addv(sa, value);
+        }
+        Body::Borrow { dst, src, .. } => { alloc_slot(sa, dst); alloc_slot(sa, src); }
+        Body::Move_inst(r) => alloc_slot(sa, r),
+        Body::Release(r) => alloc_slot(sa, r),
+        Body::Assign { dst, src } => { alloc_slot(sa, dst); addv(sa, src); }
+        Body::Op { dst, a, b, c, .. } => {
+            alloc_slot(sa, dst); addv(sa, a); addv_opt(sa, b); addv_opt(sa, c);
+        }
+        Body::Ptr_add { dst, base, off } => {
+            alloc_slot(sa, dst); alloc_slot(sa, base); addv(sa, off);
+        }
+        Body::Br { cond, .. } => alloc_slot(sa, cond),
+        Body::Br_null { reg, .. } => alloc_slot(sa, reg),
+        Body::Call { dst, args, .. } => {
+            match dst { Some(d) => alloc_slot(sa, d), None => {} }
+            let mut i: usize = 0;
+            while i < args.len() { addv(sa, &args[i].aval); i += 1; }
+        }
+        Body::Call_indirect { dst, fn_, args, .. } => {
+            match dst { Some(d) => alloc_slot(sa, d), None => {} }
+            addv(sa, fn_);
+            let mut i: usize = 0;
+            while i < args.len() { addv(sa, &args[i].aval); i += 1; }
+        }
+        Body::Try_op { dst, src } => { alloc_slot(sa, dst); alloc_slot(sa, src); }
+        Body::Try_bare(src) => alloc_slot(sa, src),
+        Body::Return(Some(v)) => addv(sa, v),
+        Body::Return(None) => {}
+        Body::Panic(v) => addv(sa, v),
+        Body::Panic_msg { code, msg, len } => {
+            addv(sa, code); addv_opt(sa, msg); addv_opt(sa, len);
+        }
+        Body::Raw_cast { dst, src } => { alloc_slot(sa, dst); alloc_slot(sa, src); }
+        Body::Assume_safe { dst, src } => { alloc_slot(sa, dst); alloc_slot(sa, src); }
+        Body::Assume_borrow { dst, src, .. } => { alloc_slot(sa, dst); alloc_slot(sa, src); }
+        Body::Transfer { container, value_reg } => {
+            alloc_slot(sa, container); alloc_slot(sa, value_reg);
+        }
+        Body::Memcpy { dst, src, n } => { addv(sa, dst); addv(sa, src); addv(sa, n); }
+        Body::Memmove { dst, src, n } => { addv(sa, dst); addv(sa, src); addv(sa, n); }
+        Body::Memset { dst, val_byte, n } => { addv(sa, dst); addv(sa, val_byte); addv(sa, n); }
+        Body::Rdtsc(dst) => alloc_slot(sa, dst),
+        Body::Va_op { operands, .. } => {
+            let mut i: usize = 0;
+            while i < operands.len() { alloc_slot(sa, &operands[i]); i += 1; }
+        }
+        Body::Assert_pred { reg, bound, .. } => { alloc_slot(sa, reg); addv(sa, bound); }
+        _ => {}
+    }
+}
+fn addv(sa: &mut SlotAlloc, v: &Value) {
+    match v { Value::Reg(r) => alloc_slot(sa, r), _ => {} }
+}
+fn addv_opt(sa: &mut SlotAlloc, v: &Option<Value>) {
+    match v { Some(x) => addv(sa, x), None => {} }
+}
+
+// inst_reads_writes (1896-1961)
+pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
+    let mut reads: Vec<String> = Vec::new();
+    let mut writes: Vec<String> = Vec::new();
+    match &inst.body {
+        Body::Alloc { dst, size, .. } => { writes.push(dst.clone()); rv(&mut reads, size); }
+        Body::Load { dst, base, .. } => { writes.push(dst.clone()); reads.push(base.clone()); }
+        Body::Store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
+        Body::Atomic_load { dst, base, .. } => { writes.push(dst.clone()); reads.push(base.clone()); }
+        Body::Atomic_store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
+        Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
+            writes.push(dst.clone());
+            match ok { Some(o) => writes.push(o.clone()), None => {} }
+            reads.push(base.clone()); rv(&mut reads, expected); rv(&mut reads, new_value);
+        }
+        Body::Atomic_rmw { dst, base, value, .. } => {
+            writes.push(dst.clone()); reads.push(base.clone()); rv(&mut reads, value);
+        }
+        Body::Borrow { dst, src, .. } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Move_inst(x) => reads.push(x.clone()),
+        Body::Release(x) => reads.push(x.clone()),
+        Body::Assign { dst, src } => { writes.push(dst.clone()); rv(&mut reads, src); }
+        Body::Op { dst, a, b, c, .. } => {
+            writes.push(dst.clone()); rv(&mut reads, a);
+            rv_opt(&mut reads, b); rv_opt(&mut reads, c);
+        }
+        Body::Ptr_add { dst, base, off } => {
+            writes.push(dst.clone()); reads.push(base.clone()); rv(&mut reads, off);
+        }
+        Body::Br { cond, .. } => reads.push(cond.clone()),
+        Body::Br_null { reg, .. } => reads.push(reg.clone()),
+        Body::Call { dst, args, .. } => {
+            match dst { Some(d) => writes.push(d.clone()), None => {} }
+            let mut i: usize = 0;
+            while i < args.len() { rv(&mut reads, &args[i].aval); i += 1; }
+        }
+        Body::Call_indirect { dst, fn_, args, .. } => {
+            match dst { Some(d) => writes.push(d.clone()), None => {} }
+            rv(&mut reads, fn_);
+            let mut i: usize = 0;
+            while i < args.len() { rv(&mut reads, &args[i].aval); i += 1; }
+        }
+        Body::Try_op { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Try_bare(src) => reads.push(src.clone()),
+        Body::Return(Some(v)) => rv(&mut reads, v),
+        Body::Panic(v) => rv(&mut reads, v),
+        Body::Panic_msg { code, msg, len } => {
+            rv(&mut reads, code); rv_opt(&mut reads, msg); rv_opt(&mut reads, len);
+        }
+        Body::Raw_cast { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Assume_safe { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Assume_borrow { dst, src, .. } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Transfer { container, value_reg } => {
+            reads.push(container.clone()); reads.push(value_reg.clone());
+        }
+        Body::Memcpy { dst, src, n } => { rv(&mut reads, dst); rv(&mut reads, src); rv(&mut reads, n); }
+        Body::Memmove { dst, src, n } => { rv(&mut reads, dst); rv(&mut reads, src); rv(&mut reads, n); }
+        Body::Memset { dst, val_byte, n } => { rv(&mut reads, dst); rv(&mut reads, val_byte); rv(&mut reads, n); }
+        Body::Rdtsc(dst) => writes.push(dst.clone()),
+        Body::Va_op { operands, .. } => {
+            let mut i: usize = 0;
+            while i < operands.len() { reads.push(operands[i].clone()); i += 1; }
+        }
+        Body::Assert_pred { reg, bound, .. } => { reads.push(reg.clone()); rv(&mut reads, bound); }
+        _ => {}
+    }
+    (reads, writes)
+}
+fn rv(reads: &mut Vec<String>, v: &Value) {
+    match v { Value::Reg(x) => reads.push(x.clone()), _ => {} }
+}
+fn rv_opt(reads: &mut Vec<String>, v: &Option<Value>) {
+    match v { Some(x) => rv(reads, x), None => {} }
+}
+pub fn str_mem(xs: &Vec<String>, x: &str) -> bool {
+    let mut i: usize = 0;
+    while i < xs.len() { if xs[i] == x { return true; } i += 1; }
+    false
+}
+
+// ---- load/store helpers (644-930 subset) ----
+pub fn mov_reg_prefix(reg: &str) -> &'static str {
+    match reg {
+        "rax" => "    mov rax, ", "rcx" => "    mov rcx, ",
+        "rdx" => "    mov rdx, ", "rsi" => "    mov rsi, ",
+        "rdi" => "    mov rdi, ", "r8" => "    mov r8, ",
+        "r9" => "    mov r9, ", _ => "",
+    }
+}
+pub fn mov_reg_suffix(reg: &str) -> &'static str {
+    match reg {
+        "rax" => ", rax\n", "rcx" => ", rcx\n", "rdx" => ", rdx\n",
+        "rsi" => ", rsi\n", "rdi" => ", rdi\n", "r8" => ", r8\n",
+        "r9" => ", r9\n", _ => "",
+    }
+}
+pub fn emit_mov_slot(ctx: &mut FnCtx, reg: &str, name: &str) {
+    let src = pin_operand(ctx, name);
+    if reg != src {
+        let prefix = mov_reg_prefix(reg);
+        if prefix == "" {
+            out_add_string(&mut ctx.buf, "    mov ");
+            out_add_string(&mut ctx.buf, reg);
+            out_add_string(&mut ctx.buf, ", ");
+            out_add_string(&mut ctx.buf, &src);
+            out_add_char(&mut ctx.buf, '\n');
+        } else {
+            out_add_string(&mut ctx.buf, prefix);
+            out_add_string(&mut ctx.buf, &src);
+            out_add_char(&mut ctx.buf, '\n');
+        }
+    }
+}
+pub fn reg32_of(reg: &str) -> Option<&'static str> {
+    match reg {
+        "rax" => Some("eax"), "rbx" => Some("ebx"), "rcx" => Some("ecx"),
+        "rdx" => Some("edx"), "rsi" => Some("esi"), "rdi" => Some("edi"),
+        "r8" => Some("r8d"), "r9" => Some("r9d"), "r10" => Some("r10d"),
+        "r11" => Some("r11d"), "r12" => Some("r12d"), "r13" => Some("r13d"),
+        "r14" => Some("r14d"), "r15" => Some("r15d"), _ => None,
+    }
+}
+pub fn emit_mov_imm(ctx: &mut FnCtx, reg: &str, n: i64, imm32_on: bool) {
+    let r = if imm32_on && n >= 0 && n <= 4294967295 {
+        match reg32_of(reg) { Some(x) => x, None => reg }
+    } else { reg };
+    out_add_string(&mut ctx.buf, "    mov ");
+    out_add_string(&mut ctx.buf, r);
+    out_add_string(&mut ctx.buf, ", ");
+    add_int64(ctx, n);
+    out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit_lea(ctx: &mut FnCtx, reg: &str, target: &str) {
+    out_add_string(&mut ctx.buf, "    lea ");
+    out_add_string(&mut ctx.buf, reg);
+    out_add_string(&mut ctx.buf, ", [rip + ");
+    out_add_string(&mut ctx.buf, target);
+    out_add_string(&mut ctx.buf, "]\n");
+}
+pub fn load_op(ctx: &mut FnCtx, reg: &str, operand: &Value, imm32_on: bool) {
+    if reg == "rax" {
+        match operand {
+            Value::Reg(r) => {
+                let hit = match &ctx.rax_cache { Some(c) => c == r, None => false };
+                if !hit {
+                    ctx.rax_cache = Some(r.clone());
+                    let rr = r.clone();
+                    emit_mov_slot(ctx, reg, &rr);
+                }
+            }
+            _ => {
+                ctx.rax_cache = None;
+                load_op_nonreg(ctx, reg, operand, imm32_on);
+            }
+        }
+    } else {
+        match operand {
+            Value::Reg(r) => { let rr = r.clone(); emit_mov_slot(ctx, reg, &rr); }
+            _ => load_op_nonreg(ctx, reg, operand, imm32_on),
+        }
+    }
+}
+fn load_op_nonreg(ctx: &mut FnCtx, reg: &str, operand: &Value, imm32_on: bool) {
+    match operand {
+        Value::Const_ref(n) => { let l = const_ref_label(ctx, n); emit_lea(ctx, reg, &l); }
+        Value::Imm(n) => emit_mov_imm(ctx, reg, *n, imm32_on),
+        Value::Imm_u(n) => emit_mov_imm(ctx, reg, *n, imm32_on),
+        Value::Float_lit(f) => emit_mov_imm(ctx, reg, f.to_bits() as i64, imm32_on),
+        Value::Text_lit(t) => { let l = text_label(ctx, t); emit_lea(ctx, reg, &l); }
+        Value::Reg(_) => panic!("load_op_nonreg Reg"),
+    }
+}
+pub fn load_arg_op(ctx: &mut FnCtx, reg: &str, operand: &Value, imm32_on: bool) {
+    let stale_pin = match operand {
+        Value::Reg(r) => pin_of(ctx, r).is_some() && ctx.stale_pins.contains_key(r),
+        _ => false,
+    };
+    if stale_pin {
+        match operand {
+            Value::Reg(r) => {
+                if reg == "rax" { ctx.rax_cache = Some(r.clone()); }
+                out_add_string(&mut ctx.buf, "    mov ");
+                out_add_string(&mut ctx.buf, reg);
+                out_add_string(&mut ctx.buf, ", ");
+                let s = slot_op(ctx, r);
+                out_add_string(&mut ctx.buf, &s);
+                out_add_char(&mut ctx.buf, '\n');
+            }
+            _ => {}
+        }
+    } else { load_op(ctx, reg, operand, imm32_on); }
+}
+pub fn store_op(ctx: &mut FnCtx, reg: &str, dst: &str) {
+    if reg == "rax" { ctx.rax_cache = Some(String::from(dst)); }
+    else {
+        let hit = match &ctx.rax_cache { Some(c) => c == dst, None => false };
+        if hit { ctx.rax_cache = None; }
+    }
+    match pin_of(ctx, dst) {
+        Some(pin) => {
+            if reg != pin { emit4(ctx, "    mov ", &pin, ", ", reg); }
+            ctx.stale_pins.remove(dst);
+            ctx.dirty_pins.insert(String::from(dst), true);
+        }
+        None => {
+            let slot = slot_op(ctx, dst);
+            let suffix = mov_reg_suffix(reg);
+            if suffix == "" {
+                out_add_string(&mut ctx.buf, "    mov ");
+                out_add_string(&mut ctx.buf, &slot);
+                out_add_string(&mut ctx.buf, ", ");
+                out_add_string(&mut ctx.buf, reg);
+                out_add_char(&mut ctx.buf, '\n');
+            } else {
+                out_add_string(&mut ctx.buf, "    mov ");
+                out_add_string(&mut ctx.buf, &slot);
+                out_add_string(&mut ctx.buf, suffix);
+            }
+        }
+    }
+}
+pub fn imm32_opt(v: &Value) -> Option<i64> {
+    match v {
+        Value::Imm(n) => if *n >= -2147483648 && *n <= 2147483647 { Some(*n) } else { None },
+        Value::Imm_u(n) => if *n >= -2147483648 && *n <= 2147483647 { Some(*n) } else { None },
+        _ => None,
+    }
+}
+pub fn invert_cc(cc: &str) -> &'static str {
+    match cc {
+        "e" => "ne", "ne" => "e", "l" => "ge", "ge" => "l",
+        "le" => "g", "g" => "le", "b" => "ae", "ae" => "b",
+        "be" => "a", _ => "be",
+    }
+}
+pub fn local_label(ctx: &FnCtx, name: &str) -> String {
+    ctx.label_prefix.clone() + &sanitize(name)
+}
+pub fn add_local_label(ctx: &mut FnCtx, name: &str) {
+    let lp = ctx.label_prefix.clone();
+    out_add_string(&mut ctx.buf, &lp);
+    out_add_string(&mut ctx.buf, &sanitize(name));
+}
+pub fn ret_label(ctx: &FnCtx) -> String { ctx.ret_label_str.clone() }
+pub fn width_suffix(t: PrimType) -> &'static str {
+    match t {
+        PrimType::I1 => "byte ptr", PrimType::I8 => "byte ptr",
+        PrimType::U8 => "byte ptr", PrimType::I16 => "word ptr",
+        PrimType::U16 => "word ptr", PrimType::I32 => "dword ptr",
+        PrimType::U32 => "dword ptr", PrimType::F32 => "dword ptr",
+        _ => "qword ptr",
+    }
+}
+pub fn reg_low(reg: &str, t: PrimType) -> String {
+    match t {
+        PrimType::I1 => low1(reg), PrimType::I8 => low1(reg), PrimType::U8 => low1(reg),
+        PrimType::I16 => low2(reg), PrimType::U16 => low2(reg),
+        PrimType::I32 => low4(reg), PrimType::U32 => low4(reg),
+        PrimType::F32 => low4(reg),
+        _ => String::from(reg),
+    }
+}
+fn low1(reg: &str) -> String {
+    match reg { "rax" => String::from("al"), "rcx" => String::from("cl"),
+        "rdx" => String::from("dl"), r => String::from(r) + "b" }
+}
+fn low2(reg: &str) -> String {
+    match reg { "rax" => String::from("ax"), "rcx" => String::from("cx"),
+        "rdx" => String::from("dx"), r => String::from(r) + "w" }
+}
+fn low4(reg: &str) -> String {
+    match reg { "rax" => String::from("eax"), "rcx" => String::from("ecx"),
+        "rdx" => String::from("edx"), r => String::from(r) + "d" }
+}
+pub fn emit_extend(ctx: &mut FnCtx, reg: &str, t: PrimType) {
+    match t {
+        PrimType::I8 => { emit3(ctx, "    shl ", reg, ", 56"); emit3(ctx, "    sar ", reg, ", 56"); }
+        PrimType::I1 => emit3(ctx, "    and ", reg, ", 255"),
+        PrimType::U8 => emit3(ctx, "    and ", reg, ", 255"),
+        PrimType::I16 => { emit3(ctx, "    shl ", reg, ", 48"); emit3(ctx, "    sar ", reg, ", 48"); }
+        PrimType::U16 => emit3(ctx, "    and ", reg, ", 65535"),
+        PrimType::I32 => { let l = reg_low(reg, PrimType::I32); emit4(ctx, "    movsxd ", reg, ", ", &l); }
+        PrimType::U32 => { let l = reg_low(reg, PrimType::U32); emit4(ctx, "    mov ", &l, ", ", &l); }
+        _ => {}
+    }
+}
+pub fn mem_ref(addr_reg: &str, offset: i64) -> String {
+    if offset == 0 { format!("[{}]", addr_reg) }
+    else if offset > 0 { format!("[{} + {}]", addr_reg, offset) }
+    else { format!("[{} - {}]", addr_reg, -offset) }
+}
+pub fn add_mem_ref(ctx: &mut FnCtx, addr_reg: &str, offset: i64) {
+    out_add_char(&mut ctx.buf, '[');
+    out_add_string(&mut ctx.buf, addr_reg);
+    if offset > 0 {
+        out_add_string(&mut ctx.buf, " + "); add_int(ctx, offset);
+    } else if offset < 0 {
+        out_add_string(&mut ctx.buf, " - "); add_int(ctx, -offset);
+    }
+    out_add_char(&mut ctx.buf, ']');
+}
+pub fn emit_load_mem(ctx: &mut FnCtx, mnemonic: &str, ty: PrimType, offset: i64) {
+    out_add_string(&mut ctx.buf, mnemonic);
+    out_add_string(&mut ctx.buf, width_suffix(ty));
+    out_add_char(&mut ctx.buf, ' ');
+    add_mem_ref(ctx, "rax", offset);
+    out_add_char(&mut ctx.buf, '\n');
+}
+pub fn emit_load(ctx: &mut FnCtx, dst: &str, ty: PrimType, base: &str, offset: i64, imm32_on: bool) {
+    if ctx.fallible_regs.contains_key(base) && offset == 0 {
+        let v = Value::Reg(status_slot_name(base));
+        load_op(ctx, "rax", &v, imm32_on);
+        store_op(ctx, "rax", dst);
+    } else if ctx.fallible_regs.contains_key(base) && offset == 8 {
+        let v = Value::Reg(String::from(base));
+        load_op(ctx, "rax", &v, imm32_on);
+        store_op(ctx, "rax", dst);
+    } else {
+        let v = Value::Reg(String::from(base));
+        load_op(ctx, "rax", &v, imm32_on);
+        match ty {
+            PrimType::I8 => emit_load_mem(ctx, "    movsx rax, ", ty, offset),
+            PrimType::I16 => emit_load_mem(ctx, "    movsx rax, ", ty, offset),
+            PrimType::I32 => emit_load_mem(ctx, "    movsx rax, ", ty, offset),
+            PrimType::U8 => emit_load_mem(ctx, "    movzx rax, ", ty, offset),
+            PrimType::I1 => emit_load_mem(ctx, "    movzx rax, ", ty, offset),
+            PrimType::U16 => emit_load_mem(ctx, "    movzx rax, ", ty, offset),
+            PrimType::U32 => emit_load_mem(ctx, "    mov eax, ", ty, offset),
+            PrimType::F32 => {
+                emit_load_mem(ctx, "    movss xmm0, ", ty, offset);
+                emit(ctx, "    cvtss2sd xmm0, xmm0");
+                emit(ctx, "    movq rax, xmm0");
+            }
+            PrimType::F64 => {
+                emit_load_mem(ctx, "    movsd xmm0, ", ty, offset);
+                emit(ctx, "    movq rax, xmm0");
+            }
+            _ => {
+                out_add_string(&mut ctx.buf, "    mov rax, ");
+                add_mem_ref(ctx, "rax", offset);
+                out_add_char(&mut ctx.buf, '\n');
+            }
+        }
+        store_op(ctx, "rax", dst);
+    }
+}
+pub fn emit_store(ctx: &mut FnCtx, base: &str, offset: i64, value: &Value,
+                  ty: &Option<PrimType>, imm32_on: bool) {
+    let sty = match ty { Some(t) => *t, None => PrimType::U64 };
+    load_op(ctx, "rcx", value, imm32_on);
+    let v = Value::Reg(String::from(base));
+    load_op(ctx, "rax", &v, imm32_on);
+    match sty {
+        PrimType::F32 => {
+            emit(ctx, "    movq xmm0, rcx");
+            emit(ctx, "    cvtsd2ss xmm0, xmm0");
+            store_mem(ctx, "    movss ", offset, ", xmm0");
+        }
+        PrimType::F64 => {
+            emit(ctx, "    movq xmm0, rcx");
+            store_mem(ctx, "    movsd ", offset, ", xmm0");
+        }
+        PrimType::I1 => store_mem(ctx, "    mov ", offset, ", cl"),
+        PrimType::I8 => store_mem(ctx, "    mov ", offset, ", cl"),
+        PrimType::U8 => store_mem(ctx, "    mov ", offset, ", cl"),
+        PrimType::I16 => store_mem(ctx, "    mov ", offset, ", cx"),
+        PrimType::U16 => store_mem(ctx, "    mov ", offset, ", cx"),
+        PrimType::I32 => store_mem(ctx, "    mov ", offset, ", ecx"),
+        PrimType::U32 => store_mem(ctx, "    mov ", offset, ", ecx"),
+        _ => store_mem(ctx, "    mov ", offset, ", rcx"),
+    }
+}
+fn store_mem(ctx: &mut FnCtx, mnemonic: &str, offset: i64, suffix: &str) {
+    out_add_string(&mut ctx.buf, mnemonic);
+    add_mem_ref(ctx, "rax", offset);
+    out_add_string(&mut ctx.buf, suffix);
+    out_add_char(&mut ctx.buf, '\n');
+}
+// alloc_st_shape (1758-1767)
+pub fn alloc_st_shape(args: &Vec<CallArg>) -> Option<(i64, i64)> {
+    if args.len() != 4 { return None; }
+    let n = imm_val(&args[1].aval);
+    let tag = imm_val(&args[2].aval);
+    let zero = imm_val(&args[3].aval);
+    match (n, tag, zero) {
+        (Some(n), Some(tag), Some(0)) =>
+            if n >= 0 && n <= 256 && tag >= 0 && tag <= 255 && tag != 251 {
+                Some((n, tag))
+            } else { None },
+        _ => None,
+    }
+}
+fn imm_val(v: &Value) -> Option<i64> {
+    match v { Value::Imm(n) => Some(*n), Value::Imm_u(n) => Some(*n), _ => None }
+}
+// scan_reload_hint (2113-2135)
+pub fn scan_reload_hint(ctx: &mut FnCtx, insts: &Vec<Instruction>, lo: i64, hi: i64) {
+    let mut hint: HashMap<String, bool> = HashMap::new();
+    if ctx.pins.len() > 0 {
+        let mut decided: HashMap<String, bool> = HashMap::new();
+        let stop = if hi < lo + 64 { hi } else { lo + 64 };
+        let mut j = lo;
+        while j < stop && decided.len() < ctx.pins.len() {
+            let (reads, writes) = inst_reads_writes(&insts[j as usize]);
+            let mut i: usize = 0;
+            while i < ctx.pins.len() {
+                let name = ctx.pins[i].0.clone();
+                if !decided.contains_key(&name) {
+                    if str_mem(&reads, &name) {
+                        hint.insert(name.clone(), true);
+                        decided.insert(name, true);
+                    } else if str_mem(&writes, &name) {
+                        decided.insert(name, true);
+                    }
+                }
+                i += 1;
+            }
+            j += 1;
+        }
+    }
+    ctx.reload_hint = hint;
+}
+
+// ---- prescan state (3675-4091): OCaml closure refs -> struct ----
+#[derive(Drop)]
+pub struct Pre {
+    pub sa: SlotAlloc,
+    pub fallible_payload: Option<HashMap<String, PrimType>>,
+    pub alloc_dsts: Vec<String>,
+    pub stack_areas: HashMap<String, i64>,
+    pub dyn_stack_dsts: Vec<String>,
+    pub jump_targets: HashMap<String, bool>,
+    pub status_cands: Vec<String>,
+    pub callee_cache: Option<HashMap<String, (bool, PrimType, String, bool)>>,
+    pub const_cache: Option<HashMap<String, Option<String>>>,
+    pub loop_bonus: Vec<i64>,
+    pub cur_bonus: i64,
+    pub constprop: bool,
+}
+pub fn pre_new(n_insts: i64, constprop: bool) -> Pre {
+    Pre { sa: slot_alloc_new(n_insts), fallible_payload: None,
+        alloc_dsts: Vec::new(), stack_areas: HashMap::new(),
+        dyn_stack_dsts: Vec::new(), jump_targets: HashMap::new(),
+        status_cands: Vec::new(), callee_cache: None, const_cache: None,
+        loop_bonus: Vec::new(), cur_bonus: 0, constprop: constprop }
+}
+pub fn fallible_payload_tbl(pre: &mut Pre) -> &mut HashMap<String, PrimType> {
+    if pre.fallible_payload.is_none() { pre.fallible_payload = Some(HashMap::new()); }
+    match pre.fallible_payload.as_mut() { Some(t) => t, None => panic!("fallible_payload") }
+}
+pub fn bump_def(pre: &mut Pre, r: &str) { info_of(&mut pre.sa, r).defs += 1; }
+pub fn use_reg(pre: &mut Pre, r: &str) {
+    let b = pre.cur_bonus;
+    let i = info_of(&mut pre.sa, r);
+    i.uses += 1; i.loop_bonus += b;
+}
+pub fn usev(pre: &mut Pre, v: &Value) {
+    match v { Value::Reg(r) => { let rr = r.clone(); use_reg(pre, &rr); } _ => {} }
+}
+pub fn usev_opt(pre: &mut Pre, v: &Option<Value>) {
+    match v { Some(x) => usev(pre, x), None => {} }
+}
+pub fn bump_br(pre: &mut Pre, r: &str) {
+    let b = pre.cur_bonus;
+    let i = info_of(&mut pre.sa, r);
+    i.br_uses += 1; i.loop_bonus += b;
+}
+pub fn mark_target(pre: &mut Pre, l: &str) {
+    if pre.constprop { pre.jump_targets.insert(String::from(l), true); }
+}
+// alloc_st_selected (3755-3769): 0=All 1=Loop 2=Small
+pub fn alloc_st_selected(opts: &EmitOpts, loop_bonus: &Vec<i64>, lo: i64,
+                         n_insts: i64, i: i64, n: i64) -> Option<i64> {
+    match opts.alloc_st_mode {
+        AllocStMode::Off => None,
+        AllocStMode::All => Some(0),
+        _ => {
+            let in_loop = loop_bonus.len() > 0 && loop_bonus[(i - lo) as usize] > 0;
+            if in_loop { Some(1) }
+            else if opts.alloc_st_mode == AllocStMode::Hot && n_insts <= 64 && n <= 16 {
+                Some(2)
+            } else { None }
+        }
+    }
+}
+pub fn callee_info(pre: &mut Pre, m: &Module, opts: &EmitOpts, func: &str)
+    -> (bool, PrimType, String, bool) {
+    if pre.callee_cache.is_none() { pre.callee_cache = Some(HashMap::new()); }
+    let hit = match pre.callee_cache.as_ref() {
+        Some(t) => match t.get(func) { Some(v) => Some(v.clone()), None => None },
+        None => None,
+    };
+    match hit {
+        Some(v) => v,
+        None => {
+            let v = match find_sig(m, func) {
+                Some(cs) => {
+                    let label = if has_body(&cs) || is_export_decl(&cs) {
+                        fn_label_in(&opts.crate_namespace, &cs)
+                    } else { sanitize(func) };
+                    let preserve = opts.cs_preserve_all
+                        || (has_body(&cs) && opts.pure_callees.contains_key(func));
+                    (cs.return_fallible, cs.return_ty, label, preserve)
+                }
+                None => (false, PrimType::I64, sanitize(func), opts.cs_preserve_all),
+            };
+            match pre.callee_cache.as_mut() {
+                Some(t) => { t.insert(String::from(func), v.clone()); }
+                None => {}
+            }
+            v
+        }
+    }
+}
+pub fn const_label_opt(pre: &mut Pre, m: &Module, src: &str) -> Option<String> {
+    if pre.const_cache.is_none() { pre.const_cache = Some(HashMap::new()); }
+    let hit = match pre.const_cache.as_ref() {
+        Some(t) => match t.get(src) { Some(v) => Some(v.clone()), None => None },
+        None => None,
+    };
+    match hit {
+        Some(v) => v,
+        None => {
+            let v = if find_const(m, src).is_some() { Some(const_sym(src)) } else { None };
+            match pre.const_cache.as_mut() {
+                Some(t) => { t.insert(String::from(src), v.clone()); }
+                None => {}
+            }
+            v
+        }
+    }
+}
+pub fn op_result_ty(sa: &SlotAlloc, op: OpKind, a: &Value,
+                    target_ty: &Option<PrimType>) -> PrimType {
+    // first-pass form (3935-3950)
+    if op_is_float(op) && !op_is_compare(op) {
+        match op {
+            OpKind::Op_fptrunc => PrimType::F32,
+            OpKind::Op_fpext => PrimType::F64,
+            OpKind::Op_sitofp => match target_ty { Some(t) => *t, None => PrimType::F64 },
+            OpKind::Op_uitofp => match target_ty { Some(t) => *t, None => PrimType::F64 },
+            OpKind::Op_fptosi => PrimType::I64,
+            OpKind::Op_bitcast => match target_ty { Some(t) => *t, None => value_ty_of(sa, a) },
+            _ => PrimType::F64,
+        }
+    } else if op_is_compare(op) { PrimType::I1 }
+    else if op_is_conversion(op) {
+        match target_ty { Some(t) => *t, None => value_ty_of(sa, a) }
+    } else { value_ty_of(sa, a) }
+}
+pub fn op_result_ty2(sa: &SlotAlloc, op: OpKind, a: &Value,
+                     target_ty: &Option<PrimType>) -> PrimType {
+    // second-pass form (4026-4052): arithmetic widens, never narrow lhs
+    if op_is_float(op) && !op_is_compare(op) {
+        match op {
+            OpKind::Op_fptrunc => PrimType::F32,
+            OpKind::Op_fpext => PrimType::F64,
+            OpKind::Op_sitofp => match target_ty { Some(t) => *t, None => PrimType::F64 },
+            OpKind::Op_uitofp => match target_ty { Some(t) => *t, None => PrimType::F64 },
+            OpKind::Op_fptosi => PrimType::I64,
+            OpKind::Op_bitcast => match target_ty { Some(t) => *t, None => value_ty_of(sa, a) },
+            _ => PrimType::F64,
+        }
+    } else if op_is_compare(op) { PrimType::I1 }
+    else if op_is_conversion(op) {
+        match target_ty { Some(t) => *t, None => value_ty_of(sa, a) }
+    } else {
+        match value_ty_of(sa, a) {
+            PrimType::U8 => PrimType::U64, PrimType::U16 => PrimType::U64,
+            PrimType::U32 => PrimType::U64, PrimType::U64 => PrimType::U64,
+            PrimType::F32 => PrimType::F32, PrimType::F64 => PrimType::F64,
+            PrimType::Ptr => PrimType::Ptr, _ => PrimType::I64,
+        }
+    }
+}
+pub fn fallible_ty_of(pre: &Pre, src: &str) -> PrimType {
+    match &pre.fallible_payload {
+        Some(t) => match t.get(src) { Some(x) => *x, None => PrimType::I64 },
+        None => PrimType::I64,
+    }
+}
+
+// prescan (3770-4091). Returns (frame_size, stack_area_off).
+pub fn prescan(pre: &mut Pre, m: &Module, fsig: &FuncSig, opts: &EmitOpts,
+               insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> (i64, HashMap<String, (i64, i64)>) {
+    pre.loop_bonus = loop_bonus_at(insts, lo, hi);
+    // params (3827-3830)
+    let mut pi: usize = 0;
+    while pi < fsig.params.len() {
+        let pname = fsig.params[pi].pname.clone();
+        let pty = fsig.params[pi].pty;
+        alloc_slot(&mut pre.sa, &pname);
+        set_ty(&mut pre.sa, &pname, pty);
+        bump_def(pre, &pname);
+        pi += 1;
+    }
+    // ty_hints (3833-3835)
+    let mut ti: usize = 0;
+    while ti < opts.ty_hints.len() {
+        let (n, ty) = opts.ty_hints[ti].clone();
+        let i = info_of(&mut pre.sa, &n);
+        i.ty = ty; i.hinted = true;
+        ti += 1;
+    }
+    let mut idx = lo;
+    while idx < hi {
+        pre.cur_bonus = if pre.loop_bonus.len() == 0 { 0 }
+            else { pre.loop_bonus[(idx - lo) as usize] };
+        collect_regs_in_inst(&mut pre.sa, &insts[idx as usize]);
+        prescan_inst(pre, m, opts, &insts[idx as usize]);
+        prescan_inst_ty(pre, m, opts, &insts[idx as usize]);
+        idx += 1;
+    }
+    // status slots after ordinary regs, candidate order (4066-4068);
+    // note source pushes in both passes, duplicates alloc_slot no-op.
+    let mut cands = pre.status_cands.clone();
+    cands.reverse();
+    let mut ci: usize = 0;
+    while ci < cands.len() {
+        let s = status_slot_name(&cands[ci]);
+        alloc_slot(&mut pre.sa, &s);
+        ci += 1;
+    }
+    assign_slots(&mut pre.sa);
+    let (next_slot, off) = stack_area_offsets(pre.sa.next_slot, &pre.stack_areas);
+    pre.sa.next_slot = next_slot;
+    // STUB: Sa_regalloc.areas global write (4085-4086) not ported.
+    (frame_size(pre.sa.next_slot), off)
+}
+
+// first fused pass per inst (3889-4003)
+fn prescan_inst(pre: &mut Pre, m: &Module, opts: &EmitOpts, inst: &Instruction) {
+    match &inst.body {
+        Body::Alloc { dst, size, stack, arena, .. } => {
+            bump_def(pre, dst); usev(pre, size);
+            if *stack {
+                match imm_val(size) {
+                    Some(n) if n > 0 && n <= 1048576 => {
+                        let sz = ((n + 15) / 16) * 16;
+                        let old = match pre.stack_areas.get(dst) {
+                            Some(o) => *o, None => 0,
+                        };
+                        if old < sz { pre.stack_areas.insert(dst.clone(), sz); }
+                    }
+                    _ => {
+                        if !str_mem(&pre.dyn_stack_dsts, dst) {
+                            pre.dyn_stack_dsts.push(dst.clone());
+                            let p = dst.clone() + "#dynstk_ptr";
+                            let c = dst.clone() + "#dynstk_cap";
+                            alloc_slot(&mut pre.sa, &p);
+                            alloc_slot(&mut pre.sa, &c);
+                        }
+                    }
+                }
+            }
+            if !*stack && !*arena { pre.alloc_dsts.push(dst.clone()); }
+            set_ty(&mut pre.sa, dst, PrimType::Ptr);
+        }
+        Body::Load { dst, base, ty, .. } => {
+            bump_def(pre, dst); let b = base.clone(); use_reg(pre, &b);
+            set_ty(&mut pre.sa, dst, *ty);
+        }
+        Body::Atomic_load { dst, base, ty, .. } => {
+            bump_def(pre, dst); let b = base.clone(); use_reg(pre, &b);
+            set_ty(&mut pre.sa, dst, *ty);
+        }
+        Body::Atomic_rmw { dst, base, value, ty, .. } => {
+            bump_def(pre, dst);
+            let b = base.clone(); use_reg(pre, &b); usev(pre, value);
+            set_ty(&mut pre.sa, dst, match ty { Some(t) => *t, None => PrimType::U64 });
+        }
+        Body::Borrow { dst, src, .. } => {
+            bump_def(pre, dst);
+            let s = src.clone(); use_reg(pre, &s);
+            let t = if const_label_opt(pre, m, &s).is_some() { PrimType::Ptr }
+                else { ty_of_reg(&pre.sa, &s) };
+            set_ty(&mut pre.sa, dst, t);
+        }
+        Body::Assign { dst, src } => {
+            bump_def(pre, dst); usev(pre, src);
+            if !info_of(&mut pre.sa, dst).hinted {
+                let t = value_ty_of(&pre.sa, src);
+                set_ty(&mut pre.sa, dst, t);
+            }
+        }
+        Body::Op { dst, op, a, b, c, target_ty } => {
+            bump_def(pre, dst);
+            usev(pre, a); usev_opt(pre, b); usev_opt(pre, c);
+            let t = op_result_ty(&pre.sa, *op, a, target_ty);
+            set_ty(&mut pre.sa, dst, t);
+        }
+        Body::Ptr_add { dst, base, off } => {
+            bump_def(pre, dst);
+            let b = base.clone(); use_reg(pre, &b); usev(pre, off);
+            set_ty(&mut pre.sa, dst, PrimType::Ptr);
+        }
+        Body::Try_op { dst, src } => {
+            bump_def(pre, dst);
+            let s = src.clone(); use_reg(pre, &s);
+            let t = fallible_ty_of(pre, &s);
+            set_ty(&mut pre.sa, dst, t);
+        }
+        Body::Raw_cast { dst, src } => {
+            bump_def(pre, dst); let s = src.clone(); use_reg(pre, &s);
+            set_ty(&mut pre.sa, dst, PrimType::Ptr);
+        }
+        Body::Assume_safe { dst, src } => {
+            bump_def(pre, dst); let s = src.clone(); use_reg(pre, &s);
+            set_ty(&mut pre.sa, dst, PrimType::Ptr);
+        }
+        Body::Assume_borrow { dst, src, .. } => {
+            bump_def(pre, dst); let s = src.clone(); use_reg(pre, &s);
+            set_ty(&mut pre.sa, dst, PrimType::Ptr);
+        }
+        Body::Rdtsc(dst) => bump_def(pre, dst),
+        Body::Cmpxchg { dst, ok, base, expected, new_value, ty, .. } => {
+            bump_def(pre, dst);
+            match ok {
+                Some(o) => { bump_def(pre, o); set_ty(&mut pre.sa, o, PrimType::I1); }
+                None => {}
+            }
+            let b = base.clone(); use_reg(pre, &b);
+            usev(pre, expected); usev(pre, new_value);
+            set_ty(&mut pre.sa, dst, match ty { Some(t) => *t, None => PrimType::U64 });
+        }
+        Body::Call { dst, func, args } => {
+            match dst {
+                Some(d) => {
+                    bump_def(pre, d);
+                    let (fallible, ret_ty, _l, _p) = callee_info(pre, m, opts, func);
+                    set_ty(&mut pre.sa, d, ret_ty);
+                    if fallible {
+                        fallible_payload_tbl(pre).insert(d.clone(), ret_ty);
+                        pre.status_cands.push(d.clone());
+                    }
+                }
+                None => {}
+            }
+            let mut i: usize = 0;
+            while i < args.len() { usev(pre, &args[i].aval); i += 1; }
+        }
+        Body::Call_indirect { dst, fn_, args, .. } => {
+            match dst {
+                Some(d) => { bump_def(pre, d); set_ty(&mut pre.sa, d, PrimType::I64); }
+                None => {}
+            }
+            usev(pre, fn_);
+            let mut i: usize = 0;
+            while i < args.len() { usev(pre, &args[i].aval); i += 1; }
+        }
+        Body::Store { base, value, .. } => {
+            let b = base.clone(); use_reg(pre, &b); usev(pre, value);
+        }
+        Body::Atomic_store { base, value, .. } => {
+            let b = base.clone(); use_reg(pre, &b); usev(pre, value);
+        }
+        Body::Br_null { reg, null_label, notnull_label } => {
+            let r = reg.clone(); use_reg(pre, &r);
+            let a = null_label.clone(); mark_target(pre, &a);
+            let b = notnull_label.clone(); mark_target(pre, &b);
+        }
+        Body::Try_bare(src) => { let s = src.clone(); use_reg(pre, &s); }
+        Body::Return(Some(v)) => usev(pre, v),
+        Body::Panic(v) => usev(pre, v),
+        Body::Panic_msg { code, msg, len } => {
+            usev(pre, code); usev_opt(pre, msg); usev_opt(pre, len);
+        }
+        Body::Transfer { container, value_reg } => {
+            let a = container.clone(); use_reg(pre, &a);
+            let b = value_reg.clone(); use_reg(pre, &b);
+        }
+        Body::Memcpy { dst, src, n } => { usev(pre, dst); usev(pre, src); usev(pre, n); }
+        Body::Memmove { dst, src, n } => { usev(pre, dst); usev(pre, src); usev(pre, n); }
+        Body::Memset { dst, val_byte, n } => { usev(pre, dst); usev(pre, val_byte); usev(pre, n); }
+        Body::Va_op { operands, .. } => {
+            let mut i: usize = 0;
+            while i < operands.len() { let o = operands[i].clone(); use_reg(pre, &o); i += 1; }
+        }
+        Body::Br { cond, then_label, else_label } => {
+            let c = cond.clone(); bump_br(pre, &c);
+            let a = then_label.clone(); mark_target(pre, &a);
+            let b = else_label.clone(); mark_target(pre, &b);
+        }
+        Body::Jmp(l) => { let x = l.clone(); mark_target(pre, &x); }
+        Body::Assert_pred { reg, bound, .. } => {
+            let r = reg.clone(); use_reg(pre, &r); usev(pre, bound);
+        }
+        _ => {}
+    }
+}
+
+// second type-only pass per inst (4004-4065), duplicate of source.
+fn prescan_inst_ty(pre: &mut Pre, m: &Module, opts: &EmitOpts, inst: &Instruction) {
+    match &inst.body {
+        Body::Alloc { dst, .. } => set_ty(&mut pre.sa, dst, PrimType::Ptr),
+        Body::Load { dst, ty, .. } => set_ty(&mut pre.sa, dst, *ty),
+        Body::Atomic_load { dst, ty, .. } => set_ty(&mut pre.sa, dst, *ty),
+        Body::Cmpxchg { dst, ok, ty, .. } => {
+            set_ty(&mut pre.sa, dst, match ty { Some(t) => *t, None => PrimType::U64 });
+            match ok { Some(o) => set_ty(&mut pre.sa, o, PrimType::I1), None => {} }
+        }
+        Body::Atomic_rmw { dst, ty, .. } =>
+            set_ty(&mut pre.sa, dst, match ty { Some(t) => *t, None => PrimType::U64 }),
+        Body::Borrow { dst, src, .. } => {
+            let s = src.clone();
+            let t = if const_label_opt(pre, m, &s).is_some() { PrimType::Ptr }
+                else { ty_of_reg(&pre.sa, &s) };
+            set_ty(&mut pre.sa, dst, t);
+        }
+        Body::Assign { dst, src } => {
+            if !info_of(&mut pre.sa, dst).hinted {
+                let t = value_ty_of(&pre.sa, src);
+                set_ty(&mut pre.sa, dst, t);
+            }
+        }
+        Body::Op { dst, op, a, target_ty, .. } => {
+            let t = op_result_ty2(&pre.sa, *op, a, target_ty);
+            set_ty(&mut pre.sa, dst, t);
+        }
+        Body::Ptr_add { dst, .. } => set_ty(&mut pre.sa, dst, PrimType::Ptr),
+        Body::Call { dst: Some(d), func, .. } => {
+            let (fallible, ret_ty, _l, _p) = callee_info(pre, m, opts, func);
+            set_ty(&mut pre.sa, d, ret_ty);
+            if fallible {
+                fallible_payload_tbl(pre).insert(d.clone(), ret_ty);
+                pre.status_cands.push(d.clone());
+            }
+        }
+        Body::Call_indirect { dst: Some(d), .. } => set_ty(&mut pre.sa, d, PrimType::I64),
+        Body::Try_op { dst, src } => {
+            let t = fallible_ty_of(pre, src);
+            set_ty(&mut pre.sa, dst, t);
+        }
+        Body::Raw_cast { dst, .. } => set_ty(&mut pre.sa, dst, PrimType::Ptr),
+        Body::Assume_safe { dst, .. } => set_ty(&mut pre.sa, dst, PrimType::Ptr),
+        Body::Assume_borrow { dst, .. } => set_ty(&mut pre.sa, dst, PrimType::Ptr),
+        _ => {}
+    }
+}
+
+// is_alloc_root base (4123-4142); STUB: Release_prov.extend not ported.
+pub fn alloc_roots(pre: &Pre) -> HashMap<String, bool> {
+    let mut roots: HashMap<String, bool> = HashMap::new();
+    let mut i: usize = 0;
+    while i < pre.alloc_dsts.len() {
+        let dst = &pre.alloc_dsts[i];
+        let single = match pre.sa.reg_info.get(dst) {
+            Some(info) => info.defs == 1, None => false,
+        };
+        if single { roots.insert(dst.clone(), true); }
+        i += 1;
+    }
+    roots
+}
+
+// pin selection (4143-4338)
+pub fn select_pins(pre: &mut Pre, m: &Module, fsig: &FuncSig, opts: &EmitOpts,
+                   insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> Vec<(String, String)> {
+    if opts.no_regalloc { return Vec::new(); }
+    let mut across_call: HashMap<String, bool> = HashMap::new();
+    if opts.pin_across_only {
+        let mut first_occ: HashMap<String, i64> = HashMap::new();
+        let mut last_use: HashMap<String, i64> = HashMap::new();
+        let mut calls: Vec<i64> = Vec::new();
+        let mut pi: usize = 0;
+        while pi < fsig.params.len() {
+            first_occ.insert(fsig.params[pi].pname.clone(), lo);
+            pi += 1;
+        }
+        let mut i = lo;
+        while i < hi {
+            match &insts[i as usize].body {
+                Body::Call { .. } => calls.push(i),
+                Body::Call_indirect { .. } => calls.push(i),
+                _ => {}
+            }
+            let (reads, writes) = inst_reads_writes(&insts[i as usize]);
+            let bookkeeping = match &insts[i as usize].body {
+                Body::Release(_) => true, Body::Move_inst(_) => true, _ => false,
+            };
+            if !bookkeeping {
+                let mut ri: usize = 0;
+                while ri < reads.len() {
+                    if !first_occ.contains_key(&reads[ri]) {
+                        first_occ.insert(reads[ri].clone(), i);
+                    }
+                    last_use.insert(reads[ri].clone(), i);
+                    ri += 1;
+                }
+            }
+            let mut wi: usize = 0;
+            while wi < writes.len() {
+                if !first_occ.contains_key(&writes[wi]) {
+                    first_occ.insert(writes[wi].clone(), i);
+                }
+                wi += 1;
+            }
+            i += 1;
+        }
+        for (name, f) in first_occ.iter() {
+            match last_use.get(name) {
+                Some(l) => {
+                    let mut ci: usize = 0;
+                    let mut hit = false;
+                    while ci < calls.len() {
+                        if *f < calls[ci] && calls[ci] < *l { hit = true; }
+                        ci += 1;
+                    }
+                    if hit { across_call.insert(name.clone(), true); }
+                }
+                None => {}
+            }
+        }
+    }
+    // candidates (4213-4250)
+    let mut cands: Vec<(i64, i64, String)> = Vec::new();
+    for (name, info) in pre.sa.reg_info.iter() {
+        let score = info.uses + info.br_uses + info.defs;
+        let fallible = match &pre.fallible_payload {
+            Some(t) => t.contains_key(name), None => false,
+        };
+        if info.slot != "" && info.defs >= 1
+            && (!opts.pin_across_only || across_call.contains_key(name))
+            && (score >= 4 || (score >= 3 && info.loop_bonus >= 7))
+            && info.uses > 0 && !has_nul(name) && !fallible {
+            let bonus_capped = if info.loop_bonus < 64 { info.loop_bonus } else { 64 };
+            let mut rank = score + bonus_capped;
+            if info.loop_bonus > 0 && name.len() > 4
+                && name.as_bytes()[name.len() - 4] == 35
+                && &name[name.len() - 4..] == "#m2r" { rank += 32; }
+            let mut is_param = false;
+            let mut pi: usize = 0;
+            while pi < fsig.params.len() {
+                if fsig.params[pi].pname == *name { is_param = true; }
+                pi += 1;
+            }
+            if is_param { rank += 16; }
+            cands.push((rank, score, name.clone()));
+        }
+    }
+    cands.sort_by(|x, y| if x.0 != y.0 { y.0.cmp(&x.0) }
+        else if x.1 != y.1 { y.1.cmp(&x.1) } else { x.2.cmp(&y.2) });
+    let phys: Vec<&'static str> = vec!["rbx", "r12", "r13", "r14", "r15"];
+    // clobber scan (4279-4308), only when fifth could clear bar/census
+    let mut leaf = true;
+    let mut clobbers: i64 = 0;
+    let mut pure_calls: i64 = 0;
+    let need_scan = (cands.len() >= 5 && cands[4].1 >= 6) || opts.pin_census;
+    if need_scan {
+        let mut i = lo;
+        while i < hi {
+            match &insts[i as usize].body {
+                Body::Call_indirect { .. } => {
+                    leaf = false;
+                    if opts.cs_preserve_all { pure_calls += 1; } else { clobbers += 1; }
+                }
+                Body::Call { func, .. } => {
+                    leaf = false;
+                    let f = func.clone();
+                    let (_fa, _rt, _l, preserve) = callee_info(pre, m, opts, &f);
+                    if preserve { pure_calls += 1; } else { clobbers += 1; }
+                }
+                Body::Panic(_) => leaf = false,
+                Body::Panic_msg { .. } => leaf = false,
+                Body::Native(_) => leaf = false,
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    let mut chosen_n = if cands.len() < 5 { cands.len() } else { 5 };
+    if chosen_n == 5 {
+        let score5 = cands[4].1;
+        let name5 = cands[4].2.clone();
+        let bonus5 = info_of(&mut pre.sa, &name5).loop_bonus;
+        if score5 < 6 + clobbers && !(score5 >= 5 && clobbers == 0 && bonus5 >= 14) {
+            chosen_n = 4;
+        }
+    }
+    if opts.pin_census {
+        let (rank5, score5) = if cands.len() >= 5 { (cands[4].0, cands[4].1) } else { (0, 0) };
+        eprintln!("PINCENSUS\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            fsig.fname, if leaf { 1 } else { 0 }, cands.len(),
+            rank5, score5, clobbers, pure_calls, hi - lo);
+    }
+    let mut pins: Vec<(String, String)> = Vec::new();
+    let mut i: usize = 0;
+    while i < chosen_n {
+        let name = cands[i].2.clone();
+        info_of(&mut pre.sa, &name).pin = String::from(phys[i]);
+        pins.push((name, String::from(phys[i])));
+        i += 1;
+    }
+    pins
+}
+
+// label_dirty dataflow (4339-4476)
+pub fn compute_label_dirty(pre: &mut Pre, m: &Module, fsig: &FuncSig,
+                           opts: &EmitOpts, pins: &Vec<(String, String)>,
+                           insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> HashMap<String, i64> {
+    let mut label_dirty: HashMap<String, i64> = HashMap::new();
+    if pins.len() == 0 { return label_dirty; }
+    let mut pin_bit: HashMap<String, i64> = HashMap::new();
+    let mut i: usize = 0;
+    while i < pins.len() {
+        pin_bit.insert(pins[i].0.clone(), 1i64 << (i as i64));
+        i += 1;
+    }
+    let mut label_idx: HashMap<String, i64> = HashMap::new();
+    let mut j = lo;
+    while j < hi {
+        match &insts[j as usize].body {
+            Body::Label(l) => { label_idx.insert(l.clone(), j); }
+            _ => {}
+        }
+        j += 1;
+    }
+    let n = hi - lo;
+    let mut in_mask: Vec<i64> = vec![0i64; n as usize];
+    let mut param_bits: i64 = 0;
+    let mut pi: usize = 0;
+    while pi < fsig.params.len() {
+        param_bits |= bit_of(&pin_bit, &fsig.params[pi].pname);
+        pi += 1;
+    }
+    if n > 0 { in_mask[0] = param_bits; }
+    let mut in_queue: Vec<bool> = vec![false; n as usize];
+    let mut enqueued: Vec<bool> = vec![false; n as usize];
+    let mut queue: Vec<i64> = Vec::new(); // OCaml list ref: push=cons, pop=hd
+    if n > 0 { push_q(&mut queue, &mut in_queue, &mut enqueued, lo, hi, lo); }
+    while queue.len() > 0 {
+        let cur = queue[0];
+        queue.remove(0);
+        in_queue[(cur - lo) as usize] = false;
+        let out = transfer(pre, m, opts, &pin_bit, insts, lo, hi, cur,
+                           in_mask[(cur - lo) as usize]);
+        let mut succs: Vec<i64> = Vec::new();
+        match &insts[cur as usize].body {
+            Body::Jmp(l) => succ_label(&label_idx, l, &mut succs),
+            Body::Br { then_label, else_label, .. } => {
+                succ_label(&label_idx, then_label, &mut succs);
+                succ_label(&label_idx, else_label, &mut succs);
+                succs.push(cur + 1);
+            }
+            Body::Br_null { null_label, notnull_label, .. } => {
+                succ_label(&label_idx, null_label, &mut succs);
+                succ_label(&label_idx, notnull_label, &mut succs);
+                succs.push(cur + 1);
+            }
+            Body::Return(_) => {}
+            Body::Early_return => {}
+            Body::Panic(_) => {}
+            Body::Panic_msg { .. } => {}
+            _ => succs.push(cur + 1),
+        }
+        let mut si: usize = 0;
+        while si < succs.len() {
+            let s = succs[si];
+            if s >= lo && s < hi {
+                let merged = in_mask[(s - lo) as usize] | out;
+                if merged != in_mask[(s - lo) as usize] {
+                    in_mask[(s - lo) as usize] = merged;
+                    push_q(&mut queue, &mut in_queue, &mut enqueued, lo, hi, s);
+                } else if !enqueued[(s - lo) as usize] {
+                    push_q(&mut queue, &mut in_queue, &mut enqueued, lo, hi, s);
+                }
+            }
+            si += 1;
+        }
+    }
+    for (l, i) in label_idx.iter() {
+        label_dirty.insert(l.clone(), in_mask[(*i - lo) as usize]);
+    }
+    label_dirty
+}
+fn bit_of(pin_bit: &HashMap<String, i64>, name: &str) -> i64 {
+    match pin_bit.get(name) { Some(b) => *b, None => 0 }
+}
+fn push_q(queue: &mut Vec<i64>, in_queue: &mut Vec<bool>,
+          enqueued: &mut Vec<bool>, lo: i64, hi: i64, i: i64) {
+    if i >= lo && i < hi && !in_queue[(i - lo) as usize] {
+        in_queue[(i - lo) as usize] = true;
+        enqueued[(i - lo) as usize] = true;
+        queue.insert(0, i);
+    }
+}
+fn succ_label(label_idx: &HashMap<String, i64>, l: &str, succs: &mut Vec<i64>) {
+    match label_idx.get(l) { Some(j) => succs.push(*j), None => {} }
+}
+fn transfer(pre: &mut Pre, m: &Module, opts: &EmitOpts,
+            pin_bit: &HashMap<String, i64>, insts: &Vec<Instruction>,
+            lo: i64, hi: i64, i: i64, mask: i64) -> i64 {
+    match &insts[i as usize].body {
+        Body::Call { dst, func, args } => {
+            let f = func.clone();
+            let (_fa, _rt, _l, preserve) = callee_info(pre, m, opts, &f);
+            let dst_bit = match dst { Some(d) => bit_of(pin_bit, d), None => 0 };
+            if opts.modify_inline && f == "ocaml_modify_st"
+                && dst.is_none() && args.len() == 3 {
+                mask
+            } else if f == "ocaml_alloc_st" && dst.is_some()
+                && alloc_st_selected_for(pre, opts, lo, hi, i, args)
+                && alloc_st_callee_ok(pre, m, opts) {
+                mask | dst_bit
+            } else if opts.flush_elide && preserve { mask | dst_bit }
+            else { dst_bit }
+        }
+        Body::Call_indirect { dst, .. } => {
+            let dst_bit = match dst { Some(d) => bit_of(pin_bit, d), None => 0 };
+            if opts.flush_elide && opts.cs_preserve_all { mask | dst_bit } else { dst_bit }
+        }
+        Body::Alloc { dst, stack, .. } => {
+            if *stack || opts.flush_elide { mask | bit_of(pin_bit, dst) }
+            else { bit_of(pin_bit, dst) }
+        }
+        Body::Try_op { dst, .. } => {
+            if opts.flush_elide { mask | bit_of(pin_bit, dst) } else { bit_of(pin_bit, dst) }
+        }
+        Body::Try_bare(_) => if opts.flush_elide { mask } else { 0 },
+        Body::Load { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Atomic_load { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Atomic_rmw { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Borrow { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Assign { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Op { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Ptr_add { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Raw_cast { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Assume_safe { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Assume_borrow { dst, .. } => mask | bit_of(pin_bit, dst),
+        Body::Rdtsc(dst) => mask | bit_of(pin_bit, dst),
+        Body::Cmpxchg { dst, ok, .. } => {
+            mask | bit_of(pin_bit, dst)
+                | match ok { Some(o) => bit_of(pin_bit, o), None => 0 }
+        }
+        _ => mask,
+    }
+}
+fn alloc_st_selected_for(pre: &Pre, opts: &EmitOpts, lo: i64, hi: i64,
+                         i: i64, args: &Vec<CallArg>) -> bool {
+    match alloc_st_shape(args) {
+        Some((n, _tag)) =>
+            alloc_st_selected(opts, &pre.loop_bonus, lo, hi - lo, i, n).is_some(),
+        None => false,
+    }
+}
+fn alloc_st_callee_ok(pre: &mut Pre, m: &Module, opts: &EmitOpts) -> bool {
+    let (fallible, ret_ty, _l, _p) = callee_info(pre, m, opts, "ocaml_alloc_st");
+    !fallible && ret_ty != PrimType::F32 && ret_ty != PrimType::F64
+        && ret_ty != PrimType::Void
+}
+
+// SA_SLOT_SHARE (4477-4577)
+pub fn maybe_slot_share(pre: &mut Pre, fsig: &FuncSig, opts: &EmitOpts,
+                        insts: &Vec<Instruction>, lo: i64, hi: i64) {
+    if !opts.slot_share || hi <= lo { return; }
+    let mut names: Vec<String> = Vec::new();
+    for (n, info) in pre.sa.reg_info.iter() {
+        if info.slot != "" { names.push(n.clone()); }
+    }
+    if names.len() <= 16 { return; }
+    let mut ok = true;
+    let mut blk: HashMap<String, i64> = HashMap::new();
+    let mut b: i64 = 0;
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Label(_) => b += 1,
+            Body::Native(_) => ok = false,
+            Body::Va_op { .. } => ok = false,
+            _ => {}
+        }
+        let (reads, writes) = inst_reads_writes(&insts[i as usize]);
+        let mut ri: usize = 0;
+        while ri < reads.len() {
+            let same = match blk.get(&reads[ri]) { Some(x) => *x == b, None => false };
+            if !same { blk.insert(reads[ri].clone(), -1); }
+            ri += 1;
+        }
+        let mut wi: usize = 0;
+        while wi < writes.len() {
+            match blk.get(&writes[wi]) {
+                None => { blk.insert(writes[wi].clone(), b); }
+                Some(x) => { if *x != b { blk.insert(writes[wi].clone(), -1); } }
+            }
+            wi += 1;
+        }
+        match &insts[i as usize].body {
+            Body::Br { .. } => b += 1, Body::Br_null { .. } => b += 1,
+            Body::Jmp(_) => b += 1, Body::Return(_) => b += 1,
+            Body::Early_return => b += 1, Body::Panic(_) => b += 1,
+            Body::Panic_msg { .. } => b += 1, Body::Try_op { .. } => b += 1,
+            Body::Try_bare(_) => b += 1, _ => {}
+        }
+        i += 1;
+    }
+    if !ok { return; }
+    let mut groups: HashMap<i64, Vec<(i64, String)>> = HashMap::new();
+    let mut others: Vec<(i64, String)> = Vec::new();
+    let mut ni: usize = 0;
+    while ni < names.len() {
+        let n = names[ni].clone();
+        let (pin, score) = {
+            let info = info_of(&mut pre.sa, &n);
+            (info.pin.clone(), info.uses + info.br_uses + info.defs + info.loop_bonus)
+        };
+        let mut is_param = false;
+        let mut pi: usize = 0;
+        while pi < fsig.params.len() {
+            if fsig.params[pi].pname == n { is_param = true; }
+            pi += 1;
+        }
+        let fallible = match &pre.fallible_payload {
+            Some(t) => t.contains_key(&n), None => false,
+        };
+        let local = match blk.get(&n) { Some(x) if *x >= 0 => Some(*x), _ => None };
+        match local {
+            Some(bk) if pin == "" && !is_param && !has_nul(&n) && !fallible => {
+                match groups.get_mut(&bk) {
+                    Some(l) => l.push((score, n)),
+                    None => { groups.insert(bk, vec![(score, n)]); }
+                }
+            }
+            _ => others.push((score, n)),
+        }
+        ni += 1;
+    }
+    if groups.len() == 0 { return; }
+    let mut pool_score: HashMap<i64, i64> = HashMap::new();
+    let mut members: HashMap<String, i64> = HashMap::new();
+    let mut pool_n: i64 = 0;
+    for (_bk, l0) in groups.iter() {
+        let mut l = l0.clone();
+        l.sort_by(|x, y| if x.0 != y.0 { y.0.cmp(&x.0) } else { x.1.cmp(&y.1) });
+        let mut k: usize = 0;
+        while k < l.len() {
+            let prev = match pool_score.get(&(k as i64)) { Some(v) => *v, None => 0 };
+            pool_score.insert(k as i64, prev + l[k].0);
+            members.insert(l[k].1.clone(), k as i64);
+            if (k as i64) + 1 > pool_n { pool_n = (k as i64) + 1; }
+            k += 1;
+        }
+    }
+    // items: (score, is_pool, reg_name, pool_k)
+    let mut items: Vec<(i64, bool, String, i64)> = Vec::new();
+    let mut oi: usize = 0;
+    while oi < others.len() {
+        items.push((others[oi].0, false, others[oi].1.clone(), 0));
+        oi += 1;
+    }
+    let mut k: i64 = 0;
+    while k < pool_n {
+        let sc = match pool_score.get(&k) { Some(v) => *v, None => 0 };
+        items.push((sc, true, String::from(""), k));
+        k += 1;
+    }
+    items.sort_by(|x, y| if x.0 != y.0 { y.0.cmp(&x.0) }
+        else { item_key(x).cmp(&item_key(y)) });
+    let mut pool_slot: HashMap<i64, String> = HashMap::new();
+    let mut idx: usize = 0;
+    while idx < items.len() {
+        let s = format!("[rbp{}]", -8 * ((idx as i64) + 1));
+        if items[idx].1 { pool_slot.insert(items[idx].3, s); }
+        else {
+            let n = items[idx].2.clone();
+            info_of(&mut pre.sa, &n).slot = s;
+        }
+        idx += 1;
+    }
+    for (n, k) in members.iter() {
+        match pool_slot.get(k) {
+            Some(s) => { let ss = s.clone(); info_of(&mut pre.sa, n).slot = ss; }
+            None => {}
+        }
+    }
+}
+fn item_key(it: &(i64, bool, String, i64)) -> String {
+    if it.1 { format!("p{:08}", it.3) } else { String::from("r") + &it.2 }
+}
+
+// ---- main-loop helpers (4616-4801) ----
+pub fn next_label_mem(insts: &Vec<Instruction>, hi: i64, j: i64, target: &str) -> bool {
+    let mut k = j;
+    while k < hi {
+        match &insts[k as usize].body {
+            Body::Label(l) => { if l == target { return true; } }
+            _ => return false,
+        }
+        k += 1;
+    }
+    false
+}
+pub fn emit_cond_jump(ctx: &mut FnCtx, insts: &Vec<Instruction>, hi: i64,
+                      cc: &str, then_label: &str, else_label: &str, after: i64) {
+    if next_label_mem(insts, hi, after, else_label) {
+        jump_cc(ctx, cc, then_label);
+    } else if next_label_mem(insts, hi, after, then_label) {
+        jump_cc(ctx, invert_cc(cc), else_label);
+    } else {
+        jump_cc(ctx, cc, then_label);
+        out_add_string(&mut ctx.buf, "    jmp ");
+        add_local_label(ctx, else_label);
+        out_add_char(&mut ctx.buf, '\n');
+    }
+}
+fn jump_cc(ctx: &mut FnCtx, cc: &str, label: &str) {
+    out_add_string(&mut ctx.buf, "    j");
+    out_add_string(&mut ctx.buf, cc);
+    out_add_char(&mut ctx.buf, ' ');
+    add_local_label(ctx, label);
+    out_add_char(&mut ctx.buf, '\n');
+}
+pub fn clear_outline_this(opts: &EmitOpts, loop_bonus: &Vec<i64>, lo: i64,
+                          n_insts: i64, j: i64) -> bool {
+    match opts.clear_outline {
+        0 => false,
+        1 => true,
+        mode => {
+            let in_loop = loop_bonus.len() > 0 && loop_bonus[(j - lo) as usize] > 0;
+            if mode == 3 { !in_loop } else { !(in_loop && n_insts <= 64) }
+        }
+    }
+}
+pub fn clear_call(ctx: &FnCtx, suffix: &str) -> String {
+    String::from("    call ")
+        + if ctx.object_mode { "sa" } else { ".Lsa" }
+        + "_clear_outline" + suffix
+}
+// cmp_dead_after (4682-4745); label index cache passed explicitly.
+pub fn cmp_dead_after(cache: &mut Option<HashMap<String, i64>>,
+                      insts: &Vec<Instruction>, lo: i64, hi: i64,
+                      br_idx: i64, dst: &str) -> bool {
+    if cache.is_none() {
+        let mut t: HashMap<String, i64> = HashMap::new();
+        let mut k = lo;
+        while k < hi {
+            match &insts[k as usize].body {
+                Body::Label(l) => { t.insert(l.clone(), k); }
+                _ => {}
+            }
+            k += 1;
+        }
+        *cache = Some(t);
+    }
+    let label_idx = match cache.as_ref() { Some(t) => t.clone(), None => HashMap::new() };
+    let mut seen: HashMap<i64, bool> = HashMap::new();
+    let mut stack = succs_of(&label_idx, insts, hi, br_idx);
+    let mut visited: i64 = 0;
+    let mut dead = true;
+    while stack.len() > 0 && dead {
+        let i = stack[0];
+        stack.remove(0);
+        if !seen.contains_key(&i) {
+            seen.insert(i, true);
+            visited += 1;
+            if visited > 2048 { dead = false; }
+            else {
+                match &insts[i as usize].body {
+                    Body::Native(_) => dead = false,
+                    Body::Release(_) => {
+                        let mut s = succs_of(&label_idx, insts, hi, i);
+                        s.append(&mut stack); stack = s;
+                    }
+                    Body::Move_inst(_) => {
+                        let mut s = succs_of(&label_idx, insts, hi, i);
+                        s.append(&mut stack); stack = s;
+                    }
+                    _ => {
+                        let (rs, ws) = inst_reads_writes(&insts[i as usize]);
+                        if str_mem(&rs, dst) { dead = false; }
+                        else if !str_mem(&ws, dst) {
+                            let mut s = succs_of(&label_idx, insts, hi, i);
+                            s.append(&mut stack); stack = s;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dead
+}
+fn succs_of(label_idx: &HashMap<String, i64>, insts: &Vec<Instruction>,
+            hi: i64, i: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    match &insts[i as usize].body {
+        Body::Jmp(l) => succ_label(label_idx, l, &mut out),
+        Body::Br { then_label, else_label, .. } => {
+            succ_label(label_idx, then_label, &mut out);
+            succ_label(label_idx, else_label, &mut out);
+        }
+        Body::Br_null { null_label, notnull_label, .. } => {
+            succ_label(label_idx, null_label, &mut out);
+            succ_label(label_idx, notnull_label, &mut out);
+        }
+        Body::Return(_) => {}
+        Body::Early_return => {}
+        Body::Panic(_) => {}
+        Body::Panic_msg { .. } => {}
+        _ => { if i + 1 < hi { out.push(i + 1); } }
+    }
+    out
+}
+// pending indexed pointer (4746-4801): (base, idx, base_reg, scale, idx_reg)
+pub type PendingIdx = HashMap<String, (String, String, String, i64, String)>;
+pub fn resolve_pending_regs(ctx: &mut FnCtx, base: &str, idx: &str,
+                            base_reg: &str, idx_reg: &str, imm32_on: bool)
+    -> (String, String) {
+    let br = if base_reg != "" {
+        pin_operand(ctx, base);
+        String::from(base_reg)
+    } else {
+        let v = Value::Reg(String::from(base));
+        load_op(ctx, "rax", &v, imm32_on);
+        String::from("rax")
+    };
+    let ir = if idx_reg != "" {
+        pin_operand(ctx, idx);
+        String::from(idx_reg)
+    } else {
+        let v = Value::Reg(String::from(idx));
+        load_op(ctx, "rcx", &v, imm32_on);
+        String::from("rcx")
+    };
+    (br, ir)
+}
+pub fn materialize_pending(ctx: &mut FnCtx, ptr: &str,
+                           e: &(String, String, String, i64, String),
+                           imm32_on: bool) {
+    let (base_reg, idx_reg) =
+        resolve_pending_regs(ctx, &e.0, &e.1, &e.2, &e.4, imm32_on);
+    let tail = String::from("+") + &idx_reg + "*" + &e.3.to_string() + "]";
+    emit4(ctx, "    lea rax, [", &base_reg, &tail, "");
+    store_op(ctx, "rax", ptr);
+    ctx.rax_cache = None;
+}
+pub fn flush_pending_all(ctx: &mut FnCtx, pending: &mut PendingIdx, imm32_on: bool) {
+    if pending.len() > 0 {
+        let mut entries: Vec<(String, (String, String, String, i64, String))> = Vec::new();
+        for (p, e) in pending.iter() { entries.push((p.clone(), e.clone())); }
+        pending.clear();
+        let mut i: usize = 0;
+        while i < entries.len() {
+            let (p, e) = entries[i].clone();
+            materialize_pending(ctx, &p, &e, imm32_on);
+            i += 1;
+        }
+    }
+}
+pub fn invalidate_pending(ctx: &mut FnCtx, pending: &mut PendingIdx,
+                          writes: &Vec<String>, imm32_on: bool) {
+    if pending.len() > 0 && writes.len() > 0 {
+        let mut doomed: Vec<(String, (String, String, String, i64, String))> = Vec::new();
+        for (p, e) in pending.iter() {
+            if str_mem(writes, p) || str_mem(writes, &e.0) || str_mem(writes, &e.1) {
+                doomed.push((p.clone(), e.clone()));
+            }
+        }
+        let mut i: usize = 0;
+        while i < doomed.len() {
+            let (p, e) = doomed[i].clone();
+            pending.remove(&p);
+            materialize_pending(ctx, &p, &e, imm32_on);
+            i += 1;
+        }
+    }
+}
+
+// ---- emit_function (3565-6288 subset) ----
+// STUB head passes: inline_plan/mem2reg/cse_copy/mirror_copy/
+// index_disp/coalesce/tmp_color/move_elide (3568-3610) and
+// Constprop_asm.transform (4092-4100) are identity here; insts are
+// m.insts[lo..hi] via func_range, ty_hints from opts.
+pub fn emit_function(m: &Module, fsig: &FuncSig,
+                     texts: HashMap<String, String>, opts: &EmitOpts) -> String {
+    let (lo, hi) = func_range(m, fsig);
+    let insts = &m.insts;
+    let n_insts = hi - lo;
+    let mut pre = pre_new(n_insts, opts.constprop);
+    let (frame, _stack_off) = prescan(&mut pre, m, fsig, opts, insts, lo, hi);
+    let roots = alloc_roots(&pre);
+    let pins = select_pins(&mut pre, m, fsig, opts, insts, lo, hi);
+    let label_dirty = compute_label_dirty(&mut pre, m, fsig, opts, &pins, insts, lo, hi);
+    maybe_slot_share(&mut pre, fsig, opts, insts, lo, hi);
+    let dyn_dsts = pre.dyn_stack_dsts.clone();
+    let reg_info = std::mem::replace(&mut pre.sa.reg_info, HashMap::new());
+    let mut ctx = make_ctx(fsig.clone(), reg_info, texts, pins.clone(), label_dirty, opts);
+    // prologue (4581-4615)
+    let label = fn_label_in(&opts.crate_namespace, fsig);
+    let glob = if ctx.object_mode { "    .weak " } else { "    .globl " };
+    emit2(&mut ctx, glob, &label);
+    emit3(&mut ctx, "    .type ", &label, ", @function");
+    emit2(&mut ctx, &label, ":");
+    if pins.len() % 2 == 1 { emit(&mut ctx, "    push rax"); }
+    let mut i: usize = 0;
+    while i < pins.len() { let p = pins[i].1.clone(); emit2(&mut ctx, "    push ", &p); i += 1; }
+    emit(&mut ctx, "    push rbp");
+    emit(&mut ctx, "    mov rbp, rsp");
+    emit_imm(&mut ctx, "    sub rsp, ", frame);
+    let mut di: usize = 0;
+    while di < dyn_dsts.len() {
+        let ptr_name = dyn_dsts[di].clone() + "#dynstk_ptr";
+        let cap_name = dyn_dsts[di].clone() + "#dynstk_cap";
+        let s1 = slot_of(&ctx, &ptr_name);
+        let s2 = slot_of(&ctx, &cap_name);
+        emit(&mut ctx, &(String::from("    mov qword ptr ") + &s1 + ", 0"));
+        emit(&mut ctx, &(String::from("    mov qword ptr ") + &s2 + ", 0"));
+        di += 1;
+    }
+    let arg_regs: Vec<&'static str> = vec!["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+    let mut pi: usize = 0;
+    while pi < fsig.params.len() {
+        let pname = fsig.params[pi].pname.clone();
+        if pi < 6 {
+            store_op(&mut ctx, arg_regs[pi], &pname);
+        } else {
+            let off = 16 + 8 * ((pins.len() as i64) + ((pins.len() as i64) % 2))
+                + ((pi as i64) - 6) * 8;
+            emit_imm_sfx(&mut ctx, "    mov rax, [rbp + ", off, "]");
+            store_op(&mut ctx, "rax", &pname);
+        }
+        pi += 1;
+    }
+    // main loop (4802-6280 subset; fused peepholes STUB except
+    // pending flush at terminators + scan_reload_hint at calls)
+    let mut pending: PendingIdx = HashMap::new();
+    let mut cmp_cache: Option<HashMap<String, i64>> = None;
+    let _ = &mut cmp_cache;
+    let mut idx = lo;
+    while idx < hi {
+        match &insts[idx as usize].body {
+            Body::Call { .. } => scan_reload_hint(&mut ctx, insts, idx + 1, hi),
+            Body::Call_indirect { .. } => scan_reload_hint(&mut ctx, insts, idx + 1, hi),
+            _ => {}
+        }
+        let flush_pending = match &insts[idx as usize].body {
+            Body::Label(_) => true, Body::Jmp(_) => true, Body::Br { .. } => true,
+            Body::Br_null { .. } => true, Body::Call { .. } => true,
+            Body::Call_indirect { .. } => true, Body::Return(_) => true,
+            Body::Early_return => true, Body::Try_op { .. } => true,
+            Body::Try_bare(_) => true, Body::Panic(_) => true,
+            Body::Panic_msg { .. } => true, Body::Native(_) => true,
+            Body::Va_op { .. } => true, _ => false,
+        };
+        if flush_pending { flush_pending_all(&mut ctx, &mut pending, opts.imm32_mov_on); }
+        dispatch(&mut ctx, &mut pre, m, fsig, opts, &roots, insts, lo, hi, idx);
+        idx += 1;
+    }
+    flush_pending_all(&mut ctx, &mut pending, opts.imm32_mov_on);
+    // epilogue (6281-6288)
+    let rl = ret_label(&ctx);
+    emit2(&mut ctx, &rl, ":");
+    emit(&mut ctx, "    leave");
+    let mut i = pins.len();
+    while i > 0 { i -= 1; let p = pins[i].1.clone(); emit2(&mut ctx, "    pop ", &p); }
+    if pins.len() % 2 == 1 { emit(&mut ctx, "    pop rcx"); }
+    emit(&mut ctx, "    ret");
+    buf_text(&ctx)
+}
+pub fn slot_of(ctx: &FnCtx, name: &str) -> String {
+    match ctx.reg_info.get(name) { Some(info) => info.slot.clone(), None => String::from("") }
+}
+
+// main-loop dispatch subset (5788-6280). STUB arms panic: Alloc
+// (5355-5787), Op->emit_op (5936-5937), Call (5976-6038).
+fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
+            opts: &EmitOpts, roots: &HashMap<String, bool>,
+            insts: &Vec<Instruction>, _lo: i64, hi: i64, idx: i64) {
+    let imm32 = opts.imm32_mov_on;
+    match &insts[idx as usize].body {
+        Body::Alloc { .. } => panic!("STUB Alloc arm not translated (5355-5787)"),
+        Body::Op { .. } => panic!("STUB Op arm: emit_op other thread (5936)"),
+        Body::Call { .. } => panic!("STUB Call arm: emit_call not translated (5976-6038)"),
+        Body::Load { dst, base, offset, ty, is_take } => {
+            emit_load(ctx, dst, *ty, base, *offset, imm32);
+            if *is_take && !ctx.fallible_regs.contains_key(base) {
+                let v = Value::Reg(base.clone());
+                load_op(ctx, "rax", &v, imm32);
+                emit(ctx, &format!("    mov {} {}, 0", width_suffix(*ty), mem_ref("rax", *offset)));
+            }
+        }
+        Body::Store { base, offset, value, ty, .. } =>
+            emit_store(ctx, base, *offset, value, ty, imm32),
+        Body::Atomic_load { dst, base, offset, ty, .. } =>
+            emit_load(ctx, dst, *ty, base, *offset, imm32),
+        Body::Atomic_store { base, offset, value, ordering, ty, .. } => {
+            if *ordering == AtomicOrdering::Seq_cst || *ordering == AtomicOrdering::Acq_rel {
+                let sty = match ty { Some(t) => *t, None => PrimType::U64 };
+                load_op(ctx, "rcx", value, imm32);
+                let v = Value::Reg(base.clone());
+                load_op(ctx, "rax", &v, imm32);
+                emit(ctx, &format!("    xchg {} {}, {}", width_suffix(sty),
+                    mem_ref("rax", *offset), reg_low("rcx", sty)));
+            } else { emit_store(ctx, base, *offset, value, ty, imm32); }
+        }
+        Body::Cmpxchg { dst, ok, base, offset, expected, new_value, ty, .. } => {
+            let cty = match ty { Some(t) => *t, None => PrimType::U64 };
+            let v = Value::Reg(base.clone());
+            load_op(ctx, "rdi", &v, imm32);
+            load_op(ctx, "rax", expected, imm32);
+            load_op(ctx, "rcx", new_value, imm32);
+            emit(ctx, &format!("    lock cmpxchg {} {}, {}", width_suffix(cty),
+                mem_ref("rdi", *offset), reg_low("rcx", cty)));
+            match ok {
+                Some(o) => {
+                    emit(ctx, "    sete dl");
+                    emit(ctx, "    movzx rdx, dl");
+                    store_op(ctx, "rdx", o);
+                }
+                None => {}
+            }
+            emit_extend(ctx, "rax", cty);
+            store_op(ctx, "rax", dst);
+        }
+        Body::Atomic_rmw { dst, base, offset, value, rmw_op, ty, .. } => {
+            let cty = match ty { Some(t) => *t, None => PrimType::U64 };
+            let addr = mem_ref("rdi", *offset);
+            let v = Value::Reg(base.clone());
+            load_op(ctx, "rdi", &v, imm32);
+            load_op(ctx, "rcx", value, imm32);
+            emit_extend(ctx, "rcx", cty);
+            match rmw_op {
+                AtomicRmwOp::Rmw_add => rmw_xadd(ctx, dst, cty, &addr, false),
+                AtomicRmwOp::Rmw_sub => rmw_xadd(ctx, dst, cty, &addr, true),
+                AtomicRmwOp::Rmw_xchg => {
+                    emit(ctx, &format!("    xchg {} {}, {}", width_suffix(cty),
+                        addr, reg_low("rcx", cty)));
+                    emit_extend(ctx, "rcx", cty);
+                    store_op(ctx, "rcx", dst);
+                }
+                _ => rmw_cas(ctx, dst, cty, &addr, *rmw_op),
+            }
+        }
+        Body::Fence(_) => emit(ctx, "    mfence"),
+        Body::Borrow { dst, src, .. } => {
+            match const_label_opt(pre, m, src) {
+                Some(lbl) => {
+                    emit3(ctx, "    lea rax, [rip + ", &lbl, "]");
+                    store_op(ctx, "rax", dst);
+                }
+                None => {
+                    let v = Value::Reg(src.clone());
+                    load_op(ctx, "rax", &v, imm32);
+                    store_op(ctx, "rax", dst);
+                }
+            }
+        }
+        Body::Move_inst(_) => {}
+        Body::Release(r) => {
+            if roots.contains_key(r) {
+                if !ctx.flush_elide { flush_pins(ctx); }
+                let v = Value::Reg(r.clone());
+                load_op(ctx, "rdi", &v, imm32);
+                emit(ctx, if ctx.object_mode { "    call sa_heap_free_root" }
+                    else { "    call .Lsa_heap_free_root" });
+                ctx.rax_cache = None;
+            }
+        }
+        Body::Assign { dst, src } => dispatch_assign(ctx, dst, src, imm32),
+        Body::Ptr_add { dst, base, off } => {
+            let v = Value::Reg(base.clone());
+            load_op(ctx, "rax", &v, imm32);
+            match imm32_opt(off) {
+                Some(n) => {
+                    out_add_string(&mut ctx.buf, "    lea rax, [rax");
+                    if n >= 0 { out_add_char(&mut ctx.buf, '+'); }
+                    add_int64(ctx, n);
+                    out_add_string(&mut ctx.buf, "]\n");
+                }
+                None => match off {
+                    Value::Reg(r) => {
+                        let op = pin_operand(ctx, r);
+                        emit3(ctx, "    add rax, ", &op, "");
+                    }
+                    _ => {
+                        load_op(ctx, "rcx", off, imm32);
+                        emit(ctx, "    add rax, rcx");
+                    }
+                },
+            }
+            store_op(ctx, "rax", dst);
+        }
+        Body::Jmp(l) => {
+            branch_merge_pins(ctx);
+            if !next_label_mem(insts, hi, idx + 1, l) {
+                out_add_string(&mut ctx.buf, "    jmp ");
+                add_local_label(ctx, l);
+                out_add_char(&mut ctx.buf, '\n');
+            }
+        }
+        Body::Br { cond, then_label, else_label } => {
+            match pin_of(ctx, cond) {
+                Some(_) => { let op = pin_operand(ctx, cond); emit3(ctx, "    cmp ", &op, ", 0"); }
+                None => { let s = slot_op(ctx, cond); emit3(ctx, "    cmp qword ptr ", &s, ", 0"); }
+            }
+            branch_merge_pins(ctx);
+            emit_cond_jump(ctx, insts, hi, "ne", then_label, else_label, idx + 1);
+        }
+        Body::Br_null { reg, null_label, notnull_label } => {
+            match pin_of(ctx, reg) {
+                Some(_) => { let op = pin_operand(ctx, reg); emit3(ctx, "    cmp ", &op, ", 0"); }
+                None => { let s = slot_op(ctx, reg); emit3(ctx, "    cmp qword ptr ", &s, ", 0"); }
+            }
+            branch_merge_pins(ctx);
+            emit_cond_jump(ctx, insts, hi, "e", null_label, notnull_label, idx + 1);
+        }
+        Body::Call_indirect { dst, fn_, args, .. } => {
+            let preserve_pins = ctx.flush_elide && opts.cs_preserve_all;
+            if !preserve_pins { flush_pins(ctx); }
+            // STUB: emit_call_args (1512-) simplified to reg args only;
+            // >6 args panic rather than silently mis-emit.
+            if args.len() > 6 { panic!("STUB emit_call_args stack args"); }
+            let arg_regs: Vec<&'static str> = vec!["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+            let mut i: usize = 0;
+            while i < args.len() {
+                load_arg_op(ctx, arg_regs[i], &args[i].aval, imm32);
+                i += 1;
+            }
+            match fn_ {
+                Value::Reg(r) => {
+                    let pinned_live = pin_of(ctx, r).is_some()
+                        && !ctx.stale_pins.contains_key(r);
+                    if pinned_live {
+                        let op = pin_operand(ctx, r);
+                        emit2(ctx, "    call ", &op);
+                    } else {
+                        let s = slot_op(ctx, r);
+                        emit2(ctx, "    call qword ptr ", &s);
+                    }
+                    ctx.rax_cache = None;
+                }
+                _ => {
+                    load_op(ctx, "rax", fn_, imm32);
+                    emit(ctx, "    call rax");
+                }
+            }
+            if preserve_pins { ctx.reload_hint = HashMap::new(); }
+            else { invalidate_pins(ctx); }
+            match dst {
+                Some(d) => store_op(ctx, "rax", d),
+                None => ctx.rax_cache = None,
+            }
+        }
+        Body::Try_bare(src) => {
+            if !ctx.flush_elide { merge_pins(ctx); }
+            let l_ok = fresh_id(ctx);
+            let ss = slot_op(ctx, &status_slot_name(src));
+            emit3(ctx, "    cmp qword ptr ", &ss, ", 0");
+            emit_fresh(ctx, "    je ", "trybare_ok", l_ok, "");
+            let ss2 = slot_op(ctx, &status_slot_name(src));
+            emit2(ctx, "    mov rax, ", &ss2);
+            let sv = slot_op(ctx, src);
+            emit2(ctx, "    mov rdx, ", &sv);
+            let rl = ret_label(ctx);
+            emit2(ctx, "    jmp ", &rl);
+            emit_fresh(ctx, "", "trybare_ok", l_ok, ":");
+        }
+        Body::Try_op { dst, src } => {
+            if !ctx.flush_elide { merge_pins(ctx); }
+            let l_ok = fresh_id(ctx);
+            let ss = slot_op(ctx, &status_slot_name(src));
+            emit3(ctx, "    cmp qword ptr ", &ss, ", 0");
+            emit_fresh(ctx, "    je ", "try_ok", l_ok, "");
+            let ss2 = slot_op(ctx, &status_slot_name(src));
+            emit2(ctx, "    mov rax, ", &ss2);
+            let sv = slot_op(ctx, src);
+            emit2(ctx, "    mov rdx, ", &sv);
+            let rl = ret_label(ctx);
+            emit2(ctx, "    jmp ", &rl);
+            emit_fresh(ctx, "", "try_ok", l_ok, ":");
+            let v = Value::Reg(src.clone());
+            load_op(ctx, "rax", &v, imm32);
+            store_op(ctx, "rax", dst);
+        }
+        Body::Early_return => { let rl = ret_label(ctx); emit2(ctx, "    jmp ", &rl); }
+        Body::Panic(code) => {
+            // imm32_mov panic-stub arms (6090-6106) need panic_stubs
+            // global: STUB, fall through to generic arm text when on
+            // is NOT byte-identical; panic instead if imm32 requested.
+            if imm32 && imm_val(code).is_some() {
+                panic!("STUB Panic imm32/panic_stub arms (6090-6106)");
+            }
+            load_op(ctx, "rax", code, imm32);
+            emit(ctx, "    and eax, 127");
+            emit(ctx, "    add rax, 128");
+            emit(ctx, "    mov edi, eax");
+            emit(ctx, "    mov eax, 231");
+            emit(ctx, "    syscall");
+            emit(ctx, "    ud2");
+        }
+        Body::Panic_msg { code, msg, len } => {
+            load_op(ctx, "r8", code, imm32);
+            emit(ctx, "    and r8d, 127");
+            emit(ctx, "    add r8, 128");
+            match (msg, len) {
+                (Some(mv), Some(lv)) => {
+                    load_op(ctx, "rsi", mv, imm32);
+                    load_op(ctx, "rdx", lv, imm32);
+                    emit(ctx, "    mov edi, 2");
+                    emit(ctx, "    mov eax, 1");
+                    emit(ctx, "    syscall");
+                }
+                _ => {}
+            }
+            emit(ctx, "    mov edi, r8d");
+            emit(ctx, "    mov eax, 231");
+            emit(ctx, "    syscall");
+            emit(ctx, "    ud2");
+        }
+        Body::Return(v) => {
+            if fsig.return_fallible {
+                match v {
+                    None => {
+                        emit(ctx, "    xor eax, eax");
+                        emit(ctx, "    xor edx, edx");
+                    }
+                    Some(Value::Reg(r)) if ctx.fallible_regs.contains_key(r) => {
+                        let ss = slot_op(ctx, &status_slot_name(r));
+                        emit2(ctx, "    mov rax, ", &ss);
+                        let sv = slot_op(ctx, r);
+                        emit2(ctx, "    mov rdx, ", &sv);
+                    }
+                    Some(vv) => {
+                        load_op(ctx, "rdx", vv, imm32);
+                        emit(ctx, "    xor eax, eax");
+                    }
+                }
+            } else {
+                match v {
+                    None => {}
+                    Some(vv) => {
+                        if is_float_ty(fsig.return_ty) {
+                            load_op(ctx, "rax", vv, imm32);
+                            emit(ctx, "    movq xmm0, rax");
+                        } else { load_op(ctx, "rax", vv, imm32); }
+                    }
+                }
+            }
+            let rl = ret_label(ctx);
+            emit2(ctx, "    jmp ", &rl);
+        }
+        Body::Raw_cast { dst, src } => cast_move(ctx, dst, src, imm32),
+        Body::Assume_safe { dst, src } => cast_move(ctx, dst, src, imm32),
+        Body::Assume_borrow { dst, src, .. } => cast_move(ctx, dst, src, imm32),
+        Body::Transfer { .. } => {}
+        Body::Assume_cap { .. } => {}
+        Body::Assert_cap { .. } => {}
+        Body::Register_contract { .. } => {}
+        Body::Assume_pred { .. } => {}
+        Body::Handle_fails { .. } => {}
+        Body::Assert_pred { reg, op, bound, .. } => {
+            let v = Value::Reg(reg.clone());
+            load_op(ctx, "rax", &v, imm32);
+            load_op(ctx, "rcx", bound, imm32);
+            ctx.rax_cache = None;
+            emit(ctx, "    cmp rax, rcx");
+            let jcc = match op.as_str() {
+                "lt" => "    jl ", "le" => "    jle ", "gt" => "    jg ",
+                "ge" => "    jge ", "eq" => "    je ", _ => "    jne ",
+            };
+            let l_ok = fresh_id(ctx);
+            emit_fresh(ctx, jcc, "assert_pred_ok", l_ok, "");
+            emit(ctx, "    mov edi, 191");
+            emit(ctx, "    mov eax, 231");
+            emit(ctx, "    syscall");
+            emit(ctx, "    ud2");
+            emit_fresh(ctx, "", "assert_pred_ok", l_ok, ":");
+        }
+        Body::Memcpy { dst, src, n } => mem_copy(ctx, dst, src, n, opts),
+        Body::Memmove { dst, src, n } => mem_copy(ctx, dst, src, n, opts),
+        Body::Memset { dst, val_byte, n } => {
+            load_op(ctx, "rdi", dst, imm32);
+            load_op(ctx, "rax", val_byte, imm32);
+            load_op(ctx, "rcx", n, imm32);
+            ctx.rax_cache = None;
+            emit(ctx, "    cld");
+            emit(ctx, "    movzx eax, al");
+            emit(ctx, "    movabs r8, 0x0101010101010101");
+            emit(ctx, "    imul rax, r8");
+            emit(ctx, "    mov r8, rcx");
+            emit(ctx, "    shr rcx, 3");
+            emit(ctx, "    rep stosq");
+            emit(ctx, "    mov rcx, r8");
+            emit(ctx, "    and rcx, 7");
+            emit(ctx, "    rep stosb");
+        }
+        Body::Rdtsc(dst) => {
+            emit(ctx, "    rdtsc");
+            emit(ctx, "    shl rdx, 32");
+            emit(ctx, "    or rax, rdx");
+            store_op(ctx, "rax", dst);
+        }
+        Body::Va_op { .. } => panic!("va_* instructions are not supported by the asm emitter"),
+        Body::Label(l) => {
+            ctx.rax_cache = None;
+            label_merge_pins(ctx, l);
+            add_local_label(ctx, l);
+            out_add_string(&mut ctx.buf, ":\n");
+        }
+        Body::Native(text) => {
+            let trimmed = text.trim();
+            let empty_template = trimmed == "" || empty_quoted(trimmed);
+            if empty_template {
+                emit(ctx, "    # native escape with empty template (no-op)");
+            } else {
+                panic!("native escape with non-empty inline asm is not supported by the asm backend");
+            }
+        }
+        _ => panic!("STUB dispatch arm not translated"),
+    }
+}
+fn cast_move(ctx: &mut FnCtx, dst: &str, src: &str, imm32: bool) {
+    let v = Value::Reg(String::from(src));
+    load_op(ctx, "rax", &v, imm32);
+    store_op(ctx, "rax", dst);
+}
+fn empty_quoted(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i: usize = 0;
+    let mut first: i64 = -1;
+    while i < b.len() {
+        if b[i] == 34 {
+            if first < 0 { first = i as i64; }
+            else { return (i as i64) == first + 1; }
+        }
+        i += 1;
+    }
+    false
+}
+fn rmw_xadd(ctx: &mut FnCtx, dst: &str, cty: PrimType, addr: &str, neg: bool) {
+    if neg { emit(ctx, "    neg rcx"); }
+    emit(ctx, &format!("    lock xadd {} {}, {}", width_suffix(cty),
+        addr, reg_low("rcx", cty)));
+    emit_extend(ctx, "rcx", cty);
+    store_op(ctx, "rcx", dst);
+}
+fn rmw_cas(ctx: &mut FnCtx, dst: &str, cty: PrimType, addr: &str, op: AtomicRmwOp) {
+    match cty {
+        PrimType::I32 => emit2(ctx, "    movsxd rax, dword ptr ", addr),
+        PrimType::U32 => emit2(ctx, "    mov eax, dword ptr ", addr),
+        PrimType::I8 => emit4(ctx, "    movsx rax, ", width_suffix(cty), " ", addr),
+        PrimType::I16 => emit4(ctx, "    movsx rax, ", width_suffix(cty), " ", addr),
+        PrimType::I1 => emit4(ctx, "    movzx rax, ", width_suffix(cty), " ", addr),
+        PrimType::U8 => emit4(ctx, "    movzx rax, ", width_suffix(cty), " ", addr),
+        PrimType::U16 => emit4(ctx, "    movzx rax, ", width_suffix(cty), " ", addr),
+        _ => emit2(ctx, "    mov rax, ", addr),
+    }
+    let l_loop = fresh_id(ctx);
+    emit_fresh(ctx, "", "rmw_cas", l_loop, ":");
+    emit_extend(ctx, "rax", cty);
+    match op {
+        AtomicRmwOp::Rmw_and => { emit(ctx, "    mov rdx, rax"); emit(ctx, "    and rdx, rcx"); }
+        AtomicRmwOp::Rmw_or => { emit(ctx, "    mov rdx, rax"); emit(ctx, "    or rdx, rcx"); }
+        AtomicRmwOp::Rmw_xor => { emit(ctx, "    mov rdx, rax"); emit(ctx, "    xor rdx, rcx"); }
+        AtomicRmwOp::Rmw_min => {
+            emit(ctx, "    cmp rax, rcx"); emit(ctx, "    cmovl rdx, rax");
+            emit(ctx, "    cmovge rdx, rcx");
+        }
+        AtomicRmwOp::Rmw_max => {
+            emit(ctx, "    cmp rax, rcx"); emit(ctx, "    cmovg rdx, rax");
+            emit(ctx, "    cmovle rdx, rcx");
+        }
+        AtomicRmwOp::Rmw_umin => {
+            emit(ctx, "    cmp rax, rcx"); emit(ctx, "    cmovb rdx, rax");
+            emit(ctx, "    cmovae rdx, rcx");
+        }
+        AtomicRmwOp::Rmw_umax => {
+            emit(ctx, "    cmp rax, rcx"); emit(ctx, "    cmova rdx, rax");
+            emit(ctx, "    cmovbe rdx, rcx");
+        }
+        _ => {}
+    }
+    emit(ctx, &format!("    lock cmpxchg {} {}, {}", width_suffix(cty),
+        addr, reg_low("rdx", cty)));
+    emit_fresh(ctx, "    jne ", "rmw_cas", l_loop, "");
+    emit_extend(ctx, "rax", cty);
+    store_op(ctx, "rax", dst);
+}
+fn mem_copy(ctx: &mut FnCtx, dst: &Value, src: &Value, n: &Value, opts: &EmitOpts) {
+    let imm32 = opts.imm32_mov_on;
+    load_op(ctx, "rdi", dst, imm32);
+    load_op(ctx, "rsi", src, imm32);
+    load_op(ctx, "rcx", n, imm32);
+    if ctx.object_mode && opts.memcpy_call_on {
+        ctx.rax_cache = None;
+        emit(ctx, "    call sa_memmove_rcx");
+    } else {
+        let l_fwd = fresh_id(ctx);
+        let l_done = fresh_id(ctx);
+        emit(ctx, "    cmp rdi, rsi");
+        emit_fresh(ctx, "    jbe ", "mem_fwd", l_fwd, "");
+        ctx.rax_cache = None;
+        emit(ctx, "    lea rax, [rsi + rcx]");
+        emit(ctx, "    cmp rdi, rax");
+        emit_fresh(ctx, "    jae ", "mem_fwd", l_fwd, "");
+        emit(ctx, "    std");
+        emit(ctx, "    lea rdi, [rdi + rcx - 1]");
+        emit(ctx, "    lea rsi, [rsi + rcx - 1]");
+        emit(ctx, "    rep movsb");
+        emit(ctx, "    cld");
+        emit_fresh(ctx, "    jmp ", "mem_done", l_done, "");
+        emit_fresh(ctx, "", "mem_fwd", l_fwd, ":");
+        emit(ctx, "    cld");
+        emit(ctx, "    mov r8, rcx");
+        emit(ctx, "    shr rcx, 3");
+        emit(ctx, "    rep movsq");
+        emit(ctx, "    mov rcx, r8");
+        emit(ctx, "    and rcx, 7");
+        emit(ctx, "    rep movsb");
+        emit_fresh(ctx, "", "mem_done", l_done, ":");
+    }
+}
+// Assign arm (5877-5935)
+fn dispatch_assign(ctx: &mut FnCtx, dst: &str, src: &Value, imm32: bool) {
+    let bytes = dst.as_bytes();
+    if bytes.len() > 7 && &dst[dst.len() - 7..] == "\0status" {
+        let base = String::from(&dst[..dst.len() - 7]);
+        ctx.fallible_regs.insert(base, true);
+    }
+    match imm32_opt(src) {
+        Some(n) => {
+            let hit = match &ctx.rax_cache { Some(c) => c == dst, None => false };
+            if hit { ctx.rax_cache = None; }
+            match pin_of(ctx, dst) {
+                Some(pin) => {
+                    emit_imm64_3(ctx, "    mov ", &pin, ", ", n);
+                    ctx.stale_pins.remove(dst);
+                    ctx.dirty_pins.insert(String::from(dst), true);
+                }
+                None => {
+                    let s = slot_op(ctx, dst);
+                    emit_imm64_3(ctx, "    mov qword ptr ", &s, ", ", n);
+                }
+            }
+        }
+        None => match src {
+            Value::Reg(r) if r != dst => {
+                let src_op = pin_operand(ctx, r);
+                match pin_of(ctx, dst) {
+                    Some(pin) => {
+                        if pin != src_op { emit4(ctx, "    mov ", &pin, ", ", &src_op); }
+                        ctx.stale_pins.remove(dst);
+                        ctx.dirty_pins.insert(String::from(dst), true);
+                        let hit = match &ctx.rax_cache { Some(c) => c == dst, None => false };
+                        if hit { ctx.rax_cache = None; }
+                    }
+                    None => {
+                        if src_op.len() > 0 && src_op.as_bytes()[0] == 91 {
+                            load_op(ctx, "rax", src, imm32);
+                            store_op(ctx, "rax", dst);
+                        } else {
+                            let s = slot_op(ctx, dst);
+                            emit4(ctx, "    mov ", &s, ", ", &src_op);
+                            let hit = match &ctx.rax_cache { Some(c) => c == dst, None => false };
+                            if hit { ctx.rax_cache = None; }
+                        }
+                    }
+                }
+            }
+            Value::Reg(_) => {}
+            _ => {
+                load_op(ctx, "rax", src, imm32);
+                store_op(ctx, "rax", dst);
+            }
+        },
+    }
+}

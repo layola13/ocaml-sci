@@ -1,0 +1,16 @@
+names=275
+01_empty_static 0 sigs 0 calls
+02_empty_dynamic 0 sigs 0 calls
+03_enclosing_only 1 sigs 0 calls
+04_gate_http_server_v2_defined 1 sigs 0 calls
+05_all_extern_static 295 sigs 0 calls
+06_all_extern_dynamic 295 sigs 0 calls
+07_all_defined_static 291 sigs 0 calls
+08_all_normal_runtime 295 sigs 0 calls
+09_subset_mixed 111 sigs 0 calls
+10_called_only 0 sigs 275 calls
+11_dynamic_dispatch_only 4 sigs 0 calls
+12_dlcodec_bcrypt_defined 7 sigs 0 calls
+13_pg_mysql_fs_only 33 sigs 0 calls
+14_tui_stub_static 21 sigs 0 calls
+15_object_dynamic 100 sigs 0 calls

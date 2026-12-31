@@ -1,0 +1,4 @@
+link static
+mode whole
+env xmm15 0
+sig sa_std_dtls_server_accept extern 2 i64 0

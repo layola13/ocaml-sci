@@ -1,0 +1,20 @@
+// self-written: fallible return + try unpack
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"fall ok\n"
+@three() -> i32!:
+L_ENTRY:
+    return 3
+@main() -> i32!:
+L_ENTRY:
+    r = call @three()
+    v = ? r
+    ok = eq v, 3
+    !v
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 8)
+    return 0
+L_ERR:
+    !ok
+    return 1

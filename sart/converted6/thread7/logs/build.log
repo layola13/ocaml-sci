@@ -1,0 +1,128 @@
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/rattle-std/core/src/lib.rt --crate-name core --output core.rti --codegen-output core.rtc --library-crates core,alloc,os,access,heap,global,std
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/rattle-std/core/src/lib.rt --crate-name core --output core.bodies --library-crates core,alloc,os,access,heap,global,std
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export core.bodies --crate-name core --output core.export --library-crates core,alloc,os,access,heap,global,std
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object core.bodies --crate-name core --output core.o --library-crates core,alloc,os,access,heap,global,std
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/rattle-std/os/src/lib.rt --crate-name os --output os.rti --codegen-output os.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/rattle-std/os/src/lib.rt --crate-name os --output os.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export os.bodies --crate-name os --output os.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object os.bodies core.export --crate-name os --output os.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/rattle-std/access/src/lib.rt --crate-name access --output access.rti --codegen-output access.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/rattle-std/access/src/lib.rt --crate-name access --output access.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export access.bodies --crate-name access --output access.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object access.bodies core.export os.export --crate-name access --output access.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/rattle-std/global/src/lib.rt --crate-name global --output global.rti --codegen-output global.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/rattle-std/global/src/lib.rt --crate-name global --output global.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export global.bodies --crate-name global --output global.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object global.bodies core.export os.export access.export --crate-name global --output global.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/rattle-std/heap/src/lib.rt --crate-name heap --output heap.rti --codegen-output heap.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface access.rti --codegen-interface access.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/rattle-std/heap/src/lib.rt --crate-name heap --output heap.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface access.rti --codegen-interface access.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export heap.bodies --crate-name heap --output heap.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface access.rti --codegen-interface access.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object heap.bodies core.export os.export access.export global.export --crate-name heap --output heap.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface access.rti --codegen-interface access.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/rattle-std/alloc/src/lib.rt --crate-name alloc --output alloc.rti --codegen-output alloc.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface global.rti --codegen-interface global.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/rattle-std/alloc/src/lib.rt --crate-name alloc --output alloc.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface global.rti --codegen-interface global.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export alloc.bodies --crate-name alloc --output alloc.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface global.rti --codegen-interface global.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object alloc.bodies core.export os.export access.export global.export heap.export --crate-name alloc --output alloc.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface global.rti --codegen-interface global.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/rattle-std/std/src/lib.rt --crate-name std --output std.rti --codegen-output std.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface access.rti --codegen-interface access.rtc --interface alloc.rti --codegen-interface alloc.rtc --interface global.rti --codegen-interface global.rtc --interface heap.rti --codegen-interface heap.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/rattle-std/std/src/lib.rt --crate-name std --output std.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface access.rti --codegen-interface access.rtc --interface alloc.rti --codegen-interface alloc.rtc --interface global.rti --codegen-interface global.rtc --interface heap.rti --codegen-interface heap.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export std.bodies --crate-name std --output std.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface access.rti --codegen-interface access.rtc --interface alloc.rti --codegen-interface alloc.rtc --interface global.rti --codegen-interface global.rtc --interface heap.rti --codegen-interface heap.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object std.bodies core.export os.export access.export global.export heap.export alloc.export --crate-name std --output std.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface access.rti --codegen-interface access.rtc --interface alloc.rti --codegen-interface alloc.rtc --interface global.rti --codegen-interface global.rtc --interface heap.rti --codegen-interface heap.rtc --interface os.rti --codegen-interface os.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/sart-round6-20261231/thread7/src/obj_parse.rt --crate-name obj_parse --output obj_parse.rti --codegen-output obj_parse.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/sart-round6-20261231/thread7/src/obj_parse.rt --crate-name obj_parse --output obj_parse.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export obj_parse.bodies --crate-name obj_parse --output obj_parse.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object obj_parse.bodies core.export os.export access.export global.export heap.export alloc.export std.export --crate-name obj_parse --output obj_parse.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/sart-round6-20261231/thread7/src/obj_encode.rt --crate-name obj_encode --output obj_encode.rti --codegen-output obj_encode.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc --interface obj_parse.rti --codegen-interface obj_parse.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/sart-round6-20261231/thread7/src/obj_encode.rt --crate-name obj_encode --output obj_encode.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc --interface obj_parse.rti --codegen-interface obj_parse.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export obj_encode.bodies --crate-name obj_encode --output obj_encode.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc --interface obj_parse.rti --codegen-interface obj_parse.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object obj_encode.bodies core.export os.export access.export global.export heap.export alloc.export std.export obj_parse.export --crate-name obj_encode --output obj_encode.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc --interface obj_parse.rti --codegen-interface obj_parse.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle interface /home/hatch/workspace/bear-ocaml/sart-round6-20261231/thread7/src/app.rt --crate-name app --output app.rti --codegen-output app.rtc --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc --interface obj_parse.rti --codegen-interface obj_parse.rtc --interface obj_encode.rti --codegen-interface obj_encode.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle bodies /home/hatch/workspace/bear-ocaml/sart-round6-20261231/thread7/src/app.rt --crate-name app --output app.bodies --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc --interface obj_parse.rti --codegen-interface obj_parse.rtc --interface obj_encode.rti --codegen-interface obj_encode.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle export app.bodies --crate-name app --output app.export --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc --interface obj_parse.rti --codegen-interface obj_parse.rtc --interface obj_encode.rti --codegen-interface obj_encode.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle object app.bodies core.export os.export access.export global.export heap.export alloc.export std.export obj_parse.export obj_encode.export --crate-name app --output app.o --library-crates core,alloc,os,access,heap,global,std --interface core.rti --codegen-interface core.rtc --interface std.rti --codegen-interface std.rtc --interface obj_parse.rti --codegen-interface obj_parse.rtc --interface obj_encode.rti --codegen-interface obj_encode.rtc
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle imports app.o --crate-name app --output imports.o --library-crates core,alloc,os,access,heap,global,std
+rc=0
+
+$ cc -o image imports.o
+rc=0
+
+$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle link core.o os.o access.o global.o heap.o alloc.o std.o obj_parse.o obj_encode.o app.o --crate-name app --output /home/hatch/workspace/bear-ocaml/sart-round6-20261231/thread7/bin/sa --unproved --image image --library-crates core,alloc,os,access,heap,global,std
+rc=0

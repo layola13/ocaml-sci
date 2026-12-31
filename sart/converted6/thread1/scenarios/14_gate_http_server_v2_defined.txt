@@ -1,0 +1,4 @@
+link static
+mode whole
+env xmm15 0
+sig sa_http_server_websocket_upgrade_v2 normal 2 i64 0

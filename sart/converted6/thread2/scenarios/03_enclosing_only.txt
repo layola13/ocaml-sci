@@ -1,0 +1,4 @@
+link static
+mode whole
+env xmm15 0
+sig sa_std_ssh_supported extern 2 i64 0

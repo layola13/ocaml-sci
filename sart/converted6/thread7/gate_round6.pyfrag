@@ -1,0 +1,351 @@
+    # --- round6: c-float / rattle-float ---
+    import hashlib, re
+    def err_same(name, args, env=ENV):
+        a, b = run([sa] + args, env=env), run([str(oc)] + args, env=env)
+        check(f"float-err-{name}",
+              a.returncode == b.returncode and a.stderr == b.stderr,
+              f"rc {a.returncode}/{b.returncode} {a.stderr[-140:]!r} vs {b.stderr[-140:]!r}")
+    err_same("c-bogus", ["build-asm", str(S / "hello.sa"), "--c-float=bogus"])
+    err_same("r-bogus", ["build-asm", str(S / "hello.sa"), "--rattle-float=bogus"])
+    err_same("mutual", ["build-asm", str(S / "hello.sa"),
+                        "--c-float=on", "--rattle-float=on"])
+    err_same("c-batch", ["build-asm", str(S / "hello.sa"), str(S / "fib.sa"),
+                         "--c-float=on"])
+    err_same("c-cache", ["build-asm", str(S / "hello.sa"), "--c-float=on",
+                         "--cache-dir", str(OUT / "fc")])
+    err_same("c-jobs", ["build-asm", str(S / "hello.sa"), "--c-float=on",
+                        "--jobs", "2"])
+    err_same("r-batch", ["build-asm", str(S / "hello.sa"), str(S / "fib.sa"),
+                         "--rattle-float=on"])
+    for flag in ["--object", "--runtime", "--emit-obj"]:
+        err_same(f"c-conflict{flag}", ["build-asm", str(S / "hello.sa"),
+                                       "--c-float=on", flag])
+        err_same(f"r-conflict{flag}", ["build-asm", str(S / "hello.sa"),
+                                       "--rattle-float=on", flag])
+    err_same("c-linkdyn", ["build-asm", str(S / "hello.sa"), "--c-float=on",
+                           "--link=dynamic"])
+    err_same("r-linkdyn", ["build-asm", str(S / "hello.sa"),
+                           "--rattle-float=on", "--link=dynamic"])
+    penv = dict(ENV, SA_C_FLOAT_PLATFORM="Darwin-arm64")
+    err_same("c-platform", ["build-asm", str(S / "hello.sa"),
+                            "--c-float=on"], env=penv)
+    penv = dict(ENV, SA_RATTLE_FLOAT_PLATFORM="Darwin-arm64")
+    err_same("r-platform", ["build-asm", str(S / "hello.sa"),
+                            "--rattle-float=on"], env=penv)
+    nenv = {k: v for k, v in ENV.items() if k != "SA_RATTLE_STD_DIR"}
+    err_same("r-nostddir", ["build-asm", str(S / "dot_rattle.sa"),
+                            "--rattle-float=on", "-o", str(OUT / "x")],
+             env=nenv)
+    benv = dict(ENV, SA_RATTLE_STD_DIR="/nonexistent-rattle-std")
+    err_same("r-badstddir", ["build-asm", str(S / "dot_rattle.sa"),
+                             "--rattle-float=on", "-o", str(OUT / "x")],
+             env=benv)
+    # missing cc: ours loud rc2 naming argv (oracle uncaught Unix_error)
+    a = run([sa, "build-asm", str(S / "dot_c.sa"), "--c-float=on",
+             "-o", str(OUT / "x")], env=dict(ENV, SA_CC_BIN="/nonexistent-cc"))
+    check("c-missing-cc-loud", a.returncode == 2
+          and "exited 127" in a.stderr, a.stderr[-200:])
+    # off is unchanged output byte
+    run([sa, "build-asm", str(S / "hello.sa"), "-o", str(OUT / "off0.s")])
+    run([sa, "build-asm", str(S / "hello.sa"), "--c-float=off",
+         "--rattle-float=off", "-o", str(OUT / "off1.s")])
+    check("float-off-unchanged",
+          (OUT / "off0.s").read_bytes() == (OUT / "off1.s").read_bytes())
+    # c-float run + alias (rattle-written source under c-float)
+    p = run([sa, "build-asm", str(S / "dot_c.sa"), "--c-float=on",
+             "-o", str(OUT / "dot_c_prog")])
+    q = run([str(OUT / "dot_c_prog")], env=os.environ)
+    check("c-float-run", p.returncode == 0 and q.returncode == 42
+          and q.stdout == "c-float ok\n", f"{p.stderr[-200:]} rc={q.returncode}")
+    p = run([sa, "build-asm", str(S / "dot_rattle.sa"), "--c-float=on",
+             "-o", str(OUT / "dot_alias_prog")])
+    q = run([str(OUT / "dot_alias_prog")], env=os.environ)
+    check("c-float-alias-run", p.returncode == 0 and q.returncode == 42
+          and q.stdout == "rattle-float ok\n")
+    # oracle c-float same sample
+    p = run([str(oc), "build-asm", str(S / "dot_c.sa"), "--c-float=on",
+             "-o", str(OUT / "dot_c_oracle")])
+    q = run([str(OUT / "dot_c_oracle")], env=os.environ)
+    check("c-float-oracle-run", p.returncode == 0 and q.returncode == 42)
+    # default output name (strip .sa)
+    dflt = OUT / "dflt"
+    if dflt.exists():
+        shutil.rmtree(dflt)
+    dflt.mkdir()
+    shutil.copy(S / "dot_c.sa", dflt / "dot_c.sa")
+    p = run([sa, "build-asm", str(dflt / "dot_c.sa"), "--c-float", "on"])
+    q = run([str(dflt / "dot_c")], env=os.environ) \
+        if (dflt / "dot_c").exists() else None
+    check("c-float-default-out", p.returncode == 0 and q is not None
+          and q.returncode == 42, p.stderr[-200:])
+    # rattle-float run (compact_elf: size far under the 288MB hole)
+    renv = dict(ENV,
+                SA_RATTLE_BIN=str(B / "../../rattle-compare-20261227/pkg/rattle"),
+                SA_RATTLE_STD_DIR=str(B / "../../rattle-std"))
+    p = run([sa, "build-asm", str(S / "dot_rattle.sa"),
+             "--rattle-float=on", "-o", str(OUT / "dot_rattle_prog")],
+            env=renv)
+    q = run([str(OUT / "dot_rattle_prog")], env=os.environ) \
+        if (OUT / "dot_rattle_prog").exists() else None
+    size = (OUT / "dot_rattle_prog").stat().st_size \
+        if (OUT / "dot_rattle_prog").exists() else -1
+    check("rattle-float-run", p.returncode == 0 and q is not None
+          and q.returncode == 42 and q.stdout == "rattle-float ok\n",
+          f"{p.stderr[-300:]} size={size}")
+    check("rattle-float-compact", 0 < size < 1024 * 1024, f"size={size}")
+
+    # --- round6: fork batch ---
+    def timing_of(p):
+        m = re.search(r"files=(\d+) jobs=(\d+) cache_hits=(\d+) "
+                      r"misses=(\d+) failures=(\d+)", p.stderr)
+        return tuple(int(x) for x in m.groups()) if m else None
+    serial = OUT / "serial"
+    forkd = OUT / "forkd"
+    for d in [serial, forkd]:
+        if d.exists():
+            shutil.rmtree(d)
+    units = [str(S / f"{n}.sa") for n in ["hello", "fib", "unit", "vt"]]
+    p1 = run([sa, "build-asm"] + units + ["--jobs", "1",
+                                          "--out-dir", str(serial),
+                                          "--timing"])
+    p4 = run([sa, "build-asm"] + units + ["--jobs", "4",
+                                          "--out-dir", str(forkd),
+                                          "--timing"])
+    check("fork-batch-timing", timing_of(p1) == (4, 1, 0, 4, 0)
+          and timing_of(p4) == (4, 4, 0, 4, 0),
+          f"{timing_of(p1)} {timing_of(p4)}")
+    check("fork-batch-bytes", all(
+        (serial / f"{n}.s").read_bytes()
+        == (forkd / f"{n}.s").read_bytes()
+        for n in ["hello", "fib", "unit", "vt"]))
+    # default jobs = cores capped at 4
+    cores = open("/proc/cpuinfo").read().count("processor")
+    p = run([sa, "build-asm"] + units + ["--out-dir", str(forkd),
+                                         "--timing"])
+    check("batch-default-jobs",
+          timing_of(p) is not None
+          and timing_of(p)[1] == max(1, min(4, cores, 4)),
+          f"{timing_of(p)} cores={cores}")
+    err_same("jobs-zero", ["build-asm", str(S / "hello.sa"), "--jobs", "0",
+                           "--out-dir", str(forkd)])
+    err_same("jobs-bad", ["build-asm", str(S / "hello.sa"), "--jobs", "x",
+                          "--out-dir", str(forkd)])
+    err_same("batch-minus-o", ["build-asm", str(S / "hello.sa"),
+                               str(S / "fib.sa"), "-o", str(OUT / "x.s")])
+    # failure isolation: one bad unit, others still built, rc1
+    bad = OUT / "bad.sa"
+    bad.write_text("@main() -> i32:\nL_ENTRY:\n    return nope\n")
+    faild = OUT / "faild"
+    if faild.exists():
+        shutil.rmtree(faild)
+    p = run([sa, "build-asm", str(S / "hello.sa"), str(bad),
+             str(S / "fib.sa"), "--jobs", "3", "--out-dir", str(faild),
+             "--timing"])
+    check("fork-batch-failure", p.returncode == 1
+          and timing_of(p) == (3, 3, 0, 3, 1)
+          and (faild / "hello.s").exists()
+          and (faild / "fib.s").exists(),
+          f"rc={p.returncode} {timing_of(p)}")
+    # emit-obj batch summary (direct encode)
+    objd = OUT / "objd"
+    if objd.exists():
+        shutil.rmtree(objd)
+    p = run([sa, "build-asm", str(S / "hello.sa"), str(S / "unit.sa"),
+             "--emit-obj", "--jobs", "2", "--out-dir", str(objd),
+             "--timing"])
+    check("fork-batch-emit-obj", p.returncode == 0
+          and "[emit-obj] batch attempted=2 direct=2 fallback=0"
+          in p.stderr
+          and (objd / "hello.o").read_bytes()[:4] == b"\x7fELF",
+          p.stderr[-300:])
+
+    # --- round6: cache-dir ---
+    cache = OUT / "cache6"
+    cout = OUT / "cout"
+    for d in [cache, cout]:
+        if d.exists():
+            shutil.rmtree(d)
+    cargs = ["build-asm", str(S / "hello.sa"), str(S / "fib.sa"),
+             "--jobs", "2", "--cache-dir", str(cache),
+             "--out-dir", str(cout), "--timing"]
+    p = run([sa] + cargs)
+    check("cache-cold", p.returncode == 0
+          and timing_of(p) == (2, 2, 0, 2, 0), f"{timing_of(p)}")
+    entries = sorted(x.name for x in cache.iterdir())
+    check("cache-entries", len(entries) == 2
+          and all(re.fullmatch(r"[0-9a-f]{32}\.s", e) for e in entries),
+          str(entries))
+    p = run([sa] + cargs)
+    check("cache-warm-hits", p.returncode == 0
+          and timing_of(p) == (2, 2, 2, 0, 0), f"{timing_of(p)}")
+    check("cache-bytes-eq-serial",
+          (cout / "hello.s").read_bytes()
+          == (serial / "hello.s").read_bytes())
+    # path spelling: ./hello.sa from samples dir hits same entry
+    p = subprocess.run([sa, "build-asm", "./hello.sa", "--jobs", "1",
+                        "--cache-dir", str(cache),
+                        "--out-dir", str(cout), "--timing"],
+                       capture_output=True, text=True, env=ENV,
+                       cwd=S)
+    check("cache-path-spelling-hit", timing_of(p) == (1, 1, 1, 0, 0),
+          f"{timing_of(p)} {p.stderr[-200:]}")
+    # cache key recompute (main.ml tag, fast single-file path):
+    # clean env so SA_* tag is fully known
+    clean = {"PATH": os.environ["PATH"], "SA_NO_INLINE": "1",
+             "SA_NO_CONSTPROP": "1", "SA_DCE": "no"}
+    cache2 = OUT / "cache_key"
+    cout2 = OUT / "cout2"
+    for d in [cache2, cout2]:
+        if d.exists():
+            shutil.rmtree(d)
+    p = run([sa, "build-asm", str(S / "hello.sa"), "--jobs", "1",
+             "--cache-dir", str(cache2), "--out-dir", str(cout2),
+             "--timing"], env=clean)
+    st = os.stat(sa)
+    fp = (f"ocaml-sci 0.1.0|exe={st.st_size}:"
+          f"{st.st_mtime:.6f}:{st.st_ctime:.6f}:{st.st_ino}")
+    switches = ["SA_ABS32_K", "SA_ALLOC_DIE", "SA_COMDAT_ALL_SLA",
+                "SA_CONST_COMDAT", "SA_CS_FRAME", "SA_CS_MIN_GAIN",
+                "SA_CS_PRESERVE", "SA_CS_PROMOTE", "SA_DEAD",
+                "SA_DTLS_DEBUG", "SA_EPI_STUB", "SA_FRAME_SHRINK",
+                "SA_FRAME_SORT", "SA_FUNCTION_SECTIONS", "SA_IMM32_MOV",
+                "SA_IMM32_ZX", "SA_INLINE_SLA_COPY", "SA_MEMCPY_CALL",
+                "SA_MOVE_ELIDE", "SA_MOVE_ELIDE_DLOCAL",
+                "SA_MOVE_ELIDE_FW", "SA_MOVE_ELIDE_ZFILL", "SA_NARROW",
+                "SA_NOFRAME", "SA_NO_COMDAT_HELPERS", "SA_PANIC_STUB",
+                "SA_PEEP", "SA_PIN_CENSUS", "SA_PRO_STUB", "SA_PUSH_IMM",
+                "SA_REGALLOC", "SA_REGALLOC_PROMOTE", "SA_REGALLOC_XZ",
+                "SA_REMAT", "SA_RETARGET_FAR", "SA_RET_VOID",
+                "SA_RSP_FRAME", "SA_SLOT_SHARE", "SA_STRIP_DENSITY",
+                "SA_XCHG", "SA_XMM15_ZERO", "SA_ZERO_ELIDE",
+                "SA_ZERO_PAIR"]
+    saenv = ",".join(sorted(
+        f"{k}={len(v)}:{v}" for k, v in clean.items()
+        if k.startswith("SA_") and k not in ("SA_PATH", "SA_STD_PATH")))
+    root = str((S / "hello.sa").resolve())
+    tag = "|".join([
+        fp, "sa_version=0.1.0", "sa_epoch=16", "static", "",
+        "fnsize=2000/5000", f"root={root}", "crate=",
+        "noinline=1", "inlsingle=", "inlmulti=", "inlfall=",
+        "inldepth2=", "inlexported=", "inlindirect=", "inlmaxbody=",
+        "inlmaxadded=", "inlmaxinner=", "noconstprop=1",
+        "noregalloc=", "noallocinline=", "noflushelide=",
+        "nomodifyinline=", "allocstinline=v2:/", "norel8=",
+        ",".join(f"{k}=" for k in switches),
+        "sa_path=", "sa_std_path=", "maxsrc=", "heapmb=",
+        f"saenv={saenv}", "envkeys="])
+    content = (S / "hello.sa").read_bytes()
+    preimage = (tag + "\n" + hashlib.md5(content).hexdigest()
+                + "\n" + root)
+    want = hashlib.md5(preimage.encode()).hexdigest() + ".s"
+    got = [x.name for x in cache2.iterdir()] \
+        if cache2.exists() else []
+    check("cache-key-recompute", got == [want], f"got={got} want={want}")
+    # env switch change rekeys (miss), fn-size change rekeys
+    p = run([sa, "build-asm", str(S / "hello.sa"), "--jobs", "1",
+             "--cache-dir", str(cache2), "--out-dir", str(cout2),
+             "--timing"], env=dict(clean, SA_IMM32_MOV="1"))
+    check("cache-env-rekey", timing_of(p) == (1, 1, 0, 1, 0),
+          f"{timing_of(p)}")
+    p = run([sa, "--fn-size-warn", "100", "build-asm",
+             str(S / "hello.sa"), "--jobs", "1",
+             "--cache-dir", str(cache2), "--out-dir", str(cout2),
+             "--timing"], env=clean)
+    check("cache-fnsize-rekey", timing_of(p) == (1, 1, 0, 1, 0),
+          f"{timing_of(p)} {p.stderr[-160:]}")
+    # source change: new entry, miss; then hit
+    srcd = OUT / "srcd"
+    if srcd.exists():
+        shutil.rmtree(srcd)
+    srcd.mkdir()
+    unit = srcd / "u.sa"
+    unit.write_text((S / "hello.sa").read_text())
+    cache3 = OUT / "cache3"
+    if cache3.exists():
+        shutil.rmtree(cache3)
+    def cache_run(env=ENV, extra=[]):
+        return run([sa, "build-asm", str(unit), "--jobs", "2",
+                    "--cache-dir", str(cache3),
+                    "--out-dir", str(srcd / "out"), "--timing"] + extra,
+                   env=env)
+    p = cache_run()
+    first = timing_of(p)
+    unit.write_text((S / "hello.sa").read_text().replace(
+        "hello from sart", "hello from sart2").replace(", 16)", ", 17)"))
+    p = cache_run()
+    second = timing_of(p)
+    p = cache_run()
+    check("cache-source-change", first == (1, 2, 0, 1, 0)
+          and second == (1, 2, 0, 1, 0)
+          and timing_of(p) == (1, 2, 1, 0, 0)
+          and len(list(cache3.iterdir())) == 2,
+          f"{first} {second} {timing_of(p)}")
+    # @import unit (manifest path) cold/warm + dep change rekey
+    (srcd / "dep.sa").write_text(
+        "@helper(x: i64) -> i64:\nL_ENTRY:\n    r = add x, 1\n"
+        "    return r\n")
+    unit.write_text(
+        '@import "dep.sa"\n@main() -> i32:\nL_ENTRY:\n'
+        "    v = call @helper(41)\n    return 0\n")
+    cache4 = OUT / "cache4"
+    if cache4.exists():
+        shutil.rmtree(cache4)
+    def cache4_run():
+        return run([sa, "build-asm", str(unit), "--jobs", "2",
+                    "--cache-dir", str(cache4),
+                    "--out-dir", str(srcd / "out"), "--timing"])
+    p1, p2 = cache4_run(), cache4_run()
+    (srcd / "dep.sa").write_text(
+        "@helper(x: i64) -> i64:\nL_ENTRY:\n    r = add x, 2\n"
+        "    return r\n")
+    p3 = cache4_run()
+    check("cache-import-manifest", timing_of(p1) == (1, 2, 0, 1, 0)
+          and timing_of(p2) == (1, 2, 1, 0, 0)
+          and timing_of(p3) == (1, 2, 0, 1, 0),
+          f"{timing_of(p1)} {timing_of(p2)} {timing_of(p3)} "
+          f"{p1.stderr[-200:]}")
+    # emit-obj cache: hit copies .o; polluted entry is a miss
+    cache5 = OUT / "cache5"
+    cout5 = OUT / "cout5"
+    for d in [cache5, cout5]:
+        if d.exists():
+            shutil.rmtree(d)
+    eargs = ["build-asm", str(S / "hello.sa"), "--emit-obj",
+             "--jobs", "1", "--cache-dir", str(cache5),
+             "--out-dir", str(cout5), "--timing"]
+    p1 = run([sa] + eargs)
+    p2 = run([sa] + eargs)
+    entry = next(cache5.iterdir())
+    entry.write_bytes(b"garbage-not-elf")
+    p3 = run([sa] + eargs)
+    check("cache-emit-obj", timing_of(p1) == (1, 1, 0, 1, 0)
+          and timing_of(p2) == (1, 1, 1, 0, 0)
+          # polluted: parent counted it a hit candidate, so
+          # misses stays 0 (oracle same, verified)
+          and timing_of(p3) == (1, 1, 0, 0, 0)
+          and entry.read_bytes()[:4] == b"\x7fELF"
+          and (cout5 / "hello.o").read_bytes()[:4] == b"\x7fELF",
+          f"{timing_of(p1)} {timing_of(p2)} {timing_of(p3)}")
+    # cache-dir that is a file: loud rc2
+    afile = OUT / "afile"
+    afile.write_text("x")
+    a = run([sa, "build-asm", str(S / "hello.sa"), "--jobs", "1",
+             "--cache-dir", str(afile), "--out-dir", str(cout5)])
+    check("cache-dir-is-file-loud", a.returncode == 2, a.stderr[-160:])
+
+
+    # ENV! non-plain mention bypasses cache (env_keys strict scan)
+    byp = OUT / "bypass.sa"
+    byp.write_text((S / "hello.sa").read_text() + "// ENV! not-a-key\n")
+    bcache = OUT / "bcache"
+    if bcache.exists():
+        shutil.rmtree(bcache)
+    bargs = ["build-asm", str(byp), "--jobs", "1",
+             "--cache-dir", str(bcache), "--out-dir", str(cout5),
+             "--timing"]
+    p1 = run([sa] + bargs)
+    p2 = run([sa] + bargs)
+    check("cache-env-bypass", timing_of(p1) == (1, 1, 0, 1, 0)
+          and timing_of(p2) == (1, 1, 0, 1, 0)
+          and len(list(bcache.iterdir())) == 0,
+          f"{timing_of(p1)} {timing_of(p2)}")

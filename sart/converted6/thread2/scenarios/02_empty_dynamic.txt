@@ -1,0 +1,3 @@
+link dynamic
+mode whole
+env xmm15 0

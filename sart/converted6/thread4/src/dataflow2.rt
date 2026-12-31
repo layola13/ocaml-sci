@@ -1,0 +1,2326 @@
+// sart round6 thread4/8: dataflow remainder, all of it.
+// Source (read-only): sart-wt/lib/emit_asm.ml at sart 7d89e3b
+// (line numbers unchanged from baf3c71). Newly translated this
+// round, 1037 source lines: compute_out_cov 2068-2112 (45),
+// move_elide_on/me_dbg/me_stats/me_why/move_elide 2155-2474 (320),
+// tmp_color 2893-3039 (147), cse_copy 3040-3198 (159),
+// mirror_copy 3199-3450 (252), index_disp 3451-3564 (114).
+// With round5 thread5 mem2reg/coalesce and round4
+// collect/reads_writes/cov/scan_reload, 1837-3564 is now fully
+// translated. Head-pass pipeline order (emit_function 3568-3610):
+// mem2reg, cse_copy, mirror_copy, index_disp, coalesce,
+// tmp_color, move_elide.
+// Dependencies reproduced verbatim, not re-counted:
+// inst_reads_writes (1891-1954, OCaml cons-reversed order) +
+// mem2reg_on (2475) from round5 thread5; cov_store_width/
+// cov_labels/cov_analysis (1961-2067) from round5 thread4, whose
+// cov_analysis takes the out_cov table as a parameter (OCaml reads
+// the global; here compute_out_cov passes a snapshot per candidate,
+// equivalent since nothing mutates it during one analysis).
+// Globals zero_elide_on/out_cov (1955/1958) live here: LazyLock
+// env gate + Mutex table (rattle has no static mut).
+// Type mapping: instruction array -> &Vec<Instruction> range
+// [lo,hi), Hashtbl -> HashMap, Bytes.t -> Vec<u8> (0/1),
+// option (array*int*int) -> Option<(Vec,i64,i64)>.
+// Immutable by default; let mut only for OCaml ref/Hashtbl/counters.
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use crate::sa_types::*;
+use crate::syntax::*;
+
+fn imm_of(v: &Value) -> Option<i64> {
+    match v { Value::Imm(n) => Some(*n), Value::Imm_u(n) => Some(*n), _ => None }
+}
+
+// ---- inst_reads_writes (1891-1954), dependency, already round4 ----
+// OCaml builds reads/writes by cons, so both lists are in reverse
+// mention order; restored here (membership is all the passes use,
+// but callers elsewhere may observe order).
+pub fn inst_reads_writes(inst: &Instruction) -> (Vec<String>, Vec<String>) {
+    let mut reads: Vec<String> = Vec::new();
+    let mut writes: Vec<String> = Vec::new();
+    match &inst.body {
+        Body::Alloc { dst, size, .. } => { writes.push(dst.clone()); rv(&mut reads, size); }
+        Body::Load { dst, base, .. } => { writes.push(dst.clone()); reads.push(base.clone()); }
+        Body::Store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
+        Body::Atomic_load { dst, base, .. } => { writes.push(dst.clone()); reads.push(base.clone()); }
+        Body::Atomic_store { base, value, .. } => { reads.push(base.clone()); rv(&mut reads, value); }
+        Body::Cmpxchg { dst, ok, base, expected, new_value, .. } => {
+            writes.push(dst.clone());
+            match ok { Some(o) => writes.push(o.clone()), None => {} }
+            reads.push(base.clone()); rv(&mut reads, expected); rv(&mut reads, new_value);
+        }
+        Body::Atomic_rmw { dst, base, value, .. } => {
+            writes.push(dst.clone()); reads.push(base.clone()); rv(&mut reads, value);
+        }
+        Body::Borrow { dst, src, .. } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Move_inst(x) => reads.push(x.clone()),
+        Body::Release(x) => reads.push(x.clone()),
+        Body::Assign { dst, src } => { writes.push(dst.clone()); rv(&mut reads, src); }
+        Body::Op { dst, a, b, c, .. } => {
+            writes.push(dst.clone()); rv(&mut reads, a);
+            rv_opt(&mut reads, b); rv_opt(&mut reads, c);
+        }
+        Body::Ptr_add { dst, base, off } => {
+            writes.push(dst.clone()); reads.push(base.clone()); rv(&mut reads, off);
+        }
+        Body::Br { cond, .. } => reads.push(cond.clone()),
+        Body::Br_null { reg, .. } => reads.push(reg.clone()),
+        Body::Call { dst, args, .. } => {
+            match dst { Some(d) => writes.push(d.clone()), None => {} }
+            let mut i: usize = 0;
+            while i < args.len() { rv(&mut reads, &args[i].aval); i += 1; }
+        }
+        Body::Call_indirect { dst, fn_, args, .. } => {
+            match dst { Some(d) => writes.push(d.clone()), None => {} }
+            rv(&mut reads, fn_);
+            let mut i: usize = 0;
+            while i < args.len() { rv(&mut reads, &args[i].aval); i += 1; }
+        }
+        Body::Try_op { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Try_bare(src) => reads.push(src.clone()),
+        Body::Return(Some(v)) => rv(&mut reads, v),
+        Body::Panic(v) => rv(&mut reads, v),
+        Body::Panic_msg { code, msg, len } => {
+            rv(&mut reads, code); rv_opt(&mut reads, msg); rv_opt(&mut reads, len);
+        }
+        Body::Raw_cast { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Assume_safe { dst, src } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Assume_borrow { dst, src, .. } => { writes.push(dst.clone()); reads.push(src.clone()); }
+        Body::Transfer { container, value_reg } => {
+            reads.push(container.clone()); reads.push(value_reg.clone());
+        }
+        Body::Memcpy { dst, src, n } => { rv(&mut reads, dst); rv(&mut reads, src); rv(&mut reads, n); }
+        Body::Memmove { dst, src, n } => { rv(&mut reads, dst); rv(&mut reads, src); rv(&mut reads, n); }
+        Body::Memset { dst, val_byte, n } => { rv(&mut reads, dst); rv(&mut reads, val_byte); rv(&mut reads, n); }
+        Body::Rdtsc(dst) => writes.push(dst.clone()),
+        Body::Va_op { operands, .. } => {
+            let mut i: usize = 0;
+            while i < operands.len() { reads.push(operands[i].clone()); i += 1; }
+        }
+        Body::Assert_pred { reg, bound, .. } => { reads.push(reg.clone()); rv(&mut reads, bound); }
+        _ => {}
+    }
+    reads.reverse();
+    writes.reverse();
+    (reads, writes)
+}
+fn rv(reads: &mut Vec<String>, v: &Value) {
+    match v { Value::Reg(x) => reads.push(x.clone()), _ => {} }
+}
+fn rv_opt(reads: &mut Vec<String>, v: &Option<Value>) {
+    match v { Some(x) => rv(reads, x), None => {} }
+}
+pub fn str_mem(xs: &Vec<String>, x: &str) -> bool {
+    let mut i: usize = 0;
+    while i < xs.len() { if xs[i] == x { return true; } i += 1; }
+    false
+}
+
+// ---- mem2reg_on (2475), dependency, already round5 ----
+static MEM2REG_ON: LazyLock<bool> = LazyLock::new(|| {
+    match std::env::var("SA_MEM2REG") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+});
+pub fn mem2reg_on() -> bool {
+    *MEM2REG_ON
+}
+
+// ---- cov_analysis (1955-2060) for stack-alloc zero elision ----
+// OCaml exception Cov_abort -> None return / abort flag.
+pub fn cov_store_width(t: PrimType) -> i64 {
+    match t {
+        PrimType::I1 | PrimType::I8 | PrimType::U8 => 1,
+        PrimType::I16 | PrimType::U16 => 2,
+        PrimType::I32 | PrimType::U32 | PrimType::F32 => 4,
+        _ => 8,
+    }
+}
+pub fn cov_labels(insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> Option<HashMap<String, i64>> {
+    let mut t: HashMap<String, i64> = HashMap::new();
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Label(l) => {
+                if t.contains_key(l) { return None; }
+                t.insert(l.clone(), i);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Some(t)
+}
+#[derive(Drop)]
+pub struct Cov {
+    pub res: Vec<u8>,
+    pub entry: HashMap<String, Vec<u8>>,
+    pub work: Vec<(i64, String)>,
+    pub steps: i64,
+    pub budget: i64,
+    pub cap: i64,
+    pub callee_mode: bool,
+    pub p: String,
+    pub labels: HashMap<String, i64>,
+    pub out_cov: HashMap<String, Vec<u8>>,
+    pub abort: bool,
+}
+fn cov_observe(cov: &mut Cov, s: &Vec<u8>) {
+    let mut b: i64 = 0;
+    while b < cov.cap {
+        if s[b as usize] == 0 { cov.res[b as usize] = 0; }
+        b += 1;
+    }
+}
+fn cov_cover(s: &mut Vec<u8>, cap: i64, off: i64, w: i64) {
+    let lo_b = if off > 0 { off } else { 0 };
+    let hi_b = if off + w < cap { off + w } else { cap };
+    let mut b = lo_b;
+    while b < hi_b { s[b as usize] = 1; b += 1; }
+}
+fn cov_covered(s: &Vec<u8>, cap: i64, off: i64, w: i64) -> bool {
+    if off < 0 || off + w > cap { return false; }
+    let mut ok = true;
+    let mut b = off;
+    while b < off + w { if s[b as usize] == 0 { ok = false; } b += 1; }
+    ok
+}
+fn cov_is_full(s: &Vec<u8>) -> bool {
+    let mut i: usize = 0;
+    while i < s.len() { if s[i] == 0 { return false; } i += 1; }
+    true
+}
+fn cov_merge(cov: &mut Cov, l: &str, s: &Vec<u8>) {
+    match cov.labels.get(l) {
+        None => { cov.abort = true; }
+        Some(idx) => {
+            let idx = *idx;
+            match cov.entry.get_mut(l) {
+                None => {
+                    cov.entry.insert(String::from(l), s.clone());
+                    cov.work.push((idx + 1, String::from(l)));
+                }
+                Some(old) => {
+                    let mut ch = false;
+                    let mut b: i64 = 0;
+                    while b < cov.cap {
+                        if old[b as usize] == 1 && s[b as usize] == 0 {
+                            old[b as usize] = 0; ch = true;
+                        }
+                        b += 1;
+                    }
+                    if ch { cov.work.push((idx + 1, String::from(l))); }
+                }
+            }
+        }
+    }
+}
+fn cov_is_p(cov: &Cov, v: &Value) -> bool {
+    match v { Value::Reg(r) => *r == cov.p, _ => false }
+}
+fn cov_run(cov: &mut Cov, insts: &Vec<Instruction>, hi: i64,
+           i: i64, s: &mut Vec<u8>) {
+    if cov.abort { return; }
+    cov.steps += 1;
+    if cov.steps > cov.budget { cov.abort = true; return; }
+    if cov_is_full(s) { return; }
+    if i >= hi {
+        if cov.callee_mode { let sc = s.clone(); cov_observe(cov, &sc); }
+        return;
+    }
+    let (reads, writes) = inst_reads_writes(&insts[i as usize]);
+    let mentions = str_mem(&reads, &cov.p);
+    let defines = str_mem(&writes, &cov.p);
+    match &insts[i as usize].body {
+        Body::Label(l) => { let l = l.clone(); let sc = s.clone(); cov_merge(cov, &l, &sc); }
+        Body::Native(_) => { cov.abort = true; }
+        Body::Va_op { .. } => { cov.abort = true; }
+        Body::Alloc { dst, .. } if *dst == cov.p => {
+            if cov.callee_mode { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        Body::Store { base, offset, value, ty: Some(t), .. }
+            if *base == cov.p && !cov_is_p(cov, value) => {
+            let (off, w) = (*offset, cov_store_width(*t));
+            cov_cover(s, cov.cap, off, w);
+            cov_run(cov, insts, hi, i + 1, s);
+        }
+        Body::Load { dst, base, offset, ty, .. }
+            if *base == cov.p && *dst != cov.p => {
+            let (off, w) = (*offset, cov_store_width(*ty));
+            if !cov_covered(s, cov.cap, off, w) {
+                let sc = s.clone(); cov_observe(cov, &sc);
+            }
+            cov_run(cov, insts, hi, i + 1, s);
+        }
+        Body::Call { func, args, dst }
+            if args.len() > 0 && cov_is_p(cov, &args[0].aval)
+               && !cov_rest_is_p(cov, args)
+               && !cov_dst_is_p(cov, dst) => {
+            let func = func.clone();
+            match cov.out_cov.get(&func) {
+                Some(c) => {
+                    let c = c.clone();
+                    let mut s2 = s.clone();
+                    let lim = if cov.cap < c.len() as i64 { cov.cap } else { c.len() as i64 };
+                    let mut b: i64 = 0;
+                    while b < lim {
+                        if c[b as usize] == 1 { s2[b as usize] = 1; }
+                        b += 1;
+                    }
+                    let sc = s2.clone(); cov_observe(cov, &sc);
+                    cov_run(cov, insts, hi, i + 1, &mut s2);
+                }
+                None => { let sc = s.clone(); cov_observe(cov, &sc); }
+            }
+        }
+        Body::Memcpy { dst, src, n } if cov_memcpy_hit(cov, dst, src, n) => {
+            let k = match imm_of(n) { Some(k) => k, None => 0 };
+            cov_cover(s, cov.cap, 0, k);
+            cov_run(cov, insts, hi, i + 1, s);
+        }
+        Body::Memset { dst, val_byte, n } if cov_memcpy_hit(cov, dst, val_byte, n) => {
+            let k = match imm_of(n) { Some(k) => k, None => 0 };
+            cov_cover(s, cov.cap, 0, k);
+            cov_run(cov, insts, hi, i + 1, s);
+        }
+        Body::Jmp(l) => {
+            let l = l.clone();
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            let sc = s.clone(); cov_merge(cov, &l, &sc);
+        }
+        Body::Br { then_label, else_label, .. } => {
+            let (a, b) = (then_label.clone(), else_label.clone());
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            let sc = s.clone(); cov_merge(cov, &a, &sc);
+            let sc = s.clone(); cov_merge(cov, &b, &sc);
+        }
+        Body::Br_null { null_label, notnull_label, .. } => {
+            let (a, b) = (null_label.clone(), notnull_label.clone());
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            let sc = s.clone(); cov_merge(cov, &a, &sc);
+            let sc = s.clone(); cov_merge(cov, &b, &sc);
+        }
+        Body::Return(_) => {
+            if cov.callee_mode || mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        Body::Early_return => {
+            if cov.callee_mode { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        Body::Try_op { .. } => {
+            if cov.callee_mode || mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            if !defines { cov_run(cov, insts, hi, i + 1, s); }
+        }
+        Body::Try_bare(_) => {
+            if cov.callee_mode || mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+            if !defines { cov_run(cov, insts, hi, i + 1, s); }
+        }
+        Body::Panic(_) => {
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        Body::Panic_msg { .. } => {
+            if mentions { let sc = s.clone(); cov_observe(cov, &sc); }
+        }
+        _ => {
+            if mentions || defines { let sc = s.clone(); cov_observe(cov, &sc); }
+            else { cov_run(cov, insts, hi, i + 1, s); }
+        }
+    }
+}
+fn cov_rest_is_p(cov: &Cov, args: &Vec<CallArg>) -> bool {
+    let mut i: usize = 1;
+    while i < args.len() { if cov_is_p(cov, &args[i].aval) { return true; } i += 1; }
+    false
+}
+fn cov_dst_is_p(cov: &Cov, dst: &Option<String>) -> bool {
+    match dst { Some(d) => *d == cov.p, None => false }
+}
+fn cov_memcpy_hit(cov: &Cov, dst: &Value, src: &Value, n: &Value) -> bool {
+    cov_is_p(cov, dst) && !cov_is_p(cov, src)
+        && match imm_of(n) { Some(k) => k >= 0 && k <= 1048576, None => false }
+}
+pub fn cov_analysis(callee_mode: bool, labels: &HashMap<String, i64>,
+                    insts: &Vec<Instruction>, hi: i64, start: i64,
+                    p: &str, cap: i64, budget: i64,
+                    out_cov: &HashMap<String, Vec<u8>>) -> Option<Vec<u8>> {
+    let mut cov = Cov {
+        res: vec![1u8; cap as usize], entry: HashMap::new(),
+        work: Vec::new(), steps: 0, budget: budget, cap: cap,
+        callee_mode: callee_mode, p: String::from(p),
+        labels: labels.clone(), out_cov: out_cov.clone(), abort: false,
+    };
+    let mut s0 = vec![0u8; cap as usize];
+    cov_run(&mut cov, insts, hi, start, &mut s0);
+    while cov.work.len() > 0 && !cov.abort {
+        let (idx, l) = cov.work.remove(0);
+        let mut s = match cov.entry.get(&l) {
+            Some(e) => e.clone(), None => panic!("cov entry"),
+        };
+        cov_run(&mut cov, insts, hi, idx, &mut s);
+    }
+    if cov.abort { None } else { Some(cov.res) }
+}
+
+// ---- zero_elide_on / out_cov globals (1955/1958) + compute_out_cov
+// (2068-2112) ----
+// out_cov holds, per function whose first parameter is a pointer,
+// the bytes of *param0 written before observation (cap 512);
+// filled by a monotone fixpoint (<=6 rounds) before emission.
+fn env_is(name: &str, v: &str) -> bool {
+    match std::env::var(name) { Ok(x) => x == v, Err(_) => false }
+}
+static ZERO_ELIDE_ON: LazyLock<bool> = LazyLock::new(|| {
+    !env_is("SA_ZERO_ELIDE", "0")
+        && (env_is("SA_REGALLOC", "1") || env_is("SA_ZERO_ELIDE", "1"))
+});
+pub fn zero_elide_on() -> bool {
+    *ZERO_ELIDE_ON
+}
+static OUT_COV: LazyLock<Mutex<HashMap<String, Vec<u8>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+pub fn out_cov_snapshot() -> HashMap<String, Vec<u8>> {
+    OUT_COV.lock().clone()
+}
+
+pub fn compute_out_cov(m: &Module) {
+    OUT_COV.lock().clear();
+    if zero_elide_on() {
+        let mut count: HashMap<String, i64> = HashMap::new();
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            let nm = m.sigs[i].fname.clone();
+            let c = match count.get(&nm) { Some(v) => *v, None => 0 };
+            count.insert(nm, c + 1);
+            i += 1;
+        }
+        let mut cands: Vec<usize> = Vec::new();
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            let fs = &m.sigs[i];
+            if has_body(fs)
+                && match count.get(&fs.fname) { Some(v) => *v == 1, None => false }
+                && !fs.is_variadic
+                && fs.params.len() > 0
+                && fs.params[0].pty == PrimType::Ptr
+            {
+                cands.push(i);
+            }
+            i += 1;
+        }
+        let mut changed = true;
+        let mut rounds: i64 = 0;
+        while changed && rounds < 6 {
+            changed = false;
+            rounds += 1;
+            let mut ci: usize = 0;
+            while ci < cands.len() {
+                let fs = &m.sigs[cands[ci]];
+                let (lo, hi) = func_range(m, fs);
+                let p = fs.params[0].pname.clone();
+                let cov = match cov_labels(&m.insts, lo, hi) {
+                    Some(labels) => cov_analysis(
+                        true, &labels, &m.insts, hi, lo, &p, 512, 20000,
+                        &out_cov_snapshot()),
+                    None => None,
+                };
+                match cov {
+                    Some(mut c) if c.contains(&1u8) => {
+                        let old = match OUT_COV.lock().get(&fs.fname) {
+                            Some(o) => Some(o.clone()), None => None,
+                        };
+                        let same = match &old {
+                            Some(o) => *o == c,
+                            None => false,
+                        };
+                        if !same {
+                            // monotone: rounds only grow coverage
+                            match &old {
+                                Some(o) => {
+                                    let mut b: usize = 0;
+                                    while b < 512 {
+                                        if o[b] == 1 { c[b] = 1; }
+                                        b += 1;
+                                    }
+                                }
+                                None => {}
+                            }
+                            let differs = match &old {
+                                Some(o) => *o != c,
+                                None => true,
+                            };
+                            if differs {
+                                OUT_COV.lock().insert(fs.fname.clone(), c);
+                                changed = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                ci += 1;
+            }
+        }
+    }
+}
+
+// ---- move_elide (2155-2474) ----
+// Destination passing for out-parameter temporaries: in
+//   t = stack_alloc N; ...writes into *t...; call __sla_move_N(d, t)
+// with t dead after the move, t becomes d itself (t = d, or
+// t = ptr_add b, k when d is that ptr_add of a base defined before
+// the alloc) and the move goes. Only when alloc..move is
+// straight-line, t and its ptr_add-derived names are single-def
+// and unmentioned outside, d is a never-redefined Ptr parameter or
+// rooted at a local stack_alloc defined before the alloc, every
+// pointer operand in between is t-derived or rooted at another
+// local stack_alloc, and cov_analysis proves all N bytes of *t
+// written before any read (SA_MOVE_ELIDE_ZFILL explicit zero words
+// for a bounded uncovered prefix set). Caller gates on
+// move_elide_on && SA_REGALLOC=1 (emit_function 3605); the pass
+// itself is ungated, as in the source. FW/DLOCAL/ZFILL env knobs
+// are read per candidate, as in the source.
+static MOVE_ELIDE_ON: LazyLock<bool> =
+    LazyLock::new(|| env_is("SA_MOVE_ELIDE", "1"));
+pub fn move_elide_on() -> bool {
+    *MOVE_ELIDE_ON
+}
+static ME_DBG: LazyLock<bool> =
+    LazyLock::new(|| env_is("SA_MOVE_ELIDE_DEBUG", "1"));
+pub fn me_dbg() -> bool {
+    *ME_DBG
+}
+static ME_STATS: LazyLock<Mutex<HashMap<String, i64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+fn me_why(k: &str) {
+    if me_dbg() {
+        let mut g = ME_STATS.lock();
+        let c = match g.get(k) { Some(v) => *v, None => 0 };
+        g.insert(String::from(k), c + 1);
+    }
+}
+pub fn me_stats_snapshot() -> HashMap<String, i64> {
+    ME_STATS.lock().clone()
+}
+// OCaml registers this with at_exit when me_dbg; rattle has no
+// at_exit, so the assembling main calls it before exit (same
+// output lines; Hashtbl iteration order was already unspecified).
+pub fn me_stats_dump() {
+    if me_dbg() {
+        let g = ME_STATS.lock();
+        for (k, v) in g.iter() {
+            eprintln!("move_elide {} {}", k, v);
+        }
+    }
+}
+
+#[derive(Drop)]
+struct MeTab {
+    ndefs: HashMap<String, i64>,
+    defidx: HashMap<String, i64>,
+    defbody: HashMap<String, Body>,
+    pnames: HashMap<String, PrimType>,
+}
+fn me_single(t: &MeTab, r: &str) -> bool {
+    match t.ndefs.get(r) { Some(v) => *v == 1, None => false }
+}
+fn me_undef(t: &MeTab, r: &str) -> bool {
+    !t.ndefs.contains_key(r)
+}
+fn me_root_go(t: &MeTab, r: &str, depth: i64) -> String {
+    if depth > 64 {
+        return String::from(r);
+    }
+    if me_single(t, r) {
+        match t.defbody.get(r) {
+            Some(Body::Ptr_add { base, .. }) => {
+                let b = base.clone();
+                return me_root_go(t, &b, depth + 1);
+            }
+            Some(Body::Assign { src: Value::Reg(s), .. }) => {
+                let s = s.clone();
+                return me_root_go(t, &s, depth + 1);
+            }
+            _ => {}
+        }
+    }
+    String::from(r)
+}
+fn me_root(t: &MeTab, r: &str) -> String {
+    me_root_go(t, r, 0)
+}
+fn me_is_local_alloc(t: &MeTab, r: &str) -> bool {
+    if !me_single(t, r) {
+        return false;
+    }
+    match t.defbody.get(r) {
+        Some(Body::Alloc { stack, size, .. }) => {
+            *stack && imm_of(size).is_some()
+        }
+        _ => false,
+    }
+}
+#[derive(Clone, Drop)]
+enum MeClass {
+    Local(String),
+    Int,
+    Other,
+}
+// classify a read register: Local(root) | Int | Other
+fn me_classify(t: &MeTab, r: &str) -> MeClass {
+    let rt = me_root(t, r);
+    if me_is_local_alloc(t, &rt) {
+        return MeClass::Local(rt);
+    }
+    if me_undef(t, &rt) {
+        return match t.pnames.get(&rt) {
+            Some(PrimType::Ptr) => MeClass::Other,
+            Some(_) => MeClass::Int,
+            None => MeClass::Other,
+        };
+    }
+    if me_single(t, &rt) {
+        return match t.defbody.get(&rt) {
+            Some(Body::Load { ty, .. }) => {
+                if *ty == PrimType::Ptr { MeClass::Other } else { MeClass::Int }
+            }
+            Some(Body::Op { target_ty: Some(PrimType::Ptr), .. }) => MeClass::Other,
+            Some(Body::Op { .. }) => MeClass::Int,
+            // fresh heap block
+            Some(Body::Alloc { stack: false, .. }) => MeClass::Local(rt),
+            _ => MeClass::Other,
+        };
+    }
+    MeClass::Other
+}
+// constant byte offset of r from its root
+fn me_off_of_go(t: &MeTab, r: &str, depth: i64) -> Option<i64> {
+    if depth > 64 {
+        return None;
+    }
+    if me_single(t, r) {
+        match t.defbody.get(r) {
+            Some(Body::Ptr_add { base, off, .. }) => {
+                match imm_of(off) {
+                    Some(k) => {
+                        let b = base.clone();
+                        return match me_off_of_go(t, &b, depth + 1) {
+                            Some(o) => Some(o + k),
+                            None => None,
+                        };
+                    }
+                    None => return None,
+                }
+            }
+            Some(Body::Assign { src: Value::Reg(s), .. }) => {
+                let s = s.clone();
+                return me_off_of_go(t, &s, depth + 1);
+            }
+            _ => {}
+        }
+    }
+    Some(0)
+}
+fn me_off_of(t: &MeTab, r: &str) -> Option<i64> {
+    me_off_of_go(t, r, 0)
+}
+// OCaml int_of_string_opt spelling: optional sign, 0x/0o/0b radix,
+// single underscores between digits, overflow -> None.
+fn int_of_string_opt(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() { return None; }
+    let mut i: usize = 0;
+    let mut neg = false;
+    if bytes[0] == b'-' { neg = true; i = 1; }
+    else if bytes[0] == b'+' { i = 1; }
+    let mut radix: i64 = 10;
+    if i + 1 < bytes.len() && bytes[i] == b'0' {
+        let c = bytes[i + 1];
+        if c == b'x' || c == b'X' { radix = 16; i += 2; }
+        else if c == b'o' || c == b'O' { radix = 8; i += 2; }
+        else if c == b'b' || c == b'B' { radix = 2; i += 2; }
+    }
+    if i >= bytes.len() { return None; }
+    let mut acc: i64 = 0;
+    let mut digits: i64 = 0;
+    let mut prev_us = true;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'_' {
+            if prev_us { return None; }
+            prev_us = true;
+            i += 1;
+            continue;
+        }
+        let d = if c >= b'0' && c <= b'9' {
+            (c - b'0') as i64
+        } else if c >= b'a' && c <= b'f' {
+            10 + (c - b'a') as i64
+        } else if c >= b'A' && c <= b'F' {
+            10 + (c - b'A') as i64
+        } else { return None; };
+        if d >= radix { return None; }
+        acc = match acc.checked_mul(radix) {
+            Some(v) => match v.checked_add(d) {
+                Some(v2) => v2,
+                None => return None,
+            },
+            None => return None,
+        };
+        digits += 1;
+        prev_us = false;
+        i += 1;
+    }
+    if digits == 0 || prev_us { return None; }
+    Some(if neg { -acc } else { acc })
+}
+fn me_move_n(func: &str) -> Option<i64> {
+    let pre = "__sla_move_";
+    if func.len() > pre.len() && &func[..pre.len()] == pre {
+        int_of_string_opt(&func[pre.len()..])
+    } else {
+        None
+    }
+}
+fn me_barrier(b: &Body) -> bool {
+    match b {
+        Body::Label(_) | Body::Jmp(_) | Body::Br { .. }
+        | Body::Br_null { .. } | Body::Try_op { .. } | Body::Try_bare(_)
+        | Body::Return(_) | Body::Early_return | Body::Panic(_)
+        | Body::Panic_msg { .. } | Body::Native(_) | Body::Va_op { .. } => true,
+        _ => false,
+    }
+}
+
+fn me_writes_t(tset: &HashMap<String, bool>, ins: &Instruction) -> bool {
+    match &ins.body {
+        Body::Store { base, .. } | Body::Atomic_store { base, .. }
+        | Body::Cmpxchg { base, .. } | Body::Atomic_rmw { base, .. } => {
+            tset.contains_key(base)
+        }
+        Body::Call { args, .. } | Body::Call_indirect { args, .. } => {
+            args.len() > 0 && match &args[0].aval {
+                Value::Reg(r) => tset.contains_key(r),
+                _ => false,
+            }
+        }
+        Body::Memcpy { dst, .. } | Body::Memset { dst, .. }
+        | Body::Memmove { dst, .. } => match dst {
+            Value::Reg(r) => tset.contains_key(r),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+fn me_disjoint(tab: &MeTab, ins: &Instruction, r: &str,
+               drange: &Option<(i64, i64)>) -> bool {
+    let (dlo, dhi) = match drange {
+        Some(v) => *v,
+        None => return false,
+    };
+    match &ins.body {
+        Body::Load { base, offset, ty, dst, .. }
+            if base == r && dst != r => {
+            match me_off_of(tab, r) {
+                Some(o) => {
+                    let lo = o + offset;
+                    lo + cov_store_width(*ty) <= dlo || lo >= dhi
+                }
+                None => false,
+            }
+        }
+        Body::Store { base, offset, ty: Some(t), value, .. }
+            if base == r && *value != Value::Reg(String::from(r)) => {
+            match me_off_of(tab, r) {
+                Some(o) => {
+                    let lo = o + offset;
+                    lo + cov_store_width(*t) <= dlo || lo >= dhi
+                }
+                None => false,
+            }
+        }
+        Body::Ptr_add { base, .. } if base == r => true,
+        _ => false,
+    }
+}
+// alias/d-write scan over [lo_,hi_); first failure logs its reason
+fn me_region(tab: &MeTab, arr: &Vec<Instruction>,
+             tset: &HashMap<String, bool>, rootd: &str, d: &str,
+             dskip: i64, drange: &Option<(i64, i64)>, dlocal_ok: bool,
+             lo_: i64, hi_: i64, good: &mut bool) {
+    let mut k = lo_;
+    while k < hi_ {
+        if *good && k != dskip {
+            let (rs, ws) = inst_reads_writes(&arr[k as usize]);
+            let mut ri: usize = 0;
+            while ri < rs.len() {
+                let r = rs[ri].clone();
+                if !tset.contains_key(&r) {
+                    match me_classify(tab, &r) {
+                        MeClass::Int => {}
+                        MeClass::Local(rt) => {
+                            if rt == rootd
+                                && !(dlocal_ok
+                                     && me_disjoint(tab, &arr[k as usize],
+                                                    &r, drange))
+                            {
+                                if *good { me_why("a_dlocal"); }
+                                *good = false;
+                            }
+                        }
+                        MeClass::Other => {
+                            if *good {
+                                let rr = me_root(tab, &r);
+                                if tab.pnames.contains_key(&rr) {
+                                    me_why("a_param");
+                                } else if me_single(tab, &rr) {
+                                    match tab.defbody.get(&rr) {
+                                        Some(Body::Load { .. }) => {
+                                            me_why("a_load");
+                                        }
+                                        Some(Body::Call { .. })
+                                        | Some(Body::Call_indirect { .. }) => {
+                                            me_why("a_call");
+                                        }
+                                        _ => me_why("a_otherdef"),
+                                    }
+                                } else {
+                                    me_why("a_multidef");
+                                }
+                            }
+                            *good = false;
+                        }
+                    }
+                }
+                ri += 1;
+            }
+            let addr_only = dlocal_ok && drange.is_some()
+                && match &arr[k as usize].body {
+                    Body::Ptr_add { .. } => true,
+                    _ => false,
+                };
+            let mut wi: usize = 0;
+            while wi < ws.len() {
+                let w = ws[wi].clone();
+                if w == d || (me_root(tab, &w) == rootd && !addr_only) {
+                    if *good { me_why("a_dwrite"); }
+                    *good = false;
+                }
+                wi += 1;
+            }
+        }
+        k += 1;
+    }
+}
+
+pub fn move_elide(fsig: &FuncSig, insts: &Vec<Instruction>,
+                  lo: i64, hi: i64)
+    -> Option<(Vec<Instruction>, i64, i64)> {
+    let mut arr: Vec<Instruction> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        arr.push(insts[i as usize].clone());
+        i += 1;
+    }
+    let mut changed = false;
+    let mut pnames: HashMap<String, PrimType> = HashMap::new();
+    let mut pi: usize = 0;
+    while pi < fsig.params.len() {
+        pnames.insert(fsig.params[pi].pname.clone(), fsig.params[pi].pty);
+        pi += 1;
+    }
+    let mut start: i64 = 0;
+    let mut continue_ = true;
+    while continue_ {
+        let n = arr.len() as i64;
+        let mut tab = MeTab {
+            ndefs: HashMap::new(), defidx: HashMap::new(),
+            defbody: HashMap::new(), pnames: pnames.clone(),
+        };
+        let mut i: i64 = 0;
+        while i < n {
+            let (_, ws) = inst_reads_writes(&arr[i as usize]);
+            let mut wi: usize = 0;
+            while wi < ws.len() {
+                let w = ws[wi].clone();
+                let c = match tab.ndefs.get(&w) { Some(v) => *v, None => 0 };
+                tab.ndefs.insert(w.clone(), c + 1);
+                tab.defidx.insert(w.clone(), i);
+                tab.defbody.insert(w, arr[i as usize].body.clone());
+                wi += 1;
+            }
+            i += 1;
+        }
+        // (a0, move idx, d ptr_add idx or -1, replacement body, zfill words)
+        let mut found: Option<(i64, i64, i64, Body, Vec<i64>)> = None;
+        let mut j = start;
+        while found.is_none() && j < n {
+            let call_shape = match &arr[j as usize].body {
+                Body::Call { dst: None, func, args }
+                    if args.len() == 2 => {
+                    match (&args[0].aval, &args[1].aval) {
+                        (Value::Reg(d), Value::Reg(t)) => {
+                            Some((func.clone(), d.clone(), t.clone()))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            match call_shape {
+                Some((func, d, t)) => {
+                    match me_move_n(&func) {
+                        Some(nb) if nb > 0 && nb <= 4096 && t != d
+                            && me_is_local_alloc(&tab, &t)
+                            && match tab.defbody.get(&t) {
+                                Some(Body::Alloc { size, .. }) => {
+                                    imm_of(size) == Some(nb)
+                                }
+                                _ => false,
+                            } => {
+                            let a0 = tab.defidx[&t];
+                            let mut zfill: Vec<i64> = Vec::new();
+                            let mut ok = a0 < j;
+                            let mut k = a0 + 1;
+                            while k < j {
+                                if ok && me_barrier(&arr[k as usize].body) {
+                                    ok = false;
+                                }
+                                k += 1;
+                            }
+                            if !ok { me_why("barrier"); }
+                            // replacement for the alloc
+                            let repl: Option<(Body, String, i64)> =
+                                if !ok {
+                                    None
+                                } else if me_undef(&tab, &d)
+                                    && tab.pnames.get(&d)
+                                        == Some(&PrimType::Ptr)
+                                {
+                                    Some((Body::Assign {
+                                        dst: t.clone(),
+                                        src: Value::Reg(d.clone()),
+                                    }, me_root(&tab, &d), -1))
+                                } else if me_single(&tab, &d) {
+                                    let di = tab.defidx[&d];
+                                    match tab.defbody.get(&d) {
+                                        Some(Body::Ptr_add { base, off, .. })
+                                            if imm_of(off).is_some()
+                                                && di > a0 && di < j
+                                                && ((me_single(&tab, base)
+                                                     && tab.defidx[base] < a0
+                                                     && me_is_local_alloc(
+                                                         &tab,
+                                                         &me_root(&tab, base)))
+                                                    || (me_undef(&tab, base)
+                                                        && tab.pnames.get(base)
+                                                            == Some(&PrimType::Ptr))) => {
+                                            let (b, o) = (base.clone(), off.clone());
+                                            Some((Body::Ptr_add {
+                                                dst: t.clone(), base: b.clone(),
+                                                off: o,
+                                            }, me_root(&tab, &b), di))
+                                        }
+                                        _ if di < a0
+                                            && me_is_local_alloc(
+                                                &tab, &me_root(&tab, &d)) => {
+                                            Some((Body::Assign {
+                                                dst: t.clone(),
+                                                src: Value::Reg(d.clone()),
+                                            }, me_root(&tab, &d), -1))
+                                        }
+                                        _ => None,
+                                    }
+                                } else {
+                                    None
+                                };
+                            match repl {
+                                None => {
+                                    if ok { me_why("d_shape"); }
+                                }
+                                Some((rbody, rootd, dskip)) => {
+                                    let mut tset: HashMap<String, bool> =
+                                        HashMap::new();
+                                    tset.insert(t.clone(), true);
+                                    let mut k: i64 = 0;
+                                    while k < n {
+                                        match &arr[k as usize].body {
+                                            Body::Ptr_add { dst, base, .. }
+                                                if tset.contains_key(base) => {
+                                                tset.insert(dst.clone(), true);
+                                            }
+                                            Body::Assign {
+                                                dst, src: Value::Reg(s),
+                                            } if tset.contains_key(s) => {
+                                                tset.insert(dst.clone(), true);
+                                            }
+                                            _ => {}
+                                        }
+                                        k += 1;
+                                    }
+                                    let mut good = rootd != t;
+                                    for r in tset.keys() {
+                                        if !me_single(&tab, r) && *r != t {
+                                            good = false;
+                                        }
+                                    }
+                                    let mut k: i64 = 0;
+                                    while k < n {
+                                        if good && (k < a0 || k > j) {
+                                            let (rs, ws) = inst_reads_writes(
+                                                &arr[k as usize]);
+                                            let mut x: usize = 0;
+                                            while x < rs.len() {
+                                                if tset.contains_key(&rs[x]) {
+                                                    good = false;
+                                                }
+                                                x += 1;
+                                            }
+                                            let mut x: usize = 0;
+                                            while x < ws.len() {
+                                                if tset.contains_key(&ws[x]) {
+                                                    good = false;
+                                                }
+                                                x += 1;
+                                            }
+                                        }
+                                        k += 1;
+                                    }
+                                    if !good { me_why("t_outside"); }
+                                    // before the first write through t
+                                    // nothing of d is written yet and
+                                    // every byte of d is written later,
+                                    // so only [first write, move) must
+                                    // avoid pointers that could alias d
+                                    // (SA_MOVE_ELIDE_FW=0: from the alloc)
+                                    let fw = if env_is("SA_MOVE_ELIDE_FW", "0") {
+                                        a0 + 1
+                                    } else {
+                                        let mut r = j;
+                                        let mut k = j - 1;
+                                        while k >= a0 + 1 {
+                                            if me_writes_t(
+                                                &tset, &arr[k as usize])
+                                            {
+                                                r = k;
+                                            }
+                                            k -= 1;
+                                        }
+                                        r
+                                    };
+                                    // d's byte range inside its root
+                                    let drange: Option<(i64, i64)> =
+                                        match &rbody {
+                                            Body::Ptr_add { base, off, .. } => {
+                                                match (imm_of(off),
+                                                       me_off_of(&tab, base)) {
+                                                    (Some(kk), Some(o)) => {
+                                                        Some((o + kk,
+                                                              o + kk + nb))
+                                                    }
+                                                    _ => None,
+                                                }
+                                            }
+                                            Body::Assign {
+                                                src: Value::Reg(s), ..
+                                            } => {
+                                                if me_undef(&tab, s) {
+                                                    None
+                                                } else {
+                                                    match me_off_of(&tab, s) {
+                                                        Some(o) => {
+                                                            Some((o, o + nb))
+                                                        }
+                                                        None => None,
+                                                    }
+                                                }
+                                            }
+                                            _ => None,
+                                        };
+                                    let dlocal_ok =
+                                        !env_is("SA_MOVE_ELIDE_DLOCAL", "0");
+                                    let mut good_head = true;
+                                    me_region(&tab, &arr, &tset, &rootd, &d,
+                                              dskip, &drange, dlocal_ok,
+                                              fw, j, &mut good);
+                                    if good {
+                                        let saved = me_stats_snapshot();
+                                        me_region(&tab, &arr, &tset, &rootd,
+                                                  &d, dskip, &drange,
+                                                  dlocal_ok, a0 + 1, fw,
+                                                  &mut good_head);
+                                        let mut g = ME_STATS.lock();
+                                        g.clear();
+                                        for (kk, vv) in saved.iter() {
+                                            g.insert(kk.clone(), *vv);
+                                        }
+                                    }
+                                    if !good { me_why("alias_or_d"); }
+                                    if good {
+                                        let cov = match cov_labels(&arr, 0, n) {
+                                            Some(labels) => cov_analysis(
+                                                false, &labels, &arr, n,
+                                                a0 + 1, &t, nb, 4000,
+                                                &out_cov_snapshot()),
+                                            None => None,
+                                        };
+                                        // SA_MOVE_ELIDE_ZFILL (default 4;
+                                        // 0 = off): up to that many 8-byte
+                                        // words of *t not written before a
+                                        // read are zeroed explicitly at
+                                        // the alloc point; then the whole
+                                        // alloc..move range must pass the
+                                        // alias check
+                                        let zmax =
+                                            match std::env::var(
+                                                "SA_MOVE_ELIDE_ZFILL")
+                                            {
+                                                Ok(v) => {
+                                                    match int_of_string_opt(&v) {
+                                                        Some(x) => x,
+                                                        None => 4,
+                                                    }
+                                                }
+                                                Err(_) => 4,
+                                            };
+                                        let cov = match cov {
+                                            Some(c) if c.contains(&0u8)
+                                                && zmax > 0 && good_head => {
+                                                let mut ws: Vec<i64> =
+                                                    Vec::new();
+                                                let mut bad = false;
+                                                let mut w: i64 = 0;
+                                                while w < (nb + 7) / 8 {
+                                                    let mut un = false;
+                                                    let end = if nb < w * 8 + 8 {
+                                                        nb
+                                                    } else {
+                                                        w * 8 + 8
+                                                    };
+                                                    let mut b = w * 8;
+                                                    while b < end {
+                                                        if c[b as usize] == 0 {
+                                                            un = true;
+                                                        }
+                                                        b += 1;
+                                                    }
+                                                    if un {
+                                                        if w * 8 + 8 > nb {
+                                                            bad = true;
+                                                        } else {
+                                                            ws.push(w);
+                                                        }
+                                                    }
+                                                    w += 1;
+                                                }
+                                                if !bad
+                                                    && ws.len() as i64 <= zmax
+                                                {
+                                                    zfill = ws;
+                                                    Some(vec![1u8;
+                                                              nb as usize])
+                                                } else {
+                                                    Some(c)
+                                                }
+                                            }
+                                            other => other,
+                                        };
+                                        match cov {
+                                            Some(c) if !c.contains(&0u8) => {
+                                                // d's own ptr_add goes too
+                                                // when the move was its
+                                                // only reader
+                                                let dk = if dskip < 0 {
+                                                    -1
+                                                } else {
+                                                    let mut used = false;
+                                                    let mut k: i64 = 0;
+                                                    while k < n {
+                                                        if k != j {
+                                                            let (rs, _) =
+                                                                inst_reads_writes(
+                                                                    &arr[k as usize]);
+                                                            if str_mem(&rs, &d) {
+                                                                used = true;
+                                                            }
+                                                        }
+                                                        k += 1;
+                                                    }
+                                                    if used { -1 } else { dskip }
+                                                };
+                                                me_why(if zfill.is_empty() {
+                                                    "ok"
+                                                } else {
+                                                    "ok_zfill"
+                                                });
+                                                found = Some((a0, j, dk,
+                                                              rbody, zfill));
+                                            }
+                                            _ => me_why("cov"),
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Some(_) => me_why("t_not_alloc"),
+                        None => {}
+                    }
+                }
+                None => {}
+            }
+            j += 1;
+        }
+        match found {
+            None => continue_ = false,
+            Some((a0, jm, dk, rbody, zs)) => {
+                changed = true;
+                let tv = match &rbody {
+                    Body::Assign { dst, .. } => dst.clone(),
+                    Body::Ptr_add { dst, .. } => dst.clone(),
+                    _ => panic!("move_elide rbody"),
+                };
+                let mut b: Vec<Instruction> = Vec::new();
+                let mut k: i64 = 0;
+                while k < n {
+                    if k != jm && k != dk {
+                        let ins = arr[k as usize].clone();
+                        if k == a0 {
+                            let mut ni = ins.clone();
+                            ni.body = rbody.clone();
+                            b.push(ni);
+                            let mut zi: usize = 0;
+                            while zi < zs.len() {
+                                let mut zi_ins = ins.clone();
+                                zi_ins.body = Body::Store {
+                                    base: tv.clone(),
+                                    offset: zs[zi] * 8,
+                                    value: Value::Imm(0),
+                                    ty: Some(PrimType::I64),
+                                    move_: false,
+                                };
+                                b.push(zi_ins);
+                                zi += 1;
+                            }
+                        } else {
+                            b.push(ins);
+                        }
+                    }
+                    k += 1;
+                }
+                arr = b;
+                start = if jm - 2 > 0 { jm - 2 } else { 0 };
+            }
+        }
+    }
+    if changed {
+        let n = arr.len() as i64;
+        Some((arr, 0, n))
+    } else {
+        None
+    }
+}
+
+fn sub_reg_name(v: &Value, name: &str, cname: &str) -> Value {
+    match v {
+        Value::Reg(x) if x == name => Value::Reg(String::from(cname)),
+        _ => v.clone(),
+    }
+}
+
+// ---- tmp_color (2893-3039) ----
+// Recolor single-def integer Op temporaries (<=3 Op-operand uses,
+// straight-line span <=64) into a small pool of synthetic names
+// sa_tmpN (oldest free color first, so temps concentrate into the
+// earliest hottest name and win a pin). Release/Move reads do not
+// disqualify; any other non-Op read does. Gates: mem2reg_on,
+// SA_TMP_COLOR=0 off (read per call), size 32..4096 unless the
+// function has a branch.
+pub fn tmp_color(insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> Option<(Vec<Instruction>, i64, i64)> {
+    if !mem2reg_on() || env_is("SA_TMP_COLOR", "0") || hi - lo < 32 {
+        return None;
+    }
+    if hi - lo > 4096 {
+        let mut has_branch = false;
+        let mut i = lo;
+        while i < hi && !has_branch {
+            match &insts[i as usize].body {
+                Body::Br { .. } | Body::Jmp(_) | Body::Br_null { .. } => {
+                    has_branch = true;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if !has_branch {
+            return None;
+        }
+    }
+    let n = hi - lo;
+    let mut defs: HashMap<String, i64> = HashMap::new();
+    let mut defidx: HashMap<String, i64> = HashMap::new();
+    let mut uses: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut bad: HashMap<String, bool> = HashMap::new();
+    let mut names: HashMap<String, bool> = HashMap::new();
+    let mut i = lo;
+    while i < hi {
+        let (rs, ws) = inst_reads_writes(&insts[i as usize]);
+        let mut x: usize = 0;
+        while x < rs.len() {
+            names.insert(rs[x].clone(), true);
+            x += 1;
+        }
+        let mut x: usize = 0;
+        while x < ws.len() {
+            let w = ws[x].clone();
+            names.insert(w.clone(), true);
+            let c = match defs.get(&w) { Some(v) => *v, None => 0 };
+            defs.insert(w.clone(), c + 1);
+            defidx.insert(w, i);
+            x += 1;
+        }
+        match &insts[i as usize].body {
+            Body::Release(_) | Body::Move_inst(_) => {}
+            Body::Op { a, b, c, .. } => {
+                let vals = [Some(a.clone()), b.clone(), c.clone()];
+                let mut vi: usize = 0;
+                while vi < 3 {
+                    match &vals[vi] {
+                        Some(Value::Reg(r)) => {
+                            match uses.get_mut(r) {
+                                Some(l) => l.push(i),
+                                None => {
+                                    uses.insert(r.clone(), vec![i]);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    vi += 1;
+                }
+            }
+            _ => {
+                // any other read disqualifies
+                let mut x: usize = 0;
+                while x < rs.len() {
+                    bad.insert(rs[x].clone(), true);
+                    x += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    // (def idx, last use, name, use idxs); OCaml uses list is
+    // cons-reversed, order only matters for rename iteration
+    let mut cands: Vec<(i64, i64, String, Vec<i64>)> = Vec::new();
+    for (name, d) in defs.iter() {
+        if *d == 1 {
+            match uses.get(name) {
+                Some(us) if !us.is_empty() && us.len() <= 3
+                    && !bad.contains_key(name) => {
+                    let di = defidx[name];
+                    let mut last = di;
+                    let mut x: usize = 0;
+                    while x < us.len() {
+                        if us[x] > last { last = us[x]; }
+                        x += 1;
+                    }
+                    let ok_op = match &insts[di as usize].body {
+                        Body::Op { op, target_ty: None, .. } => {
+                            !op_is_compare(*op) && !op_is_float(*op)
+                        }
+                        _ => false,
+                    };
+                    let mut straight = last - di <= 64;
+                    let mut k = di + 1;
+                    while straight && k <= last {
+                        match &insts[k as usize].body {
+                            Body::Label(_) | Body::Jmp(_)
+                            | Body::Br { .. } | Body::Br_null { .. }
+                            | Body::Call { .. }
+                            | Body::Call_indirect { .. }
+                            | Body::Return(_) | Body::Early_return
+                            | Body::Try_op { .. } | Body::Try_bare(_)
+                            | Body::Panic(_) | Body::Panic_msg { .. }
+                            | Body::Native(_) | Body::Va_op { .. } => {
+                                straight = false;
+                            }
+                            _ => {}
+                        }
+                        k += 1;
+                    }
+                    if ok_op && straight && !name.contains('\0') {
+                        cands.push((di, last, name.clone(), us.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if cands.is_empty() {
+        return None;
+    }
+    // sort by def idx (insertion sort; cand count is bounded by
+    // distinct single-def names, def idxs are distinct)
+    let mut si: usize = 1;
+    while si < cands.len() {
+        let mut sj = si;
+        while sj > 0 && cands[sj - 1].0 > cands[sj].0 {
+            cands.swap(sj - 1, sj);
+            sj -= 1;
+        }
+        si += 1;
+    }
+    let mut out: Vec<Instruction> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        out.push(insts[i as usize].clone());
+        i += 1;
+    }
+    // (last use, color name), newest first as in the source
+    let mut colors: Vec<(i64, String)> = Vec::new();
+    let mut next_color: i64 = 0;
+    let mut changed = false;
+    let mut ci: usize = 0;
+    while ci < cands.len() {
+        let (di, last, name, us) = cands[ci].clone();
+        // oldest color first: concentrate temps into the earliest
+        // (hottest) synthetic name so it wins a pin and later
+        // temps ride it pin-direct
+        let mut cname: Option<String> = None;
+        let mut ri = colors.len();
+        while cname.is_none() && ri > 0 {
+            ri -= 1;
+            let (end_, cn) = colors[ri].clone();
+            // use at the defining instruction reads before the write
+            if end_ <= di {
+                let mut nc: Vec<(i64, String)> = vec![(last, cn.clone())];
+                let mut x: usize = 0;
+                while x < colors.len() {
+                    if colors[x].1 != cn {
+                        nc.push(colors[x].clone());
+                    }
+                    x += 1;
+                }
+                colors = nc;
+                cname = Some(cn);
+            }
+        }
+        let cname = match cname {
+            Some(c) => c,
+            None => {
+                let mut cn = format!("sa_tmp{}", next_color);
+                next_color += 1;
+                while names.contains_key(&cn) {
+                    cn.push('#');
+                }
+                names.insert(cn.clone(), true);
+                let mut nc: Vec<(i64, String)> = vec![(last, cn.clone())];
+                let mut x: usize = 0;
+                while x < colors.len() {
+                    nc.push(colors[x].clone());
+                    x += 1;
+                }
+                colors = nc;
+                cn
+            }
+        };
+        if cname != name {
+            changed = true;
+            match &out[(di - lo) as usize].body {
+                Body::Op { op, a, b, c, target_ty, .. } => {
+                    let nb = Body::Op {
+                        dst: cname.clone(), op: *op, a: a.clone(),
+                        b: b.clone(), c: c.clone(),
+                        target_ty: *target_ty,
+                    };
+                    out[(di - lo) as usize].body = nb;
+                }
+                _ => {}
+            }
+            let mut ui: usize = 0;
+            while ui < us.len() {
+                let u = us[ui];
+                match &out[(u - lo) as usize].body {
+                    Body::Op { dst, op, a, b, c, target_ty } => {
+                        let nb = Body::Op {
+                            dst: dst.clone(), op: *op,
+                            a: sub_reg_name(a, &name, &cname),
+                            b: match b {
+                                Some(v) => Some(sub_reg_name(v, &name, &cname)),
+                                None => None,
+                            },
+                            c: match c {
+                                Some(v) => Some(sub_reg_name(v, &name, &cname)),
+                                None => None,
+                            },
+                            target_ty: *target_ty,
+                        };
+                        out[(u - lo) as usize].body = nb;
+                    }
+                    _ => {}
+                }
+                ui += 1;
+            }
+        }
+        ci += 1;
+    }
+    if changed {
+        Some((out, 0, n))
+    } else {
+        None
+    }
+}
+
+// CFG helpers shared by cse_copy/mirror_copy/index_disp (each
+// builds the same label table and successor function in the
+// source; last label definition wins, exits have no successors,
+// Try falls through on the success edge).
+fn cfg_label_idx(insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> HashMap<String, i64> {
+    let mut t: HashMap<String, i64> = HashMap::new();
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Label(l) => { t.insert(l.clone(), i); }
+            _ => {}
+        }
+        i += 1;
+    }
+    t
+}
+fn cfg_lab(label_idx: &HashMap<String, i64>, l: &str) -> Vec<i64> {
+    match label_idx.get(l) {
+        Some(j) => vec![*j],
+        None => Vec::new(),
+    }
+}
+fn cfg_succs(insts: &Vec<Instruction>, hi: i64,
+             label_idx: &HashMap<String, i64>, i: i64) -> Vec<i64> {
+    match &insts[i as usize].body {
+        Body::Jmp(l) => cfg_lab(label_idx, l),
+        Body::Br { then_label, else_label, .. } => {
+            let mut v = cfg_lab(label_idx, then_label);
+            let w = cfg_lab(label_idx, else_label);
+            let mut x: usize = 0;
+            while x < w.len() { v.push(w[x]); x += 1; }
+            v
+        }
+        Body::Br_null { null_label, notnull_label, .. } => {
+            let mut v = cfg_lab(label_idx, null_label);
+            let w = cfg_lab(label_idx, notnull_label);
+            let mut x: usize = 0;
+            while x < w.len() { v.push(w[x]); x += 1; }
+            v
+        }
+        Body::Return(_) | Body::Early_return | Body::Panic(_)
+        | Body::Panic_msg { .. } => Vec::new(),
+        _ => if i + 1 < hi { vec![i + 1] } else { Vec::new() },
+    }
+}
+
+// ---- cse_copy (3040-3198) ----
+// Available-expression CSE: a pure integer Op recomputed with
+// identical Reg/Imm operands becomes a copy of the first
+// definition when the expression is available on every path
+// (meet = intersect; a write of an operand or of the first dst
+// kills it; Try/Panic/Return are exits). Float/div/rem/load/call
+// shapes excluded. Gates: mem2reg_on, SA_CSE=0 off (per call),
+// size >= 8, <= 62 distinct expressions.
+pub fn cse_copy(insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> Option<(Vec<Instruction>, i64, i64)> {
+    if !mem2reg_on() || env_is("SA_CSE", "0") || hi - lo < 8 {
+        return None;
+    }
+    let n = hi - lo;
+    let mut bail = false;
+    // expr key -> (first index, first dst, operand regs), insertion
+    // order (OCaml Hashtbl fold order is unspecified; bit positions
+    // do not affect the result)
+    let mut exprs: Vec<((OpKind, Value, Option<Value>, Option<Value>),
+                        i64, String, Vec<String>)> = Vec::new();
+    let mut repeats: Vec<(i64, String, i64, String)> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Native(_) | Body::Va_op { .. } => bail = true,
+            Body::Op { dst, op, a, b, c, target_ty: None }
+                if cse_pure_op(*op) && cse_operand_ok(a)
+                    && match b { Some(v) => cse_operand_ok(v), None => true }
+                    && match c { Some(v) => cse_operand_ok(v), None => true } => {
+                let key = (*op, a.clone(), b.clone(), c.clone());
+                let mut found: Option<usize> = None;
+                let mut x: usize = 0;
+                while x < exprs.len() && found.is_none() {
+                    if exprs[x].0 == key { found = Some(x); }
+                    x += 1;
+                }
+                match found {
+                    Some(x) => {
+                        if exprs[x].2 != *dst {
+                            repeats.push((i, dst.clone(), exprs[x].1,
+                                          exprs[x].2.clone()));
+                        }
+                    }
+                    None => {
+                        let mut regs: Vec<String> = Vec::new();
+                        let vals = [Some(a.clone()), b.clone(), c.clone()];
+                        let mut vi: usize = 0;
+                        while vi < 3 {
+                            match &vals[vi] {
+                                Some(Value::Reg(r)) => regs.push(r.clone()),
+                                _ => {}
+                            }
+                            vi += 1;
+                        }
+                        exprs.push((key, i, dst.clone(), regs));
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if bail || repeats.is_empty() || exprs.len() > 62 {
+        return None;
+    }
+    let nexpr = exprs.len() as i64;
+    let mut expr_bit: HashMap<i64, i64> = HashMap::new();
+    let mut kill_names: Vec<Vec<String>> = Vec::new();
+    let mut x: usize = 0;
+    while x < exprs.len() {
+        expr_bit.insert(exprs[x].1, x as i64);
+        let mut kn = vec![exprs[x].2.clone()];
+        let mut y: usize = 0;
+        while y < exprs[x].3.len() {
+            kn.push(exprs[x].3[y].clone());
+            y += 1;
+        }
+        kill_names.push(kn);
+        x += 1;
+    }
+    let label_idx = cfg_label_idx(insts, lo, hi);
+    let all_ones = (1i64 << nexpr) - 1;
+    let mut in_mask: Vec<i64> = vec![all_ones; n as usize];
+    in_mask[0] = 0;
+    let mut in_queue: Vec<bool> = vec![true; n as usize];
+    let mut queue: Vec<i64> = Vec::new();
+    let mut k: i64 = 0;
+    while k < n {
+        queue.push(lo + k);
+        k += 1;
+    }
+    while !queue.is_empty() {
+        let i = queue.remove(0);
+        in_queue[(i - lo) as usize] = false;
+        let (_, ws) = inst_reads_writes(&insts[i as usize]);
+        let mut out = in_mask[(i - lo) as usize];
+        let mut k: i64 = 0;
+        while k < nexpr {
+            let mut hit = false;
+            let mut x: usize = 0;
+            while x < ws.len() {
+                if str_mem(&kill_names[k as usize], &ws[x]) {
+                    hit = true;
+                }
+                x += 1;
+            }
+            if hit {
+                out &= !(1i64 << k);
+            }
+            k += 1;
+        }
+        match expr_bit.get(&i) {
+            Some(k) => out |= 1i64 << k,
+            None => {}
+        }
+        let succs = cfg_succs(insts, hi, &label_idx, i);
+        let mut x: usize = 0;
+        while x < succs.len() {
+            let j = succs[x];
+            let merged = in_mask[(j - lo) as usize] & out;
+            if merged != in_mask[(j - lo) as usize] {
+                in_mask[(j - lo) as usize] = merged;
+                if !in_queue[(j - lo) as usize] {
+                    in_queue[(j - lo) as usize] = true;
+                    queue.insert(0, j);
+                }
+            }
+            x += 1;
+        }
+    }
+    let mut out: Vec<Instruction> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        out.push(insts[i as usize].clone());
+        i += 1;
+    }
+    let mut changed = false;
+    let mut x: usize = 0;
+    while x < repeats.len() {
+        let (i, dst, fi, fdst) = repeats[x].clone();
+        match expr_bit.get(&fi) {
+            Some(k) if in_mask[(i - lo) as usize] & (1i64 << k) != 0 => {
+                changed = true;
+                out[(i - lo) as usize].body = Body::Assign {
+                    dst: dst, src: Value::Reg(fdst),
+                };
+            }
+            _ => {}
+        }
+        x += 1;
+    }
+    if changed {
+        Some((out, 0, n))
+    } else {
+        None
+    }
+}
+fn cse_pure_op(op: OpKind) -> bool {
+    match op {
+        OpKind::Op_add | OpKind::Op_sub | OpKind::Op_mul
+        | OpKind::Op_and | OpKind::Op_or | OpKind::Op_xor
+        | OpKind::Op_shl | OpKind::Op_lshr | OpKind::Op_shr
+        | OpKind::Op_eq | OpKind::Op_ne | OpKind::Op_slt
+        | OpKind::Op_sle | OpKind::Op_sgt | OpKind::Op_sge
+        | OpKind::Op_ult | OpKind::Op_ule | OpKind::Op_ugt
+        | OpKind::Op_uge | OpKind::Op_lt | OpKind::Op_gt => true,
+        _ => false,
+    }
+}
+fn cse_operand_ok(v: &Value) -> bool {
+    match v {
+        Value::Reg(_) | Value::Imm(_) | Value::Imm_u(_) => true,
+        _ => false,
+    }
+}
+
+// ---- mirror_copy (3199-3450) ----
+// Mirror-slot liveness elimination: available-copies dataflow
+// over the CFG (meet = intersect; a write of dst or src kills
+// the copy; Try/Panic/Return are exit edges, Try fallthrough is
+// the success edge). Only copies out of a mem2reg scalar (#m2r)
+// or a parameter, and store copies into a mem2reg scalar,
+// participate. Value uses where the copy is available on every
+// path are rewritten to src; the copy assign is deleted (turned
+// into dst = dst) only when every value read of dst reachable
+// from the copy without an intervening dst redefinition was
+// rewritten. Native/Va_op bail. Gates: mem2reg_on, size >= 8,
+// <= 62 copies.
+fn ends_with_str(s: &str, suf: &str) -> bool {
+    s.len() >= suf.len() && &s[s.len() - suf.len()..] == suf
+}
+fn is_m2r(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i: usize = 0;
+    while i + 4 <= bytes.len() {
+        if &s[i..i + 4] == "#m2r" {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+// dst -> src available at instruction i, if any (last pair wins)
+fn mirror_avail(copies: &Vec<(i64, String, String, bool)>,
+                in_mask: &Vec<i64>, lo: i64, i: i64, dst: &str)
+    -> Option<String> {
+    let m = in_mask[(i - lo) as usize];
+    let mut found: Option<String> = None;
+    let mut k: usize = 0;
+    while k < copies.len() {
+        if copies[k].1 == dst && m & (1i64 << (k as i64)) != 0 {
+            found = Some(copies[k].2.clone());
+        }
+        k += 1;
+    }
+    found
+}
+fn mirror_sub_val(copies: &Vec<(i64, String, String, bool)>,
+                  in_mask: &Vec<i64>, lo: i64, i: i64, v: &Value,
+                  changed: &mut bool) -> Value {
+    match v {
+        Value::Reg(r) => match mirror_avail(copies, in_mask, lo, i, r) {
+            Some(s) => {
+                *changed = true;
+                Value::Reg(s)
+            }
+            None => Value::Reg(r.clone()),
+        },
+        _ => v.clone(),
+    }
+}
+fn mirror_sub_name(copies: &Vec<(i64, String, String, bool)>,
+                   in_mask: &Vec<i64>, lo: i64, i: i64, r: &str,
+                   changed: &mut bool) -> String {
+    match mirror_avail(copies, in_mask, lo, i, r) {
+        Some(s) => {
+            *changed = true;
+            s
+        }
+        None => String::from(r),
+    }
+}
+fn mirror_sub_args(copies: &Vec<(i64, String, String, bool)>,
+                   in_mask: &Vec<i64>, lo: i64, i: i64,
+                   args: &Vec<CallArg>, changed: &mut bool)
+    -> Vec<CallArg> {
+    let mut out: Vec<CallArg> = Vec::new();
+    let mut x: usize = 0;
+    while x < args.len() {
+        out.push(CallArg {
+            acap: args[x].acap,
+            aval: mirror_sub_val(copies, in_mask, lo, i, &args[x].aval,
+                                 changed),
+        });
+        x += 1;
+    }
+    out
+}
+
+pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
+                   lo: i64, hi: i64)
+    -> Option<(Vec<Instruction>, i64, i64)> {
+    if !mem2reg_on() || hi - lo < 8 {
+        return None;
+    }
+    let n = hi - lo;
+    let mut params: Vec<String> = Vec::new();
+    let mut pi: usize = 0;
+    while pi < fsig.params.len() {
+        params.push(fsig.params[pi].pname.clone());
+        pi += 1;
+    }
+    let mut bail = false;
+    // (index, dst, src, deletable)
+    let mut copies: Vec<(i64, String, String, bool)> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Native(_) | Body::Va_op { .. } => bail = true,
+            Body::Assign { dst, src: Value::Reg(src) }
+                if dst != src
+                    && (is_m2r(src) || str_mem(&params, src))
+                    && !is_m2r(dst)
+                    && !str_mem(&params, dst)
+                    && !ends_with_str(dst, "\0status") => {
+                copies.push((i, dst.clone(), src.clone(), true));
+            }
+            Body::Assign { dst, src: Value::Reg(src) }
+                if dst != src && is_m2r(dst) && !is_m2r(src)
+                    && !ends_with_str(src, "\0status") => {
+                // store copy x#m2r = src: later src reads may use
+                // x#m2r (the assign itself is the loop-carried
+                // update and is never deleted)
+                copies.push((i, src.clone(), dst.clone(), false));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if bail || copies.is_empty() || copies.len() > 62 {
+        return None;
+    }
+    let npairs = copies.len() as i64;
+    let mut copy_bit: HashMap<i64, i64> = HashMap::new();
+    let mut x: usize = 0;
+    while x < copies.len() {
+        copy_bit.insert(copies[x].0, x as i64);
+        x += 1;
+    }
+    let label_idx = cfg_label_idx(insts, lo, hi);
+    let mut succ_arr: Vec<Vec<i64>> = Vec::new();
+    let mut k: i64 = 0;
+    while k < n {
+        succ_arr.push(cfg_succs(insts, hi, &label_idx, lo + k));
+        k += 1;
+    }
+    let all_ones = if npairs == 64 { -1 } else { (1i64 << npairs) - 1 };
+    let mut in_mask: Vec<i64> = vec![all_ones; n as usize];
+    in_mask[0] = 0;
+    let mut in_queue: Vec<bool> = vec![true; n as usize];
+    let mut queue: Vec<i64> = Vec::new();
+    let mut k: i64 = 0;
+    while k < n {
+        queue.push(lo + k);
+        k += 1;
+    }
+    while !queue.is_empty() {
+        let i = queue.remove(0);
+        in_queue[(i - lo) as usize] = false;
+        let (_, ws) = inst_reads_writes(&insts[i as usize]);
+        let mut kill: i64 = 0;
+        let mut k: usize = 0;
+        while k < copies.len() {
+            if str_mem(&ws, &copies[k].1) || str_mem(&ws, &copies[k].2) {
+                kill |= 1i64 << (k as i64);
+            }
+            k += 1;
+        }
+        let mut out = in_mask[(i - lo) as usize] & !kill;
+        match copy_bit.get(&i) {
+            Some(k) => out |= 1i64 << k,
+            None => {}
+        }
+        let succs = succ_arr[(i - lo) as usize].clone();
+        let mut x: usize = 0;
+        while x < succs.len() {
+            let j = succs[x];
+            let merged = in_mask[(j - lo) as usize] & out;
+            if merged != in_mask[(j - lo) as usize] {
+                in_mask[(j - lo) as usize] = merged;
+                if !in_queue[(j - lo) as usize] {
+                    in_queue[(j - lo) as usize] = true;
+                    queue.insert(0, j);
+                }
+            }
+            x += 1;
+        }
+    }
+    let mut out: Vec<Instruction> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        out.push(insts[i as usize].clone());
+        i += 1;
+    }
+    let mut changed = false;
+    let mut i = lo;
+    while i < hi {
+        let old_body = out[(i - lo) as usize].body.clone();
+        let body = match &old_body {
+            Body::Op { dst, op, a, b, c, target_ty } => Body::Op {
+                dst: dst.clone(), op: *op,
+                a: mirror_sub_val(&copies, &in_mask, lo, i, a, &mut changed),
+                b: match b {
+                    Some(v) => Some(mirror_sub_val(
+                        &copies, &in_mask, lo, i, v, &mut changed)),
+                    None => None,
+                },
+                c: match c {
+                    Some(v) => Some(mirror_sub_val(
+                        &copies, &in_mask, lo, i, v, &mut changed)),
+                    None => None,
+                },
+                target_ty: *target_ty,
+            },
+            Body::Assign { dst, src }
+                if !copy_bit.contains_key(&i) => Body::Assign {
+                dst: dst.clone(),
+                src: mirror_sub_val(&copies, &in_mask, lo, i, src,
+                                    &mut changed),
+            },
+            Body::Br { cond, then_label, else_label } => Body::Br {
+                cond: mirror_sub_name(&copies, &in_mask, lo, i, cond,
+                                      &mut changed),
+                then_label: then_label.clone(),
+                else_label: else_label.clone(),
+            },
+            Body::Br_null { reg, null_label, notnull_label } => {
+                Body::Br_null {
+                    reg: mirror_sub_name(&copies, &in_mask, lo, i, reg,
+                                         &mut changed),
+                    null_label: null_label.clone(),
+                    notnull_label: notnull_label.clone(),
+                }
+            }
+            Body::Call { dst, func, args } => Body::Call {
+                dst: dst.clone(), func: func.clone(),
+                args: mirror_sub_args(&copies, &in_mask, lo, i, args,
+                                      &mut changed),
+            },
+            Body::Call_indirect { dst, fn_, args, carried_sig } => {
+                Body::Call_indirect {
+                    dst: dst.clone(), fn_: fn_.clone(),
+                    args: mirror_sub_args(&copies, &in_mask, lo, i, args,
+                                          &mut changed),
+                    carried_sig: carried_sig.clone(),
+                }
+            }
+            Body::Store { base, offset, value, ty, move_: false } => {
+                Body::Store {
+                    base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                          &mut changed),
+                    offset: *offset,
+                    value: mirror_sub_val(&copies, &in_mask, lo, i, value,
+                                          &mut changed),
+                    ty: *ty, move_: false,
+                }
+            }
+            Body::Atomic_store { base, offset, value, ordering, ty,
+                                 move_: false } => Body::Atomic_store {
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                offset: *offset,
+                value: mirror_sub_val(&copies, &in_mask, lo, i, value,
+                                      &mut changed),
+                ordering: *ordering, ty: *ty, move_: false,
+            },
+            Body::Cmpxchg { dst, ok, base, offset, expected, new_value,
+                            ty, succ_ordering, fail_ordering } => {
+                Body::Cmpxchg {
+                    dst: dst.clone(), ok: ok.clone(),
+                    base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                          &mut changed),
+                    offset: *offset,
+                    expected: mirror_sub_val(&copies, &in_mask, lo, i,
+                                             expected, &mut changed),
+                    new_value: mirror_sub_val(&copies, &in_mask, lo, i,
+                                              new_value, &mut changed),
+                    ty: *ty, succ_ordering: *succ_ordering,
+                    fail_ordering: *fail_ordering,
+                }
+            }
+            Body::Atomic_rmw { dst, base, offset, value, rmw_op,
+                               ordering, ty } => Body::Atomic_rmw {
+                dst: dst.clone(),
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                offset: *offset,
+                value: mirror_sub_val(&copies, &in_mask, lo, i, value,
+                                      &mut changed),
+                rmw_op: *rmw_op, ordering: *ordering, ty: *ty,
+            },
+            Body::Ptr_add { dst, base, off } => Body::Ptr_add {
+                dst: dst.clone(),
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                off: mirror_sub_val(&copies, &in_mask, lo, i, off,
+                                    &mut changed),
+            },
+            Body::Load { dst, base, offset, ty, is_take } => Body::Load {
+                dst: dst.clone(),
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                offset: *offset, ty: *ty, is_take: *is_take,
+            },
+            Body::Store { base, offset, value, ty, move_: true } => {
+                Body::Store {
+                    base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                          &mut changed),
+                    offset: *offset, value: value.clone(), ty: *ty,
+                    move_: true,
+                }
+            }
+            Body::Atomic_load { dst, base, offset, ty, ordering } => {
+                Body::Atomic_load {
+                    dst: dst.clone(),
+                    base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                          &mut changed),
+                    offset: *offset, ty: *ty, ordering: *ordering,
+                }
+            }
+            Body::Atomic_store { base, offset, value, ordering, ty,
+                                 move_: true } => Body::Atomic_store {
+                base: mirror_sub_name(&copies, &in_mask, lo, i, base,
+                                      &mut changed),
+                offset: *offset, value: value.clone(),
+                ordering: *ordering, ty: *ty, move_: true,
+            },
+            Body::Alloc { dst, size, stack, arena, nozero } => {
+                Body::Alloc {
+                    dst: dst.clone(),
+                    size: mirror_sub_val(&copies, &in_mask, lo, i, size,
+                                         &mut changed),
+                    stack: *stack, arena: *arena, nozero: *nozero,
+                }
+            }
+            Body::Return(Some(v)) => Body::Return(Some(mirror_sub_val(
+                &copies, &in_mask, lo, i, v, &mut changed))),
+            Body::Panic(v) => Body::Panic(mirror_sub_val(
+                &copies, &in_mask, lo, i, v, &mut changed)),
+            Body::Panic_msg { code, msg, len } => Body::Panic_msg {
+                code: mirror_sub_val(&copies, &in_mask, lo, i, code,
+                                     &mut changed),
+                msg: match msg {
+                    Some(v) => Some(mirror_sub_val(
+                        &copies, &in_mask, lo, i, v, &mut changed)),
+                    None => None,
+                },
+                len: match len {
+                    Some(v) => Some(mirror_sub_val(
+                        &copies, &in_mask, lo, i, v, &mut changed)),
+                    None => None,
+                },
+            },
+            Body::Memcpy { dst, src, n } => Body::Memcpy {
+                dst: dst.clone(), src: src.clone(),
+                n: mirror_sub_val(&copies, &in_mask, lo, i, n,
+                                  &mut changed),
+            },
+            Body::Memmove { dst, src, n } => Body::Memmove {
+                dst: dst.clone(), src: src.clone(),
+                n: mirror_sub_val(&copies, &in_mask, lo, i, n,
+                                  &mut changed),
+            },
+            Body::Memset { dst, val_byte, n } => Body::Memset {
+                dst: dst.clone(),
+                val_byte: mirror_sub_val(&copies, &in_mask, lo, i,
+                                         val_byte, &mut changed),
+                n: mirror_sub_val(&copies, &in_mask, lo, i, n,
+                                  &mut changed),
+            },
+            Body::Assert_pred { reg, op, bound } => Body::Assert_pred {
+                reg: reg.clone(), op: op.clone(),
+                bound: mirror_sub_val(&copies, &in_mask, lo, i, bound,
+                                      &mut changed),
+            },
+            b => b.clone(),
+        };
+        if body != old_body {
+            out[(i - lo) as usize].body = body;
+        }
+        i += 1;
+    }
+    // delete a copy assign only if no unrewritten value read of
+    // dst is reachable from it before dst is redefined
+    let mut ci: usize = 0;
+    while ci < copies.len() {
+        let (cidx, dst, _src, deletable) = copies[ci].clone();
+        if deletable {
+            let mut seen: Vec<bool> = vec![false; n as usize];
+            let mut stack = succ_arr[(cidx - lo) as usize].clone();
+            let mut blocked = false;
+            while !stack.is_empty() && !blocked {
+                let i = stack.remove(0);
+                if !seen[(i - lo) as usize] {
+                    seen[(i - lo) as usize] = true;
+                    // reads in the rewritten body that still name
+                    // dst, excluding Release/Move bookkeeping
+                    let (rs, _) = inst_reads_writes(&out[(i - lo) as usize]);
+                    let value_reads = str_mem(&rs, &dst)
+                        && match &out[(i - lo) as usize].body {
+                            Body::Release(_) | Body::Move_inst(_) => false,
+                            _ => true,
+                        };
+                    if value_reads {
+                        blocked = true;
+                    } else {
+                        let (_, ws) =
+                            inst_reads_writes(&insts[i as usize]);
+                        if !str_mem(&ws, &dst) {
+                            let succs = succ_arr[(i - lo) as usize].clone();
+                            let mut nb = succs;
+                            let mut x: usize = 0;
+                            while x < stack.len() {
+                                nb.push(stack[x]);
+                                x += 1;
+                            }
+                            stack = nb;
+                        }
+                    }
+                }
+            }
+            if !blocked {
+                changed = true;
+                out[(cidx - lo) as usize].body = Body::Assign {
+                    dst: dst.clone(), src: Value::Reg(dst),
+                };
+            }
+        }
+        ci += 1;
+    }
+    if changed {
+        Some((out, 0, n))
+    } else {
+        None
+    }
+}
+
+// ---- index_disp (3451-3564) ----
+// Index displacement folding: the shape
+//   idx = add/sub src, imm; off = mul/shl idx, scale;
+//   p = ptr_add base, off; t = load p+disp / store p+disp
+// with idx value-dead after the access becomes
+//   off = mul/shl src, scale; p = ptr_add base, off;
+//   access at disp +- imm*scale
+// so index fusion emits [base+src*scale+disp'] and the idx lea
+// disappears. Straight four-instruction segment; idx liveness is
+// bounded CFG reachability (Try/Panic/Return exits, Native
+// blocks, >2048 visited gives up). Gates: mem2reg_on, size >= 8.
+fn index_dead_after(insts: &Vec<Instruction>, hi: i64,
+                    label_idx: &HashMap<String, i64>, idx: i64,
+                    name: &str) -> bool {
+    let mut seen: HashMap<i64, bool> = HashMap::new();
+    let mut stack = cfg_succs(insts, hi, label_idx, idx);
+    let mut visited: i64 = 0;
+    let mut dead = true;
+    while !stack.is_empty() && dead {
+        let i = stack.remove(0);
+        if !seen.contains_key(&i) {
+            seen.insert(i, true);
+            visited += 1;
+            if visited > 2048 {
+                dead = false;
+            } else {
+                match &insts[i as usize].body {
+                    Body::Native(_) => dead = false,
+                    Body::Release(_) | Body::Move_inst(_) => {
+                        let succs = cfg_succs(insts, hi, label_idx, i);
+                        let mut nb = succs;
+                        let mut x: usize = 0;
+                        while x < stack.len() {
+                            nb.push(stack[x]);
+                            x += 1;
+                        }
+                        stack = nb;
+                    }
+                    _ => {
+                        let (rs, ws) =
+                            inst_reads_writes(&insts[i as usize]);
+                        if str_mem(&rs, name) {
+                            dead = false;
+                        } else if !str_mem(&ws, name) {
+                            let succs = cfg_succs(insts, hi, label_idx, i);
+                            let mut nb = succs;
+                            let mut x: usize = 0;
+                            while x < stack.len() {
+                                nb.push(stack[x]);
+                                x += 1;
+                            }
+                            stack = nb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dead
+}
+
+pub fn index_disp(insts: &Vec<Instruction>, lo: i64, hi: i64)
+    -> Option<(Vec<Instruction>, i64, i64)> {
+    if !mem2reg_on() || hi - lo < 8 {
+        return None;
+    }
+    let n = hi - lo;
+    let label_idx = cfg_label_idx(insts, lo, hi);
+    let mut out: Vec<Instruction> = Vec::new();
+    let mut i = lo;
+    while i < hi {
+        out.push(insts[i as usize].clone());
+        i += 1;
+    }
+    let mut changed = false;
+    let mut i = lo;
+    while i <= hi - 4 {
+        // idx = add/sub src, imm
+        let first = match &insts[i as usize].body {
+            Body::Op { dst, op, a: Value::Reg(src), b: Some(bv),
+                       c: None, target_ty: None }
+                if (*op == OpKind::Op_add || *op == OpKind::Op_sub)
+                    && imm_of(bv).is_some() => {
+                Some((dst.clone(), *op, src.clone(),
+                      match imm_of(bv) { Some(v) => v, None => 0 }))
+            }
+            _ => None,
+        };
+        // off = mul/shl idx, bv
+        let second = match &insts[(i + 1) as usize].body {
+            Body::Op { dst, op, a: Value::Reg(idx2), b: Some(bv),
+                       c: None, target_ty: None } => {
+                Some((dst.clone(), *op, idx2.clone(), bv.clone()))
+            }
+            _ => None,
+        };
+        // ptr = ptr_add base, off
+        let third = match &insts[(i + 2) as usize].body {
+            Body::Ptr_add { dst, base, off: Value::Reg(off2) } => {
+                Some((dst.clone(), base.clone(), off2.clone()))
+            }
+            _ => None,
+        };
+        // load/store ptr+disp
+        let fourth = match &insts[(i + 3) as usize].body {
+            Body::Load { base, offset, ty: PrimType::I64,
+                         is_take: false, .. } => {
+                Some((base.clone(), *offset, true))
+            }
+            Body::Store { base, offset, ty, move_: false, .. }
+                if match ty {
+                    None => true,
+                    Some(PrimType::I64) => true,
+                    _ => false,
+                } => {
+                Some((base.clone(), *offset, false))
+            }
+            _ => None,
+        };
+        match (first, second, third, fourth) {
+            (Some((idx, aop, src, imm)),
+             Some((off, mop, idx2, bv)),
+             Some((ptr, base, off2)),
+             Some((ptr2, disp, _is_load)))
+                if idx == idx2 && off == off2 && ptr == ptr2
+                    && idx != src && idx != off && idx != ptr
+                    && src != off && src != ptr && base != off
+                    && (if imm < 0 { -imm } else { imm }) <= 268435456 => {
+                let scale = match (mop, imm_of(&bv)) {
+                    (OpKind::Op_mul, Some(1)) => Some(1),
+                    (OpKind::Op_mul, Some(2)) => Some(2),
+                    (OpKind::Op_mul, Some(4)) => Some(4),
+                    (OpKind::Op_mul, Some(8)) => Some(8),
+                    (OpKind::Op_shl, Some(0)) => Some(1),
+                    (OpKind::Op_shl, Some(1)) => Some(2),
+                    (OpKind::Op_shl, Some(2)) => Some(4),
+                    (OpKind::Op_shl, Some(3)) => Some(8),
+                    _ => None,
+                };
+                match scale {
+                    Some(scale)
+                        if index_dead_after(insts, hi, &label_idx,
+                                            i + 3, &idx) => {
+                        let delta = if aop == OpKind::Op_add {
+                            imm * scale
+                        } else {
+                            -(imm * scale)
+                        };
+                        let disp2 = disp + delta;
+                        if (if disp2 < 0 { -disp2 } else { disp2 }) < 1073741824 {
+                            changed = true;
+                            out[(i - lo) as usize].body = Body::Assign {
+                                dst: idx.clone(),
+                                src: Value::Reg(idx.clone()),
+                            };
+                            out[(i + 1 - lo) as usize].body = Body::Op {
+                                dst: off.clone(), op: mop,
+                                a: Value::Reg(src.clone()),
+                                b: Some(bv.clone()), c: None,
+                                target_ty: None,
+                            };
+                            match &insts[(i + 3) as usize].body {
+                                Body::Load { dst, base, ty, is_take,
+                                             .. } => {
+                                    out[(i + 3 - lo) as usize].body =
+                                        Body::Load {
+                                            dst: dst.clone(),
+                                            base: base.clone(),
+                                            offset: disp2, ty: *ty,
+                                            is_take: *is_take,
+                                        };
+                                }
+                                Body::Store { base, value, ty, .. } => {
+                                    out[(i + 3 - lo) as usize].body =
+                                        Body::Store {
+                                            base: base.clone(),
+                                            offset: disp2,
+                                            value: value.clone(),
+                                            ty: *ty, move_: false,
+                                        };
+                                }
+                                _ => panic!("index_disp access"),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if changed {
+        Some((out, 0, n))
+    } else {
+        None
+    }
+}

@@ -1,0 +1,65 @@
+[PASS] hello_sa_f_main_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=228B oracle=228B stubs=[] expect_match=True
+[PASS] fib_sa_f_fib_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=470B oracle=470B stubs=[] expect_match=True
+[PASS] fib_sa_f_main_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=459B oracle=459B stubs=[] expect_match=True
+[PASS] args8_sa_f_sum8_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=728B oracle=728B stubs=[] expect_match=True
+[PASS] args8_sa_f_main_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=555B oracle=555B stubs=[] expect_match=True
+[PASS] alloc_sa_f_main_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=2773B oracle=2773B stubs=[] expect_match=True
+[PASS] big_sa_f_sink_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1', 'RA_RET_VOID': '1'} sart=173B oracle=173B stubs=[] expect_match=True
+[PASS] big_sa_f_poly_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1', 'RA_AREAS': '480:256'} sart=2596B oracle=2596B stubs=[] expect_match=True
+[PASS] big_sa_f_work_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1', 'RA_AREAS': '128:64'} sart=732B oracle=732B stubs=["EPI L_r13_r12_rbx_rcx=['L', 'r13', 'r12', 'rbx', 'rcx']", "PRO rbx_r12_r13=['rbx', 'r12', 'r13']"] expect_match=True
+[PASS] big_sa_f_main_strip env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=603B oracle=603B stubs=[] expect_match=True
+[PASS] hello_sa_f_main_regalloc env={'SA_REGALLOC': '1'} sart=228B oracle=228B stubs=[] expect_match=True
+[PASS] fib_sa_f_fib_regalloc env={'SA_REGALLOC': '1'} sart=470B oracle=470B stubs=[] expect_match=True
+[PASS] fib_sa_f_main_regalloc env={'SA_REGALLOC': '1'} sart=459B oracle=459B stubs=[] expect_match=True
+[PASS] args8_sa_f_sum8_regalloc env={'SA_REGALLOC': '1'} sart=728B oracle=728B stubs=[] expect_match=True
+[PASS] args8_sa_f_main_regalloc env={'SA_REGALLOC': '1'} sart=555B oracle=555B stubs=[] expect_match=True
+[PASS] alloc_sa_f_main_regalloc env={'SA_REGALLOC': '1'} sart=2773B oracle=2773B stubs=[] expect_match=True
+[PASS] big_sa_f_sink_regalloc env={'SA_REGALLOC': '1', 'RA_RET_VOID': '1'} sart=173B oracle=173B stubs=[] expect_match=True
+[PASS] big_sa_f_poly_regalloc env={'SA_REGALLOC': '1', 'RA_AREAS': '480:256'} sart=2619B oracle=2619B stubs=[] expect_match=True
+[PASS] big_sa_f_work_regalloc env={'SA_REGALLOC': '1', 'RA_AREAS': '128:64'} sart=755B oracle=755B stubs=["EPI L_r13_r12_rbx_rcx=['L', 'r13', 'r12', 'rbx', 'rcx']", "PRO rbx_r12_r13=['rbx', 'r12', 'r13']"] expect_match=True
+[PASS] big_sa_f_main_regalloc env={'SA_REGALLOC': '1'} sart=603B oracle=603B stubs=[] expect_match=True
+[PASS] callcs_regalloc env={'SA_REGALLOC': '1'} sart=425B oracle=425B stubs=["EPI L_r12_rbx_rcx=['L', 'r12', 'rbx', 'rcx']"]
+[PASS] callcs_xmm15 env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=425B oracle=425B stubs=["EPI L_r12_rbx_rcx=['L', 'r12', 'rbx', 'rcx']"]
+[PASS] callcs_csoff env={'SA_REGALLOC': '1', 'SA_CS_PRESERVE': '0'} sart=419B oracle=419B stubs=["EPI L_r12_rbx_rcx=['L', 'r12', 'rbx', 'rcx']"]
+[PASS] callcs_nopushimm env={'SA_REGALLOC': '1', 'SA_PUSH_IMM': '0'} sart=417B oracle=417B stubs=["EPI L_r12_rbx_rcx=['L', 'r12', 'rbx', 'rcx']"]
+[PASS] callcs_nopromote env={'SA_REGALLOC': '1', 'SA_REGALLOC_PROMOTE': '0'} sart=434B oracle=434B stubs=["EPI L_r12_rbx_rcx=['L', 'r12', 'rbx', 'rcx']"]
+[PASS] callcs_noframesort env={'SA_REGALLOC': '1', 'SA_FRAME_SORT': '0'} sart=425B oracle=425B stubs=["EPI L_r12_rbx_rcx=['L', 'r12', 'rbx', 'rcx']"]
+[PASS] callcs_abs32 env={'SA_REGALLOC': '1', 'SA_ABS32_K': '1'} sart=425B oracle=425B stubs=["EPI L_r12_rbx_rcx=['L', 'r12', 'rbx', 'rcx']"]
+[PASS] deep_regalloc env={'SA_REGALLOC': '1'} sart=128B oracle=128B stubs=[]
+[PASS] deep_xmm15 env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=128B oracle=128B stubs=[]
+[PASS] deep_csoff env={'SA_REGALLOC': '1', 'SA_CS_PRESERVE': '0'} sart=160B oracle=160B stubs=[]
+[PASS] deep_nopushimm env={'SA_REGALLOC': '1', 'SA_PUSH_IMM': '0'} sart=128B oracle=128B stubs=[]
+[PASS] deep_nopromote env={'SA_REGALLOC': '1', 'SA_REGALLOC_PROMOTE': '0'} sart=128B oracle=128B stubs=[]
+[PASS] deep_noframesort env={'SA_REGALLOC': '1', 'SA_FRAME_SORT': '0'} sart=128B oracle=128B stubs=[]
+[PASS] deep_abs32 env={'SA_REGALLOC': '1', 'SA_ABS32_K': '1'} sart=128B oracle=128B stubs=[]
+[PASS] loop_regalloc env={'SA_REGALLOC': '1'} sart=343B oracle=343B stubs=[]
+[PASS] loop_xmm15 env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=343B oracle=343B stubs=[]
+[PASS] loop_csoff env={'SA_REGALLOC': '1', 'SA_CS_PRESERVE': '0'} sart=397B oracle=397B stubs=[]
+[PASS] loop_nopushimm env={'SA_REGALLOC': '1', 'SA_PUSH_IMM': '0'} sart=343B oracle=343B stubs=[]
+[PASS] loop_nopromote env={'SA_REGALLOC': '1', 'SA_REGALLOC_PROMOTE': '0'} sart=426B oracle=426B stubs=[]
+[PASS] loop_noframesort env={'SA_REGALLOC': '1', 'SA_FRAME_SORT': '0'} sart=343B oracle=343B stubs=[]
+[PASS] loop_abs32 env={'SA_REGALLOC': '1', 'SA_ABS32_K': '1'} sart=343B oracle=343B stubs=[]
+[PASS] pushimm_regalloc env={'SA_REGALLOC': '1'} sart=274B oracle=274B stubs=[]
+[PASS] pushimm_xmm15 env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=274B oracle=274B stubs=[]
+[PASS] pushimm_csoff env={'SA_REGALLOC': '1', 'SA_CS_PRESERVE': '0'} sart=311B oracle=311B stubs=[]
+[PASS] pushimm_nopushimm env={'SA_REGALLOC': '1', 'SA_PUSH_IMM': '0'} sart=258B oracle=258B stubs=[]
+[PASS] pushimm_nopromote env={'SA_REGALLOC': '1', 'SA_REGALLOC_PROMOTE': '0'} sart=274B oracle=274B stubs=[]
+[PASS] pushimm_noframesort env={'SA_REGALLOC': '1', 'SA_FRAME_SORT': '0'} sart=274B oracle=274B stubs=[]
+[PASS] pushimm_abs32 env={'SA_REGALLOC': '1', 'SA_ABS32_K': '1'} sart=274B oracle=274B stubs=[]
+[PASS] rbp_bail_regalloc env={'SA_REGALLOC': '1'} sart=167B oracle=167B stubs=[]
+[PASS] rbp_bail_xmm15 env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=167B oracle=167B stubs=[]
+[PASS] rbp_bail_csoff env={'SA_REGALLOC': '1', 'SA_CS_PRESERVE': '0'} sart=167B oracle=167B stubs=[]
+[PASS] rbp_bail_nopushimm env={'SA_REGALLOC': '1', 'SA_PUSH_IMM': '0'} sart=159B oracle=159B stubs=[]
+[PASS] rbp_bail_nopromote env={'SA_REGALLOC': '1', 'SA_REGALLOC_PROMOTE': '0'} sart=167B oracle=167B stubs=[]
+[PASS] rbp_bail_noframesort env={'SA_REGALLOC': '1', 'SA_FRAME_SORT': '0'} sart=167B oracle=167B stubs=[]
+[PASS] rbp_bail_abs32 env={'SA_REGALLOC': '1', 'SA_ABS32_K': '1'} sart=167B oracle=167B stubs=[]
+[PASS] zero_regalloc env={'SA_REGALLOC': '1'} sart=349B oracle=349B stubs=[]
+[PASS] zero_xmm15 env={'SA_REGALLOC': '1', 'SA_XMM15_ZERO': '1'} sart=326B oracle=326B stubs=[]
+[PASS] zero_csoff env={'SA_REGALLOC': '1', 'SA_CS_PRESERVE': '0'} sart=349B oracle=349B stubs=[]
+[PASS] zero_nopushimm env={'SA_REGALLOC': '1', 'SA_PUSH_IMM': '0'} sart=349B oracle=349B stubs=[]
+[PASS] zero_nopromote env={'SA_REGALLOC': '1', 'SA_REGALLOC_PROMOTE': '0'} sart=349B oracle=349B stubs=[]
+[PASS] zero_noframesort env={'SA_REGALLOC': '1', 'SA_FRAME_SORT': '0'} sart=349B oracle=349B stubs=[]
+[PASS] zero_abs32 env={'SA_REGALLOC': '1', 'SA_ABS32_K': '1'} sart=349B oracle=349B stubs=[]
+[PASS] zero_areas env={'SA_REGALLOC': '1', 'RA_AREAS': '48:40,16:16'} sart=349B oracle=349B stubs=[]
+[PASS] zero_retvoid env={'SA_REGALLOC': '1', 'RA_RET_VOID': '1'} sart=327B oracle=327B stubs=[]
+probe differential: 64/64 PASS

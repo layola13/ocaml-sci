@@ -1,0 +1,5 @@
+link static
+mode whole
+env xmm15 0
+sig sa_std_tls_shaped_connect normal 2 i64 0
+sig sa_std_tls_client_close extern 2 i64 0

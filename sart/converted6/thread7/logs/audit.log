@@ -1,0 +1,46 @@
+lib/c_float.ml let platform -> c_platform OK
+lib/c_float.ml let supported_platform -> supported_platform OK
+lib/c_float.ml let kernel_source -> C_KERNEL_SOURCE OK
+lib/c_float.ml let cc_flags -> -fno-stack-protector OK
+lib/c_float.ml let run -> run_argv OK
+lib/c_float.ml let write_file -> write_bytes OK
+lib/c_float.ml let build -> c_float_build OK
+lib/rattle_float.ml let platform -> c_platform OK
+lib/rattle_float.ml let supported_platform -> supported_platform OK
+lib/rattle_float.ml let get_u16 -> get_u16 OK
+lib/rattle_float.ml let get_u32 -> get_u32 OK
+lib/rattle_float.ml let get_u64 -> get_u64 OK
+lib/rattle_float.ml let set_u16 -> set_u16 OK
+lib/rattle_float.ml let set_u32 -> set_u32 OK
+lib/rattle_float.ml let set_u64 -> set_u64 OK
+lib/rattle_float.ml let compact_elf -> compact_elf OK
+lib/rattle_float.ml let plug_source -> RATTLE_PLUG_SOURCE OK
+lib/rattle_float.ml let shim_source -> RATTLE_SHIM_SOURCE OK
+lib/rattle_float.ml let run -> run_argv OK
+lib/rattle_float.ml let write_file -> write_bytes OK
+lib/rattle_float.ml let read_file -> read_artifact_opt OK
+lib/rattle_float.ml let build -> c_float_build OK
+bin/main.ml let sort_largest_first -> sort_largest_first OK
+bin/main.ml let default_jobs -> default_jobs OK
+bin/main.ml let batch_jobs -> batch_jobs OK
+bin/main.ml let assemble_fallback -> assemble_fallback OK
+bin/main.ml let build_fingerprint -> build_fingerprint OK
+bin/main.ml let cache_key -> cache_key OK
+bin/main.ml let rattle_float_mode -> float_mode OK
+bin/main.ml let do_build_asm_rattle_float -> do_build_asm_float OK
+bin/main.ml let c_float_mode -> float_mode OK
+bin/main.ml let do_build_asm_c_float -> do_build_asm_float OK
+bin/main.ml let do_build_asm -> do_build_asm OK
+bin/main.ml let read_artifact_opt -> read_artifact_opt OK
+batch inner build_one_batch OK
+batch inner build_one_lazy OK
+batch inner build_window OK
+batch inner snapshot_bytes OK
+batch inner record_outcome OK
+batch inner env_keys OK
+batch inner cache_finish OK
+batch inner md5_hex OK
+batch inner cold_cache OK
+batch inner SA_BATCH_SNAPSHOT_MB OK
+batch inner window_cap OK
+missing=0 []

@@ -1,0 +1,25 @@
+// self-written: test execution shapes
+@main() -> i32:
+L_ENTRY:
+    return 0
+@test "alpha pass"() -> i32:
+L_ENTRY:
+    return 0
+@test "beta fail"() -> i32:
+L_ENTRY:
+    return 1
+@test ignored "gamma skip"() -> i32:
+L_ENTRY:
+    panic(9)
+    return 0
+@test should_panic "delta panic"() -> i32:
+L_ENTRY:
+    panic(9)
+    return 0
+@test "epsilon void"() -> void:
+L_ENTRY:
+    return
+@test "zeta void panic"() -> void:
+L_ENTRY:
+    panic(9)
+    return

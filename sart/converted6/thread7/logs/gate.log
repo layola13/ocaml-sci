@@ -1,0 +1,136 @@
+PASS cli-version rc 0/0 out 19B/19B
+PASS cli-help rc 0/0 out 4549B/4549B
+PASS cli-check rc 0/0 out 107B/107B
+PASS cli-check-json rc 0/0 out 137B/137B
+PASS cli-dump-cap rc 0/0 out 425B/425B
+PASS cli-dump-cap-json rc 0/0 out 593B/593B
+PASS cli-layout rc 0/0 out 76B/76B
+PASS cli-layout-json rc 0/0 out 152B/152B
+PASS cli-explain-code rc 0/0 out 145B/145B
+PASS cli-test-list rc 0/0 out 23B/23B
+PASS cli-test-filter rc 0/0 out 11B/11B
+PASS cli-explain-name
+PASS cli-explain-bad
+PASS cli-unknown
+PASS cli-run-loud
+PASS cli-test-exec-loud
+PASS whole-legacy-emit-obj
+PASS whole-run 'hello from sart\n'
+PASS whole-enc-run
+PASS dyn-hello-__libc_start_main@
+PASS dyn-hello-__dso_handle
+PASS dyn-hello-sa_heap_mt: .quad 
+PASS dyn-hello-sa_kr_state: .skip
+PASS dyn-hello-sa_dlcodec_state: 
+PASS dyn-hello-run rc=0 'hello from sart\n' 
+PASS dyn-vt-__libc_start_main@
+PASS dyn-vt-__dso_handle
+PASS dyn-vt-sa_heap_mt: .quad 
+PASS dyn-vt-sa_kr_state: .skip
+PASS dyn-vt-sa_dlcodec_state: 
+PASS dyn-vt-data-rel-ro
+PASS dyn-vt-run rc=0 'vt ok\n' 
+PASS obj-.weak sa_f_main
+PASS obj-.weak sa_f_helper
+PASS obj-_start:
+PASS obj-SA_HEAP_BYTES
+PASS obj-# bare-name aliases: 0
+PASS obj-fn-sa_f_helper-bytes
+PASS obj-fn-sa_f_main-fusion-only
+PASS emit-runtime-rc [emit-runtime] units=1 builtins=1 unresolved_nonbuiltin=0
+
+PASS rt-.globl _start
+PASS rt-.globl sa_print_bytes
+PASS rt-.globl sa_heap_alloc
+PASS rt-.globl sa_alloc_outline32_di
+PASS rt-.globl sa_clear_outline_dyn
+PASS rt-.globl sa_memmove_rcx
+PASS rt-sa_text_begin:
+PASS rt-no-user-fn
+PASS obj+emit-runtime-run rc=0 'unit ok\n' 
+PASS emit-runtime-oracle-wanted [emit-runtime] units=1 builtins=1 unresolved_nonbuiltin=0
+
+PASS obj+runtime-direct-run rc=0 'unit ok\n' 
+PASS rt-dyn-markers
+PASS obj+rt-dyn-run rc=0 'unit ok\n' 
+PASS obj-emit-obj-rc
+PASS obj-emit-obj-run rc=0 'unit ok\n' 
+PASS crate-mangle
+PASS crate-fn-bytes
+PASS batch
+PASS err-obj+rt error: --object and --runtime are exclusive
+
+PASS err-emit-obj+rt error: --emit-obj is whole/object-only (runtime units use as)
+
+PASS err-emit-obj+dyn error: --emit-obj is static-only (--link=dynamic unsupported)
+
+PASS err-crate-no-obj error: --crate requires --object
+
+PASS err-crate-bad error: invalid --crate '9x' (expected [A-Za-z_][A-Za-z0-9_]*)
+
+PASS err-link-bad error: unknown --link 'bogus' (static|dynamic)
+
+PASS loud-dce-full error: --dce full: DCE pass not spliced in sart yet (use --dce no)
+
+PASS loud-strip error: --strip density mode not spliced in sart yet
+
+PASS err-obj+dyn-rc1 error: build-asm: --object is static-only (link unit objects with one runtime object)
+
+PASS err-emit-runtime-empty
+PASS err-emit-runtime-notelf
+PASS float-err-c-bogus rc 2/2 "error: --c-float expects off|on (got 'bogus')\n" vs "error: --c-float expects off|on (got 'bogus')\n"
+PASS float-err-r-bogus rc 2/2 "error: --rattle-float expects off|on (got 'bogus')\n" vs "error: --rattle-float expects off|on (got 'bogus')\n"
+PASS float-err-mutual rc 2/2 'error: --rattle-float=on and --c-float=on are mutually exclusive\n' vs 'error: --rattle-float=on and --c-float=on are mutually exclusive\n'
+PASS float-err-c-batch rc 2/2 'error: --c-float=on is single-file only (no batch/cache/jobs)\n' vs 'error: --c-float=on is single-file only (no batch/cache/jobs)\n'
+PASS float-err-c-cache rc 2/2 'error: --c-float=on is single-file only (no batch/cache/jobs)\n' vs 'error: --c-float=on is single-file only (no batch/cache/jobs)\n'
+PASS float-err-c-jobs rc 2/2 'error: --c-float=on is single-file only (no batch/cache/jobs)\n' vs 'error: --c-float=on is single-file only (no batch/cache/jobs)\n'
+PASS float-err-r-batch rc 2/2 'error: --rattle-float=on is single-file only (no batch/cache/jobs)\n' vs 'error: --rattle-float=on is single-file only (no batch/cache/jobs)\n'
+PASS float-err-c-conflict--object rc 2/2 'error: --c-float=on conflicts with --object\n' vs 'error: --c-float=on conflicts with --object\n'
+PASS float-err-r-conflict--object rc 2/2 'error: --rattle-float=on conflicts with --object\n' vs 'error: --rattle-float=on conflicts with --object\n'
+PASS float-err-c-conflict--runtime rc 2/2 'error: --c-float=on conflicts with --runtime\n' vs 'error: --c-float=on conflicts with --runtime\n'
+PASS float-err-r-conflict--runtime rc 2/2 'error: --rattle-float=on conflicts with --runtime\n' vs 'error: --rattle-float=on conflicts with --runtime\n'
+PASS float-err-c-conflict--emit-obj rc 2/2 'error: --c-float=on conflicts with --emit-obj\n' vs 'error: --c-float=on conflicts with --emit-obj\n'
+PASS float-err-r-conflict--emit-obj rc 2/2 'error: --rattle-float=on conflicts with --emit-obj\n' vs 'error: --rattle-float=on conflicts with --emit-obj\n'
+PASS float-err-c-linkdyn rc 2/2 'error: --c-float=on is static-only (--link=dynamic unsupported)\n' vs 'error: --c-float=on is static-only (--link=dynamic unsupported)\n'
+PASS float-err-r-linkdyn rc 2/2 'error: --rattle-float=on is static-only (--link=dynamic unsupported)\n' vs 'error: --rattle-float=on is static-only (--link=dynamic unsupported)\n'
+PASS float-err-c-platform rc 2/2 'error: --c-float=on is Linux x86_64 only (this platform: Darwin-arm64)\n' vs 'error: --c-float=on is Linux x86_64 only (this platform: Darwin-arm64)\n'
+PASS float-err-r-platform rc 2/2 'error: --rattle-float=on is Linux x86_64 only (this platform: Darwin-arm64)\n' vs 'error: --rattle-float=on is Linux x86_64 only (this platform: Darwin-arm64)\n'
+PASS float-err-r-nostddir rc 2/2 'rattle-float=on: --rattle-float=on needs SA_RATTLE_STD_DIR pointing at the official rattle library (core/src/lib.rt) matching SA_RATTLE_BIN\n' vs 'rattle-float=on: --rattle-float=on needs SA_RATTLE_STD_DIR pointing at the official rattle library (core/src/lib.rt) matching SA_RATTLE_BIN\n'
+PASS float-err-r-badstddir rc 2/2 'error: --rattle-float=on: rattle core not found: /nonexistent-rattle-std/core/src/lib.rt\n' vs 'error: --rattle-float=on: rattle core not found: /nonexistent-rattle-std/core/src/lib.rt\n'
+PASS c-missing-cc-loud error: --c-float=on: /nonexistent-cc -O3 -fno-fast-math -ffp-contract=off -fno-stack-protector -c /tmp/sa_c_float_67751_0/kernel.c -o /tmp/sa_c_float_67751_0/kernel.o exited 127
+
+PASS float-off-unchanged
+PASS c-float-run  rc=42
+PASS c-float-alias-run
+PASS c-float-oracle-run
+PASS c-float-default-out
+PASS rattle-float-run  size=96512
+PASS rattle-float-compact size=96512
+PASS fork-batch-timing (4, 1, 0, 4, 0) (4, 4, 0, 4, 0)
+PASS fork-batch-bytes
+PASS batch-default-jobs (4, 4, 0, 4, 0) cores=4
+PASS float-err-jobs-zero rc 2/2 'error: --jobs expects positive int\n' vs 'error: --jobs expects positive int\n'
+PASS float-err-jobs-bad rc 2/2 'error: --jobs expects positive int\n' vs 'error: --jobs expects positive int\n'
+PASS float-err-batch-minus-o rc 2/2 'error: -o is single-file only; batch/cache mode writes <unit>.s or --out-dir\n' vs 'error: -o is single-file only; batch/cache mode writes <unit>.s or --out-dir\n'
+PASS fork-batch-failure rc=1 (3, 3, 0, 3, 1)
+PASS fork-batch-emit-obj [timing] build-asm batch files=2 jobs=2 cache_hits=0 misses=2 failures=0 total=0.005s
+[emit-obj] batch attempted=2 direct=2 fallback=0 fallback_unit_rate=0.0000 fallback_src_bytes=0 attempted_src_bytes=61309 fallback_byte_rate=0.0000 cache_hits=0
+
+PASS cache-cold (2, 2, 0, 2, 0)
+PASS cache-entries ['0bddaa5244ba639b176ed0316379984c.s', 'cef0f2dd38a6a408f3d86c98eb0cecbe.s']
+PASS cache-warm-hits (2, 2, 2, 0, 0)
+PASS cache-bytes-eq-serial
+PASS cache-path-spelling-hit (1, 1, 1, 0, 0) [timing] build-asm batch files=1 jobs=1 cache_hits=1 misses=0 failures=0 total=0.003s
+
+PASS cache-key-recompute got=['0bddaa5244ba639b176ed0316379984c.s'] want=0bddaa5244ba639b176ed0316379984c.s
+PASS cache-env-rekey (1, 1, 0, 1, 0)
+PASS cache-fnsize-rekey (1, 1, 0, 1, 0) [timing] build-asm batch files=1 jobs=1 cache_hits=0 misses=1 failures=0 total=0.003s
+
+PASS cache-source-change (1, 2, 0, 1, 0) (1, 2, 0, 1, 0) (1, 2, 1, 0, 0)
+PASS cache-import-manifest (1, 2, 0, 1, 0) (1, 2, 1, 0, 0) (1, 2, 0, 1, 0) [timing] build-asm batch files=1 jobs=2 cache_hits=0 misses=1 failures=0 total=0.003s
+
+PASS cache-emit-obj (1, 1, 0, 1, 0) (1, 1, 1, 0, 0) (1, 1, 0, 0, 0)
+PASS cache-dir-is-file-loud error: mkdir /home/hatch/workspace/bear-ocaml/sart-round6-20261231/thread7/diff/afile: File exists (os error 17)
+
+PASS cache-env-bypass (1, 1, 0, 1, 0) (1, 1, 0, 1, 0)
+fails=0 []

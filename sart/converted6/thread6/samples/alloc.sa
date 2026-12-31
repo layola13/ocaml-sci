@@ -1,0 +1,26 @@
+// sart round5 thread6 self-written alloc sample: heap alloc + store/load
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"alloc ok\n"
+@const ERR_MSG = utf8:"alloc err\n"
+@main() -> i32:
+L_ENTRY:
+    obj = alloc 16
+    store obj+0, 21 as i64
+    store obj+8, 21 as i64
+    a = load obj+0 as i64
+    b = load obj+8 as i64
+    s = add a, b
+    ok = eq s, 42
+    !a
+    !b
+    !s
+    !obj
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 9)
+    return 0
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 10)
+    return 1

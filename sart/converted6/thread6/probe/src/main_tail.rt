@@ -1,0 +1,113 @@
+// probe: read function-chunk text file, run sa_regalloc::optimize
+// with cfg from env (same names/semantics as OCaml module-init
+// reads), write optimized text to stdout, stub tables to stderr.
+fn env_is(name: &str, val: &str) -> bool {
+    match std::env::var(name) { Ok(v) => v == val, Err(_) => false }
+}
+fn env_ne0(name: &str) -> bool { !env_is(name, "0") }
+fn cfg_from_env() -> sa_regalloc::RaCfg {
+    let mut c = sa_regalloc::ra_cfg_default();
+    // Sa_regalloc.cs_preserve_all
+    c.cs_preserve = if env_is("SA_CS_PRESERVE", "0") { false }
+        else if env_is("SA_CS_PRESERVE", "1") { true }
+        else { env_is("SA_REGALLOC", "1") };
+    c.xmm15_zero = env_is("SA_XMM15_ZERO", "1");
+    c.ret_void = env_is("RA_RET_VOID", "1");
+    // RA_AREAS="off:sz,off:sz"
+    match std::env::var("RA_AREAS") {
+        Ok(v) if v != "" => {
+            let mut cur = String::from("");
+            let mut parts: Vec<String> = Vec::new();
+            let b = v.as_bytes();
+            let mut i: usize = 0;
+            while i < b.len() {
+                if b[i] == 44 { parts.push(cur.clone()); cur = String::from(""); }
+                else { cur.push(b[i] as char); }
+                i += 1;
+            }
+            parts.push(cur);
+            let mut pi: usize = 0;
+            while pi < parts.len() {
+                let p = &parts[pi];
+                let mut colon: i64 = -1;
+                let pb = p.as_bytes();
+                let mut j: usize = 0;
+                while j < pb.len() {
+                    if pb[j] == 58 { colon = j as i64; }
+                    j += 1;
+                }
+                if colon > 0 {
+                    let off = match p[0..colon as usize].parse::<i64>() {
+                        Ok(x) => x, Err(_) => 0,
+                    };
+                    let sz = match p[(colon as usize + 1)..].parse::<i64>() {
+                        Ok(x) => x, Err(_) => 0,
+                    };
+                    c.areas.push((off, sz));
+                }
+                pi += 1;
+            }
+        }
+        _ => {}
+    }
+    c.zero_pair = env_ne0("SA_ZERO_PAIR");
+    c.regalloc_xz_off = env_is("SA_REGALLOC_XZ", "0");
+    c.retarget_far = env_ne0("SA_RETARGET_FAR");
+    c.cs_frame = env_ne0("SA_CS_FRAME");
+    c.promote = env_ne0("SA_REGALLOC_PROMOTE");
+    c.cs_promote = env_ne0("SA_CS_PROMOTE");
+    c.cs_min_gain = match std::env::var("SA_CS_MIN_GAIN") {
+        Ok(v) => match v.parse::<i64>() { Ok(x) => x, Err(_) => 6 },
+        Err(_) => 6,
+    };
+    c.dead = env_ne0("SA_DEAD");
+    c.remat = env_ne0("SA_REMAT");
+    c.noframe = env_ne0("SA_NOFRAME");
+    c.rsp_frame = env_ne0("SA_RSP_FRAME");
+    c.frame_sort = env_ne0("SA_FRAME_SORT");
+    c.frame_shrink = env_ne0("SA_FRAME_SHRINK");
+    c.peep = env_ne0("SA_PEEP");
+    c.imm32_zx = env_ne0("SA_IMM32_ZX");
+    c.xchg = env_ne0("SA_XCHG");
+    c.lea_peep = env_ne0("SA_LEA_PEEP");
+    c.dup_cond = env_ne0("SA_DUP_COND");
+    c.push_imm = env_ne0("SA_PUSH_IMM");
+    c.abs32_k = env_is("SA_ABS32_K", "1");
+    c.epi_stub = env_ne0("SA_EPI_STUB");
+    c.pro_stub = env_ne0("SA_PRO_STUB");
+    c.narrow = env_ne0("SA_NARROW");
+    c
+}
+fn main() -> u8 {
+    let mut args: Vec<String> = Vec::new();
+    for a in std::env::args() { args.push(a); }
+    if args.len() < 2 {
+        eprintln!("usage: probe <chunk.s>");
+        return 2;
+    }
+    let text = match std::fs::read_to_string(&args[1]) {
+        Ok(t) => t,
+        Err(e) => { eprintln!("read {}: {}", args[1], e); return 1; }
+    };
+    let cfg = cfg_from_env();
+    let mut state = sa_regalloc::ra_state_new();
+    let out = sa_regalloc::optimize(&cfg, &mut state, &text);
+    print!("{}", out);
+    let mut pro_keys: Vec<String> = Vec::new();
+    for (k, _) in state.pro_stubs.iter() { pro_keys.push(k.clone()); }
+    pro_keys.sort();
+    let mut i: usize = 0;
+    while i < pro_keys.len() {
+        eprintln!("PRO {}={:?}", pro_keys[i], state.pro_stubs[&pro_keys[i]]);
+        i += 1;
+    }
+    let mut epi_keys: Vec<String> = Vec::new();
+    for (k, _) in state.epi_stubs.iter() { epi_keys.push(k.clone()); }
+    epi_keys.sort();
+    i = 0;
+    while i < epi_keys.len() {
+        eprintln!("EPI {}={:?}", epi_keys[i], state.epi_stubs[&epi_keys[i]]);
+        i += 1;
+    }
+    0
+}
