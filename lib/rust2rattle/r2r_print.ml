@@ -2081,8 +2081,29 @@ and stmt_str ind (s : stmt) : string =
         | Some p -> p
         | None -> name
       in
+      let init_text =
+        match init.edesc with
+        | Index (target, idx) ->
+            let idx_text = expr_str ind 0 idx in
+            let target_text = expr_str ind 11 target in
+            (* [.rev()] desugar indexes the item by
+               [len - 1 - idx]; the item is the element *)
+            if
+              String.length target_text > 11
+              && String.sub target_text 0 11 = "__r2r_item_"
+              && (let rec contains pos =
+                    pos + 10 <= String.length idx_text
+                    && (String.sub idx_text pos 10
+                        = "__for_idx_"
+                        || contains (pos + 1))
+                  in
+                  contains 0)
+            then target_text
+            else expr_str ind 0 init
+        | _ -> expr_str ind 0 init
+      in
       pad ^ "let " ^ pat ^ let_ty_str s name ty ^ " = "
-      ^ expr_str ind 0 init ^ ";"
+      ^ init_text ^ ";"
   | Let (name, ty, init) ->
       (* AST Let = Rust [let mut] under rattle_compat;
          [__sla_uninit()] is the parser's uninitialized-let
@@ -2643,13 +2664,23 @@ and block_str ind (b : block) : string =
               entries
           in
           let init_text =
-            match init.edesc with
-            | Index ({ edesc = Ident item; _ }, idx)
-              when String.length item > 11
-                   && String.sub item 0 11 = "__r2r_item_" ->
+            match
+              (match init.edesc with
+               | Ref a | Ref_mut a -> a.edesc
+               | d -> d)
+            with
+            | Index (target, idx) ->
                 (* [.rev()] desugar indexes the item by
                    [len - 1 - idx]; the item is the element *)
                 let idx_text = expr_str (ind + 1) 0 idx in
+                let target_text =
+                  match target.edesc with
+                  | Ident name -> (
+                      match List.assoc_opt name !for_subst with
+                      | Some text -> text
+                      | None -> expr_str (ind + 1) 11 target)
+                  | _ -> expr_str (ind + 1) 11 target
+                in
                 if
                   String.length idx_text > 10
                   && (let rec contains pos =
@@ -2659,7 +2690,10 @@ and block_str ind (b : block) : string =
                             || contains (pos + 1))
                       in
                       contains 0)
-                then item
+                   && String.length target_text > 11
+                   && String.sub target_text 0 11
+                      = "__r2r_item_"
+                then target_text
                 else expr_str (ind + 1) 0 init
             | _ -> expr_str (ind + 1) 0 init
           in
