@@ -1641,6 +1641,14 @@ function __sigprocmask(how, set, oldPtr) {
   how = $t(__num(how));
   set = __i64(set);
   oldPtr = $t(__num(oldPtr));
+  /* js210: validate how and the old-mask slot (8 bytes,
+     null allowed) before writing old or changing the mask;
+     OOB/negative old threw uncaught RangeError and an
+     invalid how wrote old before answering -22 (the
+     interpreter writes old only on success). */
+  if (how < 0 || how > 2
+      || (oldPtr !== 0 && !__io_dest_ok(oldPtr, 8)))
+    return -22;
   if (oldPtr) __dv.setBigInt64(oldPtr, __sig_mask, true);
   if (how === 0) __sig_mask = __i64(__sig_mask | set);
   else if (how === 1) __sig_mask = __i64(__sig_mask & ~set);
@@ -1745,6 +1753,10 @@ function __thr_create(entry, arg, stackBytes, outPtr) {
   const f = __fns[$t(__num(entry)) - 1];
   stackBytes = __num(stackBytes);
   outPtr = $t(__num(outPtr));
+  /* js210: OOB/negative out slot (8 bytes, null allowed)
+     answers -22 before queueing; previously the thread was
+     queued and the handle store threw uncaught RangeError. */
+  if (outPtr !== 0 && !__io_dest_ok(outPtr, 8)) return -22;
   if (!f || !(stackBytes >= 0 && stackBytes <= 1073741824)) {
     if (outPtr) { try { __dv.setBigInt64(outPtr, 0n, true); } catch (e) {} }
     return -22;
@@ -1759,6 +1771,12 @@ function __thr_create(entry, arg, stackBytes, outPtr) {
 }
 function __thr_join(handle, outPtr) {
   handle = $t(__num(handle));
+  outPtr = $t(__num(outPtr));
+  /* js210: OOB/negative out slot (8 bytes, null allowed)
+     answers -22 before running the queue or consuming the
+     result; previously the queue ran and the result store
+     threw uncaught RangeError. */
+  if (outPtr !== 0 && !__io_dest_ok(outPtr, 8)) return -22;
   if (__thr_queue.some(function (t) { return t.handle === handle; }))
     __thr_run_queue(handle);
   if (!__thr_results.has(handle)) return -22;
@@ -2020,6 +2038,11 @@ let __alarm_timer = null;
 let __alarm_deadline = 0;
 function __alarm(ms) {
   ms = $t(__num(ms));
+  /* js210: mirror the interpreter range check; negative or
+     over-a-day ms answers -22 with the existing timer
+     untouched (previously a negative ms cancelled the
+     timer and answered the remaining time). */
+  if (ms < 0 || ms > 86400000) return -22;
   const now = Date.now();
   const remaining = __alarm_timer
     ? Math.max(0, Math.ceil(__alarm_deadline - now)) : 0;
