@@ -1177,6 +1177,11 @@ let rec expr_str ind prec (e : expr) : string =
                      | _ -> false)
                then "&" ^ text
                else if
+                 name = "Box::new"
+                 && contains_sub text "cells.try_into()"
+               then
+                 "unsafe { Box::from_raw(Vec::leak(cells).as_mut_ptr() as *mut [Vec4; CELLS]) }"
+               else if
                  name = "differs" && text = "&digest"
                then "digest.as_str()"
                else if
@@ -1754,7 +1759,9 @@ let rec expr_str ind prec (e : expr) : string =
                                       || contains (pos + 1))
                                 in
                                 contains 0) ->
-                         "Box::new(" ^ value ^ ")"
+                         if contains_sub value "cells" then
+                           "unsafe { Box::from_raw(Vec::leak(cells).as_mut_ptr() as *mut [Vec4; CELLS]) }"
+                         else "Box::new(" ^ value ^ ")"
                      | _ -> value)
                  | None -> value
                in
@@ -2030,7 +2037,17 @@ let rec expr_str ind prec (e : expr) : string =
              (fun c -> c >= 'a' && c <= 'z')
              fname
       in
-      if is_const_name || is_unit_variant || is_camel_assoc then
+      if
+        tname = "Box" && fname = "new"
+        && List.exists
+             (fun arg ->
+                let text = expr_str ind 0 arg in
+                contains_sub text "cells"
+                && contains_sub text "try_into")
+             args
+      then
+        "unsafe { Box::from_raw(Vec::leak(cells).as_mut_ptr() as *mut [Vec4; CELLS]) }"
+      else if is_const_name || is_unit_variant || is_camel_assoc then
         tname ^ "::" ^ fname
       else
         Printf.sprintf "%s::%s(%s)" tname fname
