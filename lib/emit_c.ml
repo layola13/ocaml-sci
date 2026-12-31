@@ -16321,6 +16321,46 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_jar_header_at" ], false)
       | "sa_cookie_jar_load" when n >= 4 ->
           Some ([ "sa_cx_cookie_jar_load" ], false)
+      (* segment188 (user release 2026-12-31 18:30):
+         merged small families sa_cookie_jar_new/
+         sa_cookie_jar_policy/
+         sa_cookie_jar_request_header/
+         sa_cookie_jar_save/sa_cookie_jar_set_policy/
+         sa_cookie_jar_store/
+         sa_cookie_jar_store_response/
+         sa_cookie_last_error/sa_cookie_max_age/
+         sa_cookie_name (10 names, residual order
+         after sa_cookie_jar_load), the
+         segment164-187 residual shape (core bodies
+         with no extern_core registration,
+         fam_uncovered=1 each off-corpus); 10
+         single-helper value arms, no empty-ref, no
+         conditional ref (parameter forms are
+         u64_p/ptr_p/int_p casts only, no float_p),
+         no status arm, arity guards mirror
+         emit_core *)
+      | "sa_cookie_jar_new" when n >= 0 ->
+          Some ([ "sa_cx_cookie_jar_new" ], false)
+      | "sa_cookie_jar_policy" when n >= 2 ->
+          Some ([ "sa_cx_cookie_jar_policy" ], false)
+      | "sa_cookie_jar_request_header" when n >= 5 ->
+          Some
+            ([ "sa_cx_cookie_jar_request_header" ], false)
+      | "sa_cookie_jar_save" when n >= 3 ->
+          Some ([ "sa_cx_cookie_jar_save" ], false)
+      | "sa_cookie_jar_set_policy" when n >= 2 ->
+          Some ([ "sa_cx_cookie_jar_set_policy" ], false)
+      | "sa_cookie_jar_store" when n >= 7 ->
+          Some ([ "sa_cx_jar_store_at" ], false)
+      | "sa_cookie_jar_store_response" when n >= 5 ->
+          Some
+            ([ "sa_cx_cookie_jar_store_response" ], false)
+      | "sa_cookie_last_error" when n >= 2 ->
+          Some ([ "sa_cx_cookie_last_error" ], false)
+      | "sa_cookie_max_age" when n >= 2 ->
+          Some ([ "sa_cx_cookie_read_expiry" ], false)
+      | "sa_cookie_name" when n >= 3 ->
+          Some ([ "sa_cx_cookie_read_string" ], false)
       | _ -> None
     in
     match arm with
