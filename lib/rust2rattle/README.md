@@ -1,4 +1,4 @@
-# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明 + 批5 首墙/rayon，2026-12-31）
+# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明 + 批5 首墙/rayon + 批6 泛型/let/闭包/复合赋值，2026-12-31）
 
 Rust 源码 → Rattle `.rt` 源码转换器。设计见
 `docs/rust2rattle-design.md`（OCaml 实现，复用 `lib/sla`
@@ -106,6 +106,32 @@ dune build lib/rust2rattle/rust2rattle.exe
    Builder/install/current|max_num_threads 由
    `shims/rayon.rt` 骨架提供（普查 shims/RAYON-CENSUS.md；
    par_chunks 等不在面内响亮拒）。
+   **泛型/关联调用（批6）**：匿名生命周期 `Formatter<'_>`
+   占位删除（verbatim 参数类型重发）；`Fn(args) -> ret`
+   界糖在泛型参数表内剥为裸 `Fn`（verbatim 泛型/where
+   重发，fn 参数捕获跳过界内括号）；`impl<..> T where ..`
+   where 子句删除（登记重发）；闭包返回类型
+   `|| -> Result<..> { .. }` 登记删除、打印重发（推断
+   需要）；const turbofish 实参 `walk::<true>`/
+   `springs::<LANES>`/`Fbm2Batch::<4>::default()` 占位
+   类型回收（自由/方法/关联三形，打印 demangle）；
+   关联 turbofish 打印解码（`Vec::<i32>::new()` 的
+   `Vec<p4>` 编码、`S::make::<i32>` 的 `make@i32`）；
+   qualified path `<[f32]>::len` 改闭包、`<i32>::default()`
+   /`<T as Trait>::m` 去尖括号；路径 trait 方法
+   `__bt_dyn_fmt::Display_fmt` demangle 为 `fmt`。
+   **let 模式（批6）**：无 else 的可反驳 let
+   （`let Ok(()) = expr;`/`let Some(v) = expr;`/
+   `let Err(e)`/`let None`）改 unwrap/unwrap_err/
+   is_none 断言（内层 `&(a, b)` 剥引用层）；let-else
+   panic/unreachable else 改 match 形（多 binder 元组
+   回绑）；`let &S { .. }` 剥引用；or 模式
+   `let (A(v) | B(v)) = expr;` 改 match。
+   **闭包参数/复合赋值（批6）**：`|&&s|` 改名 temp +
+   body 头 `let s = **temp;`，`|&&(a, b)|`/`|&[a, b]|`
+   剥引用层；赋值作闭包体/match 臂表达式
+   （`|v| *v /= scale`、`=> f *= f`、`|c| c.z = 0.0`）
+   包块改语句形。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -155,29 +181,36 @@ derive 登记 + type alias + const。批2：20 cfg 求值/属性
 25 unit/tuple struct/From impl/关联常量/mut 参数。
 批5：26 数值后缀/select、27 usize/isize 类型位
 （wall 转正）、28 type _/闭包/模式 `..`、29 const
-原文/inline mod、30 rayon 串行面。探针 19/19 +
+原文/inline mod、30 rayon 串行面。批6：31 泛型/关联调用/let 模式/
+闭包参数模式/复合赋值表达式。探针 20/20 +
 负探针 7/7（2026-12-31）。
 
 ## 已知差距（symplect3d 首墙普查，2026-12-31）
 
 顶层 `src/*.rs` 51 文件逐个转换：首批 1/51，批2 后
-5/51、9/70，批3/4 后 5/51、10/70，**批5 后 14/51、
-20/70**（新增 balloon/foliage/hdr/medium/qa/sampling/
-sdf/snow/strand + qa/parity）。每文件只记第一堵墙；
-批5 清掉的类：数值下划线后缀、type _ 推断位、闭包
-引用元组参数、struct/enum 模式 `..`、const 不可
-求值、inline mod、select 保留字、rayon use、
-usize/isize 类型位。
+5/51、9/70，批3/4 后 5/51、10/70，批5 后 14/51、
+20/70，**批6 后 27/51、33/70**（新增 backend/caustics/
+denoise/drip/gait/motion/path/rigid/rope/shore/slug/
+soft_tissue/surface + balloon 回归修复）。每文件只记
+第一堵墙；批6 清掉的类：`Formatter<'_>`、Fn 界糖、
+impl where、闭包返回类型、const turbofish、关联
+turbofish 打印编码、qualified path、无 else 可反驳
+let、let-else panic、or 模式、`|&&s|`/`|&[a, b]|`
+闭包参数、赋值表达式。
 
-剩余首墙（50 文件，按类）：泛型/关联调用形
-（`expected ')' found '<'` 等 ~8）、`symplect3d::`
-自引用 use（3，bin 侧 crate 名映射）、let-else
-模式（2）、闭包数组/`&&` 参数模式（4）、数组长度
-const 表达式/跨模块 const（~5）、`Box<dyn .. + ..>`
-多界（1）、match 或模式/结构体模式（2）、复合赋值
-`&=`/`/=`/`*=` 形（3）、其余各 1（union、fn 类型、
-const 泛型实参 `walk::<true>`、include_str/bytes
-排除面、pollster/wgpu 排除面、test 文件）。
+剩余首墙（37 文件，按类）：嵌套 fn 项（cloth/
+layered/bsdf/yarn 4）、fn 内 static（foam/tables/
+clouds 3）、数组长度 const 表达式/const 泛型
+（contact/color/leaf/math/subsurface 5）、const 泛型
+类型实参（field/snow_shore 2）、`symplect3d::`
+自引用 use（3）、`Box<dyn .. + ..>` 多界（render/
+envmap 2）、match 或/结构体模式（output/mesh 2）、
+元组赋值解构语句（bvh）、union（post）、const 块
+表达式（sunset）、fn 类型字段（asmr）、字符串转义
+（fluid）、其余各 1（audio 块尾、heightmap 赋值形、
+json `??`、sea 结构体表达式、shishi const 求值、
+portable 内联 mod 闭包数组参数）+ 排除面
+（pollster/wgpu、include_str/bytes、test 文件）。
 类型面残差：char→u32；元组字面量登记是启发式
 （字段值位 `x: (1, 2)` 不登记）；模式重命名 binder
 （`x: a`）映射丢失。`vec![...]` 脱糖块未回糖；

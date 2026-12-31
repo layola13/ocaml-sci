@@ -116,6 +116,21 @@ type registry = {
      records them as array literals, so the printer needs
      the pre-scan count to print [(a, b)] over [[a, b]] *)
   tuple_lit_lines : (int, int) Hashtbl.t;
+  (* const generic argument placeholders (batch 6/7):
+     [walk::<true>], [springs::<LANES>], [Fbm3Batch<4>] --
+     the parser takes type arguments only, so the pre-scan
+     rewrites each const argument to a placeholder type
+     [__R2rConst<N>] and the printer restores the written
+     const text wherever the placeholder surfaces (generic
+     call type argument, method/assoc turbofish demangle,
+     generic type argument) *)
+  const_turbo : (string, string) Hashtbl.t;
+  (* closure return type texts by closure line, in source
+     order (batch 6): [|| -> Result<T, E> { .. }] -- the
+     parser rejects the annotation, Rattle needs it for
+     inference, so the pre-scan registers and deletes it
+     and the printer re-emits it *)
+  closure_ret_lines : (int, string list ref) Hashtbl.t;
 }
 
 let make_registry () =
@@ -152,7 +167,9 @@ let make_registry () =
     inline_mods = ref [];
     tuple_destr_lines = Hashtbl.create 16;
     turbo_ctor_lines = Hashtbl.create 8;
-    tuple_lit_lines = Hashtbl.create 16 }
+    tuple_lit_lines = Hashtbl.create 16;
+    const_turbo = Hashtbl.create 16;
+    closure_ret_lines = Hashtbl.create 8 }
 
 (* enum variant shapes from the program being printed:
    (enum, variant) -> is_struct_variant.  The AST pattern node
@@ -226,9 +243,14 @@ and ty_str span = function
       else
         (match !current_registry with
          | Some reg ->
-             (match Hashtbl.find_opt reg.impl_trait_types name with
+             (match Hashtbl.find_opt reg.const_turbo name with
               | Some text -> text
-              | None -> name)
+              | None ->
+                  (match
+                     Hashtbl.find_opt reg.impl_trait_types name
+                   with
+                   | Some text -> text
+                   | None -> name))
          | None -> name)
   | Vec_ty elem -> Printf.sprintf "Vec<%s>" (ty_str span elem)
   | Slice_ty elem -> Printf.sprintf "[%s]" (ty_str span elem)
@@ -315,6 +337,223 @@ let float_str f =
     else s ^ ".0"
 
 let indent_str n = String.make (n * 4) ' '
+
+(* Demangle a parser [ty_mangle] type encoding riding in a
+   method/assoc name ([collect<vec_i32>], [make@i32],
+   [sum<u64>]): restore the written type.  Const generic
+   placeholders restore their const text (batch 6). *)
+let rec demangle_mangled s =
+  let starts p =
+    String.length s >= String.length p
+    && String.sub s 0 (String.length p) = p
+  in
+  let rest p =
+    String.sub s (String.length p) (String.length s - String.length p)
+  in
+  let const_text =
+    match !current_registry with
+    | Some reg -> Hashtbl.find_opt reg.const_turbo s
+    | None -> None
+  in
+  match const_text with
+  | Some text -> text
+  | None ->
+      if starts "vec_" then "Vec<" ^ demangle_mangled (rest "vec_") ^ ">"
+      else if starts "option_" then
+        "Option<" ^ demangle_mangled (rest "option_") ^ ">"
+      else if starts "box_" then
+        "Box<" ^ demangle_mangled (rest "box_") ^ ">"
+      else if starts "slice_" then
+        "[" ^ demangle_mangled (rest "slice_") ^ "]"
+      else if starts "refcell_" then
+        "RefCell<" ^ demangle_mangled (rest "refcell_") ^ ">"
+      else if starts "rc_" then "Rc<" ^ demangle_mangled (rest "rc_") ^ ">"
+      else if starts "arc_" then
+        "Arc<" ^ demangle_mangled (rest "arc_") ^ ">"
+      else if starts "weak_" then
+        "Weak<" ^ demangle_mangled (rest "weak_") ^ ">"
+      else if starts "mutref_" then
+        "&mut " ^ demangle_mangled (rest "mutref_")
+      else if starts "ref_" then "&" ^ demangle_mangled (rest "ref_")
+      else if starts "arr_" then
+        (* [arr_<elem>_<n>]: length is the trailing number *)
+        let body = rest "arr_" in
+        (match String.rindex_opt body '_' with
+         | Some k ->
+             let len =
+               String.sub body (k + 1) (String.length body - k - 1)
+             in
+             if
+               len <> ""
+               && String.for_all (fun c -> c >= '0' && c <= '9') len
+             then
+               Printf.sprintf "[%s; %s]"
+                 (demangle_mangled (String.sub body 0 k)) len
+             else s
+         | None -> s)
+      else if starts "__SlaTuple__" then
+        let parts = String.split_on_char '_' (rest "__SlaTuple__") in
+        "(" ^ String.concat ", " (List.map demangle_mangled parts) ^ ")"
+      else if s = "__R2rInfer" then "_"
+      else if s = "__R2rUsize" then "usize"
+      else if s = "__R2rIsize" then "isize"
+      else if s = "ptr" then "String"
+      else if s = "i1" then "bool"
+      else if s = "void" then "()"
+      else if s = "v128" then "u128"
+      else
+        (* generic application [Name__arg_arg] *)
+        let rec find_dd i =
+          if i + 1 >= String.length s then None
+          else if s.[i] = '_' && s.[i + 1] = '_' then Some i
+          else find_dd (i + 1)
+        in
+        (match find_dd 0 with
+         | Some k when k > 0 ->
+             let name = String.sub s 0 k in
+             let args =
+               String.split_on_char '_'
+                 (String.sub s (k + 2) (String.length s - k - 2))
+             in
+             name ^ "<"
+             ^ String.concat ", " (List.map demangle_mangled args)
+             ^ ">"
+         | _ -> s)
+
+(* Decode a parser [ty_encode] encoding riding in an assoc
+   qualifier ([Vec<p4>::new], [Fbm2Batch<s<__R2rConst1>>::default]):
+   restore the written type argument list.  Returns [None]
+   when the qualifier is not an encoded turbofish. *)
+let decode_assoc_qualifier tname =
+  match String.index_opt tname '<' with
+  | Some k
+    when String.length tname > k + 1
+         && tname.[String.length tname - 1] = '>' ->
+      let base = String.sub tname 0 k in
+      let inner =
+        String.sub tname (k + 1) (String.length tname - k - 2)
+      in
+      let n = String.length inner in
+      let pos = ref 0 in
+      let prim_of_tag = function
+        | 0 -> "()" | 1 -> "bool" | 2 -> "i8" | 3 -> "i16"
+        | 4 -> "i32" | 5 -> "i64" | 6 -> "u8" | 7 -> "u16"
+        | 8 -> "u32" | 9 -> "u64" | 10 -> "f32" | 11 -> "f64"
+        | 12 -> "String" | 14 -> "u128"
+        | t -> Printf.sprintf "p%d" t
+      in
+      let rec decode () =
+        if !pos >= n then None
+        else
+          let tag = inner.[!pos] in
+          incr pos;
+          match tag with
+          | 'p' ->
+              let start = !pos in
+              while
+                !pos < n && inner.[!pos] >= '0' && inner.[!pos] <= '9'
+              do
+                incr pos
+              done;
+              if !pos = start then None
+              else
+                Some
+                  (prim_of_tag
+                     (int_of_string
+                        (String.sub inner start (!pos - start))))
+          | 'r' -> Some "*mut u8"
+          | ('s' | 'e' | 't') when !pos < n && inner.[!pos] = '<' ->
+              incr pos;
+              let start = !pos in
+              while !pos < n && inner.[!pos] <> '>' do
+                incr pos
+              done;
+              if !pos >= n then None
+              else begin
+                let name =
+                  String.sub inner start (!pos - start)
+                in
+                incr pos;
+                Some (demangle_mangled name)
+              end
+          | ('v' | 'b' | 'c' | 'k' | 'K' | 'w' | 'l')
+            when !pos < n && inner.[!pos] = '<' ->
+              incr pos;
+              (match decode () with
+               | Some elem when !pos < n && inner.[!pos] = '>' ->
+                   incr pos;
+                   let wrap =
+                     match tag with
+                     | 'v' -> "Vec<" ^ elem ^ ">"
+                     | 'b' -> "Box<" ^ elem ^ ">"
+                     | 'c' -> "RefCell<" ^ elem ^ ">"
+                     | 'k' -> "Rc<" ^ elem ^ ">"
+                     | 'K' -> "Arc<" ^ elem ^ ">"
+                     | 'w' -> "Weak<" ^ elem ^ ">"
+                     | _ -> "[" ^ elem ^ "]"
+                   in
+                   Some wrap
+               | _ -> None)
+          | 'a' when !pos < n && inner.[!pos] = '<' ->
+              incr pos;
+              (match decode () with
+               | Some elem when !pos < n && inner.[!pos] = ',' ->
+                   incr pos;
+                   let start = !pos in
+                   while !pos < n && inner.[!pos] <> '>' do
+                     incr pos
+                   done;
+                   if !pos >= n then None
+                   else begin
+                     let len =
+                       String.sub inner start (!pos - start)
+                     in
+                     incr pos;
+                     Some (Printf.sprintf "[%s; %s]" elem len)
+                   end
+               | _ -> None)
+          | 'g' when !pos < n && inner.[!pos] = '<' ->
+              incr pos;
+              let start = !pos in
+              while
+                !pos < n && inner.[!pos] <> ';' && inner.[!pos] <> '>'
+              do
+                incr pos
+              done;
+              let name = String.sub inner start (!pos - start) in
+              let rec args acc =
+                if !pos < n && inner.[!pos] = ';' then begin
+                  incr pos;
+                  match decode () with
+                  | Some a -> args (a :: acc)
+                  | None -> None
+                end else if !pos < n && inner.[!pos] = '>' then begin
+                  incr pos;
+                  Some (List.rev acc)
+                end else None
+              in
+              (match args [] with
+               | Some [] -> Some name
+               | Some es ->
+                   Some (name ^ "<" ^ String.concat ", " es ^ ">")
+               | None -> None)
+          | _ -> None
+      in
+      let rec all acc =
+        match decode () with
+        | Some a ->
+            if !pos < n && inner.[!pos] = ';' then begin
+              incr pos;
+              all (a :: acc)
+            end else if !pos = n then Some (List.rev (a :: acc))
+            else None
+        | None -> None
+      in
+      (match all [] with
+       | Some args ->
+           Some (base ^ "::<" ^ String.concat ", " args ^ ">")
+       | None -> None)
+  | _ -> None
 
 let rec expr_str ind prec (e : expr) : string =
   let wrap p s = if p < prec then "(" ^ s ^ ")" else s in
@@ -574,35 +813,7 @@ let rec expr_str ind prec (e : expr) : string =
               String.sub mname (k + 1)
                 (String.length mname - k - 2)
             in
-            let rec demangle s =
-              let starts p =
-                String.length s >= String.length p
-                && String.sub s 0 (String.length p) = p
-              in
-              let rest p =
-                String.sub s (String.length p)
-                  (String.length s - String.length p)
-              in
-              if starts "vec_" then
-                "Vec<" ^ demangle (rest "vec_") ^ ">"
-              else if starts "option_" then
-                "Option<" ^ demangle (rest "option_") ^ ">"
-              else if starts "box_" then
-                "Box<" ^ demangle (rest "box_") ^ ">"
-              else if starts "__SlaTuple__" then
-                let parts =
-                  String.split_on_char '_' (rest "__SlaTuple__")
-                in
-                "("
-                ^ String.concat ", " (List.map demangle parts)
-                ^ ")"
-              else if s = "__R2rInfer" then "_"
-              else if s = "__R2rUsize" then "usize"
-              else if s = "__R2rIsize" then "isize"
-              else if s = "ptr" then "String"
-              else s
-            in
-            base ^ "::<" ^ demangle mangled ^ ">"
+            base ^ "::<" ^ demangle_mangled mangled ^ ">"
         | _ -> mname
       in
       Printf.sprintf "%s.%s(%s)" (expr_str ind 11 recv) mname
@@ -611,11 +822,28 @@ let rec expr_str ind prec (e : expr) : string =
       let fname =
         if fname = "__r2r_select" then "select" else fname
       in
+      (* assoc turbofish rides in the member name as
+         [make@<ty_mangle>] ([S::make::<i32>(x)], batch 6) *)
+      let fname =
+        match String.index_opt fname '@' with
+        | Some k ->
+            String.sub fname 0 k ^ "::<"
+            ^ demangle_mangled
+                (String.sub fname (k + 1)
+                   (String.length fname - k - 1))
+            ^ ">"
+        | None -> fname
+      in
       let tname =
         match tname with
         | "__R2rUsize" -> "usize"
         | "__R2rIsize" -> "isize"
-        | _ -> tname
+        | _ ->
+            (* qualifier turbofish rides encoded in the type
+               name ([Vec<p4>::new], batch 6) *)
+            (match decode_assoc_qualifier tname with
+             | Some decoded -> decoded
+             | None -> tname)
       in
       (* associated constants (Vec3::ZERO, Vec3::X) parse as
          zero-arg assoc calls; restore the bare path *)
@@ -685,7 +913,19 @@ let rec expr_str ind prec (e : expr) : string =
                 | None -> cp.cpname)
              params)
       in
-      Printf.sprintf "|%s| %s" ps (expr_str ind 0 body)
+      let ret =
+        match !current_registry with
+        | Some reg ->
+            (match
+               Hashtbl.find_opt reg.closure_ret_lines e.espan.line
+             with
+             | Some ({ contents = text :: rest } as queue) ->
+                 queue := rest;
+                 text ^ " "
+             | _ -> "")
+        | None -> ""
+      in
+      Printf.sprintf "|%s| %s%s" ps ret (expr_str ind 0 body)
   | Apply (f, args) ->
       Printf.sprintf "(%s)(%s)" (expr_str ind 0 f)
         (String.concat ", " (List.map (expr_str ind 0) args))
@@ -1002,11 +1242,14 @@ let decl_str reg (d : decl) : string option =
   | Struct s
     when (String.length s.sname > 14
           && String.sub s.sname 0 14 = "__R2rImplTrait")
+         || (String.length s.sname > 10
+             && String.sub s.sname 0 10 = "__R2rConst")
          || List.mem s.sname
               [ "__R2rUsize"; "__R2rIsize"; "__R2rInfer" ] ->
       (* pre-scan placeholder declaration for an impl-Trait
-         type or a usize/isize/[_] type position; the
-         written type prints at use sites *)
+         type, a const generic argument or a
+         usize/isize/[_] type position; the written type
+         prints at use sites *)
       None
   | Struct s ->
       if s.sunion then
@@ -1368,6 +1611,14 @@ let decl_str reg (d : decl) : string option =
                       = "___marker"
                  then None
                  else
+                   (* path trait: [__bt_dyn_fmt::Display_fmt] *)
+                   let rest =
+                     match String.rindex_opt rest ':' with
+                     | Some k ->
+                         String.sub rest (k + 1)
+                           (String.length rest - k - 1)
+                     | None -> rest
+                   in
                    let prefix = trait_name ^ "_" in
                    let mname =
                      if
