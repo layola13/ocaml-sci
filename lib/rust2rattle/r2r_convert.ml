@@ -3005,6 +3005,11 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                      (String.concat ","
                         (List.map descriptor elems))
                | None -> ());
+              reg.R2r_print.binder_container_kinds :=
+                !(reg.R2r_print.binder_container_kinds)
+                @ [ ( String.concat ","
+                        (List.map descriptor elems),
+                      is_tuple, line_of j ) ];
               reg.R2r_print.destr_containers :=
                 !(reg.R2r_print.destr_containers)
                 @ [ ( String.concat ","

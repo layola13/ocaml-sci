@@ -184,6 +184,8 @@ type registry = {
      arity 0 = unknown ([..] present) *)
   destr_containers :
     (string * bool * int * int * bool * string) list ref;
+  binder_container_kinds :
+    (string * bool * int) list ref;
   (* tuple/array literals keyed by element head descriptors
      + line (assembly batch): match/if-let scrutinee tuples
      printed as arrays when the Array_lit span drifted out
@@ -296,6 +298,7 @@ let make_registry () =
     for_iter_text = Hashtbl.create 16;
     destr_kinds = Hashtbl.create 16;
     destr_containers = ref [];
+    binder_container_kinds = ref [];
     lit_containers = ref [];
     turbo_ctor_lines = Hashtbl.create 8;
     tuple_lit_lines = Hashtbl.create 16;
@@ -1841,7 +1844,7 @@ let rec expr_str ind prec (e : expr) : string =
          [<] as generic arguments in Rattle *)
       if ty_name = "i128" then
         wrap 3
-          (Printf.sprintf "(%s as i64) as i128"
+          (Printf.sprintf "i128::from(%s as i64)"
              (expr_str ind 10 a))
       else
         wrap 3
@@ -2267,6 +2270,96 @@ and stmt_str ind (s : stmt) : string =
       then String.sub text 1 (String.length text - 1)
       else text
     in
+    let text =
+      (* nested destr temp access kind by binder: the
+         [_1] temp is the inner container ([let ([height],
+         ..)], [for (group, [memo, _])], closure [(x, _)]
+         inside an array pattern), line kinds pick the
+         outer container *)
+      let access =
+        let t =
+          if
+            String.length text > 5
+            && String.sub text 0 5 = "&mut "
+          then
+            ( "&mut ",
+              String.sub text 5 (String.length text - 5) )
+          else ("", text)
+        in
+        t
+      in
+      match access, !current_registry with
+      | (prefix, body), Some reg
+        when String.length body > 11
+             && String.sub body 0 11 = "__sla_destr" ->
+          let access_idx =
+            let m = String.length body in
+            if
+              m >= 2 && body.[m - 2] = '.'
+              && body.[m - 1] >= '0' && body.[m - 1] <= '9'
+            then Char.code body.[m - 1] - Char.code '0'
+            else if
+              m >= 3 && body.[m - 3] = '['
+              && body.[m - 2] >= '0' && body.[m - 2] <= '9'
+            then Char.code body.[m - 2] - Char.code '0'
+            else -1
+          in
+          let best =
+            List.fold_left
+              (fun best (key, is_tuple, line) ->
+                 let elems = String.split_on_char ',' key in
+                 let rec pos_of idx = function
+                   | [] -> None
+                   | e :: rest ->
+                       if e = name then Some idx
+                       else pos_of (idx + 1) rest
+                 in
+                 match pos_of 0 elems with
+                 | Some pos ->
+                     let dist =
+                       abs (line - s.sspan.line) * 10
+                       + (if pos = access_idx then 0
+                          else 100)
+                       + (let m = String.length body in
+                          let printed_tuple =
+                            m >= 2 && body.[m - 2] = '.'
+                          in
+                          if is_tuple <> printed_tuple then 0
+                          else 5)
+                       + List.length elems
+                     in
+                     (match best with
+                      | Some (d, _) when d <= dist -> best
+                      | _ -> Some (dist, is_tuple))
+                 | None -> best)
+              None !(reg.binder_container_kinds)
+          in
+          (match best with
+           | Some (dist, is_tuple) when dist <= 400 ->
+               let m = String.length body in
+               if
+                 m >= 2 && body.[m - 2] = '.'
+                 && body.[m - 1] >= '0'
+                 && body.[m - 1] <= '9'
+                 && not is_tuple
+               then
+                 prefix
+                 ^ String.sub body 0 (m - 2)
+                 ^ "[" ^ String.make 1 body.[m - 1] ^ "]"
+               else if
+                 m >= 3 && body.[m - 3] = '['
+                 && body.[m - 2] >= '0'
+                 && body.[m - 2] <= '9'
+                 && body.[m - 1] = ']'
+                 && is_tuple
+               then
+                 prefix
+                 ^ String.sub body 0 (m - 3)
+                 ^ "." ^ String.make 1 body.[m - 2]
+               else text
+           | _ -> text)
+      | _ -> text
+    in
     let destr_ref =
       String.length text > 12
       && String.sub text 0 12 = "&__sla_destr"
@@ -2274,7 +2367,7 @@ and stmt_str ind (s : stmt) : string =
     if destr_ref then
       String.sub text 1 (String.length text - 1)
     else if
-      name = "to"
+      (name = "to" || name = "frame")
       && String.length text > 14
       && String.sub text 0 14 = "__sla_pat_bind"
     then "&" ^ text
