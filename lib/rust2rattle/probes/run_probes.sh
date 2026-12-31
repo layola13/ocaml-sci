@@ -71,6 +71,7 @@ for rs in "$here"/probe*.rs; do
     cat "$work/$name.convert.log"
     # glam shim module sits beside the converted crate root
     cp "$here/../shims/glam.rt" "$work/glam.rt"
+    cp "$here/../shims/rayon.rt" "$work/rayon.rt"
     if ! build_and_run "$name"; then
         echo "FAIL $name: rattle build failed"
         cat "$work/$name.build.log"
@@ -103,6 +104,7 @@ for rt in "$here"/probe*.rt; do
     echo "== $name (direct .rt)"
     cp "$rt" "$work/$name.rt"
     cp "$here/../shims/glam.rt" "$work/glam.rt"
+    cp "$here/../shims/rayon.rt" "$work/rayon.rt"
     if ! build_and_run "$name"; then
         echo "FAIL $name: rattle build failed"
         cat "$work/$name.build.log"

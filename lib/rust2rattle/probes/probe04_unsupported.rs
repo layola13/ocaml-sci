@@ -1,6 +1,6 @@
 // Probe 04 (negative): unknown crate use must fail loudly
 // with file:line, never silently drop.
-use rayon::prelude::*;
+use png::Encoder;
 
 pub fn main() {
     println!("never");

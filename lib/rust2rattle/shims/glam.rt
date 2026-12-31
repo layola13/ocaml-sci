@@ -24,8 +24,8 @@ pub struct BVec2 { pub x: bool, pub y: bool }
 impl BVec2 {
     pub const FALSE: Self = Self { x: false, y: false };
     pub const TRUE: Self = Self { x: true, y: true };
-    pub fn new(x: bool, y: bool) -> Self { Self { x, y } }
-    pub fn splat(v: bool) -> Self { Self { x: v, y: v } }
+    pub const fn new(x: bool, y: bool) -> Self { Self { x, y } }
+    pub const fn splat(v: bool) -> Self { Self { x: v, y: v } }
     pub fn all(self) -> bool { self.x && self.y }
     pub fn any(self) -> bool { self.x || self.y }
 }
@@ -41,8 +41,8 @@ pub struct BVec3 { pub x: bool, pub y: bool, pub z: bool }
 impl BVec3 {
     pub const FALSE: Self = Self { x: false, y: false, z: false };
     pub const TRUE: Self = Self { x: true, y: true, z: true };
-    pub fn new(x: bool, y: bool, z: bool) -> Self { Self { x, y, z } }
-    pub fn splat(v: bool) -> Self { Self { x: v, y: v, z: v } }
+    pub const fn new(x: bool, y: bool, z: bool) -> Self { Self { x, y, z } }
+    pub const fn splat(v: bool) -> Self { Self { x: v, y: v, z: v } }
     pub fn all(self) -> bool { self.x && self.y && self.z }
     pub fn any(self) -> bool { self.x || self.y || self.z }
 }
@@ -58,8 +58,8 @@ pub struct BVec4 { pub x: bool, pub y: bool, pub z: bool, pub w: bool }
 impl BVec4 {
     pub const FALSE: Self = Self { x: false, y: false, z: false, w: false };
     pub const TRUE: Self = Self { x: true, y: true, z: true, w: true };
-    pub fn new(x: bool, y: bool, z: bool, w: bool) -> Self { Self { x, y, z, w } }
-    pub fn splat(v: bool) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub const fn new(x: bool, y: bool, z: bool, w: bool) -> Self { Self { x, y, z, w } }
+    pub const fn splat(v: bool) -> Self { Self { x: v, y: v, z: v, w: v } }
     pub fn all(self) -> bool { self.x && self.y && self.z && self.w }
     pub fn any(self) -> bool { self.x || self.y || self.z || self.w }
 }
@@ -87,9 +87,9 @@ impl Vec2 {
     pub const Y: Self = Self { x: 0.0, y: 1.0 };
     pub const NEG_Y: Self = Self { x: 0.0, y: -1.0 };
 
-    pub fn new(x: f32, y: f32) -> Self { Self { x, y } }
-    pub fn splat(v: f32) -> Self { Self { x: v, y: v } }
-    pub fn from_array(a: [f32; 2]) -> Self { Self { x: a[0], y: a[1] } }
+    pub const fn new(x: f32, y: f32) -> Self { Self { x, y } }
+    pub const fn splat(v: f32) -> Self { Self { x: v, y: v } }
+    pub const fn from_array(a: [f32; 2]) -> Self { Self { x: a[0], y: a[1] } }
     pub fn from_slice(s: &[f32]) -> Self { Self { x: s[0], y: s[1] } }
     pub fn to_array(self) -> [f32; 2] { [self.x, self.y] }
     pub fn dot(self, other: Self) -> f32 { self.x * other.x + self.y * other.y }
@@ -177,9 +177,9 @@ impl Vec3 {
     pub const NEG_Z: Self = Self { x: 0.0, y: 0.0, z: -1.0 };
     pub const AXES: [Self; 3] = [Self::X, Self::Y, Self::Z];
 
-    pub fn new(x: f32, y: f32, z: f32) -> Self { Self { x, y, z } }
-    pub fn splat(v: f32) -> Self { Self { x: v, y: v, z: v } }
-    pub fn from_array(a: [f32; 3]) -> Self { Self { x: a[0], y: a[1], z: a[2] } }
+    pub const fn new(x: f32, y: f32, z: f32) -> Self { Self { x, y, z } }
+    pub const fn splat(v: f32) -> Self { Self { x: v, y: v, z: v } }
+    pub const fn from_array(a: [f32; 3]) -> Self { Self { x: a[0], y: a[1], z: a[2] } }
     pub fn from_slice(s: &[f32]) -> Self { Self { x: s[0], y: s[1], z: s[2] } }
     pub fn to_array(self) -> [f32; 3] { [self.x, self.y, self.z] }
     pub fn dot(self, other: Self) -> f32 { self.x * other.x + self.y * other.y + self.z * other.z }
@@ -275,9 +275,9 @@ impl Vec4 {
     pub const W: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
     pub const NEG_W: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: -1.0 };
 
-    pub fn new(x: f32, y: f32, z: f32, w: f32) -> Self { Self { x, y, z, w } }
-    pub fn splat(v: f32) -> Self { Self { x: v, y: v, z: v, w: v } }
-    pub fn from_array(a: [f32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub const fn new(x: f32, y: f32, z: f32, w: f32) -> Self { Self { x, y, z, w } }
+    pub const fn splat(v: f32) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub const fn from_array(a: [f32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
     pub fn from_slice(s: &[f32]) -> Self { Self { x: s[0], y: s[1], z: s[2], w: s[3] } }
     pub fn to_array(self) -> [f32; 4] { [self.x, self.y, self.z, self.w] }
     pub fn dot(self, other: Self) -> f32 { self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w }
@@ -361,9 +361,9 @@ impl DVec2 {
     pub const Y: Self = Self { x: 0.0, y: 1.0 };
     pub const NEG_Y: Self = Self { x: 0.0, y: -1.0 };
 
-    pub fn new(x: f64, y: f64) -> Self { Self { x, y } }
-    pub fn splat(v: f64) -> Self { Self { x: v, y: v } }
-    pub fn from_array(a: [f64; 2]) -> Self { Self { x: a[0], y: a[1] } }
+    pub const fn new(x: f64, y: f64) -> Self { Self { x, y } }
+    pub const fn splat(v: f64) -> Self { Self { x: v, y: v } }
+    pub const fn from_array(a: [f64; 2]) -> Self { Self { x: a[0], y: a[1] } }
     pub fn from_slice(s: &[f64]) -> Self { Self { x: s[0], y: s[1] } }
     pub fn to_array(self) -> [f64; 2] { [self.x, self.y] }
     pub fn dot(self, other: Self) -> f64 { self.x * other.x + self.y * other.y }
@@ -451,9 +451,9 @@ impl DVec3 {
     pub const NEG_Z: Self = Self { x: 0.0, y: 0.0, z: -1.0 };
     pub const AXES: [Self; 3] = [Self::X, Self::Y, Self::Z];
 
-    pub fn new(x: f64, y: f64, z: f64) -> Self { Self { x, y, z } }
-    pub fn splat(v: f64) -> Self { Self { x: v, y: v, z: v } }
-    pub fn from_array(a: [f64; 3]) -> Self { Self { x: a[0], y: a[1], z: a[2] } }
+    pub const fn new(x: f64, y: f64, z: f64) -> Self { Self { x, y, z } }
+    pub const fn splat(v: f64) -> Self { Self { x: v, y: v, z: v } }
+    pub const fn from_array(a: [f64; 3]) -> Self { Self { x: a[0], y: a[1], z: a[2] } }
     pub fn from_slice(s: &[f64]) -> Self { Self { x: s[0], y: s[1], z: s[2] } }
     pub fn to_array(self) -> [f64; 3] { [self.x, self.y, self.z] }
     pub fn dot(self, other: Self) -> f64 { self.x * other.x + self.y * other.y + self.z * other.z }
@@ -549,9 +549,9 @@ impl DVec4 {
     pub const W: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
     pub const NEG_W: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: -1.0 };
 
-    pub fn new(x: f64, y: f64, z: f64, w: f64) -> Self { Self { x, y, z, w } }
-    pub fn splat(v: f64) -> Self { Self { x: v, y: v, z: v, w: v } }
-    pub fn from_array(a: [f64; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub const fn new(x: f64, y: f64, z: f64, w: f64) -> Self { Self { x, y, z, w } }
+    pub const fn splat(v: f64) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub const fn from_array(a: [f64; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
     pub fn from_slice(s: &[f64]) -> Self { Self { x: s[0], y: s[1], z: s[2], w: s[3] } }
     pub fn to_array(self) -> [f64; 4] { [self.x, self.y, self.z, self.w] }
     pub fn dot(self, other: Self) -> f64 { self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w }
@@ -653,9 +653,9 @@ pub struct IVec2 { pub x: i32, pub y: i32 }
 impl IVec2 {
     pub const ZERO: Self = Self { x: 0, y: 0 };
     pub const ONE: Self = Self { x: 1, y: 1 };
-    pub fn new(x: i32, y: i32) -> Self { Self { x, y } }
-    pub fn splat(v: i32) -> Self { Self { x: v, y: v } }
-    pub fn from_array(a: [i32; 2]) -> Self { Self { x: a[0], y: a[1] } }
+    pub const fn new(x: i32, y: i32) -> Self { Self { x, y } }
+    pub const fn splat(v: i32) -> Self { Self { x: v, y: v } }
+    pub const fn from_array(a: [i32; 2]) -> Self { Self { x: a[0], y: a[1] } }
     pub fn to_array(self) -> [i32; 2] { [self.x, self.y] }
     pub fn wrapping_add(self, other: Self) -> Self { Self { x: self.x.wrapping_add(other.x), y: self.y.wrapping_add(other.y) } }
     pub fn wrapping_sub(self, other: Self) -> Self { Self { x: self.x.wrapping_sub(other.x), y: self.y.wrapping_sub(other.y) } }
@@ -692,9 +692,9 @@ pub struct IVec4 { pub x: i32, pub y: i32, pub z: i32, pub w: i32 }
 impl IVec4 {
     pub const ZERO: Self = Self { x: 0, y: 0, z: 0, w: 0 };
     pub const ONE: Self = Self { x: 1, y: 1, z: 1, w: 1 };
-    pub fn new(x: i32, y: i32, z: i32, w: i32) -> Self { Self { x, y, z, w } }
-    pub fn splat(v: i32) -> Self { Self { x: v, y: v, z: v, w: v } }
-    pub fn from_array(a: [i32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub const fn new(x: i32, y: i32, z: i32, w: i32) -> Self { Self { x, y, z, w } }
+    pub const fn splat(v: i32) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub const fn from_array(a: [i32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
     pub fn to_array(self) -> [i32; 4] { [self.x, self.y, self.z, self.w] }
     pub fn wrapping_add(self, other: Self) -> Self { Self { x: self.x.wrapping_add(other.x), y: self.y.wrapping_add(other.y), z: self.z.wrapping_add(other.z), w: self.w.wrapping_add(other.w) } }
     pub fn wrapping_sub(self, other: Self) -> Self { Self { x: self.x.wrapping_sub(other.x), y: self.y.wrapping_sub(other.y), z: self.z.wrapping_sub(other.z), w: self.w.wrapping_sub(other.w) } }
@@ -731,9 +731,9 @@ pub struct UVec4 { pub x: u32, pub y: u32, pub z: u32, pub w: u32 }
 impl UVec4 {
     pub const ZERO: Self = Self { x: 0, y: 0, z: 0, w: 0 };
     pub const ONE: Self = Self { x: 1, y: 1, z: 1, w: 1 };
-    pub fn new(x: u32, y: u32, z: u32, w: u32) -> Self { Self { x, y, z, w } }
-    pub fn splat(v: u32) -> Self { Self { x: v, y: v, z: v, w: v } }
-    pub fn from_array(a: [u32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub const fn new(x: u32, y: u32, z: u32, w: u32) -> Self { Self { x, y, z, w } }
+    pub const fn splat(v: u32) -> Self { Self { x: v, y: v, z: v, w: v } }
+    pub const fn from_array(a: [u32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
     pub fn to_array(self) -> [u32; 4] { [self.x, self.y, self.z, self.w] }
     pub fn wrapping_add(self, other: Self) -> Self { Self { x: self.x.wrapping_add(other.x), y: self.y.wrapping_add(other.y), z: self.z.wrapping_add(other.z), w: self.w.wrapping_add(other.w) } }
     pub fn wrapping_sub(self, other: Self) -> Self { Self { x: self.x.wrapping_sub(other.x), y: self.y.wrapping_sub(other.y), z: self.z.wrapping_sub(other.z), w: self.w.wrapping_sub(other.w) } }
@@ -1321,7 +1321,7 @@ pub struct Quat { pub x: f32, pub y: f32, pub z: f32, pub w: f32 }
 impl Quat {
     pub const IDENTITY: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
     pub fn from_xyzw(x: f32, y: f32, z: f32, w: f32) -> Self { Self { x, y, z, w } }
-    pub fn from_array(a: [f32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub const fn from_array(a: [f32; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
     pub fn to_array(self) -> [f32; 4] { [self.x, self.y, self.z, self.w] }
     pub fn from_axis_angle(axis: Vec3, angle: f32) -> Self { let s = (angle * 0.5).sin(); Self { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: (angle * 0.5).cos() } }
     pub fn from_rotation_x(angle: f32) -> Self { Self { x: (angle * 0.5).sin(), y: 0.0, z: 0.0, w: (angle * 0.5).cos() } }
@@ -1347,7 +1347,7 @@ pub struct DQuat { pub x: f64, pub y: f64, pub z: f64, pub w: f64 }
 impl DQuat {
     pub const IDENTITY: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
     pub fn from_xyzw(x: f64, y: f64, z: f64, w: f64) -> Self { Self { x, y, z, w } }
-    pub fn from_array(a: [f64; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
+    pub const fn from_array(a: [f64; 4]) -> Self { Self { x: a[0], y: a[1], z: a[2], w: a[3] } }
     pub fn to_array(self) -> [f64; 4] { [self.x, self.y, self.z, self.w] }
     pub fn from_axis_angle(axis: DVec3, angle: f64) -> Self { let s = (angle * 0.5).sin(); Self { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: (angle * 0.5).cos() } }
     pub fn from_rotation_x(angle: f64) -> Self { Self { x: (angle * 0.5).sin(), y: 0.0, z: 0.0, w: (angle * 0.5).cos() } }

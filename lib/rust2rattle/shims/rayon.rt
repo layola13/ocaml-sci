@@ -1,0 +1,81 @@
+// rayon shim (rust2rattle): SERIAL replacement for the rayon
+// surface symplect3d src actually uses (census 2026-12-31,
+// src/ 70 files; see shims/RAYON-CENSUS.md).
+//
+// Hand-written, no vendoring.  Semantics: everything runs on
+// the calling thread, in order.  That is a faithful serial
+// reading of the rayon calls in the corpus:
+//   - (0..n).into_par_iter().map(f).collect()  -> serial map
+//     in index order (rayon collect preserves order);
+//   - slice.par_iter().map(f).collect()        -> serial;
+//   - slice.par_iter_mut().enumerate()
+//       .find_map_first(g)                     -> serial
+//     find_map returns the first match in order, which is
+//     exactly find_map_first's contract;
+//   - ThreadPoolBuilder::new().num_threads(n).build()
+//       .install(f)                            -> f() inline;
+//   - current_num_threads() / max_num_threads() -> 1.
+// The converter rewrites the par_* method names to the serial
+// iterator forms and strips `use rayon::prelude::*;`; this
+// module provides the ThreadPool / ThreadPoolBuilder /
+// ThreadPoolBuildError types and the two free functions.
+//
+// Use: put this file in the output crate as `rayon.rt`,
+// declare `pub mod rayon;` in the crate root, and converted
+// `use rayon::ThreadPoolBuilder;` lines resolve here.
+// Thread count requests are accepted and ignored (serial);
+// code that sizes work by current_num_threads() sees 1.
+
+#[derive(Debug, Drop)]
+pub struct ThreadPoolBuildError;
+
+impl std::fmt::Display for ThreadPoolBuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "failed to build thread pool")
+    }
+}
+
+#[derive(Drop)]
+pub struct ThreadPool {
+    threads: usize,
+}
+
+impl ThreadPool {
+    pub fn install<F: FnOnce() -> R, R>(&self, f: F) -> R {
+        f()
+    }
+
+    pub fn current_num_threads(&self) -> usize {
+        1
+    }
+}
+
+#[derive(Drop)]
+pub struct ThreadPoolBuilder {
+    threads: usize,
+}
+
+impl ThreadPoolBuilder {
+    pub fn new() -> Self {
+        Self { threads: 0 }
+    }
+
+    pub fn num_threads(mut self, n: usize) -> Self {
+        self.threads = n;
+        self
+    }
+
+    pub fn build(self) -> Result<ThreadPool, ThreadPoolBuildError> {
+        Ok(ThreadPool {
+            threads: self.threads,
+        })
+    }
+}
+
+pub fn current_num_threads() -> usize {
+    1
+}
+
+pub fn max_num_threads() -> usize {
+    1
+}

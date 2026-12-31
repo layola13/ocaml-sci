@@ -1,4 +1,4 @@
-# usize/isize 类型位恢复：现状与转换器侧需求清单（2026-12-31）
+# usize/isize 类型位恢复：现状与转换器侧需求清单（2026-12-31，批5 已落地）
 
 本批只动垫片/探针层，不改转换器主逻辑
 （`r2r_convert.ml`/`r2r_print.ml` 并行批在动）。
@@ -63,3 +63,21 @@
 5. 恢复后验收：wall_usize_positions 转 probe 并绿；
    再抽 symplect3d 一个 usize 密集文件（如 bvh.rs）
    转换+rattle 编译作主体前哨。
+
+## 批5 落地（2026-12-31）
+
+- 类型位恢复：预扫描 post-pass 把类型位的 `usize`/`isize`
+  改写为占位类型 `__R2rUsize`/`__R2rIsize`（注入占位
+  struct 声明供 parser），打印器还原为 `usize`/`isize`。
+  覆盖字段/参数/返回/let/const/alias/泛型实参/闭包标注/
+  cast 位；`usize::MAX` 等关联路径不改写；字段名/函数名
+  位置不改写。真 `u64`/`i64` 不动。
+- `wall_usize_positions.rs` 转正为
+  `probes/probe27_usize_positions.rs`，转换+rattle 编译
+  运行通过（输出 `20 3 -2 3`）。
+- 整数后缀打印去重：`1i32` 不再印成 `1i32i32`；
+  `1.0_f32`/`28_u32` 下划线后缀预扫描规范化
+  （probe26）。
+- 未验：`usize::MIN/BITS` 关联常量（打印直通，MAX 已验）；
+  const 泛型位 `impl<const N: usize>` 的 rattle 对齐仍待
+  主体探针。

@@ -1,4 +1,4 @@
-# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明，2026-12-31）
+# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明 + 批5 首墙/rayon，2026-12-31）
 
 Rust 源码 → Rattle `.rt` 源码转换器。设计见
 `docs/rust2rattle-design.md`（OCaml 实现，复用 `lib/sla`
@@ -81,6 +81,31 @@ dune build lib/rust2rattle/rust2rattle.exe
    Drop——struct/enum derive 自动补 `Drop`（Copy/已有
    Drop/手写 Drop impl 除外），泛型参数自动补 `Drop`
    界，`impl Trait`/`dyn Trait` 自动补 `+ Drop`。
+   **首墙面（批5）**：整文 post-pass（blank 后扫描，
+   字符串/注释/char 字面量不误伤）——数值下划线后缀
+   `1.0_f32`/`28_u32` 规范化、整数后缀打印去重
+   （`1i32` 不再印 `1i32i32`）；`select` 保留字改名
+   `__r2r_select` 打印还原（语料 29 处）；`type _`
+   推断位（`Vec<_>`/`collect::<Vec<_>>()`/`Ok::<_, E>`/
+   `None::<T>`）占位类型回收；闭包引用元组参数
+   `|&(a, b)|`、重复 `_` 参数、元组模式尾 `..`；
+   struct/enum 模式 `..` 按文件内声明字段展开
+   （`Enum::Variant` 限定消歧，打印补野卡字段）；
+   usize/isize 全部类型位占位回收（字段/参数/返回/
+   let/const/泛型实参，见 shims/USIZE-ISIZE.md）；
+   元组字面量登记打印 `(a, b)`、元组解构 `.0`/`.1`、
+   方法 turbofish demangle（`collect::<Vec<_>>()`）；
+   const 不可求值（关联调用初始化）按 parser 报错点名
+   重试、原文捕获重发（glam 构造器改 const fn）；
+   inline `mod name { ... }` 提取递归转换再包回
+   （`pub(super) mod` 在模块文件内有效，crate 根
+   rattle 拒 pub(super)，与 Rust 同）。
+   **rayon 串行垫片（批5）**：`par_iter`/`par_iter_mut`/
+   `into_par_iter`/`find_map_first` 改串行迭代形，
+   `use rayon::prelude::*` 剥离登记，ThreadPool/
+   Builder/install/current|max_num_threads 由
+   `shims/rayon.rt` 骨架提供（普查 shims/RAYON-CENSUS.md；
+   par_chunks 等不在面内响亮拒）。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -128,27 +153,32 @@ derive 登记 + type alias + const。批2：20 cfg 求值/属性
 （include_str/未知 env）。批4：24 trait 全形（超界/
 关联类型/泛型默认方法/impl Trait/?Sized/dyn）、
 25 unit/tuple struct/From impl/关联常量/mut 参数。
+批5：26 数值后缀/select、27 usize/isize 类型位
+（wall 转正）、28 type _/闭包/模式 `..`、29 const
+原文/inline mod、30 rayon 串行面。探针 19/19 +
+负探针 7/7（2026-12-31）。
 
 ## 已知差距（symplect3d 首墙普查，2026-12-31）
 
-顶层 `src/*.rs` 51 文件逐个转换：首批 1 个整文件通过
-（camera.rs），批2 后 5/51、含子目录 9/70，批3/4 后 5/51、10/70（批4 首墙继续后移：?Sized/trait/impl Trait 类清零）（新增 device/
-lib/material/refraction/scenes/mod + soft_tissue 三件）。
-首批首墙分类（每文件只记第一堵；批2 已清 cfg/属性/可见性
-三类，余墙见各批）：
+顶层 `src/*.rs` 51 文件逐个转换：首批 1/51，批2 后
+5/51、9/70，批3/4 后 5/51、10/70，**批5 后 14/51、
+20/70**（新增 balloon/foliage/hdr/medium/qa/sampling/
+sdf/snow/strand + qa/parity）。每文件只记第一堵墙；
+批5 清掉的类：数值下划线后缀、type _ 推断位、闭包
+引用元组参数、struct/enum 模式 `..`、const 不可
+求值、inline mod、select 保留字、rayon use、
+usize/isize 类型位。
 
-- （批2-4 已清）cfg 求值、属性面、可见性、宏面、trait
-  声明/?Sized/impl Trait 首墙。
-- 数值字面量下划线后缀 `1.0_f32`/`1_u32`（~9 文件首墙）、
-  `type _` 推断位（~7）、闭包元组参数（~5）、const
-  不可求值（~3）、inline mod（2）等 parser 缺口为当前首墙。
-- 未知 crate use：rayon（串行垫片待做）、pollster/wgpu
-  （排除口径）、`symplect3d::` 自引用（bin 侧 crate 名映射）。
-- 数值字面量下划线后缀 `1.0_f32`、闭包元组参数、
-  `?Sized` 界、struct pattern `..`、`type _` 推断位、
-  泛型关联调用等 parser 缺口（各 1-2）。
-- 类型面丢失：usize/isize 仅 cast 站点按行恢复；参数/字段/
-  返回位 usize 仍印 u64（探针已避开，主体转换前须补）；
-  char→u32、String/&str 已区分（pstr）。
-- `vec![...]` 被 parser 脱糖为块表达式（可编译，未回糖）；
-  迭代器链/泛型单态化/dyn 分发是主体墙（见 CENSUS）。
+剩余首墙（50 文件，按类）：泛型/关联调用形
+（`expected ')' found '<'` 等 ~8）、`symplect3d::`
+自引用 use（3，bin 侧 crate 名映射）、let-else
+模式（2）、闭包数组/`&&` 参数模式（4）、数组长度
+const 表达式/跨模块 const（~5）、`Box<dyn .. + ..>`
+多界（1）、match 或模式/结构体模式（2）、复合赋值
+`&=`/`/=`/`*=` 形（3）、其余各 1（union、fn 类型、
+const 泛型实参 `walk::<true>`、include_str/bytes
+排除面、pollster/wgpu 排除面、test 文件）。
+类型面残差：char→u32；元组字面量登记是启发式
+（字段值位 `x: (1, 2)` 不登记）；模式重命名 binder
+（`x: a`）映射丢失。`vec![...]` 脱糖块未回糖；
+迭代器链/泛型单态化/dyn 分发是主体墙（见 CENSUS）。

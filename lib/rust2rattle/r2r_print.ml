@@ -91,6 +91,31 @@ type registry = {
   let_types : (int * string, string) Hashtbl.t;
   usize_cast_lines : (int, int) Hashtbl.t;
   isize_cast_lines : (int, int) Hashtbl.t;
+  (* verbatim const declarations by name (batch 5): consts
+     the parser cannot const-evaluate (assoc-call / aggregate
+     initializers) are placeholder-declared for the parser
+     and re-emitted verbatim *)
+  const_verbatim : (string, string) Hashtbl.t;
+  (* inline [mod name { ... }] blocks extracted by the
+     pre-scan: (visibility text, name, inner source, line);
+     the driver converts the inner source recursively and
+     appends the wrapped module to [macro_items] *)
+  inline_mods : (string * string * string * int) list ref;
+  (* lines holding a tuple-pattern destructure: generated
+     [__sla_destr]/[__sla_pat_bind] index expressions on
+     these lines are tuple field accesses [.0]/[.1] in
+     Rattle (tuples cannot be indexed there), while array
+     pattern destructures keep [[0]] indexing *)
+  tuple_destr_lines : (int, unit) Hashtbl.t;
+  (* [Ok::<T, E>(] / [Err::<T, E>(] turbofish ctor texts by
+     line, in source order: the parser rejects the form, so
+     the pre-scan rewrites it to a placeholder call and the
+     printer restores the written turbofish *)
+  turbo_ctor_lines : (int, string list ref) Hashtbl.t;
+  (* tuple literals [(a, b)] by line, counted: the AST
+     records them as array literals, so the printer needs
+     the pre-scan count to print [(a, b)] over [[a, b]] *)
+  tuple_lit_lines : (int, int) Hashtbl.t;
 }
 
 let make_registry () =
@@ -122,13 +147,24 @@ let make_registry () =
     unit_ctor_lines = Hashtbl.create 16;
     let_types = Hashtbl.create 16;
     usize_cast_lines = Hashtbl.create 16;
-    isize_cast_lines = Hashtbl.create 16 }
+    isize_cast_lines = Hashtbl.create 16;
+    const_verbatim = Hashtbl.create 8;
+    inline_mods = ref [];
+    tuple_destr_lines = Hashtbl.create 16;
+    turbo_ctor_lines = Hashtbl.create 8;
+    tuple_lit_lines = Hashtbl.create 16 }
 
 (* enum variant shapes from the program being printed:
    (enum, variant) -> is_struct_variant.  The AST pattern node
    carries binding names only, so the printer needs the decl
    to choose [Rect { w, h }] over [Rect(w, h)]. *)
 let variant_struct : (string * string, bool) Hashtbl.t =
+  Hashtbl.create 32
+
+(* struct-variant field names, for filling pattern fields
+   the AST dropped ([E::V { x, .. }] binds only [x]; Rattle
+   patterns must name every field or use [..]) *)
+let variant_fields : (string * string, string list) Hashtbl.t =
   Hashtbl.create 32
 
 let current_registry : registry option ref = ref None
@@ -174,7 +210,15 @@ and ty_str span = function
          handled at Box/Ref below).  [__R2rImplTraitN] is a
          pre-scan placeholder for an impl-Trait type with
          associated bindings/bounds. *)
-      if name = "Arguments" && not (Hashtbl.mem declared_types name)
+      (* batch-5 placeholder types: the pre-scan rewrites
+         [usize]/[isize]/[_] in type positions to placeholder
+         struct names the parser accepts (its prim types
+         erase usize->u64, isize->i64 and reject [_]);
+         restore the written type here *)
+      if name = "__R2rUsize" then "usize"
+      else if name = "__R2rIsize" then "isize"
+      else if name = "__R2rInfer" then "_"
+      else if name = "Arguments" && not (Hashtbl.mem declared_types name)
       then "std::fmt::Arguments"
       else if
         String.length name > 8 && String.sub name 0 8 = "__BtDyn_"
@@ -194,6 +238,10 @@ and ty_str span = function
   | Refcell_ty elem -> Printf.sprintf "RefCell<%s>" (ty_str span elem)
   | Rc_ty (kind, elem) ->
       Printf.sprintf "%s<%s>" (rc_kind_name kind) (ty_str span elem)
+  | Generic_ty ("__SlaTuple", args) ->
+      (* parser tuple type: restore [(A, B)] *)
+      Printf.sprintf "(%s)"
+        (String.concat ", " (List.map (ty_str span) args))
   | Generic_ty (name, args) ->
       Printf.sprintf "%s<%s>" name
         (String.concat ", " (List.map (ty_str span) args))
@@ -272,10 +320,54 @@ let rec expr_str ind prec (e : expr) : string =
   let wrap p s = if p < prec then "(" ^ s ^ ")" else s in
   match e.edesc with
   | Int_lit (lexeme, suffix) ->
-      lexeme
-      ^ (match suffix with
-         | Some p -> prim_name p
-         | None -> "")
+      (* the lexeme already carries the written suffix
+         ([1i32], [0x3f33_0000u32]); appending [prim_name]
+         again produced [1i32i32].  Strip a trailing suffix
+         spelling (with optional underscore) and re-emit the
+         canonical one; [usize]/[isize] suffixes erase to
+         u64/i64 in the AST, so keep the written spelling
+         when the lexeme has it. *)
+      (match suffix with
+       | None -> lexeme
+       | Some p ->
+           let spellings =
+             [ "usize"; "isize"; "u128"; "i128"; "u64"; "i64";
+               "u32"; "i32"; "u16"; "i16"; "u8"; "i8" ]
+           in
+           let strip_suffix s =
+             let n = String.length s in
+             List.fold_left
+               (fun acc suf ->
+                  match acc with
+                  | Some _ -> acc
+                  | None ->
+                      let m = String.length suf in
+                      if
+                        n > m
+                        && String.sub s (n - m) m = suf
+                        && (let c = s.[n - m - 1] in
+                            (c >= '0' && c <= '9')
+                            || (c >= 'a' && c <= 'f')
+                            || (c >= 'A' && c <= 'F') || c = '_')
+                      then
+                        let base = String.sub s 0 (n - m) in
+                        let base =
+                          if
+                            String.length base > 0
+                            && base.[String.length base - 1] = '_'
+                          then
+                            String.sub base 0
+                              (String.length base - 1)
+                          else base
+                        in
+                        Some (base, suf)
+                      else None)
+               None spellings
+           in
+           (match strip_suffix lexeme with
+            | Some (base, ("usize" | "isize" as suf)) -> base ^ suf
+            | Some (base, _) -> base ^ prim_name p
+            | None -> lexeme ^ prim_name p))
   | Float_lit (f, suffix) ->
       float_str f
       ^ (match suffix with
@@ -286,6 +378,34 @@ let rec expr_str ind prec (e : expr) : string =
   | Bool_lit b -> if b then "true" else "false"
   | Ident name -> name
   | Call ("__r2r_none_str", []) -> "None::<&str>"
+  | Call ("__r2r_turbo_none", []) ->
+      (match !current_registry with
+       | Some reg ->
+           (match
+              Hashtbl.find_opt reg.turbo_ctor_lines e.espan.line
+            with
+            | Some ({ contents = text :: rest } as queue) ->
+                queue := rest;
+                text
+            | _ -> "None")
+       | None -> "None")
+  | Call (("__r2r_ok" | "__r2r_err") as placeholder, args) ->
+      (* [Ok::<T, E>(x)] placeholder: restore written text *)
+      let head =
+        match !current_registry with
+        | Some reg ->
+            (match
+               Hashtbl.find_opt reg.turbo_ctor_lines e.espan.line
+             with
+             | Some ({ contents = text :: rest } as queue) ->
+                 queue := rest;
+                 text
+             | _ ->
+                 if placeholder = "__r2r_ok" then "Ok" else "Err")
+        | None -> if placeholder = "__r2r_ok" then "Ok" else "Err"
+      in
+      Printf.sprintf "%s(%s)" head
+        (String.concat ", " (List.map (expr_str ind 0) args))
   | Call ("__sla_range", [ lo; hi ]) ->
       (* range expression in value position *)
       (match hi.edesc with
@@ -340,26 +460,62 @@ let rec expr_str ind prec (e : expr) : string =
       in
       wrap 0 s
   | Array_lit elems ->
-      Printf.sprintf "[%s]"
-        (String.concat ", " (List.map (expr_str ind 0) elems))
+      let is_tuple =
+        match !current_registry with
+        | Some reg ->
+            (match
+               Hashtbl.find_opt reg.tuple_lit_lines e.espan.line
+             with
+             | Some count when count > 0 ->
+                 Hashtbl.replace reg.tuple_lit_lines e.espan.line
+                   (count - 1);
+                 true
+             | _ -> false)
+        | None -> false
+      in
+      if is_tuple then
+        Printf.sprintf "(%s)"
+          (String.concat ", " (List.map (expr_str ind 0) elems))
+      else
+        Printf.sprintf "[%s]"
+          (String.concat ", " (List.map (expr_str ind 0) elems))
   | Array_repeat (v, n) ->
       Printf.sprintf "[%s; %d]" (expr_str ind 0 v) n
   | Index (target, idx) ->
       let tuple_field =
         match idx.edesc with
         | Int_lit (lexeme, None) ->
-            (match !current_registry with
-             | Some reg ->
-                 (match
-                    Hashtbl.find_opt reg.tuple_access_lines
-                      e.espan.line
-                  with
-                  | Some n when n > 0 ->
-                      Hashtbl.replace reg.tuple_access_lines
-                        e.espan.line (n - 1);
-                      Some lexeme
-                  | _ -> None)
-             | None -> None)
+            (* generated tuple-pattern destructure binds:
+               Rattle tuples take [.0], not [[0]] *)
+            let destr_tuple =
+              match target.edesc with
+              | Ident name ->
+                  (String.length name > 11
+                   && String.sub name 0 11 = "__sla_destr")
+                  || (String.length name > 14
+                      && String.sub name 0 14 = "__sla_pat_bind")
+              | _ -> false
+            in
+            if
+              destr_tuple
+              && (match !current_registry with
+                  | Some reg ->
+                      Hashtbl.mem reg.tuple_destr_lines e.espan.line
+                  | None -> false)
+            then Some lexeme
+            else
+              (match !current_registry with
+               | Some reg ->
+                   (match
+                      Hashtbl.find_opt reg.tuple_access_lines
+                        e.espan.line
+                    with
+                    | Some n when n > 0 ->
+                        Hashtbl.replace reg.tuple_access_lines
+                          e.espan.line (n - 1);
+                        Some lexeme
+                    | _ -> None)
+               | None -> None)
         | _ -> None
       in
       (match tuple_field with
@@ -399,9 +555,68 @@ let rec expr_str ind prec (e : expr) : string =
   | Field (target, fname) ->
       Printf.sprintf "%s.%s" (expr_str ind 11 target) fname
   | Method_call (recv, mname, args) ->
+      (* [select] is a parser reserved word; the pre-scan
+         renames it to [__r2r_select] and we restore it.
+         Method turbofish arrives mangled into the name
+         ([collect<vec_i32>], [sum<u64>],
+         [collect<vec___R2rInfer>]); demangle to
+         [collect::<Vec<i32>>()] form. *)
+      let mname =
+        if mname = "__r2r_select" then "select" else mname
+      in
+      let mname =
+        match String.index_opt mname '<' with
+        | Some k
+          when String.length mname > k + 1
+               && mname.[String.length mname - 1] = '>' ->
+            let base = String.sub mname 0 k in
+            let mangled =
+              String.sub mname (k + 1)
+                (String.length mname - k - 2)
+            in
+            let rec demangle s =
+              let starts p =
+                String.length s >= String.length p
+                && String.sub s 0 (String.length p) = p
+              in
+              let rest p =
+                String.sub s (String.length p)
+                  (String.length s - String.length p)
+              in
+              if starts "vec_" then
+                "Vec<" ^ demangle (rest "vec_") ^ ">"
+              else if starts "option_" then
+                "Option<" ^ demangle (rest "option_") ^ ">"
+              else if starts "box_" then
+                "Box<" ^ demangle (rest "box_") ^ ">"
+              else if starts "__SlaTuple__" then
+                let parts =
+                  String.split_on_char '_' (rest "__SlaTuple__")
+                in
+                "("
+                ^ String.concat ", " (List.map demangle parts)
+                ^ ")"
+              else if s = "__R2rInfer" then "_"
+              else if s = "__R2rUsize" then "usize"
+              else if s = "__R2rIsize" then "isize"
+              else if s = "ptr" then "String"
+              else s
+            in
+            base ^ "::<" ^ demangle mangled ^ ">"
+        | _ -> mname
+      in
       Printf.sprintf "%s.%s(%s)" (expr_str ind 11 recv) mname
         (String.concat ", " (List.map (expr_str ind 0) args))
   | Assoc_call (tname, fname, args) ->
+      let fname =
+        if fname = "__r2r_select" then "select" else fname
+      in
+      let tname =
+        match tname with
+        | "__R2rUsize" -> "usize"
+        | "__R2rIsize" -> "isize"
+        | _ -> tname
+      in
       (* associated constants (Vec3::ZERO, Vec3::X) parse as
          zero-arg assoc calls; restore the bare path *)
       let is_const_name =
@@ -549,8 +764,36 @@ and pattern_str (p : pattern) : string =
         | Some true -> true
         | _ -> false
       then
+        let filled =
+          match Hashtbl.find_opt variant_fields (ename, vname) with
+          | Some fields ->
+              (* [_] binders in [names] are wildcard fields
+                 ([area: _] records binder [_]); map them to
+                 the missing fields in order, then append any
+                 still-missing fields as [f: _] *)
+              let missing =
+                List.filter
+                  (fun f -> not (List.mem f names)) fields
+              in
+              let missing = ref missing in
+              let mapped =
+                List.map
+                  (fun nm ->
+                     if nm = "_" then
+                       match !missing with
+                       | f :: rest ->
+                           missing := rest;
+                           f ^ ": _"
+                       | [] -> nm
+                     else nm)
+                  names
+              in
+              mapped
+              @ List.map (fun f -> f ^ ": _") !missing
+          | None -> names
+        in
         Printf.sprintf "%s::%s { %s }" ename vname
-          (String.concat ", " names)
+          (String.concat ", " filled)
       else
         Printf.sprintf "%s::%s(%s)" ename vname
           (String.concat ", " names)
@@ -757,10 +1000,13 @@ let decl_str reg (d : decl) : string option =
   match d with
   | Func f -> Some (func_str 0 reg f No_self)
   | Struct s
-    when String.length s.sname > 14
-         && String.sub s.sname 0 14 = "__R2rImplTrait" ->
+    when (String.length s.sname > 14
+          && String.sub s.sname 0 14 = "__R2rImplTrait")
+         || List.mem s.sname
+              [ "__R2rUsize"; "__R2rIsize"; "__R2rInfer" ] ->
       (* pre-scan placeholder declaration for an impl-Trait
-         type; the verbatim text prints at use sites *)
+         type or a usize/isize/[_] type position; the
+         written type prints at use sites *)
       None
   | Struct s ->
       if s.sunion then
@@ -1149,11 +1395,18 @@ let decl_str reg (d : decl) : string option =
                trait_part target where_clause
                (String.concat "\n\n" methods))
   | Const c ->
-      Some
-        (attrs_line reg 0 c.cspan.line
-         ^ Printf.sprintf "%sconst %s: %s = %s;"
-             (pub_prefix reg c.cname) c.cname (ty_str c.cspan c.cty)
-             (expr_str 0 0 c.cvalue))
+      (match Hashtbl.find_opt reg.const_verbatim c.cname with
+       | Some text ->
+           (* placeholder-declared for the parser; re-emit the
+              written declaration (visibility included) *)
+           Some (attrs_line reg 0 c.cspan.line ^ text)
+       | None ->
+           Some
+             (attrs_line reg 0 c.cspan.line
+              ^ Printf.sprintf "%sconst %s: %s = %s;"
+                  (pub_prefix reg c.cname) c.cname
+                  (ty_str c.cspan c.cty)
+                  (expr_str 0 0 c.cvalue)))
   | Type_alias a ->
       Some
         (attrs_line reg 0 a.aspan.line
@@ -1205,6 +1458,7 @@ let print_program reg (prog : program) : string =
        | _ -> ())
     prog.decls;
   Hashtbl.clear variant_struct;
+  Hashtbl.clear variant_fields;
   List.iter
     (fun d ->
        match d with
@@ -1212,7 +1466,11 @@ let print_program reg (prog : program) : string =
            List.iter
              (fun v ->
                 Hashtbl.replace variant_struct (e.ename, v.vname)
-                  (v.vfields <> [] && not v.vtuple))
+                  (v.vfields <> [] && not v.vtuple);
+                if v.vfields <> [] && not v.vtuple then
+                  Hashtbl.replace variant_fields
+                    (e.ename, v.vname)
+                    (List.map fst v.vfields))
              e.evariants
        | _ -> ())
     prog.decls;
