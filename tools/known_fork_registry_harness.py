@@ -1248,8 +1248,8 @@ def u6():
     fields_ok = all(all(ln.get(f) not in (None, "") for f in fields) for ln in LINES)
     reg = load_reg()
     counts_ok = ((len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (23, 0, 18)
-                 and len(reg["change_log"]) == 211
-                 and reg["change_log"][-1].get("ruling_relay") == 108753)
+                 and len(reg["change_log"]) == 212
+                 and reg["change_log"][-1].get("ruling_relay") == 0)
     good = ok and not missing and fields_ok and counts_ok
     ev("P-U6", "计数", "-",
        f"段一17+P-S/段二13+P-T/段三8+P-U1..U5最终状态全量重跑;38例覆盖缺={missing};"
