@@ -1,9 +1,23 @@
-// png shim (rust2rattle batch 8B, 2026-12-31; draft from the
-// assembly trial, compiled+run verified there and by probe41).
-// WARNING: IDAT is stored (uncompressed) DEFLATE -- valid PNG,
-// pixel/decode-equivalent, NOT byte-equivalent to the png crate.
-// Acceptance caliber (pixel vs byte equivalence) is undecided;
-// see shims/PNG-CRC-CENSUS.md and docs/rust2rattle-assembly.md.
+// png shim (rust2rattle batch 8B; link route 2026-12-31).
+// Third-party link ruling: the DEFLATE body is no longer
+// hand-written stored blocks -- it is linked from the
+// system zlib through the single C point in
+// shims/png_zlib_shim.c (unsafe extern "C" below, so any
+// program using this shim needs the rattle imports ->
+// cc image -> link --image pipeline; assemble.sh and
+// probes/run_probes.sh do this).  Chunk layout, row
+// filters and CRC stay here.
+//
+// Byte-shape honesty: default filter is Sub and the
+// zlib stream is level 1 (Z_BEST_SPEED), matching the
+// png crate's defaults in shape (FilterType::Sub +
+// Compression::Fast).  It is NOT byte-identical to the
+// png crate: Fast there is fdeflate, whose match search
+// and Huffman emission differ from zlib's, and no
+// original binary / rustc reference exists locally to
+// claim 1:1 against.  Pixel/decode equivalence holds;
+// see docs/rust2rattle-thirdparty-link.md.
+//
 // Corpus surface (symplect3d src/, encode-only, no decode):
 //   png::Encoder::new(writer, width, height)   render.rs/hdr.rs/motion.rs
 //   encoder.set_color(png::ColorType::Rgb() | Grayscale)
@@ -21,16 +35,26 @@
 // enums below use tuple variants `Rgb()` to match converted code.
 // If the converter later prints bare variants, drop the ().
 //
-// Encoding: valid PNG, stored (uncompressed) DEFLATE blocks inside
-// zlib/IDAT + Adler-32; per-row filter applied as set (default
-// Paeth -- decode-equivalent to png crate's adaptive default, NOT
-// byte-identical: png crate compresses, this draft does not).
-// Byte-identical PNG output would need a real DEFLATE matching
-// flate2/miniz defaults -- decision for acceptance, see census.
-// Use: multi-crate .rti (recommended, docs/rust2rattle-assembly.md)
-// or `pub mod png;` in crate root with this file as png.rt.
+// Unsupported surface fails loudly in finish(), never
+// silently downgrades: Adaptive filter (png crate picks
+// per row; corpus never sets it), sub-byte depths
+// One/Two/Four, Indexed color (needs PLTE).  A zlib
+// failure likewise returns EncodingError; there is no
+// stored-block fallback.
 
 use std::io::Write;
+
+unsafe extern "C" {
+    // shims/png_zlib_shim.c: complete zlib stream at the
+    // given level, byte count or a negative error code.
+    fn r2r_png_zlib_deflate(
+        input: *const u8,
+        input_len: i64,
+        out: *mut u8,
+        out_cap: i64,
+        level: i64,
+    ) -> i64;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorType {
@@ -153,7 +177,7 @@ impl<W: Write + Drop> Encoder<W> {
             height,
             color: ColorType::Rgb(),
             depth: BitDepth::Eight(),
-            filter: FilterType::Paeth(),
+            filter: FilterType::Sub(),
             srgb_intent: None,
         }
     }
@@ -207,6 +231,15 @@ impl<W: Write + Drop> Writer<W> {
 
     pub fn finish(mut self) -> Result<(), EncodingError> {
         let enc = &self.encoder;
+        if depth_bits(enc.depth) < 8 {
+            return Err(err("png sub-byte bit depth not supported by link shim"));
+        }
+        if matches!(enc.color, ColorType::Indexed()) {
+            return Err(err("png indexed color not supported by link shim"));
+        }
+        if matches!(enc.filter, FilterType::Adaptive()) {
+            return Err(err("png adaptive filter not supported by link shim"));
+        }
         let bpp = channels(enc.color) * (depth_bits(enc.depth) as usize / 8);
         let row_bytes = enc.width as usize * bpp;
         if self.image.len() != row_bytes * enc.height as usize {
@@ -228,7 +261,7 @@ impl<W: Write + Drop> Writer<W> {
             push_chunk(&mut out, *kind, data);
         }
         let filtered = filter_rows(&self.image, row_bytes, bpp, enc.filter);
-        let idat = zlib_stored(&filtered);
+        let idat = zlib_deflate_link(&filtered)?;
         push_chunk(&mut out, *b"IDAT", &idat);
         push_chunk(&mut out, *b"IEND", &[]);
         self.encoder
@@ -269,7 +302,7 @@ fn filter_rows(image: &[u8], row_bytes: usize, bpp: usize, filter: FilterType) -
         FilterType::Up() => 2,
         FilterType::Avg() => 3,
         FilterType::Paeth() => 4,
-        FilterType::Adaptive() => 4,
+        FilterType::Adaptive() => 1, // unreachable: finish() rejects Adaptive
     };
     let mut out: Vec<u8> = Vec::new();
     let rows = image.len() / row_bytes;
@@ -297,29 +330,25 @@ fn filter_rows(image: &[u8], row_bytes: usize, bpp: usize, filter: FilterType) -
     out
 }
 
-fn zlib_stored(data: &[u8]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_slice(&[0x78, 0x01]);
-    let mut offset = 0;
-    loop {
-        let remaining = data.len() - offset;
-        let take = if remaining > 65535 { 65535 } else { remaining };
-        let last = offset + take >= data.len();
-        out.push(if last { 1 } else { 0 });
-        out.extend_from_slice(&(take as u16).to_le_bytes());
-        out.extend_from_slice(&(!(take as u16)).to_le_bytes());
-        out.extend_from_slice(&data[offset..offset + take]);
-        offset += take;
-        if last {
-            break;
-        }
+fn zlib_deflate_link(data: &[u8]) -> Result<Vec<u8>, EncodingError> {
+    // Capacity: zlib's bound is roughly len + len/8 + slack
+    // for incompressible data; 2*len + 1024 is generous and
+    // the C side still checks and fails loudly (-4) rather
+    // than truncating if it ever falls short.
+    let cap = data.len() * 2 + 1024;
+    let mut out: Vec<u8> = vec![0; cap];
+    let produced = unsafe {
+        r2r_png_zlib_deflate(
+            data.as_ptr(),
+            data.len() as i64,
+            out.as_mut_ptr(),
+            cap as i64,
+            1, // Z_BEST_SPEED, png Compression::Fast analog
+        )
+    };
+    if produced < 0 {
+        return Err(err("png zlib deflate link failed"));
     }
-    let mut a: u32 = 1;
-    let mut b: u32 = 0;
-    for &byte in data.iter() {
-        a = (a + byte as u32) % 65521;
-        b = (b + a) % 65521;
-    }
-    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
-    out
+    out.truncate(produced as usize);
+    Ok(out)
 }

@@ -12,6 +12,15 @@
 #   RATTLE_STD_PREBUILT  dir with the 7 prebuilt std crates
 #                        (.rti/.rtc/.rtg/.rts sets, required)
 #   PROBE_WORK           scratch dir (default: mktemp -d)
+#   CC                   C compiler for the png link image
+#                        (default cc; needs zlib, -lz)
+#
+# Probes declaring `pub mod png;` use the link pipeline
+# instead of `rattle build`: the png shim's DEFLATE body
+# is an unsafe extern "C" call into system zlib
+# (shims/png_zlib_shim.c), and foreign code requires
+# imports -> cc image -> link --image.  Missing cc/zlib
+# fails the probe loudly; there is no stored fallback.
 set -u
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -40,6 +49,58 @@ build_and_run() {
         std="$P/std.rti,core,access,alloc,global,heap,os" \
         "$name=$work/$name.rt,core,std" \
         >"$work/$name.build.log" 2>&1
+}
+
+# Link pipeline for foreign-code (png/zlib) probes:
+# five-piece crate, imports object naming the foreign
+# symbols, system cc links image with the C shim + -lz,
+# rattle link --image embeds it (final binary then
+# dynamically needs libz.so.1 at runtime).
+build_and_run_link() {
+    name=$1
+    ifaces="--interface $P/core.rti --interface $P/os.rti --interface $P/global.rti --interface $P/access.rti --interface $P/alloc.rti --interface $P/heap.rti --interface $P/std.rti"
+    cifaces="--codegen-interface $P/core.rtc --codegen-interface $P/os.rtc --codegen-interface $P/global.rtc --codegen-interface $P/access.rtc --codegen-interface $P/alloc.rtc --codegen-interface $P/heap.rtc --codegen-interface $P/std.rtc"
+    # shellcheck disable=SC2086
+    "$RATTLE" interface --crate-name "$name" \
+        --library-crates core,os,global,access,alloc,heap,std \
+        $ifaces $cifaces \
+        --output "$work/$name.rti" "$work/$name.rt" \
+        >"$work/$name.build.log" 2>&1 || return 1
+    # shellcheck disable=SC2086
+    "$RATTLE" codegen-interface --crate-name "$name" \
+        --library-crates core,os,global,access,alloc,heap,std \
+        $ifaces $cifaces \
+        --output "$work/$name.rtc" "$work/$name.rt" \
+        >>"$work/$name.build.log" 2>&1 || return 1
+    # shellcheck disable=SC2086
+    "$RATTLE" bodies --crate-name "$name" \
+        --library-crates core,os,global,access,alloc,heap,std \
+        $ifaces $cifaces \
+        --output "$work/$name.rtb" "$work/$name.rt" \
+        >>"$work/$name.build.log" 2>&1 || return 1
+    "$RATTLE" export --crate-name "$name" \
+        --output "$work/$name.rtg" "$work/$name.rtb" \
+        >>"$work/$name.build.log" 2>&1 || return 1
+    "$RATTLE" object --crate-name "$name" \
+        --output "$work/$name.rts" "$work/$name.rtb" \
+        "$P/core.rtg" "$P/os.rtg" "$P/global.rtg" "$P/access.rtg" \
+        "$P/alloc.rtg" "$P/heap.rtg" "$P/std.rtg" \
+        >>"$work/$name.build.log" 2>&1 || return 1
+    "$RATTLE" imports --crate-name "$name" \
+        --output "$work/$name.imports.o" "$work/$name.rts" \
+        "$P/core.rts" "$P/os.rts" "$P/global.rts" "$P/access.rts" \
+        "$P/alloc.rts" "$P/heap.rts" "$P/std.rts" \
+        >>"$work/$name.build.log" 2>&1 || return 1
+    "${CC:-cc}" -O2 -o "$work/$name.image" \
+        "$work/$name.imports.o" \
+        "$here/../shims/png_zlib_shim.c" -lpthread -lz \
+        >>"$work/$name.build.log" 2>&1 || return 1
+    "$RATTLE" link --crate-name "$name" \
+        --output "$work/$name.bin" --unproved \
+        --image "$work/$name.image" "$work/$name.rts" \
+        "$P/core.rts" "$P/os.rts" "$P/global.rts" "$P/access.rts" \
+        "$P/alloc.rts" "$P/heap.rts" "$P/std.rts" \
+        >>"$work/$name.build.log" 2>&1
 }
 
 for rs in "$here"/probe*.rs; do
@@ -109,7 +170,12 @@ for rt in "$here"/probe*.rt; do
     cp "$here/../shims/rayon.rt" "$work/rayon.rt"
     cp "$here/../shims/png.rt" "$work/png.rt"
     cp "$here/../shims/crc32fast.rt" "$work/crc32fast.rt"
-    if ! build_and_run "$name"; then
+    if grep -q '^pub mod png;' "$work/$name.rt"; then
+        build_fn=build_and_run_link
+    else
+        build_fn=build_and_run
+    fi
+    if ! "$build_fn" "$name"; then
         echo "FAIL $name: rattle build failed"
         cat "$work/$name.build.log"
         fail=$((fail + 1))

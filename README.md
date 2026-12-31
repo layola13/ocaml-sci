@@ -70,6 +70,14 @@ ocaml-sci/
 - 规格源头：sci 仓 `docs/design.md` / `docs/errorcode.md` / `docs/ebnf.md`，
   sala 仓 `content/03_sa_asm`（模型/语法/流水线/诊断）
 
+## 第三方 crates 原则（rust2rattle，用户裁定 2026-12-31）
+
+第三方 crates 尽量用 link，不重复造轮子：走 C 原生库
+`extern "C"` 或预编译 `.rti`，不手写垫片硬扛等价；
+完全通才才开源建独立仓库。评估与落地（png link zlib
+等）见 `docs/rust2rattle-thirdparty-link.md` 与
+`lib/rust2rattle/README.md`。
+
 ## 许可
 
 Apache License 2.0（与 sci 一致）。派生作品须保留原作名 “SA (safe asm,

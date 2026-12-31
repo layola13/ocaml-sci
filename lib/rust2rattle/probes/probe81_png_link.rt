@@ -1,0 +1,106 @@
+// Probe 81 (third-party link route, direct .rt): png
+// shim DEFLATE body linked from system zlib via
+// shims/png_zlib_shim.c (single C point), default filter
+// Sub (png crate default shape).  Checks: zlib header
+// 78 01 (level 1), first DEFLATE block BTYPE != 0 (not
+// stored), IDAT smaller than the raw filtered rows for a
+// gradient, Adaptive filter rejected loudly, and a
+// 16-bit grayscale encode succeeds.  Byte shape is
+// zlib's, NOT byte-identical to png+fdeflate; see
+// docs/rust2rattle-thirdparty-link.md.  Needs the
+// imports -> cc image (-lz) -> link --image pipeline;
+// run_probes.sh selects it for png-mod probes.
+pub mod png;
+
+fn encode_gradient() -> Vec<u8> {
+    let width = 16;
+    let height = 8;
+    let mut pixels: Vec<u8> = Vec::new();
+    let mut y = 0;
+    while y < height {
+        let mut x = 0;
+        while x < width {
+            pixels.push((x * 16) as u8);
+            pixels.push((y * 32) as u8);
+            pixels.push(((x + y) * 8) as u8);
+            x += 1;
+        }
+        y += 1;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgb());
+        encoder.set_depth(png::BitDepth::Eight());
+        // no set_filter: default must be Sub
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+    }
+    out
+}
+
+fn main() {
+    let out = encode_gradient();
+    // walk chunks to the IDAT payload
+    let mut pos = 8;
+    let mut idat_len = 0;
+    let mut idat_at = 0;
+    while pos + 8 <= out.len() {
+        let len = u32::from_be_bytes([
+            out[pos],
+            out[pos + 1],
+            out[pos + 2],
+            out[pos + 3],
+        ]) as usize;
+        if out[pos + 4] == 73
+            && out[pos + 5] == 68
+            && out[pos + 6] == 65
+            && out[pos + 7] == 84
+        {
+            idat_len = len;
+            idat_at = pos + 8;
+            break;
+        }
+        pos += 12 + len;
+    }
+    let zlib_hdr_ok =
+        out[idat_at] == 0x78 && out[idat_at + 1] == 0x01;
+    let btype = (out[idat_at + 2] >> 1) & 3;
+    let raw_rows = 8 * (1 + 16 * 3);
+    println!(
+        "{} {} {} {} {}",
+        out.len(),
+        idat_len,
+        zlib_hdr_ok as i32,
+        btype,
+        (idat_len < raw_rows) as i32
+    );
+
+    // Adaptive must fail loudly, not silently downgrade.
+    let mut sink: Vec<u8> = Vec::new();
+    let adaptive_err = {
+        let mut encoder = png::Encoder::new(&mut sink, 1, 1);
+        encoder.set_color(png::ColorType::Rgb());
+        encoder.set_depth(png::BitDepth::Eight());
+        encoder.set_filter(png::FilterType::Adaptive());
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[1, 2, 3]).unwrap();
+        writer.finish().is_err()
+    };
+    println!("{}", adaptive_err as i32);
+
+    // 16-bit grayscale (motion.rs shape) still encodes.
+    let mut gray: Vec<u8> = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut gray, 2, 2);
+        encoder.set_color(png::ColorType::Grayscale());
+        encoder.set_depth(png::BitDepth::Sixteen());
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[0, 0, 0, 128, 255, 255, 0, 64])
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    println!("{}", gray.len());
+}

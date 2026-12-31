@@ -66,3 +66,16 @@ python zlib 独立解码 IDAT + 逐 chunk CRC 核对通过，
 Paeth 行字节与手算一致；IHDR CRC 与 crc32fast 垫片互核一致。
 收仓后 probe41（direct .rt）常驻验证 crc 校验值 + png
 签名/IHDR CRC/IEND 结构。
+
+## 更新（2026-12-31，第三方 link 路线落地）
+
+用户裁定第三方 crates 尽量 link 后，png 的 DEFLATE
+本体已由 stored 手写块改为 link 系统 zlib（单点
+`shims/png_zlib_shim.c`，level 1），默认过滤 Paeth 改
+Sub（png crate 默认形），Adaptive/sub-byte/Indexed
+响亮拒、无 stored 回退。字节关系、选型评估（libpng/
+转换 fdeflate 源码为何不选）、glam/rayon/crc32fast
+保留垫片理由与 render 实测（四图 Sub/BTYPE=2、像素
+与旧 stored 版逐字节等、7,016B→2,002–3,730B）见
+`docs/rust2rattle-thirdparty-link.md`。上文 stored
+描述为历史口径，不再是现形。

@@ -3,9 +3,10 @@
 // constructors, Encoder/Writer chain, write_chunk).
 // Structural checks only: PNG signature, IHDR chunk CRC
 // cross-checked with the crc32fast shim, IEND tail, and
-// the standard CRC-32 check value.  IDAT is stored
-// DEFLATE (pixel-equivalent, not byte-equivalent to the
-// png crate; caliber undecided, see PNG-CRC-CENSUS.md).
+// the standard CRC-32 check value.  IDAT DEFLATE is
+// linked from system zlib (link route, probe81 checks
+// the shape); not byte-identical to png+fdeflate, see
+// docs/rust2rattle-thirdparty-link.md.
 pub mod crc32fast;
 pub mod png;
 

@@ -5,6 +5,15 @@
 # bin crate with rattle --unproved against the prebuilt std.
 # No rustc, no proofs.  See docs/rust2rattle-assembly.md.
 #
+# The png shim links its DEFLATE body from system zlib
+# (shims/png_zlib_shim.c, single C point), so the bin
+# stage is the foreign-code pipeline: bin crate
+# five-piece set, rattle imports, system cc links the
+# image (imports.o + png_zlib_shim.c -lz), rattle link
+# --image.  `rattle build` cannot take --image.  The
+# final binary dynamically needs libz.so.1 at runtime.
+# Missing cc/zlib fails loudly (set -e); no fallback.
+#
 # Environment:
 #   RUST2RATTLE          converter binary
 #                        (default: <repo>/_build/default/lib/rust2rattle/rust2rattle.exe)
@@ -14,6 +23,8 @@
 #   ASM_OUT              output dir (default: mktemp -d)
 #   STAGE                convert|shims|lib|bin|all (default all;
 #                        later stages reuse earlier outputs in ASM_OUT)
+#   CC                   C compiler for the link image
+#                        (default cc; needs zlib, -lz)
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -112,22 +123,24 @@ if [ "$STAGE" = lib ] || [ "$STAGE" = all ]; then
 fi
 
 if [ "$STAGE" = bin ] || [ "$STAGE" = all ]; then
-    echo "== bin build"
-    "$RATTLE" build --crate-name symplect3d_bin \
+    echo "== bin crate (link pipeline: png/zlib foreign code)"
+    build_crate symplect3d_bin "$OUT/bin/main.rt" \
+        "$SHIM_IFACES --interface $OUT/crates/symplect3d.rti" \
+        "$SHIM_CIFACES --codegen-interface $OUT/crates/symplect3d.rtc" \
+        "$SHIM_EXPORTS $OUT/crates/symplect3d.rtg"
+    ALL_RTS="$OUT/crates/symplect3d_bin.rts $OUT/crates/symplect3d.rts $OUT/crates/glam.rts $OUT/crates/rayon.rts $OUT/crates/png.rts $OUT/crates/crc32fast.rts $P/core.rts $P/os.rts $P/global.rts $P/access.rts $P/alloc.rts $P/heap.rts $P/std.rts"
+    echo "== imports"
+    # shellcheck disable=SC2086
+    "$RATTLE" imports --crate-name symplect3d_bin \
+        --output "$OUT/imports.o" $ALL_RTS
+    echo "== image (cc + png_zlib_shim.c -lz)"
+    "${CC:-cc}" -O2 -o "$OUT/image" \
+        "$OUT/imports.o" "$here/shims/png_zlib_shim.c" \
+        -lpthread -lz
+    echo "== link --image"
+    # shellcheck disable=SC2086
+    "$RATTLE" link --crate-name symplect3d_bin \
         --output "$OUT/symplect3d.bin" --unproved \
-        --library-crates core,os,global,access,alloc,heap,std,glam,rayon,png,crc32fast,symplect3d \
-        core="$P/core.rti" \
-        os="$P/os.rti,core" \
-        global="$P/global.rti,core" \
-        access="$P/access.rti,core,os" \
-        alloc="$P/alloc.rti,core,global" \
-        heap="$P/heap.rti,core,access,os" \
-        std="$P/std.rti,core,access,alloc,global,heap,os" \
-        glam="$OUT/crates/glam.rti,core,std" \
-        rayon="$OUT/crates/rayon.rti,core,std" \
-        png="$OUT/crates/png.rti,core,std" \
-        crc32fast="$OUT/crates/crc32fast.rti,core,std" \
-        symplect3d="$OUT/crates/symplect3d.rti,core,std,glam,rayon,png,crc32fast" \
-        "symplect3d_bin=$OUT/bin/main.rt,core,std,symplect3d,glam,rayon,png,crc32fast"
+        --image "$OUT/image" $ALL_RTS
     echo "built $OUT/symplect3d.bin"
 fi

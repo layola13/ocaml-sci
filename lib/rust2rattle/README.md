@@ -6,6 +6,19 @@ lexer/parser/AST，不动 SA，`&mut` 返回冻结，禁止证明）。
 验收目标：symplect3d 转换产物用 `rattle --unproved` + 预编译
 std `.rti` 编译运行，无 rustc。
 
+## 第三方 crates 原则（用户裁定 2026-12-31）
+
+**第三方 crates 尽量用 link，不重复造轮子**：走 C 原生库
+`extern "C"`（单点 C shim + rattle imports → 系统 cc 链
+image → `link --image`）或预编译 `.rti`，不手写垫片硬扛
+等价。手写垫片只保留 link 收益为零/不可达且已审计等价
+的面（glam 比特审计、rayon 串行语义、crc32fast 按构造
+比特等价），逐项评估登记在
+`docs/rust2rattle-thirdparty-link.md`；png 已 link 系统
+zlib（DEFLATE 单点，默认 Sub 过滤）。完全通才（任意
+crate 自动 link/转换）才开源建独立仓库，未达不建。
+全程禁止安装/使用 rustc（含对照），禁止证明。
+
 ## 用法
 
 ```bash
@@ -332,19 +345,26 @@ Quat mul_vec3 展开、min/max/clamp NaN、is_normalized 2e-4），
 用法：垫片文件放进输出 crate 为 `glam.rt`，根文件声明
 `pub mod glam;`，转换出的 `use glam::Vec3;` 即解析到垫片。
 
-## png / crc32fast 垫片（`shims/png.rt`、`shims/crc32fast.rt`，批8B）
+## png / crc32fast（`shims/png.rt` link zlib、`shims/crc32fast.rt`，批8B + link 路线）
 
-普查见 `shims/PNG-CRC-CENSUS.md`：crc32fast 仅
+普查见 `shims/PNG-CRC-CENSUS.md`，link 评估见
+`docs/rust2rattle-thirdparty-link.md`：crc32fast 仅
 `hash(&[u8]) -> u32` 一函数，手写 IEEE CRC-32 比特
-等价；png 纯编码 3 调用点（Encoder/set_color/
-set_depth/set_filter/set_source_srgb/write_header/
-write_chunk/write_image_data/finish），枚举用元组变体
-适配转换产物 `ColorType::Rgb()` 形。**IDAT 为 stored
-（未压缩）DEFLATE：合法 PNG、像素/解码等价，与 png
-crate 不字节等价；像素 vs 字节等价口径待裁**（见
-`docs/rust2rattle-assembly.md` 文首）。组装方案
-（多 crate .rti 推荐形 + 命令形 + 最小组装实测）
-见该文档。
+等价（保留垫片，link 零收益）；png 纯编码 3 调用点
+（Encoder/set_color/set_depth/set_filter/
+set_source_srgb/write_header/write_chunk/
+write_image_data/finish），枚举用元组变体适配转换
+产物 `ColorType::Rgb()` 形。**IDAT 的 DEFLATE 本体
+已 link 系统 zlib**（单点 C shim
+`shims/png_zlib_shim.c`，level 1，默认过滤 Sub 与
+png crate 默认同形；Adaptive/sub-byte/Indexed 响亮
+拒，无 stored 回退）：像素/解码等价、体积约旧
+stored 版一半，**与 png crate（fdeflate）不字节
+等价、无原版参照不冒认 1:1**。用 png 的程序须走
+imports → cc image（`-lz`）→ `link --image` 管线
+（assemble.sh / run_probes.sh 已接），产物运行时
+动态依赖 libz。组装方案见
+`docs/rust2rattle-assembly.md`。
 
 ## 探针（`probes/`）
 
@@ -375,7 +395,9 @@ derive 登记 + type alias + const。批2：20 cfg 求值/属性
 数组长度/Box<dyn 多界>/const 泛型类型实参。批8：33
 嵌套 fn/static 提升/const 块/match 模式残余。批8B：40
 fn 指针类型/字符串续行/未初始化元组 let/裸 union、
-41 png/crc32 垫片（direct .rt）；负探针 reject26-27
+41 png/crc32 垫片（direct .rt，link 管线）、
+81 png link 形（Sub 默认/zlib 头/BTYPE/Adaptive 响亮拒）；
+负探针 reject26-27
 （union 声明/无 binder 裸 union）。批9A：50 路径形
 impl Trait/feature 检测垫片/break 值臂/if-let 元组
 尾 `..`/`&mut [_]`/元组模式中段 `..`。批9B：60
