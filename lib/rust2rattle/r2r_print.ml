@@ -1492,8 +1492,34 @@ let rec expr_str ind prec (e : expr) : string =
           (fun (fname, fe) ->
              if fe.edesc = Ident fname then restore_ident fname
              else
+               let value = expr_str ind 0 fe in
+               (* [Box<[T; N]>] field from [vec.try_into()]:
+                  Rattle has no [TryFrom<Vec> for Box<array>],
+                  box the converted array *)
+               let value =
+                 match !current_registry with
+                 | Some reg -> (
+                     match
+                       Hashtbl.find_opt
+                         reg.field_type_override fname
+                     with
+                     | Some text
+                       when String.length text > 4
+                            && String.sub text 0 4 = "Box<"
+                            && (let rec contains pos =
+                                  pos + 9
+                                  <= String.length value
+                                  && (String.sub value pos 9
+                                      = ".try_into"
+                                      || contains (pos + 1))
+                                in
+                                contains 0) ->
+                         "Box::new(" ^ value ^ ")"
+                     | _ -> value)
+                 | None -> value
+               in
                Printf.sprintf "%s: %s" (restore_ident fname)
-                 (expr_str ind 0 fe))
+                 value)
           fields
       in
       let fs =

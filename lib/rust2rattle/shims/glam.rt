@@ -17,7 +17,7 @@
 // `pub mod glam;` in the crate root, and converted
 // `use glam::Vec3;` lines resolve here.
 
-use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Shr, Sub, SubAssign};
+use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Shl, Shr, Sub, SubAssign};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BVec2 { pub x: bool, pub y: bool }
@@ -773,6 +773,8 @@ impl BitOr for UVec4 { type Output = Self; fn bitor(self, other: Self) -> Self {
 impl BitOr<u32> for UVec4 { type Output = Self; fn bitor(self, other: u32) -> Self { Self { x: self.x | other, y: self.y | other, z: self.z | other, w: self.w | other } } }
 impl BitXor for UVec4 { type Output = Self; fn bitxor(self, other: Self) -> Self { Self { x: self.x ^ other.x, y: self.y ^ other.y, z: self.z ^ other.z, w: self.w ^ other.w } } }
 impl BitXor<u32> for UVec4 { type Output = Self; fn bitxor(self, other: u32) -> Self { Self { x: self.x ^ other, y: self.y ^ other, z: self.z ^ other, w: self.w ^ other } } }
+impl Shl<u32> for UVec4 { type Output = Self; fn shl(self, other: u32) -> Self { Self { x: self.x << other, y: self.y << other, z: self.z << other, w: self.w << other } } }
+impl Shl<Self> for UVec4 { type Output = Self; fn shl(self, other: Self) -> Self { Self { x: self.x << other.x, y: self.y << other.y, z: self.z << other.z, w: self.w << other.w } } }
 impl Shr<u32> for UVec4 { type Output = Self; fn shr(self, other: u32) -> Self { Self { x: self.x >> other, y: self.y >> other, z: self.z >> other, w: self.w >> other } } }
 impl Shr<Self> for UVec4 { type Output = Self; fn shr(self, other: Self) -> Self { Self { x: self.x >> other.x, y: self.y >> other.y, z: self.z >> other.z, w: self.w >> other.w } } }
 impl AddAssign for UVec4 { fn add_assign(&mut self, other: Self) { self.x += other.x; self.y += other.y; self.z += other.z; self.w += other.w; } }

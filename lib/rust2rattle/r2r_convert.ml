@@ -1621,6 +1621,31 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
   (* [impl Trait] parameter/return types gain a Drop bound
      (Rust values drop by default; Rattle requires it). *)
   let impl_trait_drop text =
+    let text =
+      (* [impl IntoIterator<Item = T>]: the iterator itself
+         must be droppable for [into_iter().fold(..)] *)
+      if
+        contains_sub text "IntoIterator<"
+        && not (contains_sub text "IntoIter:")
+      then begin
+        let rec find pos =
+          if pos + 13 > String.length text then None
+          else if String.sub text pos 13 = "IntoIterator<"
+          then Some (pos + 12)
+          else find (pos + 1)
+        in
+        match find 0 with
+        | Some angle -> (
+            match balanced_angle text angle with
+            | Some e ->
+                String.sub text 0 (e - 1)
+                ^ ", IntoIter: Drop"
+                ^ String.sub text (e - 1)
+                    (String.length text - e + 1)
+            | None -> text)
+        | None -> text
+      end else text
+    in
     let t = trim text in
     let t =
       if starts_with t "impl " && not (contains_sub t "Drop") then
@@ -4260,7 +4285,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
         then begin
           let word, stop = ident_at s i in
           if
-            word = "VecDeque"
+            (word = "VecDeque" || word = "Box")
             && stop < n && s.[stop] = '<'
           then begin
             (* struct field [path: VecDeque<Node>]: register
