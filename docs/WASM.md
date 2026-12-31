@@ -18,6 +18,14 @@ const api = await instantiateSaWasm(fs.readFileSync('prog.wasm'), host, grants);
 const rc = api.instance.exports.main();
 ```
 
+`instantiateSaWasm` 的 source 也可传已编译
+`WebAssembly.Module`、`Response`（流式实例化）、
+`ReadableStream`/`Blob`/URL，避免调用方驻留整份
+wasm Buffer；`compileSaWasmModule(source)` 单独编译、
+`api.module` 回已编译 Module（见文末小节）。
+name section 缺省保留，`build-wasm --strip-names`
+剥离省体积。
+
 glue 做 marshalling + 默认 host（cluster 14）：capability grant 检查、
 缺 host 响亮报错（不静默 stub）、host throw 包裹为 JS throw、
 `readString(ptr,len)`（ptr+len UTF-8，重取 view）、BigInt `tagInt/untagInt`、
@@ -147,8 +155,8 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   `sa_env_buffer_len/data/free`（descriptor `[len][pad][bytes]`，
   `options.env` 缺省 process.env）、`sa_modstate_get_u64/set_u64/slot`
   （64 槽上限同 interp）、`memset/memmove/memcpy/memcmp/strlen`、
-  `mprotect`（披露的 no-op 0：wasm 线性内存恒 RW，PROT_NONE 预留
-  不强制）、`time`/`sa_time_unix_s/ms/ns`/`sa_time_instant_ns`/
+  `mprotect`（canonical 形内建运行时分段 commit，见
+  mmap 懒提交条；签名不符形落 glue no-op 0）、`time`/`sa_time_unix_s/ms/ns`/`sa_time_instant_ns`/
   `sa_time_cpu_ns`、`getpid`、`signal`（合成句柄表）。env/argv/exit/
   modstate/time/mprotect/signal 归 `cap_host`，grant 须含之。
 - **mmap**：canonical 6 参形是内建运行时面，签名不符形落默认 host
@@ -161,10 +169,9 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
 
 ### GC 预留 profile + 大程序编译缩放（cluster 28）
 
-- **预留是已提交内存**：wasm 线性内存无 PROT_NONE 虚拟预留，
-  `mmap` 匿名形成功即 bump + `memory.grow` 真占页（64MiB 预留
-  实测 pages 1→1025）。前端 wasm profile 必须把 OCaml GC 预留
-  缩到预算内，host 不伪造未提交基址。
+- **预留懒提交（2026-12-28 修订，见文末条）**：`PROT_NONE`
+  reserve 只推进 VA 前沿不 grow，`mprotect` 分段 commit
+  才 grow；RW 匿名形仍成功即 bump + grow 真占页。
 - **profile 口径**：emit 期 `SA_WASM_GC_RESERVE_MIB=<1..960>`
   （默认 512）封顶内建运行时单次匿名 mmap；签名不符落默认
   host 的形由 glue `options.gcReserveMiB` 同口径封顶。
@@ -178,7 +185,7 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   `sa_wasm_last_errno()` 读：超 profile 上限 `ENOMEM(12)`；
   固定地址/`MAP_FIXED`/文件映射/零长/坏 munmap `EINVAL(22)`，
   一律 `MAP_FAILED(-1)` 响亮不静默近似。`PROT_NONE(prot=0)`
-  仍是已提交零填充页（不强制不可访问，同 mprotect no-op 披露）。
+  懒预留、mprotect 分段 commit（文末条）。
   默认 512 是**单次上限非立即提交**，不 mmap 不占页；ococ
   轻量口径建议 profile 显式调小（如 64/128）。
 - **caps 只影响性能（cluster 29）**：coalesce 槽上限/inline
@@ -192,9 +199,9 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   fetch 同步命中 + mmap 复用，一程序 Chrome 159 真机
   main=42、跨实例持久 main2=42（headless 句柄/IDB 注入披露）。
 - **lion 98333 七项（cluster 30）**：
-  1. `PROT_NONE` **保护不强制**：prot=0 的映射已提交零填充且
-     可读写不 fault，guard page 不护；`mprotect` no-op 同。
-     与 POSIX 语义分歧明示，探针入 test_wasm（写后读回）。
+  1. `PROT_NONE` 懒预留（2026-12-28 修订）：未 commit 段
+     不占 byteLength，mprotect 分段 commit 后读写；guard
+     page 仍不护（已 commit 段内 prot 变化不强制）。
   2. 部分 `munmap` 已支持：子区间释放、余块 split（16 对齐，
      余 >=16 回 free list）、相邻块 coalesce（含桥接两块）、
      跨相邻映射整段释放；与已有 free 块重叠/重复 munmap
@@ -1150,6 +1157,1377 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   缺失 ENOENT:3、目录 EISDIR:6、symlink 成环
   ELOOP:40、含 NUL 二进制 EINVAL:1，不猜 diff。
   授权/OPFS 路径走 overlay，flush 语义不变。
+- **JS 文本补丁面（cluster 67，本地分支待集成）**：
+  `api.fsPatch(target,patch,{fuzz?,reverse?,dryRun?,
+  maxLines?,maxHunks?})`（配 cluster 66 fsDiff 闭环：
+  target 为路径字符串（模拟+overlay 层、symlink
+  跟随写穿透、硬链接共享 inode）或 `{text}` 字面
+  缓冲；patch 为 unified 文本（fsDiff 产出形或外部
+  git 单文件形，带 index/函数上下文尾注可）或
+  fsDiff 回值对象（取 hunks 直接应用）。`---`/`+++`
+  头路径只校验不选目标（目标由参数定，防 patch
+  路径注入），第二组文件头多文件 patch 响亮拒
+  EINVAL:1。hunk 按内容定位（声明位置最近匹配，
+  等距多义拒不猜），`fuzz:0..3` 可忽略头尾各
+  fuzz 行 context；先全校验后一次写，任一 hunk
+  不匹配整拒、目标字节不变，错误带
+  `e.hunkIndex`/`e.expected`/`e.actual`。行模型同
+  fsDiff（`\n` 分行、尾 `\r` 剥），尾随换行保持
+  目标原状，除非 `\ No newline at end of file`
+  标记或 fsDiff 对象 endsWithNewline 明示改变
+  （fsDiff unified 同步发该标记、equal 计入尾随
+  换行差）。reverse 交换 +/- 撤销，dryRun 全校验
+  不写盘回 text，空 patch/equal 回值零改动
+  `hunksApplied:0`。回 `{applied,hunksApplied,
+  added,removed,changed,path?,text?}`。maxLines
+  缺省 5000/侧、maxHunks 缺省 1000，超限响亮拒
+  无部分；缺失 ENOENT:3、目录 EISDIR:6、成环
+  ELOOP:40、含 NUL 二进制/非法语法 EINVAL:1
+  （语法错误带 `e.line`）。落盘保留 mode/owner、
+  mtime 更新、发单个 modify watch 事件（硬链接
+  另一路径同 inode 见新内容）；授权/OPFS 走
+  overlay，flush 语义不变。glue 上限
+  e2e<130000（124506）、fs-only<125000。
+- **JS 文本查找替换面（cluster 68，本地分支待集成）**：
+  `api.fsReplace(pattern,replacement,{path?,regex?,
+  ignoreCase?,wholeWord?,dryRun?,followSymlinks?,
+  maxReplacements?,maxFiles?,maxFileBytes?})`
+  （配 cluster 65 fsGrep：pattern 字面缺省、
+  `{regex:true}` 或 RegExp，`wholeWord` 以
+  `\b(?:..)\b` 包裹且字面先转义；replacement
+  字符串字面模式逐字 `$` 不特殊、正则模式 JS
+  `$1`/`$$` 展开，函数形
+  `(match,...groups,offset,text,path)` 回值须
+  无 NUL 字符串，空串删。整文件文本匹配可跨行。
+  path 文件/子树/`""` 全根，缺失 ENOENT:3；
+  树扫 symlink 缺省跳过计 skippedLinks、
+  `followSymlinks` 跟随，显式命名 symlink 文件
+  跟随写穿；硬链接/同目标去重只替换一次。
+  NUL 计 skippedBinary、超 maxFileBytes（缺省
+  1MiB）计 skippedLarge。全量预计算后才写：
+  超 maxReplacements（缺省 10000）/maxFiles
+  （缺省 10000）响亮拒零写不截断，dryRun 零写
+  且改动文件带 text 预览；无变化不重写
+  （mtime/watch 不动），落盘保留 mode/owner、
+  每改文件单个 modify watch，写中途失败错误带
+  `e.written`。回 `{replacements,filesChanged,
+  filesScanned,skippedBinary,skippedLarge,
+  skippedLinks,files:[{path,replacements,changed,
+  text?}]}`（files 按 path 序只含命中）。
+  空 pattern/非法正则/含 NUL replacement
+  EINVAL:1。授权/OPFS 走 overlay。glue 上限
+  e2e<135000（130551）、fs-only<125000。
+- **JS 完整性校验面（cluster 69，本地分支待集成）**：
+  `api.fsHash(target,{algorithm?,encoding?,
+  followSymlinks?,maxFiles?,maxFileBytes?})`
+  （SHA-256，复用纯 JS saSha256 同步算；target
+  路径文件回 `{path,algorithm,digest,size}`、
+  目录/`""` 全根回 `{algorithm,files:[{path,
+  digest,size}] 按 path 序,filesHashed,
+  skippedLinks,skippedLarge}`、`{text}`/`{bytes}`
+  缓冲回 `{algorithm,digest,size}`。显式 symlink
+  跟随（悬空 ENOENT:3、成环 ELOOP:40），树扫
+  symlink 缺省跳过计 skippedLinks、
+  `followSymlinks` 跟随，硬链接各路径分别哈希
+  （同 digest 证同内容）。二进制原样哈希；树内
+  超 maxFileBytes（缺省 16MiB）计 skippedLarge，
+  显式文件/缓冲超限与超 maxFiles（缺省 1000）
+  响亮拒 EINVAL:1 无部分结果。digest 缺省 hex
+  小写，`encoding:'base64'|'bytes'`（32 字节
+  Uint8Array 副本）；algorithm 非 sha256/坏
+  encoding/坏 target EINVAL:1，缺失 ENOENT:3。
+  只读：不发 watch、不动 mtime/mode/owner。
+  授权/OPFS 走 overlay。glue 上限
+  e2e<140000（137064）、fs-only<130000。
+- **JS 重复文件计量面（cluster 70，本地分支待集成）**：
+  `api.fsDuplicates(path?,{minSize?,followSymlinks?,
+  maxFiles?,maxFileBytes?,maxGroups?})`（在 fsHash
+  树 digest 上按 size+SHA-256 分组，组内 paths
+  排序；`copies` 按 distinct inode 计，硬链接多
+  路径只算一副本，`wastedBytes=size*(copies-1)`
+  诚实计量，纯硬链接组 wasted 0 且
+  `hardlinkOnly:true`。`minSize` 缺省 1 排除空
+  文件，`minSize:0` 纳入。组按 wastedBytes 降序、
+  size 降序、digest 升序；超 maxGroups（缺省
+  1000）响亮拒 EINVAL:1 无部分结果。回
+  `{groups:[{digest,size,paths,count,copies,
+  wastedBytes,hardlinkOnly}],groupCount,
+  duplicateFiles,totalWastedBytes,filesScanned,
+  skippedLinks,skippedLarge}`。path 缺省全根，
+  文件 ENOTDIR:6、缺失 ENOENT:3、显式 symlink
+  跟随（悬空 ENOENT:3、成环 ELOOP:40），树扫
+  symlink 缺省跳过计 skippedLinks。只读，
+  授权/OPFS 走 overlay。glue 上限
+  e2e<145000（140087）、fs-only<130000。
+- **JS 树形清单面（cluster 71，本地分支待集成）**：
+  `api.fsTree(path?,{maxDepth?,maxEntries?,sizes?,
+  dirsOnly?})`（DFS 先序、兄弟纯 name 排序目录不
+  提前、隐式目录合成标 implicit、symlink 作叶不
+  下钻。回 `{root,entries:[{name,path,depth,dir,
+  symlink,target,size,implicit}],text,files,dirs,
+  symlinks,totalBytes}`；text 首行 root（全根
+  `.`），每条目两空格×depth 缩进，目录尾 `/`、
+  symlink ` -> target`、`sizes:true` 文件尾
+  ` (N B)`。maxDepth 缺省不限（0 只 root）、
+  maxEntries 缺省 10000 超限响亮拒 EINVAL:1 无
+  部分；dirsOnly 过滤文件/symlink 出 entries/
+  text/计数，totalBytes 仍计全部文件。path 文件
+  ENOTDIR:6、缺失 ENOENT:3、显式 symlink 跟随
+  （悬空 ENOENT:3、成环 ELOOP:40）。只读，
+  授权/OPFS 走 overlay。glue 上限
+  e2e<145000（143385）、fs-only<135000（133208）。
+- **JS 目录对比面（cluster 72，本地分支待集成）**：
+  `api.fsCompare(left,right,{maxEntries?,
+  maxFileBytes?,includeSame?})`（相对路径并集排序，
+  种类 file/dir/symlink 含隐式目录；文件按
+  size+字节、symlink 按 target、目录同名即同，
+  硬链接身份不比。回 `{left,right,equal,same,
+  onlyLeft:[{path,kind,size}],onlyRight,
+  different:[{path,leftKind,rightKind,reason:
+  kind|content|target,leftSize,rightSize}]}`，
+  `includeSame:true` 加 `samePaths`。maxEntries
+  缺省 10000（并集）、maxFileBytes 缺省 16MiB/文件，
+  超限响亮拒 EINVAL:1 无部分。显式 symlink 根
+  跟随，文件 ENOTDIR:6、缺失/悬空 ENOENT:3、
+  成环 ELOOP:40。只读，授权/OPFS 走 overlay。
+  glue 上限 e2e<150000（147255）、fs-only<140000。
+- **JS 目录同步面（cluster 73，本地分支待集成）**：
+  `api.fsMirror(src,dst,{deleteExtra?,dryRun?,
+  maxEntries?,maxFileBytes?})`（配 fsCompare：先计划
+  后写，caps 超限 EINVAL:1 零写；dst 缺失则连父
+  创建，src/dst 重叠或互为子树 EINVAL:1 零写。
+  回 `{src,dst,created,updated,deleted,keptExtra,
+  unchanged,dryRun}` 相对路径排序；kind 不一致删
+  dst 子树重建（其下 onlyRight 强制 deleted），
+  `deleteExtra` 缺省 false 只列 keptExtra、true
+  最深优先删除，`dryRun` 同计划零写。文件保
+  字节/mode/mtime/owner，symlink 按原 target 重建
+  （授权/OPFS 根响亮拒，中途失败 `e.mirrored`
+  明示已完成），硬链接身份不保（字节副本）。
+  幂等：再跑三表皆空。src 文件 ENOTDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40，显式
+  symlink 根跟随。glue 上限 e2e<155000、
+  fs-only<145000。
+- **JS 完整性清单面（cluster 74，本地分支待集成）**：
+  `api.fsManifest(path?,{maxEntries?,maxFileBytes?})`
+  + `api.fsVerifyManifest(path,manifest,{...})`
+  （配 fsHash/fsCompare/fsMirror：快照一棵树的
+  digest 清单，日后不留第二棵树即可验漂移。
+  entries 相对路径排序、根为 `.`，文件带
+  size+sha256 digest、symlink 带 target、目录含
+  隐式目录，各带 mode/mtime/uid/gid；回
+  `{root,algorithm,entries,files,dirs,symlinks,
+  totalBytes,digest}`，digest 为规范条目行
+  sha256（不含 root 名与易变的 mtime，同树异根
+  digest 相等；verify 仍把 mtime 漂移报
+  metadata）。verify 收 fsManifest 回值或其
+  JSON 串，回 `{ok,root,digest,expectedDigest,
+  missing,extra,changed:[{path,reason:
+  kind|content|target|metadata}]}`；清单畸形
+  （坏 JSON、无 entries、重复/逃逸路径、未知
+  kind、文件无 digest）EINVAL:1。maxEntries
+  缺省 10000（含根）、maxFileBytes 缺省
+  16MiB/文件，超限响亮拒无部分。显式 symlink
+  根跟随，文件 ENOTDIR:6、缺失/悬空 ENOENT:3、
+  成环 ELOOP:40。只读，授权/OPFS 走 overlay。
+  glue 上限 e2e<160000（159397）、fs-only<150000。
+- **JS 快照备份/恢复面（cluster 75，本地分支待集成）**：
+  `api.fsSnapshot(path?,{maxEntries?,maxFileBytes?,
+  maxTotalBytes?})`
+  + `api.fsRestoreSnapshot(dst,snapshot,
+  {overwrite?,deleteExtra?,dryRun?,...caps})`
+  （配 fsManifest/fsMirror：清单能验漂移但不能
+  重建，快照带内容。snapshot 为 version:1 的
+  JSON 可序列化对象，entries 同 fsManifest，
+  文件条目加 content（原始字节 base64，二进制
+  安全），digest 同 manifest digest，同树异根
+  相等；maxTotalBytes 缺省 64MiB，余 caps/根
+  错误同 fsManifest，只读。restore 收回值或
+  JSON 串，整包先校验后写：坏 JSON/版本、重复/
+  逃逸路径、未知 kind、文件无 digest/content、
+  非法 base64、size 与解码长不符、sha256 与
+  digest 不符（篡改）、symlink target 逃出 dst、
+  超 caps 皆 EINVAL:1 零写。计划按
+  fsVerifyManifest 类别：missing=created、
+  changed=updated、extra=keptExtra
+  （deleteExtra:true 最深优先 deleted，kind
+  变更子树强制删），根 `.` 映 dst 本身不入
+  计划表；dst 缺失连父创建。overwrite 缺省
+  false，有 updated 即 EEXIST:6 零写，dryRun
+  只回计划。写保字节/mode/mtime/owner，
+  symlink 原 target 重建（授权/OPFS 根响亮拒、
+  e.restored 明示部分），硬链接身份不保。
+  glue 上限 e2e<175000（169433）、
+  fs-only<165000（159256）。
+- **JS 条件查找面（cluster 76，本地分支待集成）**：
+  `api.fsFind(path?,{name?,pattern?,regex?,
+  ignoreCase?,type?,extension?,minSize?,maxSize?,
+  modifiedAfter?,modifiedBefore?,maxDepth?,
+  maxEntries?,maxMatches?,sort?,descending?})`
+  （配 fsGlob/fsGrep：glob 按名、grep 按内容，
+  find 按元数据条件一扫。回 `{root,entries,
+  matches,scanned,files,dirs,symlinks,totalBytes}`，
+  entries 带 path/name/kind(file|dir|symlink)/
+  size/depth(直子=1)/mtime/mode/uid/gid/target/
+  implicit，根自身不入表，隐式目录在内，
+  symlink 作叶不下钻，硬链接各路径分别计。
+  条件全 AND：name 段 glob（`*`/`?` 整名）、
+  pattern 路径字面子串或 `{regex:true}`/RegExp、
+  type、extension（`txt`/`.txt` 名后缀）、
+  minSize/maxSize 含界（目录 size 0）、
+  modifiedAfter/Before 含界 ms（mtime null 不中
+  时间条件）、maxDepth（0 不扫）。ignoreCase
+  作用于 name/pattern/extension。sort 缺省 path
+  升序，name 升序、size/mtime 降序（mtime null
+  恒末），并列 path 升序，descending 只反主
+  键。maxEntries 缺省 10000（扫描数）、
+  maxMatches 缺省 1000，超限 EINVAL:1 响亮拒
+  无部分；坏条件（未知 type/sort、空 name/
+  pattern/extension、非法正则、min>max、
+  after>before）EINVAL:1。显式 symlink 根跟随，
+  文件 ENOTDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。只读，授权/OPFS 走 overlay。
+  glue 上限 e2e<180000（177240）、
+  fs-only<170000（167063）。
+- **JS 文本头尾面（cluster 77，本地分支待集成）**：
+  `api.fsHead(path,{lines?,bytes?,maxLines?,
+  maxBytes?})` / `api.fsTail(...)`（配
+  fsGrep/fsDiff：日志/预览取首尾行不必整文件
+  读入调用方。行模式缺省 lines=10，回
+  `{path,size,totalLines,fromLine,toLine,
+  lines:[{number,text}],text,truncated}`，
+  行号 1 起、from/to 无行时 null；尾随换行
+  不造幻影行，空文件 totalLines 0；text 为
+  所取行 `\n` 连接、该段以换行结尾则带尾
+  随 `\n`；lines=0 回空、非空文件
+  truncated true。NUL 二进制行模式
+  EINVAL:1。字节模式 `{bytes:N}` 回
+  `{path,size,bytes,offset,text,truncated}`，
+  首/尾 N 字节副本、二进制可；lines 与
+  bytes 同给 EINVAL:1。maxLines 缺省
+  10000（请求行数超限拒）、maxBytes 缺省
+  1048576（文件超限拒），皆 EINVAL:1
+  响亮无部分。symlink 跟随，目录
+  EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。只读，授权/OPFS 走 overlay。
+  glue 上限 e2e<185000（180826）、
+  fs-only<175000（170649）。）
+- **JS JSON 配置面（cluster 78，本地分支待集成）**：
+  `api.fsReadJson(path,{maxBytes?,reviver?})`
+  回 `{path,size,value,text}`（配
+  fsReadFile/fsWriteFile/fsManifest：网页
+  配置/设置/状态文件即 JSON，不必调用方
+  手写 parse/stringify 与错误整形。UTF-8
+  解码、BOM 剥除；空/纯空白、非法 JSON、
+  NUL 二进制皆 EINVAL:1 响亮，引擎报
+  position 时带 `e.position`；reviver 非
+  函数 EINVAL:1）。`api.fsWriteJson(path,
+  value,{indent?,newline?,createParents?,
+  mode?,uid?,gid?,lastModified?,replacer?,
+  maxBytes?})` 回 `{path,size,written,
+  created,text}`：indent 缺省 2（整数
+  0..10 或 ≤10 字符字符串），newline 缺省
+  true 补尾随 `\n`；undefined/函数/
+  symbol/bigint、循环结构、replacer 顶层
+  回 undefined 皆 EINVAL:1 且目标不变
+  （先完整序列化后写）。maxBytes 缺省
+  1048576，读文件/写编码超限 EINVAL:1
+  无部分、目标不变。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接
+  共享 inode、mode/owner 保真、单个
+  modify watch。symlink 跟随，目录
+  EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<185000（184543）、
+  fs-only<175000。）
+- **JS 行列表面（cluster 79，本地分支待集成）**：
+  `api.fsReadLines(path,{maxBytes?,maxLines?,
+  skipEmpty?,trim?})` 回 `{path,size,
+  totalLines,lines,endsWithNewline}`（配
+  fsHead/fsTail/fsGrep/fsReadJson：编辑器/
+  日志/配置列表以行为单位，不必调用方手写
+  split/join 与尾随换行/CRLF 整形。UTF-8
+  解码、BOM 剥除；CRLF 与孤 CR 皆作行界、
+  行文本不带 `\r`；尾随换行不造幻影行、
+  空文件 totalLines 0；skipEmpty 丢空行、
+  trim 先逐行 trim 再判空，totalLines 计
+  过滤前行数；NUL 二进制 EINVAL:1）。
+  `api.fsWriteLines(path,lines,{newline?,
+  createParents?,mode?,uid?,gid?,
+  lastModified?,maxBytes?,maxLines?})` 回
+  `{path,size,written,created,count,text}`：
+  lines 须字符串数组，元素非字符串或含
+  `\n`/`\r`、非数组皆 EINVAL:1 且目标不变
+  （先完整校验后写）；`\n` 连接，newline
+  缺省 true 且 count>0 时补尾随 `\n`，空
+  数组写空文件。maxBytes 缺省 1048576、
+  maxLines 缺省 10000，读文件/行数、写
+  编码/行数超限 EINVAL:1 无部分、目标
+  不变。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、
+  mode/owner 保真、单个 modify watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限 e2e<190000（187991）、
+  fs-only<180000（177814）。）
+- **JS CSV 表格面（cluster 80，本地分支待集成）**：
+  `api.fsReadCsv(path,{delimiter?,header?,
+  skipEmpty?,maxBytes?,maxRows?,maxColumns?})`
+  回 `{path,size,delimiter,header,rows,
+  totalRows}`（配 fsReadLines/fsReadJson：网页
+  数据导入导出/配置表多为 CSV，不必调用方手写
+  RFC4180 引号。引号字段、`""` 转义、引号内
+  嵌分隔符/引号/CR/LF；引号外 CRLF、LF、孤 CR
+  皆作行界；BOM 剥除，尾随行界不造幻影行，
+  空文件 header null/rows []；空行默认作单空
+  字段行，skipEmpty 丢弃。header:true 首行作
+  表头（名须非空唯一），rows 为对象数组；
+  缺省 header null、rows 为字符串数组。行宽
+  与首行/表头不一致（ragged，带行号）、未闭合
+  引号、非引号字段内引号、闭引号后杂字皆
+  EINVAL:1 无部分；delimiter 须单字符且非
+  引号/CR/LF/NUL；NUL 二进制 EINVAL:1）。
+  `api.fsWriteCsv(path,rows,{delimiter?,
+  header?,lineEnding?,newline?,createParents?,
+  mode?,uid?,gid?,lastModified?,maxBytes?,
+  maxRows?,maxColumns?})` 回 `{path,size,
+  written,created,count,header,text}`：rows 为
+  数组行（string/有限 number/boolean/null
+  单元格，null 作空字段），或带 header 时对象
+  行。header:true 由首对象行键派生（空 rows
+  不写表头），header 数组作表头行（对象行按
+  名取、缺键空字段、多键 EINVAL:1；数组行须
+  与表头同宽）；无 header 时各行须同宽。含
+  分隔符/引号/CR/LF 的字段加引号、引号双写；
+  lineEnding 缺省 `\r\n`（RFC4180）或 `\n`，
+  newline 缺省 true 且有行时补尾随行界。先
+  完整校验（单元格/行宽/caps/编码大小）后写，
+  非法 EINVAL:1 目标不变。maxBytes 缺省
+  1048576、maxRows 缺省 10000、maxColumns
+  缺省 1000，超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写
+  穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/
+  悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
+  走 overlay。glue 上限 e2e<200000（196239）、
+  fs-only<190000。）
+- **JS INI 配置面（cluster 81，本地分支待集成）**：
+  `api.fsReadIni(path,{maxBytes?,maxSections?,
+  maxKeys?,duplicate?})` 回 `{path,size,global,
+  sections,sectionNames,keyCount}`：BOM 剥除，
+  CRLF/LF/CR 行界，空行与整行 `;`/`#` 注释跳过
+  （不做行内注释剥离，值内 `;`/`#` 是数据）。
+  `[section]` 名 trim 非空无 `]`，重复 section
+  并入首个；`key=value` 或 `key:value`（首个
+  分隔符为准）key/value trim，无分隔符裸 key
+  作 true，空值作 ""；双引号值解转义
+  (`\"` `\\` `\n` `\t` `\r`，坏转义/未闭合/
+  闭引号后杂字 EINVAL:1）。首个 section 前的
+  key 入 global。同 section 重复 key 缺省
+  EINVAL:1，`duplicate:"last"` 保留末个。坏行/
+  空 key/坏 section EINVAL:1 带行号无部分；
+  NUL EINVAL:1。`api.fsWriteIni(path,data,
+  {newline?,createParents?,mode?,uid?,gid?,
+  lastModified?,maxBytes?,maxSections?,
+  maxKeys?})` 回 `{path,size,written,created,
+  sectionCount,keyCount,text}`：data 为
+  `{global,sections}` 或嵌套 map（标量顶层作
+  global、对象作 section）。值 string/有限
+  number/boolean/null（空）；global 先写、
+  section 块空行分隔、`key=value` 行；首尾
+  空格、首字 `;`/`#`、含引号/反斜杠的值加
+  双引号转义，读回精确。key 非空无
+  `[ ] = : ; #`，section 名无 `[ ]`，值含
+  换行 EINVAL:1 不静默重编码。先完整校验
+  后写，非法 EINVAL:1 目标不变。maxBytes
+  缺省 1048576、maxSections 缺省 1000、
+  maxKeys 缺省 10000，超限 EINVAL:1 无部分。
+  写走 fsWriteCommon：createParents、symlink
+  写穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/
+  悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
+  走 overlay。glue 上限 e2e<210000（204211）、
+  fs-only<200000（194034）。）
+- **JS dotenv 配置面（cluster 82，本地分支待集成）**：
+  `api.fsReadEnv(path,{maxBytes?,maxKeys?,
+  duplicate?,expand?})` 回 `{path,size,values,
+  keys,keyCount}`：BOM 剥除，CRLF/LF/CR 行界，
+  空行与整行 `#` 注释跳过，可选 `export ` 前缀；
+  `KEY=value`，key 为 `[A-Za-z_][A-Za-z0-9_.]*`，
+  裸 KEY 作 ""。无引号值 trim，行内注释仅当
+  `#` 前有空白才剥（`a#b` 是数据）；单引号值
+  字面（无转义、无展开），双引号值解转义
+  (`\"` `\\` `\n` `\t` `\r` `\$`，坏转义
+  EINVAL:1）；引号值可跨行（内嵌换行保留），
+  闭引号后除空白/`#` 注释外杂字 EINVAL:1。
+  `expand:true` 在无引号/双引号值中展开
+  `$VAR`/`${VAR}`（取同文件先行 key，未定义作
+  ""，`\$` 字面 `$`）。重复 key 缺省
+  EINVAL:1，`duplicate:"last"` 保留末个（key
+  序按首见）。坏行/坏 key EINVAL:1 带行号
+  无部分；NUL EINVAL:1。`api.fsWriteEnv(path,
+  values,{quote?,sort?,newline?,createParents?,
+  mode?,uid?,gid?,lastModified?,maxBytes?,
+  maxKeys?})` 回 `{path,size,written,created,
+  keyCount,text}`：values 为对象，值 string/
+  有限 number/boolean/null（空）。`quote:"auto"`
+  缺省仅需时加双引号（空白/`#`/引号/反斜杠/
+  `$`/换行/首尾空格，含 `\n` 转义，读回
+  精确；空值裸 `KEY=`），`"always"` 非空全
+  引，`"never"` 需引值 EINVAL:1；`sort:true`
+  key 排序写，否则插入序。先完整校验后写，
+  非法 EINVAL:1 目标不变。maxBytes 缺省
+  1048576、maxKeys 缺省 10000，超限 EINVAL:1
+  无部分。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、mode/owner
+  保真、watch。symlink 跟随，目录 EISDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
+  走 overlay。glue 上限 e2e<220000（212703）、
+  fs-only<210000（202526）。）
+- **JS NDJSON 记录面（cluster 83，本地分支待集成）**：
+  `api.fsReadNdjson(path,{maxBytes?,maxRecords?,
+  skipEmpty?,reviver?})` 回 `{path,size,records,
+  recordCount,totalLines,skippedEmpty}`：BOM 剥除，
+  CRLF/LF/CR 行界，尾随行界不造幻影行，空文件
+  零记录；空/纯空白行跳过并计数
+  （`skipEmpty:false` 则 EINVAL:1 带行号）。每
+  非空行是一个 JSON 值（任意类型，行首尾空白
+  可），`reviver` 给时须为函数并逐记录传给
+  JSON.parse；坏 JSON EINVAL:1 带行号
+  （`e.line`，引擎报位置时带 `e.position`），
+  无部分结果；NUL EINVAL:1。
+  `api.fsWriteNdjson(path,records,{newline?,
+  createParents?,mode?,uid?,gid?,lastModified?,
+  maxBytes?,maxRecords?,replacer?})` 回
+  `{path,size,written,created,recordCount,text}`：
+  records 须为数组，逐记录紧凑
+  JSON.stringify（replacer 函数/数组校验同
+  fsWriteJson）；stringify 为 undefined
+  （undefined/函数/symbol）或抛错
+  （bigint/循环）的记录 EINVAL:1，先完整校验
+  序列化后写，目标不变。一记录一行，内嵌
+  换行由 stringify 转义；空数组写空文件；
+  `newline:false` 去尾随行界。
+  `api.fsAppendNdjson(path,records,{createParents?,
+  mode?,uid?,gid?,lastModified?,maxBytes?,
+  maxRecords?,replacer?})` 同样先校验后写：
+  缺失则创建；现有内容非空且不以行界结尾时
+  先补一个分隔换行，新记录不与末行粘连；
+  现有文件含 NUL/二进制 EINVAL:1 目标不变
+  （不把记录静默混入二进制）；maxBytes 缺省
+  16777216，限的是追加后的结果文件大小；
+  空 records 数组不写内容（文件已存在时
+  created:false，缺失时创建空文件）。
+  读 maxBytes 缺省 1048576、maxRecords 缺省
+  10000，超限 EINVAL:1 无部分。写/追加走
+  fsWriteCommon：createParents、symlink 写
+  穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/
+  悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
+  走 overlay。glue 上限 e2e<220000（219260）、
+  fs-only<210000（209083）。）
+- **JS TOML 配置面（cluster 84，本地分支待集成）**：
+  `api.fsReadToml(path,{maxBytes?,maxKeys?,
+  maxDepth?})` 回 `{path,size,value,keyCount}`：
+  BOM 剥除，CRLF/LF/CR，字符串外 `#` 注释；
+  `[table]`/`[[array-table]]` 头、点分 key（裸/
+  双引号/单引号段）、`key = value`。值：基本
+  字符串（转义含 `\uXXXX`/`\UXXXXXXXX`）、
+  字面字符串、多行基本/字面字符串（首换行
+  剥除，基本串行尾反斜杠续行）、整数（十/
+  十六/八/二进制、下划线、符号）、浮点（指数、
+  `inf`、`nan`）、布尔、数组（嵌套、内含注释/
+  换行、尾逗号）、内联表（内含点分 key）、
+  日期时间（offset/local date-time、local
+  date、local time）按源字符串读回——明示：
+  本面无 JS Date，写回时引作字符串。重复
+  key、表重定义、标量/表冲突、坏值、未闭合
+  字符串/数组/内联表 EINVAL:1 带行号
+  （`e.line`），无部分结果；NUL EINVAL:1。
+  `api.fsWriteToml(path,value,{newline?,
+  createParents?,mode?,uid?,gid?,lastModified?,
+  maxBytes?,maxKeys?,maxDepth?})` 回
+  `{path,size,written,created,keyCount,text}`：
+  value 须为 plain object；嵌套 plain object
+  成 `[table]` 节（空对象为空表头），当前表
+  标量/数组先于子表写。数组写 TOML 数组
+  （内含对象作内联表，故 `[[x]]` 读回写成
+  `x = [{...}]`，语义等价）。字符串 JSON
+  转义基本串；整数十进制；浮点保留小数/
+  指数形态，`inf`/`nan` 照拼。key 合
+  `[A-Za-z0-9_-]+` 裸写否则引号。null/
+  undefined/函数/symbol/bigint/Date/非 plain/
+  循环 EINVAL:1，先完整校验序列化后写，
+  目标不变。maxBytes 缺省 1048576、maxKeys
+  缺省 10000、maxDepth 缺省 100，超限
+  EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink
+  跟随，目录 EISDIR:6、缺失/悬空 ENOENT:3、
+  成环 ELOOP:40。授权/OPFS 走 overlay。glue
+  上限 e2e<240000（235917）、fs-only<230000
+  （225740）。）
+- **JS 二进制编码面（cluster 85，本地分支待集成）**：
+  `api.fsReadBase64(path,{maxBytes?,wrap?})` 回
+  `{path,size,text}`：标准字母表带 `=` padding；
+  `wrap>0` 须为 4 的倍数，按 wrap 字符折行、
+  尾随换行，wrap=0 单行无尾随换行；空文件
+  text=""。`api.fsWriteBase64(path,text,{urlSafe?,
+  maxBytes?,createParents?,mode?,uid?,gid?,
+  lastModified?})` 回 `{path,size,written,created,
+  text}`（text 为规范标准编码）：空白任意位置
+  忽略；严格校验——标准字母表、长度 %4==0、
+  padding 仅在末尾至多 2 个、尾随位规范
+  （重编码须一致），坏字符 EINVAL:1 带
+  `e.position`；`urlSafe:true` 接受 `-_` 字母表
+  且 padding 可省，仍须规范，`+/` 与 `-_` 混用
+  EINVAL:1。`api.fsReadHex(path,{maxBytes?,
+  uppercase?,wrap?})` 回 `{path,size,text}`：缺省
+  小写，wrap>0 须为偶数（每行字符数）折行尾随
+  换行。`api.fsWriteHex(path,text,{...})`：空白
+  忽略，可选单个 `0x`/`0X` 前缀，大小写混排
+  可；奇数位或坏字符 EINVAL:1（坏字符带
+  `e.position`）；空/纯空白/`0x` 写空文件，text
+  为规范小写 hex。二进制安全（NUL 与 0..255
+  往返）。解码先完整校验后写，坏输入目标不变；
+  maxBytes 缺省 1048576（读限文件大小、写限
+  解码后大小），超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限 e2e<250000（243014）、
+  fs-only<240000。
+- **JS YAML 配置面（cluster 86，本地分支待集成）**：
+  `api.fsReadYaml(path,{maxBytes?,maxKeys?,
+  maxDepth?})` 回 `{path,size,value,keyCount}`：
+  单文档（`---`/`...` 标记可，多文档 EINVAL:1）；
+  空格缩进块映射（tab 缩进 EINVAL:1）、块序列
+  含序列之映射、flow `[..]`/`{..}` 嵌套；plain
+  标量定型（null/`~`/true/false、整数十进制/
+  `0x`/`0o`、浮点/`.inf`/`.nan`，时间戳留字符串
+  已披露）；单/双引号、literal `|`/folded `>`
+  块标量含 `-`/`+` chomping；锚点 `&a` + 别名
+  `*a`（同一对象）、合并键 `<<: *a`/`<<: [*a,*b]`
+  （显式键胜、先到合并源胜）；标签仅
+  `!!str/!!int/!!float/!!bool/!!null`，余标签
+  EINVAL:1。重复键、复杂 `?` 键、未知别名、坏
+  缩进、未闭合引号/flow 皆 EINVAL:1 带 `e.line`
+  无部分；空/纯注释文件 value=null。
+  `api.fsWriteYaml(path,value,{indent?,newline?,
+  maxBytes?,maxKeys?,maxDepth?,createParents?,
+  mode?,uid?,gid?,lastModified?})` 回
+  `{path,size,written,created,keyCount,text}`：
+  任意 JSON 形值，块风格，plain 安全才裸写
+  （`yes`/数字形/含 `: `/` #` 等双引号），空
+  `{}`/`[]` flow；indent 须整数 1..8；循环/
+  undefined/function/symbol/bigint/Date/非 plain
+  EINVAL:1，先完整序列化后写、目标不变。
+  maxBytes 缺省 1048576、maxKeys 10000、
+  maxDepth 100，超限 EINVAL:1 无部分。BOM 剥、
+  NUL 二进制 EINVAL:1。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink
+  跟随，目录 EISDIR:6、缺失/悬空 ENOENT:3、
+  成环 ELOOP:40。授权/OPFS 走 overlay。glue
+  上限 e2e<275000（268654）、fs-only<265000。
+- **JS XML 配置面（cluster 87，本地分支待集成）**：
+  `api.fsReadXml(path,{maxBytes?,maxElements?,
+  maxDepth?})` 回 `{path,size,root,value,
+  elementCount}`：plain-object 映射
+  `value={根名:内容}`，属性 `@name`（字符串值
+  不定型）、有属性/子元素时文本入 `#text`、
+  纯文本元素回 trim 后字符串、空元素回 `""`、
+  重复子元素成数组（单个不包数组）、混合内容
+  文本块 trim 后空格拼接（与子元素相对序不保
+  已披露）。XML 声明/注释/处理指令跳过；实体
+  仅预定义 amp/lt/gt/apos/quot + 十进制/十六
+  进制字符引用，CDATA 字面；命名空间前缀按
+  字面保留（`ns:tag`/`@xmlns:ns`，不做命名
+  空间解析已披露）；CRLF/CR 归一 LF，属性值
+  字面 tab/换行归一空格（字符引用保留）。
+  DOCTYPE 大声 EINVAL:1（无 DTD/实体展开）；
+  未知实体、裸 `&`、重复属性、标签不配对/
+  未闭合、多根、根外非空白文本、非法名、控制
+  字符皆 EINVAL:1 带 `e.line` 无部分。
+  `api.fsWriteXml(path,value,{indent?,
+  declaration?,newline?,maxBytes?,maxElements?,
+  maxDepth?,createParents?,mode?,uid?,gid?,
+  lastModified?})` 回 `{path,size,written,
+  created,elementCount,text}`：value 须恰一根
+  键的 plain object（数组根 EINVAL:1），嵌套
+  对象为子元素、数组为重复元素、`@name` 为
+  属性（标量值）、`#text` 为文本，number/
+  boolean 经 String()，null/空串/空对象自闭合
+  （null 不往返、读回 `""` 已披露）；文本转义
+  `&<>`、属性转义 `&<"` 且 tab/换行/CR 写字符
+  引用；indent 整数 0..8（0 紧凑），declaration
+  缺省写 UTF-8 XML 声明。非法元素/属性名、循环/
+  undefined/function/symbol/bigint/Date/非 plain、
+  嵌套数组、控制字符 EINVAL:1，先完整序列化后
+  写、目标不变。maxBytes 缺省 1048576、
+  maxElements 10000、maxDepth 100，超限
+  EINVAL:1 无部分。BOM 剥、NUL 二进制
+  EINVAL:1。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、mode/owner
+  保真、watch。symlink 跟随，目录 EISDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40。授权/
+  OPFS 走 overlay。glue 上限 e2e<290000
+  （283804）、fs-only<280000。
+- **JS Java properties 配置面（cluster 88，本地分支待集成）**：
+  `api.fsReadProperties(path,{maxBytes?,maxKeys?,
+  duplicate?})` 回 `{path,size,values,keys,
+  keyCount}`，值恒字符串。java.util.Properties
+  load 语义：空行与 `#`/`!` 注释（前导空白后）
+  跳过；键由未转义 `=`/`:`/空白终止，其后空白
+  与至多一个分隔符跳过（`key=value`/`key:value`/
+  `key value`/裸键回 `""`）；奇数尾反斜杠续行
+  并剥下行前导空白；键值转义 `\t \n \r \f
+  \\ \' \"` 与 `\uXXXX`（多 u 容许），其余
+  转义字符即自身（`\ \= \: \# \!`）；值尾
+  空白保留；空键容许（`=value` Java 形）。
+  坏 `\u` 转义、裸控制字符、重复键（缺省
+  `duplicate:"error"`，`"last"` 保末）皆
+  EINVAL:1 带 `e.line` 无部分。BOM 剥、NUL
+  二进制 EINVAL:1。
+  `api.fsWriteProperties(path,values,{sort?,
+  ascii?,newline?,maxBytes?,maxKeys?,
+  createParents?,mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,keyCount,text}`：
+  扁平对象，值 string/有限 number/boolean/null
+  （null 写空）；键转义空格 `=:#!` 反斜杠与
+  控制字符，值转义前导空格 `=:#!` 反斜杠与
+  控制字符；非 ASCII 缺省写 `\uXXXX`（Java
+  store 形），`{ascii:false}` 保 UTF-8。嵌套/
+  数组/bigint/Date/undefined/function/symbol
+  值、键值含 NUL 皆 EINVAL:1，先完整序列化后
+  写、目标不变。maxBytes 缺省 1048576、
+  maxKeys 10000，超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限 e2e<295000（290817）、
+  fs-only<285000。
+- **JS URL query 配置面（cluster 89，本地分支待集成）**：
+  `api.fsReadQuery(path,{maxBytes?,maxPairs?})`
+  回 `{path,size,values,keys,keyCount,pairCount}`，
+  值恒字符串，重复键成数组（出现序）。
+  form-urlencoded 语义：段以 `&` 分、空段跳过；
+  段 `key[=value]`，裸键回 `""`，空键容许
+  （`=value`）；首个 `=` 分键值、其后 `=` 为值
+  数据；`;`/`#` 为数据非分隔/片段。`+` 解空格，
+  `%XX` 解字节，键值须合法 UTF-8。单前导 `?`
+  剥、首尾空白/换行 trim、BOM 剥。坏 `%` 转义、
+  非法 UTF-8、裸控制字符、段内空白/换行皆
+  EINVAL:1 带 `e.segment` 无部分。NUL 二进制
+  EINVAL:1。空文件零对。
+  `api.fsWriteQuery(path,values,{sort?,prefix?,
+  newline?,maxBytes?,maxPairs?,createParents?,
+  mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,keyCount,
+  pairCount,text}`：扁平对象，值 string/有限
+  number/boolean/null（null 写空）或其数组
+  （重复键，空数组不写）；编码 unreserved
+  `A-Za-z0-9-._~` 直写、空格 `+`、其余字节
+  `%XX` 大写 UTF-8（严格，含 `!'()*`）。
+  `{prefix:true}` 写前导 `?`。嵌套对象/bigint/
+  Date/undefined/function/symbol、键值含 NUL 皆
+  EINVAL:1，先完整序列化后写、目标不变。
+  maxBytes 缺省 1048576、maxPairs 10000，超限
+  EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink 跟随，
+  目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。glue 上限
+  e2e<315000（314076）、fs-only<310000。
+- **JS Cookie 配置面（cluster 90，本地分支待集成）**：
+  `api.fsReadCookie(path,{maxBytes?,maxCookies?})`
+  回 `{path,size,cookies,values,keys,keyCount,
+  cookieCount}`，cookies 为
+  `[{name,value,attributes}]` 出现序，值恒字符串，
+  重复名成数组。文件形：可选前导
+  `Cookie:`/`Set-Cookie:` 标签剥（大小写不敏感）；
+  段以 `;` 分（尊重双引号值）、空段跳过、段
+  trim、BOM 剥。段 `name[=value]`，裸名回 `""`，
+  名须 RFC7230 token；值 raw cookie-octet
+  （不 percent 解码，已披露）或双引号形
+  （反斜杠转义下一字符，可含 `;`/`=`/空格/
+  UTF-8）。属性段（Path/Domain/Expires/Max-Age/
+  Secure/HttpOnly/SameSite/Partitioned，大小写
+  不敏感）挂前一 cookie，无前置 EINVAL；未知
+  名作 cookie（Cookie 头形，已披露）。
+  Path/Domain/Expires 须有值（Expires 保字符串
+  须 Date.parse）；Max-Age 整数可负；SameSite
+  Strict/Lax/None 归一；Secure/HttpOnly/
+  Partitioned 为 flag，带值 EINVAL；同 cookie
+  重复属性 EINVAL。attributes 键
+  path/domain/expires/maxAge/secure/httpOnly/
+  sameSite/partitioned。坏名/坏值/控制字符/
+  未闭合引号皆 EINVAL:1 带 `e.segment` 无部分。
+  NUL EINVAL:1。空文件零 cookie。
+  `api.fsWriteCookie(path,data,{header?,sort?,
+  newline?,maxBytes?,maxCookies?,createParents?,
+  mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,keyCount,
+  cookieCount,text}`：data 为扁平对象
+  name->scalar/数组（重复名）或
+  `[{name,value,attributes?}]`；scalar string/
+  有限 number/boolean/null（null 写空）。值
+  cookie-octet 安全直写、否则双引号转义
+  `\` 与 `"`，控制/NUL EINVAL。属性同读侧
+  校验（expires string/Date/有限 number 写
+  UTC 串；maxAge 整数；sameSite 枚举；flag
+  须 boolean，false 省略；未知属性键 EINVAL；
+  保留属性名作 cookie 名 EINVAL）。
+  `{header:"cookie"|"set-cookie"}` 写标签前缀。
+  先完整序列化后写、目标不变。maxBytes 缺省
+  1048576、maxCookies 10000，超限 EINVAL:1
+  无部分。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、mode/owner
+  保真、watch。symlink 跟随，目录 EISDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40。
+  授权/OPFS 走 overlay。glue 上限
+  e2e<315000（314076）、fs-only<310000。
+- **JS HTTP headers 配置面（cluster 91，本地分支待集成）**：
+  `api.fsReadHeaders(path,{maxBytes?,maxHeaders?})`
+  回 `{path,size,headers,values,keys,keyCount,
+  headerCount}`，headers 为 `[{name,value}]` 出现序
+  （name 保原大小写），值恒字符串，keys/values 键
+  小写归一（大小写不敏感，已披露），重复名
+  （任意大小写）成数组。文件形：行以 CRLF/LF/CR
+  分、BOM 剥、空行跳过（无头块终止语义，已披露）。
+  行 `Name: value`：name 须 RFC7230 token，冒号前
+  空白 EINVAL，冒号必需（状态/请求行 EINVAL，
+  已披露），值 OWS trim、内部保留，空值 `""`。
+  obs-fold：SP/HTAB 起行续前一头，单空格拼接
+  （续行 trim），无前置 EINVAL。值字符仅
+  HTAB/SP/VCHAR/obs-text（>=0x80 UTF-8），其余
+  控制字符 EINVAL。坏行 EINVAL:1 带 `e.line`
+  无部分。NUL EINVAL:1。空文件零头。
+  `api.fsWriteHeaders(path,data,{sort?,newline?,
+  lineEnding?,maxBytes?,maxHeaders?,createParents?,
+  mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,keyCount,
+  headerCount,text}`：data 为扁平对象
+  name->scalar/数组（重复名）或
+  `[{name,value}]`；scalar string/有限 number/
+  boolean/null（null 写空）。name 按给写
+  （token 校验），值写前 OWS trim（已披露），
+  CR/LF/控制字符（内部 HTAB 可）EINVAL。
+  行 `Name: value`（空值 `Name:`），lineEnding
+  缺省 CRLF 或 LF（其余 EINVAL），末行行尾除非
+  `newline:false`。sort 按 name 大小写不敏感。
+  先完整序列化后写、目标不变。maxBytes 缺省
+  1048576、maxHeaders 10000，超限 EINVAL:1
+  无部分。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、mode/owner
+  保真、watch。symlink 跟随，目录 EISDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40。
+  授权/OPFS 走 overlay。glue 上限
+  e2e<315000（314076）、fs-only<310000。
+- **JS iCalendar 配置面（cluster 92，本地分支待集成）**：
+  `api.fsReadIcs(path,{maxBytes?,maxProperties?,
+  maxComponents?,maxDepth?})`
+  回 `{path,size,calendar,events,componentCount,
+  eventCount}`，calendar/组件为 `{name,properties,
+  values,keys,propertyCount,components}`，properties
+  为 `[{name,params,value}]` 出现序（name/param 名
+  大写归一，已披露），params `{NAME:string|数组}`
+  （引号 param 值去引号，可含 `:;,`），values 键
+  小写归一、值恒字符串、重复属性成数组（params
+  仅在 properties）。events 为顶层 VEVENT 组件。
+  文件形：单一 `BEGIN:VCALENDAR..END:VCALENDAR`
+  根必需（空/无根/多根/根外内容 EINVAL），嵌套
+  BEGIN/END 须配对、未闭合 EINVAL。行以
+  CRLF/LF/CR 分、BOM 剥、空行跳过（已披露）。
+  行折叠：SP/HTAB 起行续前一属性，去首字符后
+  原样拼接（RFC5545），无前置 EINVAL。属性
+  `NAME(;PARAM=v[,v])*:value`，name
+  `[A-Za-z0-9-]+`，冒号须在引号 param 外。TEXT
+  反转义仅 `\\ \n \N \, \;`，其余反斜杠转义
+  EINVAL（已披露，施于所有值）。DTSTART/DTEND/
+  SUMMARY 等恒字符串、不解析日期（已披露）。
+  控制字符 EINVAL。坏行 EINVAL:1 带 `e.line`
+  无部分。NUL EINVAL:1。
+  `api.fsWriteIcs(path,data,{lineEnding?,fold?,
+  maxBytes?,maxProperties?,maxComponents?,
+  maxDepth?,createParents?,mode?,uid?,gid?,
+  lastModified?})`
+  回 `{path,size,written,created,propertyCount,
+  componentCount,eventCount,text}`：data 为日历
+  对象 `{properties,components}`（读回结果
+  `{calendar}` 亦可）；properties 为扁平对象
+  name->scalar/数组或 `[{name,params?,value}]`，
+  components 为 `[{name,properties,components}]`，
+  根名给定时须 VCALENDAR（缺省 VCALENDAR）。
+  scalar string/有限 number/boolean/null（null
+  写空）。params 对象 name->scalar/数组，含
+  `:;,`/空格时引号。TEXT 转义反斜杠/分号/逗号/
+  换行，控制字符 EINVAL。行按 75 字节 UTF-8
+  安全折叠（`fold:false` 关）。lineEnding 缺省
+  CRLF 或 LF（其余 EINVAL）。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、
+  maxProperties 10000、maxComponents 1000、
+  maxDepth 100，超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限
+  e2e<330000（327346）、fs-only<320000。
+- **JS vCard 联系人面（cluster 93，本地分支待集成）**：
+  `api.fsReadVcard(path,{maxBytes?,maxProperties?,
+  maxCards?})`
+  回 `{path,size,cards,cardCount,propertyCount}`，
+  card 为 `{properties,values,keys,propertyCount}`，
+  properties 为 `[{group,name,params,value}]` 出现序
+  （group 无为 null，name/param 名大写归一，已披露），
+  params `{NAME:string|数组}`（引号 param 值去引号，
+  可含 `:;,`；vCard3 裸 param `TEL;HOME;VOICE` 收进
+  `params.TYPE` 数组，已披露），values 键小写归一
+  （group 不入键，已披露）、值恒字符串、重复属性成
+  数组（params/group 仅在 properties）。文件形：零或
+  多张 `BEGIN:VCARD..END:VCARD`（空文件零卡，已
+  披露）；卡外属性、嵌套 BEGIN、END 不配、未闭合
+  EINVAL。行以 CRLF/LF/CR 分、BOM 剥、空行跳过
+  （已披露）。行折叠：SP/HTAB 起行续前一属性，去
+  首字符后原样拼接，无前置 EINVAL。属性
+  `[group.]NAME(;PARAM=v[,v]|;BARE)*:value`，name
+  `[A-Za-z0-9-]+`，冒号须在引号 param 外。TEXT
+  反转义仅 `\\ \n \N \, \;`，其余反斜杠转义
+  EINVAL（已披露，施于所有值；结构化 N/ADR 的分号
+  留在反转义字符串内、不拆字段，已披露）。
+  FN/N/TEL/EMAIL 等恒字符串，VERSION/FN 不强制
+  （已披露）。控制字符 EINVAL。坏行 EINVAL:1 带
+  `e.line` 无部分。NUL EINVAL:1。
+  `api.fsWriteVcard(path,data,{lineEnding?,fold?,
+  maxBytes?,maxProperties?,maxCards?,createParents?,
+  mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,cardCount,
+  propertyCount,text}`：data 为卡数组、单卡
+  `{properties}` 或读回结果 `{cards}`；properties
+  为扁平对象 name->scalar/数组（键可 `group.NAME`）
+  或 `[{group?,name,params?,value}]`。scalar
+  string/有限 number/boolean/null（null 写空）。
+  params 对象 name->scalar/数组，含 `:;,`/空格时
+  引号。TEXT 转义反斜杠/分号/逗号/换行，控制
+  字符 EINVAL。行按 75 字节 UTF-8 安全折叠
+  （`fold:false` 关）。lineEnding 缺省 CRLF 或 LF
+  （其余 EINVAL）。空卡数组写空文件。先完整
+  序列化后写、目标不变。maxBytes 缺省 1048576、
+  maxProperties 10000、maxCards 1000，超限
+  EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink 跟随，
+  目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。glue 上限
+  e2e<345000（339213）、fs-only<335000（329036）。
+- **JS M3U 播放列表面（cluster 94，本地分支待集成）**：
+  `api.fsReadM3u(path,{maxBytes?,maxEntries?})`
+  回 `{path,size,extended,headerAttributes,entries,
+  entryCount}`，entry 为 `{location,duration,title,
+  attributes,directives,relative}`。文件形：可选
+  `#EXTM3U` 头须为首个非空行，其后属性
+  `key="value"`/`key=value`（如 x-tvg-url）入
+  headerAttributes，重复属性 EINVAL。
+  `#EXTINF:<duration> [attrs],<title>`：duration
+  为 -1（直播/未知）或 >=0 数（小数可），attrs 同
+  形，title 为引号外首个逗号后原文（可空）；
+  EXTINF 后须跟 location 行。其余 `#EXT...`
+  指令原样挂下一 entry 的 directives（不解释，
+  已披露），文件尾悬空指令/EXTINF EINVAL（不静默
+  丢）。普通 `#` 注释行跳过（已披露）。location
+  行 trim 后原文保留，相对路径不按播放列表目录
+  解析（已披露），`relative` 为无 scheme 且不以
+  `/` 起。无 EXTINF 的普通条目 duration/title
+  为 null。空行跳过、BOM 剥、CRLF/LF/CR 分行；
+  空文件 extended=false 零条目（已披露）。控制
+  字符、坏 EXTINF/duration/属性、头不在首行或
+  重复，EINVAL:1 带 `e.line` 无部分。NUL
+  EINVAL:1。
+  `api.fsWriteM3u(path,data,{extended?,lineEnding?,
+  maxBytes?,maxEntries?,createParents?,mode?,uid?,
+  gid?,lastModified?})`
+  回 `{path,size,written,created,entryCount,text}`：
+  data 为 entry 数组、`{entries,extended?,
+  headerAttributes?}` 或读回结果；entry 为
+  location 字符串或 `{location,duration?,title?,
+  attributes?,directives?}`。extended 缺省 true
+  （写 `#EXTM3U`+头属性）；`extended:false` 只写
+  location，带 duration/title/attributes/
+  directives/headerAttributes 则 EINVAL。有
+  title/attributes 无 duration 写 -1；duration
+  须 -1 或有限 >=0。location 非空、无换行/控制
+  字符、不以 `#` 起；title 无换行/控制字符；
+  属性键 `[A-Za-z0-9_-]+`、值 scalar 恒引号，
+  值含 `"`/换行/控制字符 EINVAL（无转义标准，
+  已披露）；directives 为原样 `#EXT...` 行
+  （非 EXTM3U/EXTINF）。lineEnding 缺省 LF 或
+  CRLF（其余 EINVAL）。先完整序列化后写、目标
+  不变。maxBytes 缺省 1048576、maxEntries
+  10000，超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限
+  e2e<355000（350891）、fs-only<345000。
+- **JS SRT 字幕面（cluster 95，本地分支待集成）**：
+  `api.fsReadSrt(path,{maxBytes?,maxCues?})`
+  回 `{path,size,cues,cueCount}`，cue 为
+  `{index,startMs,endMs,start,end,text,lines,
+  settings,coordinates}`。块以空行分隔；块形为
+  可选数字序号行（正整数保留、序号连续性不强制
+  已披露，缺省按 1 起位置赋值）、时间轴行、
+  >=1 文本行。时间轴
+  `HH:MM:SS,mmm --> HH:MM:SS,mmm [settings]`：
+  小时 1+ 位、分/秒 00-59 两位、毫秒恰 3 位，
+  毫秒点分隔接受并归一逗号（已披露）；start/end
+  回规范形（小时补零至 2 位、更宽展开），
+  startMs/endMs 为整数毫秒，end 须 > start；
+  cue 间重叠/次序不强制（已披露）。settings 为
+  end 后原文 trim 保留或 null（不解释，已披露），
+  唯坐标 `X1:n X2:n Y1:n Y2:n`（非负整数像素）
+  解析入 `coordinates {x1,x2,y1,y2}`（无则
+  null），有 `X1:` 无完整四元组 EINVAL。文本行
+  原文保留不 trim、`<i>` 等标记不解释（已披露），
+  `lines` 数组、`text` 以 LF 连接。空行分隔、
+  BOM 剥、CRLF/LF/CR 分行；空文件零 cue
+  （已披露）。坏序号/时间轴、end<=start、无文本
+  cue、控制字符，EINVAL:1 带 `e.line` 无部分。
+  NUL EINVAL:1。
+  `api.fsWriteSrt(path,data,{lineEnding?,
+  maxBytes?,maxCues?,createParents?,mode?,uid?,
+  gid?,lastModified?})`
+  回 `{path,size,written,created,cueCount,text}`：
+  data 为 cue 数组、`{cues}` 或读回结果，写时
+  序号自 1 顺序重编（已披露）。cue 为
+  `{startMs|start,endMs|end,text|lines,
+  settings?,coordinates?}`：毫秒整数 >=0 或时间
+  戳串，两形同给须一致；end > start。text 按
+  CRLF/LF/CR 切或 lines 数组，>=1 行、无空行/
+  控制字符行（空行会切块）。settings 原文串；
+  coordinates `{x1,x2,y1,y2}` 非负整数写
+  X1:/X2:/Y1:/Y2: 后缀，settings 已带 X1: 时
+  须与 coordinates 一致（读回往返去重、不一致
+  EINVAL）。lineEnding 缺省 CRLF 或 LF（其余
+  EINVAL），块间空行、文件尾空行；空 cue 数组
+  写空文件。先完整序列化后写、目标不变。
+  maxBytes 缺省 1048576、maxCues 10000，超限
+  EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink 跟随，
+  目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。glue 上限
+  e2e<365000（360938）、fs-only<355000（350761）。
+- **JS WebVTT 字幕面（cluster 96，本地分支待集成）**：
+  `api.fsReadVtt(path,{maxBytes?,maxCues?,maxBlocks?})`
+  回 `{path,size,header,notes,styles,regions,cues,
+  cueCount,blockCount}`，cue 为 `{id,startMs,endMs,
+  start,end,text,lines,settings}`。BOM 剥、CRLF/LF/CR
+  分行；首行须 `WEBVTT` 可带空格/Tab+header 文本
+  （header，无则 null），空文件/无签名 EINVAL
+  （WebVTT 须签名，已披露）。块以空行分隔：NOTE
+  注释块、STYLE、REGION 块内容行原文保留入
+  notes/styles/regions 字符串数组（NOTE 首行原文
+  含入，STYLE/REGION 只存内容），不解释（已披露）；
+  类别间交错次序写时不保留（已披露）。cue 块为
+  可选 id 行（无 `-->` 的行，缺省 null）、时间轴行、
+  >=1 文本行。时间戳 `[HH:]MM:SS.mmm`：分/秒
+  00-59 两位（无小时时分钟可 >59、2+ 位），毫秒
+  恰 3 位点分隔；start/end 回规范形（<1h 为
+  `MM:SS.mmm`，否则 `HH:MM:SS.mmm`），startMs/
+  endMs 整数毫秒，end 须 > start，cue 间重叠/次序
+  不强制（已披露）。settings 为 end 后原文 trim
+  保留或 null，不解释（已披露）；文本行原文保留、
+  标记不解释（已披露）。坏签名/时间轴、end<=start、
+  无文本 cue、仅 id 块、控制字符 EINVAL:1 带
+  `e.line` 无部分；NUL EINVAL:1。
+  `api.fsWriteVtt(path,data,{lineEnding?,maxBytes?,
+  maxCues?,maxBlocks?,createParents?,mode?,uid?,
+  gid?,lastModified?})`
+  回 `{path,size,written,created,cueCount,
+  blockCount,text}`：data 为 cue 数组、
+  `{cues,header?,notes?,styles?,regions?}` 或读回
+  结果；写序为 WEBVTT 头、notes、styles、regions、
+  cues（已披露）。cue 为 `{id?,startMs|start,
+  endMs|end,text|lines,settings?}`，两形时间同给
+  须一致，id 非空且不含 `-->`/控制字符，文本
+  >=1 非空行；notes 块须以 NOTE 起，styles/regions
+  为内容字符串（空串写裸关键字行）。lineEnding
+  缺省 LF 或 CRLF（其余 EINVAL），块间空行、文件
+  尾换行。先完整序列化后写、目标不变。maxBytes
+  缺省 1048576、maxCues 10000、maxBlocks 10000，
+  超限 EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink 跟随，
+  目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。glue 上限
+  e2e<380000（373130）、fs-only<370000。
+- **JS ASS/SSA 字幕面（cluster 97，本地分支待集成）**：
+  `api.fsReadAss(path,{maxBytes?,maxEvents?,maxStyles?})`
+  回 `{path,size,scriptInfo,info,styles,styleFormat,
+  events,eventFormat,extraSections,sectionCount,
+  styleCount,eventCount}`。BOM 剥、CRLF/LF/CR 分行，
+  空行与 `;` 注释行跳过（注释不保留，已披露）。
+  段头 `[Name]`：已知段 Script Info / V4+ Styles
+  （V4 Styles 同）/ Events 大小写不敏感、重复
+  EINVAL；未知段原文 `{name,lines}` 入 extraSections。
+  首段前内容、空文件（无段）EINVAL；缺 Script
+  Info/Styles/Events 容许为空（已披露）。
+  Script Info 行 `Key: Value`（首冒号分、值 trim），
+  scriptInfo 出现序 `[{key,value}]`，info 小写键
+  映射（重复成数组），无冒号 EINVAL。Styles 须
+  Format 行在 Style 行前且仅一次，styleFormat
+  原名，style 对象小写格式名键、值 trim，字段
+  少于 Format EINVAL、多余逗号并入末字段；其余
+  行 EINVAL。Events 须 Format 在 Dialogue/Comment
+  前且仅一次，Format 须含 Start/End；event 为
+  `{kind,...小写格式字段,startMs,endMs,start,end,
+  text}`，Text 可含逗号（多余逗号并入末字段），
+  时间 `H:MM:SS.cc` 厘秒、start/end 规范形、
+  startMs/endMs 整数毫秒（10 的倍数），end 须
+  > start，文本覆盖标记原文不解释（已披露）；
+  其余行 EINVAL。坏行 EINVAL:1 带 `e.line` 无
+  部分；NUL EINVAL:1。
+  `api.fsWriteAss(path,data,{lineEnding?,maxBytes?,
+  maxEvents?,maxStyles?,createParents?,mode?,uid?,
+  gid?,lastModified?})`
+  回 `{path,size,written,created,styleCount,
+  eventCount,sectionCount,text}`：data 为 event
+  数组、`{scriptInfo?,styles?,styleFormat?,events?,
+  eventFormat?,extraSections?}` 或读回结果。缺省
+  标准 ASS style Format（23 字段）与 event Format
+  （Layer,Start,End,Style,Name,MarginL,MarginR,
+  MarginV,Effect,Text）；Styles 段仅 styles/
+  styleFormat 给时写，Events 恒写，scriptInfo
+  缺省写 `ScriptType: v4.00+`。scriptInfo 为
+  `[{key,value}]` 或扁平对象；style 为格式名键
+  对象（大小写不敏感）或原始字段串；event 为
+  `{kind?,startMs|start,endMs|end,text,...}`，其余
+  格式字段小写名取（layer/style/name/margin*
+  缺省 0/Default//0），两形时间同给须一致，ms
+  须 10 的倍数（厘秒精度，已披露）。字段值无
+  换行/控制字符，非末字段无逗号，text 逗号可、
+  换行 EINVAL（用 `\N` 字面，已披露）。
+  extraSections 原文写于 Events 后、已知段名
+  EINVAL；段交错次序不保留（已披露）。
+  lineEnding 缺省 CRLF 或 LF（其余 EINVAL），
+  段间空行、文件尾换行。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、maxEvents
+  10000、maxStyles 10000，超限 EINVAL:1 无部分。
+  写走 fsWriteCommon：createParents、symlink
+  写穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<400000（391197）、fs-only<390000。
+- **JS LRC 歌词面（cluster 98，本地分支待集成）**：
+  `api.fsReadLrc(path,{maxBytes?,maxLines?})`
+  回 `{path,size,metadata,info,offsetMs,lines,
+  lineCount}`。BOM 剥、CRLF/LF/CR 分行，空行跳过
+  （已披露）；空文件零 metadata/lines（已披露）。
+  行 = 一或多个前导 `[tag]` + 文本，无 tag 纯文本
+  行 EINVAL（已披露）。时间 tag `[mm:ss]`/
+  `[mm:ss.x]`/`[mm:ss.xx]`/`[mm:ss.xxx]`：分钟
+  1+ 位可 >59、秒 00-59、小数 1-3 位缩放毫秒；
+  多 tag 行展开为每 tag 一条 lines、保文件序不
+  排序（已披露），条目 `{timeMs,time,text}`，
+  time 规范 `mm:ss.xx`（ms 非 10 倍数
+  `mm:ss.xxx`），文本原文可空（间奏），增强型
+  `<mm:ss.xx>` 词级 tag 原文不解释（已披露）。
+  元数据 tag `[key:value]`，key
+  `[A-Za-z][A-Za-z0-9_-]*`（ti/ar/al/by/offset/
+  length/re 等任意），metadata 出现序
+  `[{key,value}]`（key 原样、value trim），info
+  小写键映射（重复成数组）；仅元数据行余文须空。
+  `[offset:]` 须带符号整数毫秒且仅一次，
+  offsetMs 报告之（缺省 0），lines 的 timeMs
+  不按 offset 平移（已披露，播放器应用）。
+  元数据与时间 tag 同行容许。坏 tag（秒 60+/
+  无冒号/未闭合 `[`/值含 `[`）EINVAL:1 带
+  `e.line` 无部分；NUL EINVAL:1。
+  `api.fsWriteLrc(path,data,{lineEnding?,maxBytes?,
+  maxLines?,createParents?,mode?,uid?,gid?,
+  lastModified?})`
+  回 `{path,size,written,created,lineCount,
+  metadataCount,text}`：data 为 line 数组、
+  `{metadata?,offsetMs?,lines}` 或读回结果。
+  metadata 为 `[{key,value}]` 或扁平对象，写于
+  lines 前（交错次序不保留，已披露）；offsetMs
+  无 offset 元数据时写 `[offset:n]`，两给须一致。
+  line 为 `{timeMs|time,text}` 或
+  `{times:[...],text}`（times 元素毫秒数或时间
+  串，写一行多 tag）；timeMs 与 time 两给须一致；
+  读回再写多 tag 展开为多行、条目相同（已披露）。
+  text 无换行/控制字符且不以 `[` 起（会重解析
+  为 tag，已披露）；元数据值无 `[`/`]`/换行/
+  控制字符。lineEnding 缺省 LF 或 CRLF（其余
+  EINVAL），文件尾换行。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、maxLines
+  10000（展开条目数），超限 EINVAL:1 无部分。
+  写走 fsWriteCommon：createParents、symlink
+  写穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<410000（402084）、fs-only<400000。
+- **JS OPML 大纲/feed 订阅面（cluster 99，本地分支待集成）**：
+  `api.fsReadOpml(path,{maxBytes?,maxOutlines?,
+  maxDepth?})`
+  回 `{path,size,version,attributes,head,
+  headValues,outlines,outlineCount}`。复用
+  fsReadXml 解析器：BOM 剥、XML 声明/注释/PI
+  跳过、预定义+数字实体、CDATA；DOCTYPE
+  EINVAL（无 DTD/实体展开），解析错 EINVAL:1 带
+  `e.line` 无部分，NUL EINVAL:1。根须 `<opml>`
+  （大小写敏感，已披露）；version 属性报告
+  （缺失 null，已披露），其余根属性入
+  attributes。子元素可选 `<head>` 后必需
+  `<body>`、序不可换、无其他（已披露）；
+  opml/head/body 内杂文本 EINVAL。head 子元素
+  为扁平文本：head 出现序 `[{name,value}]`、
+  headValues 映射（重复成数组）；嵌套/带属性
+  head 元素 EINVAL（已披露）。body 子元素仅
+  `<outline>`；outline
+  `{text,attributes,children}`，attributes 全
+  属性字符串（text/type/title/xmlUrl/htmlUrl
+  等），text 即 attributes.text（必需、缺失
+  EINVAL 已披露），children 嵌套 outline；
+  非 outline 子元素或 outline 内文本 EINVAL
+  （已披露）。
+  `api.fsWriteOpml(path,data,{indent?,
+  declaration?,maxBytes?,maxOutlines?,maxDepth?,
+  createParents?,mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,outlineCount,
+  text}`：data 为 outline 数组、
+  `{version?,attributes?,head?,outlines}` 或读回
+  结果。version 缺省 `"2.0"`；head 扁平对象或
+  `[{name,value}]`（标量值）；outline
+  `{text?,attributes?,children?}` 加额外标量键
+  作属性（已披露），text 取 text 或
+  attributes.text、两给须一致且必需；属性值
+  标量字符串化、控制字符 EINVAL、换行/tab
+  实体转义往返。indent 0..8 缺省 2，
+  declaration 缺省 true（`{declaration:false}`
+  省）；空 outlines 写 `<body/>`。先完整序列化
+  后写、目标不变。maxBytes 缺省 1048576、
+  maxOutlines 10000、maxDepth 100（outline
+  嵌套），超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<420000（414633）、fs-only<410000。
+- **JS RSS feed 面（cluster 100，本地分支待集成）**：
+  `api.fsReadRss(path,{maxBytes?,maxItems?,
+  maxDepth?})`
+  回 `{path,size,version,attributes,channel,
+  items,itemCount}`。复用 fsReadXml 解析器：BOM
+  剥、XML 声明/注释/PI 跳过、预定义+数字实体、
+  CDATA；DOCTYPE EINVAL（无 DTD/实体展开），
+  解析错 EINVAL:1 带 `e.line` 无部分，NUL
+  EINVAL:1；命名空间前缀为字面名不解析（已披露）。
+  根须 `<rss>`（大小写敏感，已披露）；version
+  属性报告（缺失 null，已披露），其余根属性入
+  attributes；恰一个 `<channel>` 子元素、无其他，
+  rss 内杂文本 EINVAL。channel/item 皆
+  `{attributes,elements,values}`；element
+  `{name,attributes,text,children}`，text trim、
+  混合块空格拼接（解析器形，已披露），无则
+  `""`；values 映射无子元素叶名到 text（重复成
+  数组），嵌套元素（image/textInput 等）仅在
+  elements（已披露）。channel 的 `<item>` 入
+  items 保序，与 channel 元素交错次序不保留
+  （已披露）；channel/item 内非空直文本 EINVAL；
+  空 channel/item 容许、title/link 不强制
+  （已披露）。
+  `api.fsWriteRss(path,data,{indent?,
+  declaration?,maxBytes?,maxItems?,maxDepth?,
+  createParents?,mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,itemCount,
+  text}`：data 为 item 数组、
+  `{version?,attributes?,channel?,items?}` 或读回
+  结果。version 缺省 `"2.0"`，attributes 内
+  version EINVAL。channel/item 为
+  `{attributes?,elements?,values?}` 加扁平键
+  name->元素 spec，或纯扁平对象；元素 spec 为
+  标量 text、spec 数组（重复）或
+  `{name?,attributes?,text?,children?}`，children
+  为带 name 的 spec 数组或扁平对象。elements 与
+  values 两给时 values 须等于 elements 派生叶值
+  （读回往返），否则 EINVAL（已披露）；扁平键
+  追加于 elements 后。indent 0..8 缺省 2，
+  declaration 缺省 true（`{declaration:false}`
+  省）；空 channel 写 `<channel/>`；text+children
+  先写 text 行（已披露）。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、maxItems
+  10000、maxDepth 100（channel/item 下元素
+  嵌套），超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<430000（429045）、fs-only<420000。
+- **JS Atom feed 面（cluster 101，本地分支待集成）**：
+  `api.fsReadAtom(path,{maxBytes?,maxEntries?,
+  maxDepth?})`
+  回 `{path,size,attributes,feed,entries,
+  entryCount}`。复用 fsReadXml 解析器：BOM
+  剥、XML 声明/注释/PI 跳过、预定义+数字实体、
+  CDATA；DOCTYPE EINVAL（无 DTD/实体展开），
+  解析错 EINVAL:1 带 `e.line` 无部分，NUL
+  EINVAL:1；命名空间前缀为字面名不解析（已披露）。
+  根须 `<feed>`（大小写敏感，已披露）；根属性入
+  attributes（xmlns 等），feed.attributes 同值。
+  feed/entry 皆
+  `{attributes,elements,values,links}`；element
+  `{name,attributes,text,children}`，text trim、
+  混合块空格拼接（解析器形，已披露），无则
+  `\"\"`；values 映射无子元素叶名到 text（重复成
+  数组，link/category 等属性形元素 text 为
+  `\"\"`，已披露），嵌套元素（author 等）仅在
+  elements（已披露）；links 为 link 元素属性
+  对象表（href/rel/type 等，link 文本仅在
+  elements，已披露）。feed 的 `<entry>` 入
+  entries 保序，与 feed 元素交错次序不保留
+  （已披露）；feed/entry 内非空直文本 EINVAL；
+  空 feed/entry 容许、title/id/updated 不强制
+  （已披露）。
+  `api.fsWriteAtom(path,data,{indent?,
+  declaration?,maxBytes?,maxEntries?,maxDepth?,
+  createParents?,mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,entryCount,
+  text}`：data 为 entry 数组、
+  `{attributes?,feed?,entries?}` 或读回结果。
+  attributes 缺省
+  `{xmlns:\"http://www.w3.org/2005/Atom\"}`，
+  给则原样用（空对象容许）；attributes 与
+  feed.attributes 两给须一致否则 EINVAL
+  （已披露）。feed/entry 为
+  `{attributes?,elements?,values?,links?}` 加
+  扁平键 name->元素 spec，或纯扁平对象；元素
+  spec 为标量 text、spec 数组（重复）或
+  `{name?,attributes?,text?,children?}`，
+  children 为带 name 的 spec 数组或扁平对象。
+  elements 与 values 两给时 values 须等于
+  elements 派生叶值（读回往返），否则 EINVAL
+  （已披露）；links 与已有 link 元素两给须
+  派生一致、否则 EINVAL，无 link 元素时 links
+  追加为 link 元素（已披露）；扁平键追加于
+  elements 后。indent 0..8 缺省 2，
+  declaration 缺省 true（`{declaration:false}`
+  省）；空 feed 写 `<feed .../>`；text+children
+  先写 text 行（已披露）。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、maxEntries
+  10000、maxDepth 100（feed/entry 下元素
+  嵌套），超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<450000（444105）、fs-only<440000。
+- **JS JSON Feed 面（cluster 102，本地分支待集成）**：
+  `api.fsReadJsonFeed(path,{maxBytes?,maxItems?,
+  maxDepth?})`
+  回 `{path,size,version,title,feed,items,
+  itemCount}`。BOM 剥，NUL EINVAL:1，空/非法
+  JSON EINVAL:1 带 `e.position`（解析器给时）
+  无部分；顶层须普通对象。version 必需字符串
+  且以 `https://jsonfeed.org/version/` 起
+  （已披露），title 必需字符串，items 必需数组；
+  feed 为整文档去 items，其余字段/扩展原样
+  保留（已披露）。已知 feed 字段类型校验：
+  home_page_url/feed_url/description/
+  user_comment/next_url/icon/favicon/language
+  字符串，expired 布尔，author 对象、authors
+  对象数组（name/url/avatar 字符串），hubs
+  `{type,url}` 字符串对象数组；未知/扩展字段
+  不校验保留（已披露）。item 须普通对象，id
+  必需字符串或有限数字，content_html/
+  content_text 至少一字符串（已披露）；已知
+  item 字段类型校验（url/external_url/title/
+  summary/image/banner_image/language 字符串，
+  date_published/date_modified RFC3339 形可
+  解析，tags 字符串数组，author/authors 同上，
+  attachments 对象数组须 url/mime_type 字符串、
+  title/size_in_bytes/duration_in_seconds
+  类型校验）；未知字段保留（已披露）。caps
+  maxBytes 1048576、maxItems 10000、maxDepth
+  100（JSON 嵌套），超 EINVAL:1 无部分；
+  EISDIR:6、ENOENT:3、ELOOP:40。
+  `api.fsWriteJsonFeed(path,data,{title?,indent?,
+  newline?,maxBytes?,maxItems?,maxDepth?,
+  createParents?})`：data 为 item 数组
+  （须 `{title}` 选项）/feed 对象
+  `{version?,title,items,...}`/读回结果
+  `{feed,items,...}`。version 缺省
+  `https://jsonfeed.org/version/1.1`，title
+  必需，options.title 与字段 title 两给须一致
+  否则 EINVAL（已披露）；读回形 feed.items 与
+  items、顶层 version/title 与 feed 内两给须
+  一致否则 EINVAL（已披露）。校验同读侧；
+  非 JSON 值（undefined/function/symbol/
+  bigint/循环/Date/非有限数字）EINVAL:1，
+  先序列化后写目标不变。indent 0..10 缺省 2，
+  newline 缺省尾换行；键序 version、title、
+  其余 feed 字段按给序、items 最后（已披露）。
+  写走 fsWriteCommon（createParents、符号链接
+  写穿、硬链接共享 inode、mode/owner、watch），
+  回写结果加 text 与 itemCount。
+  glue 上限 e2e<465000（454209）、fs-only<455000。
+- **JS sitemap 面（cluster 103，本地分支待集成）**：
+  `api.fsReadSitemap(path,{maxBytes?,maxUrls?,
+  maxDepth?})` 回 `{path,size,kind,attributes,
+  entries,entryCount}`，kind 为 `urlset` 或
+  `sitemapindex`（根元素名，大小写敏感已
+  披露），attributes 为根属性。BOM 剥，NUL
+  EINVAL:1，DOCTYPE/解析错 EINVAL:1 带
+  `e.line` 无部分；根须 `<urlset>` 或
+  `<sitemapindex>`，子元素须分别为 `<url>`/
+  `<sitemap>`，根/条目内文本 EINVAL（已
+  披露）。条目 `{loc,lastmod,changefreq,
+  priority,attributes,extensions}`，缺省可选
+  字段 null；loc 必需恰一次、纯文本、绝对
+  http/https URL、至多 2048 字符（已披露）；
+  lastmod 至多一次，W3C 日期（YYYY/YYYY-MM/
+  YYYY-MM-DD/带时区完整 datetime，已披露）；
+  changefreq 至多一次，always/hourly/daily/
+  weekly/monthly/yearly/never 之一；priority
+  至多一次，0.0..1.0 数字回 number；
+  sitemapindex 内 changefreq/priority EINVAL
+  （已披露）。已知字段带属性/子元素、重复
+  已知字段皆 EINVAL（已披露）；未知子元素
+  （image:image 等，命名空间前缀字面名已
+  披露）入 extensions `{name,attributes,text,
+  children}` 保留，条目属性保留。caps
+  maxBytes 1048576、maxUrls 50000（协议上限
+  已披露）、maxDepth 100（扩展嵌套），超
+  EINVAL:1 无部分；EISDIR:6、ENOENT:3、
+  ELOOP:40。
+  `api.fsWriteSitemap(path,data,{indent?,
+  declaration?,maxBytes?,maxUrls?,maxDepth?,
+  createParents?})`：data 为条目数组/
+  `{kind?,attributes?,entries?|urls?|
+  sitemaps?}`/读回结果。kind 缺省 `urlset`；
+  urls 仅 urlset、sitemaps 仅 sitemapindex，
+  entries 与 urls/sitemaps 两给须一致否则
+  EINVAL（已披露）；attributes 缺省 sitemap
+  0.9 xmlns，给则原样（空容许已披露）。条目
+  为 loc 字符串或 `{loc,lastmod?,changefreq?,
+  priority?,attributes?,extensions?}`，校验同
+  读侧；lastmod 亦收 Date 写 ISO（已披露），
+  priority 收 number 或数字字符串、写无尾零
+  （已披露），null 可选字段视为缺省，未知
+  条目键 EINVAL（已披露）；extensions 为
+  `{name,attributes?,text?,children?}` spec。
+  字段写序 loc、lastmod、changefreq、
+  priority、extensions（已披露）。indent 0..8
+  缺省 2，declaration 缺省 true；先序列化后
+  写目标不变。写走 fsWriteCommon
+  （createParents、符号链接写穿、硬链接共享
+  inode、mode/owner、watch），回写结果加
+  kind、entryCount 与 text。
+  glue 上限 e2e<480000（471234）、fs-only<470000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
@@ -1167,6 +2545,46 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   为位模式（store/return 7 as f64 = bits 7 的
   denormal，非 7.0），NaN payload 与 -0.0 位级直通；
   cluster 58 的数值口径与 test 期望已订正。
+- **komodo FS extern 批（2026-12-28，用户「全力配合
+  komodo、它开始测试用了」）**：22 个 FS/stat/fd extern
+  + `sa_md5` 落 default host（此前缺面响亮抛错），另补
+  两缺面 `sa_last_errno()`（单槽、成功不清除）与
+  `sa_std_fd_is_terminal(handle,&out)`（web 恒 0、Node
+  stdio isTTY）。两套返回约定不混：status 家族 i64
+  （0 成功、非零失败且 `sa_last_errno` 为原始 POSIX
+  errno：create_dir_mode/set_times_ms/dup_raw/
+  canonicalize/open_options/read_dir_entries/read_link/
+  remove；dir_entries_len 直回计数、entry 写三 i64 槽；
+  exists 0=存在跟随 symlink）与负 errno 家族 i32
+  （access/chmod/dup2/fchmod/fcntl/fstat/lstat/pipe/
+  stat）；`sa_ioctl` 原始形（FIONREAD 真值、终端请求
+  `-ENOTTY` 不假成功）；`sa_md5` 恰写 16 字节。
+  handle 编码 `fd+1000000`，与 sa_fd/sa_fs_file 共用
+  fd 表（最低空闲分配、stdio 0/1/2 按需实体化、关后
+  不复活、dup/dup2/fcntl 别名同一打开描述共享 pos
+  且引用计数关、pipe 真方向/EOF/EPIPE、空读
+  EAGAIN 同步模型不阻塞披露）；字符串描述符
+  len+0/bytes+16。open_options：sa_std 位
+  1/2/4/8/16 + custom Linux 位（CREAT/EXCL/NOCTTY/
+  TRUNC/APPEND/NONBLOCK/DSYNC/DIRECTORY/CLOEXEC/
+  SYNC/O_PATH，未知位 EINVAL 响亮；NONBLOCK 对普通
+  文件/目录无读行为变化故接受，web 无 FIFO、Node
+  真标志入核）；O_PATH 只读元数据 fd（跟随 symlink、
+  断链 ENOENT、000 可、+O_DIRECTORY 非目录
+  ENOTDIR=20、fstat 可、read/write EBADF）；目录 fd
+  read EISDIR。stat/lstat/fstat 填 144B x86-64 布局
+  （web 合成稳定 dev/ino、硬链接身份、nlink、mode
+  类型位、atime=ctime=mtime 因 web 只存 mtime 披露、
+  隐式目录作目录、pipe FIFO/stdio 字符设备形；Node
+  bigint 真字段）。dir_entries 快照（跳 dot/dotdot、
+  max_entries 硬截断、kind d_type 形、保留最近 8
+  快照回收）。canonicalize 断链 ENOENT 不抄 native
+  谎言、read_link 全长不截断。set_times 目录 mtime
+  落新 d4 格式、atime web 不存披露。新面 cap_fs
+  分类（未授权响亮）；glue 瘦身：新代码单
+  komodoFs 段 + saMd5 函数，未导入即整段丢弃。
+  net/pty/fork/exec 未动、无假成功。112 项程序内
+  探针 web/Node 双跑同程序。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
@@ -1405,3 +2823,229 @@ payload 为 `v1 adt8 arr16 clo16 mem16384 heap1024 kind<<56`，
 return_call 尾调用已评估暂不落地：Node v24/Chrome 159 支持，
 但引擎支持面不齐（Safari/Firefox 未验）且 MoonBit 亦以
 contification 替代，模块级校验失败风险大于收益。
+
+编译内存 profile（komodo stage1 定位，2026-12-28）：5.45M 行
+前端 SA 编译峰值约 3GB。合成 ococ 形程序（分支/调用/字符串
+const）三档实测峰值随行数线性：44 万行 stage1 275MiB、
+132 万行 696MiB，外推 5.45M 行约 3.0GB 与 komodo 实测吻合。
+峰值大头是 parse+verify 的活数据（check 单独 132 万行
+545MiB），stage/structured/coalesce/name-section 杠杆对峰值
+几乎无影响（只影响耗时与体积）。`build-wasm` 默认把 GC
+`space_overhead` 设为 30（默认 120）：132 万行峰值
+697→534MiB（-23%），墙钟个位数百分比代价；显式
+`OCAMLRUNPARAM` 优先、不覆盖。外推 ococ stage1 峰值约
+3.0→2.3GB。更深压峰值需动 parse/verify 表示（字符串驻留、
+指令记录瘦身）或流式分段，属后续小节。
+
+parse/verify 表示瘦身（2026-12-28，续上）：指令不再保留
+raw 源行文本（`instruction.raw_text` 字段删除；Dce 改为扫描
+结构化 body 全部标识符/文本字段保活，注释-only 引用不再
+保活，trace/dump 改打印指令 kind+文件:行），const 不再保留
+只写不读的 `literal_text`；非缓存路径 flatten 前释放闭包
+文件全文 contents（INCLUDE 按需重读，缓存路径仍用入参表
+保证与缓存键同字节）；emit 改数组消费并逐行清槽，行表
+不再整表驻留到 emit 结束；build-wasm 的 wasm+glue 共用
+单次 prepare（shrink 链只跑一遍）。合成同口径实测：
+132 万行 stage1 峰值 534→385MiB（-28%）、墙钟 24.8→12.5s，
+check 545→397MiB；44 万行 stage1 180→138MiB。wasm/glue
+与瘦身前逐字节相同。外推 ococ stage1 峰值约 2.3→1.7GB。
+
+运行内存第一压（2026-12-28，服务器版 Node byteLength 口径）：
+linear memory byteLength = 初始页（静态区）+ bump 分配总量，
+后端隐藏池约 0，memory max 声明/glue/Node 对 byteLength 贡献 0；
+mmap reserve 申请即全额 grow、永不 shrink，munmap free-list 复用。
+`sa_mem_free`/`realloc` 改走独立 free list（first-fit + split，
+double-free 扫描拒绝，realloc 缩小/容量内原地、放大搬移后旧块入列，
+realloc(0) 清零语义不变）：合成 churn 64×1MiB realloc+free 的
+byteLength 65.0625→2.0625 MiB，reserve 形 194.0625 不变。
+残余：SA `alloc` 对象 `release` 仍 no-op 不复用（下一池子，
+需先定 release 边界）；free list first-fit 线性扫描、无 size class；
+mmap 新鲜区全量 memset 使 RSS≈byteLength（RSS 池子，非 byteLength）。
+
+运行内存第二压（2026-12-28，alloc 对象 release 复用）：
+heap `alloc` 改走 `sa_wasm_mem_alloc`（free-list take 或 bump，
+清零语义不变、`alloc_nozero` 不清零，最小 16 字节保证每块
+可容 free-list 节点），`release`（`!r`）对 provenance root
+改走 `sa_wasm_mem_give` 入同一 free list，与
+`sa_mem_free`/`realloc`/`munmap` 共池。边界即 Release_prov
+（ASM/interp 共用，防三路漂移）：单定义 heap Alloc root +
+home-slot load 继承，多次 release 的 alias 组整组剔除
+（ABA 防护）；stack/arena alloc、borrow、scalar、assign、
+call 结果、param、@const 的 release 仍 no-op（漏但安全）。
+stack alloc 仍 bump（stack-exit restore 回绕），arena alloc
+仍 bump（所有权已转 arena/GC）。无 runtime extern 调用时
+只注入三个 mem helper + 状态 const，不带整套 thread runtime。
+合成同口径：64×1MiB alloc+release churn byteLength
+65.0625→2.0625 MiB；100000×24B 小对象 churn
+3.0625→0.0625 MiB。残余：free list first-fit 线性扫描、
+无 size class（长链 alloc 扫描成本）；glue bump 分配
+（allocBytes/makeClosure/descriptor）不取 free list；
+arenaRestore 回绕后 free-list 节点可能被 glue bump 覆盖
+重用（既有 arena 债）；mmap 新鲜区 memset 的 RSS 池子不变。
+
+运行内存第三压（2026-12-28，free list size class 分级）：
+单链 first-fit 改 14 桶（16B–64KiB 幂二分级 + >64KiB
+大块独立桶，桶头在状态 const 偏移 80 起，状态 96→192B）。
+take 从请求尺寸所属桶起向上找首个合身块（桶内 first-fit，
+split 余块按自身尺寸入对应桶），小请求不再切碎链头大块、
+大请求不再扫小块长链；split/coalesce 语义不变（本池
+仍无 coalesce，munmap 池独立不变）。double-free 拒绝改
+header 高位标记 O(1)（入列置位、take 清位），不再全链
+扫描，拒绝语义不变。合成同口径：5000 个 4096B 块入列后
+2000 次 1MiB alloc/free，Node 墙钟 2032.7→240.4ms，
+byteLength 20.625MiB 不变；64×1MiB churn 2.0625MiB、
+小对象 churn 0.0625MiB 均不回退。残余：桶内仍
+first-fit（同级碎片不合并）；glue bump 不取 free list；
+arenaRestore 陈旧节点债不变。
+
+code section 瘦身（2026-12-28，structured/coalesce 打通
+ococ 规模）：structured 分析原为 nblocks² dominator
+矩阵 + 逐块重扫 loop 表，合成 8k 菱形函数（24k 块）
+46s OOM 5.9GiB（NO_STRUCTURED 也付，分析在 env 检查前），
+大程序只能走 dispatch 形（syn20k 实测 +30B/函数，
+code +22%）。改 Cooper idom + tin/tout 支配查询、
+时间戳 natural-loop 走（count/min/max）、区间扫掠
+laminar/region、header/latch/target/depth 哈希查找，
+全迭代无块数级递归；peephole rewrite 改尾递归累加器、
+decode 构造栈改数组 O(1) br 深度查询。资格语义不变：
+syn20k 七组合体积与改前逐字节同量，mega8k structured
+6.9s/68MiB、417290B vs dispatch 608595B（-31%）。
+coalesce：>128 slots 改保守 live-interval 着色
+（区间 [首定义, 末使用]，使用在 loop 内延到 latch，
+末定义也延区间；小函数保留精确干涉图），默认 cap
+128→32768（SA_WASM_COALESCE_MAX_SLOTS 可调，钳
+131072）。mega8k structured+coalesce 353459B
+（vs 不 coalesce 417290B，-15%；编译时间约翻倍，
+第二遍 emit）。残余：interval 比干涉图保守（同级
+合并更少）。
+
+name section 剥离 + glue 流式入口（2026-12-28，komodo
+排队项）：name section 缺省保留（trace 映射
+wasm-function[N]→SA 函数名）；`build-wasm
+--strip-names` 显式剥离省体积、`--names` 强制保留，
+flag 胜 `SA_WASM_NAMES=0|1` env，两 flag 同给或 env
+未知值响亮报错（不再静默保留）。小探针实测
+324→290B（-34B），ococ 规模 name section 约
+1.27MiB（komodo 读数）整段可省；剥离后实例化/运行
+不变（探针覆盖）。glue `instantiateSaWasm(source,
+host, grants, options)` 的 source 除旧 bytes
+（BufferSource，兼容不变）外接受已编译
+`WebAssembly.Module`（glue 不驻留整份 wasm Buffer，
+一 Module 多实例、内存互不共享）、`Response`/
+`Promise<Response>`（application/wasm 走
+instantiateStreaming，非 wasm MIME 如 octet-stream
+自动 arrayBuffer fallback，不再 TypeError）、`ReadableStream`/`Blob`（包成
+流式 Response）、string/URL（fetch 后流式）；其余
+形状响亮报错。新增 `compileSaWasmModule(source)`
+同形入口（Module 直通、Response 走
+compileStreaming、bytes 走 compile），返回值
+`api.module` 暴露已编译 Module 供复用。
+
+mmap reserve 懒提交（2026-12-28，PROT_NONE 分段
+commit）：canonical `mmap(prot=0)` 只推进堆 VA 前沿
+（16 对齐）不 `memory.grow`、不清零，尾部 64MiB
+reserve byteLength 实测 64.0625→0.0625MiB；内建
+`mprotect(addr,len,prot!=0)` 分段 commit（grow 到
+段尾，8+8MiB 两段实测 16.0625MiB，commit 段零填充
+由 grow 新页保证）；`mprotect(prot=0)` 不 de-commit
+（memory 不能 shrink，披露），坏 addr/len=0 EINVAL、
+grow 失败 ENOMEM。边界（探针钉死）：线性内存连续，
+reserve 之后再分配越过它时 grow 覆盖整段
+byteLength 回到 64.0625MiB——interior reserve 不省
+byteLength（RSS 仍页懒，未触页不驻留），只有尾部
+reserve / 前缀分段 commit 省；gc_init 交错预留形
+须把大 reserve 排尾或接受 byteLength 全额。
+相容：RW mmap 复用 free 块先 commit 再清零；
+munmap 入列先 commit 16B 节点头（尾部 reserve
+munmap 至多 grow 一页）；prot=0 不取 free list
+（恒新 VA，churn 循环 VA 只进，披露）；未 commit
+段直接读写 trap（旧「已提交零填充可写」语义作废，
+探针改先 mprotect）。
+
+glue 分配取 free list（2026-12-28，运行内存第四压）：
+host 侧分配（`allocBytes`/`allocZero`/env descriptor/
+`makeClosure`）改走导出的 `sa_wasm_mem_alloc`/
+`sa_wasm_mem_give`，与 `sa_mem_free`/`realloc`/
+alloc-release 同一 size-class free list 共池：8 对齐、
+最小 16 字节、ptr-8 处 8 字节尺寸 header，`allocZero`
+与 `api.memAlloc(size)` 清零，`allocBytes`/`makeClosure`
+写入前不清零（内容全覆盖）。`sa_env_buffer_free`
+不再 no-op，descriptor 块入池复用；程序对 host 块
+`sa_mem_free` 同样有效；double-free 由 give 的
+header 高位标记拒绝，语义不变。mem helpers 的注入
+条件扩到「模块 import 任意 extern」（default-host 面
+可能分配），alloc/give 导出供 glue；纯模块（无
+extern、无 heap alloc/release）不注入，glue 走旧
+bump fallback（free list 本为空）、`api.memFree`
+no-op（漏但安全）。新增 `api.memAlloc(size)`/
+`api.memFree(ptr)` host 入口。合成同口径：64×
+sa_env_get 1MiB descriptor + buffer_free churn
+byteLength 64.0625→1.0625MiB；程序 release 的块
+被 `api.memAlloc`/`makeClosure` 原址复用（探针
+覆盖）。残余：arenaRestore 回绕后 free-list 节点
+陈旧债不变；handle 型 buffer（read/dir/metadata）
+的 data 块靠程序 `sa_mem_free` 回收，handle free
+本身只删 JS 表项。
+
+arenaRestore 陈旧节点清理（2026-12-28，运行内存第五压）：
+`arenaRestore(ptr)` 回绕 bump 前沿前先调用导出的
+`sa_wasm_mem_arena_restore(ptr)`，过滤 14 个 size-class
+free-list 桶与 munmap 池：节点块不完全在 ptr 以下
+（块尾 > ptr，含跨界节点）一律摘除——回绕后 bump
+再分配会与陈旧块别名（探针红：checkpoint 上方
+alloc/free 后 restore，两次 memAlloc 返回同址）；
+完全在 ptr 以下的节点保留复用（探针覆盖原址复用）。
+munmap 节点同口径（块尾 > ptr 摘除）。helper-less
+纯模块无池，glue 只回绕 heap 指针即精确。调用方仍须
+保证无活引用指向回绕区（arena 语义不变）；restore 到
+任意 ptr（非 checkpoint 值）同规则过滤。残余：handle 型
+buffer data 块回收口径不变（见上）。
+
+free-list 相邻块合并（2026-12-28，运行内存第六压）：
+`sa_wasm_mem_push` 入列前扫描全部 14 个 size-class 桶，
+与物理相邻的 free 块合并（块跨度为 ptr-8 header 起、
+ptr+size 止；相邻即一端恰接另一端 header），合并回收
+中间 8 字节 header，重复扫描至无相邻块（桥接两块、
+链式多块一次入列全合并），合并后按新尺寸入对应桶
+（跨桶迁移）。take split 的余块入列同走合并。double-free
+语义不变：合并块 header 高位标记拒绝重复 give，被吸收
+块的旧 header 留在合并块内部仍带标记，其 ptr 重复
+free 同样拒绝（探针覆盖）。arenaRestore 过滤相容：
+合并节点按合并后块尾判定，跨界整节点摘除（此前两
+节点时 ptr 以下那块可保留，合并后整块摘除，安全但
+少复用，披露）。合成碎片 churn 同口径：64 轮
+alloc 2×512KiB、free 两块、alloc 1MiB、free，
+byteLength 65.0625→1.0625MiB（无合并时 1MiB 每轮
+bump）。残余：入列扫描全桶为 O(池节点数)，take 仍
+桶内 first-fit；munmap 池与 free-list 桶之间不跨池
+合并（mmap 块与 alloc 块相邻不拼）。
+
+munmap 池与 free-list 跨池相邻合并（2026-12-28，
+运行内存第七压）：入列扫描两池——`sa_wasm_mem_push`
+（alloc free/release/take split 余块）扫描 munmap 池，
+`munmap` 扫描 14 个 size-class 桶；物理相邻（alloc 块
+跨度 ptr-8..ptr+size 与 munmap 节点 addr..addr+len
+一端恰接另一端）即吸收合并，重复扫描至无相邻
+（桥接两池多块一次全合并）。合并块归属 munmap 池
+（节点跨度为合并全跨度）；alloc take 桶内无合身块时
+跨池扫描 munmap 节点（addr 8 对齐、len>=size+8，
+header 占 8 字节，commit 到取用段+余块头，余块经
+mem_push 再入列可继续合并），mmap 池内无合身节点时
+跨池扫描桶块（跨度 cap+8>=len，返回 header 起址，
+余块同走 mem_push，16..23 字节余块入 munmap 节点）。
+语义边界：与任一池节点重叠（非相邻）入列拒绝——
+alloc double-free 跨池合并后重复 give 拒绝、重复
+munmap 合并区 EINVAL（探针覆盖）；未 commit 的
+reserve 段被 alloc 跨池取用时先 commit 取用段
+（grow 到该段尾，懒提交收益保留在未取用余段）；
+addr 非 8 对齐的 munmap 节点不供 alloc 取用（仍供
+mmap）。arenaRestore 过滤相容：合并节点在 munmap
+池按合并块尾判定，跨界整节点摘除。合成跨池碎片
+churn 同口径：64 轮 mmap 512KiB+相邻 alloc 512KiB、
+munmap+free、alloc 1MiB、free，byteLength
+2.0625→1.0625MiB、合并复用 64/64（无跨池合并时
+两池各自复用但 1MiB 块另占一跨度）。残余：入列
+扫描两池 O(池节点数)，take 桶内/池内 first-fit；
+mmap bump 块 header 8 字节在 munmap 节点跨度之外，
+与前邻 alloc 块之间留 8 字节缝不拼（mmap 块后邻
+alloc 块无缝可拼）。

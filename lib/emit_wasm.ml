@@ -7,8 +7,9 @@
    1024, 8-aligned, zero-filled, memory.grow on demand.
    Word = i64 (tagged int unchanged); ptr = i64 register
    holding a zero-extended i32 linear offset; null = 0.
-   Bounds violations trap, never wrap.  Release is a no-op
-   (bump never reclaims; page-growth debt disclosed).
+   Bounds violations trap, never wrap.  Release of a
+   provenance root reclaims into the free list (runtime-mem
+   slim 2, Release_prov boundary); other releases no-op.
    Cluster 3 (xiaohuoche, 2026-12-26): control flow via
    basic-block dispatch (loop + br_table on a pc local; all
    values live in locals so void branches are stack-balanced
@@ -75,8 +76,8 @@
      glue makeClosure(name|index, captures) bump-allocates
      a closure object via the exported sa_heap_ptr global;
      arenaCheckpoint/arenaRestore save/restore that global
-     (minimal arena checkpoint; SA Release stays a no-op
-     and stack/arena alloc still bump -- debt disclosed).
+     (minimal arena checkpoint; stack/arena alloc still bump,
+     heap alloc/release reuse via free list -- see below).
    - Memory: maximum 16384 pages (1 GiB) declared and
      instantiation-verified; grow past it traps via the
      existing grow-failure nail.
@@ -89,7 +90,7 @@
    safe form: a function bump-allocating only via stack_alloc
    (no heap/arena Alloc, no call) checkpoints the heap
    pointer on entry and rewinds on return; wider shapes stay
-   bump-only (release no-op debt disclosed).
+   bump-only (heap release reuse is Release_prov-bounded).
    Cluster 7 (xiaohuoche, 2026-12-26): emission census over
    the in-repo SA corpus (303 samples: test_sci/test_wasm
    embedded sources + examples) drove the fixes.  Top emit
@@ -377,8 +378,25 @@ let peephole_body (src : string) : string =
       else if shift >= bits then raise Exit
       else go (shift + 7) acc in
     go 0 0L in
-  (* construct kinds: 0 func 1 block 2 loop 3 if/try *)
-  let stack = ref [ 0 ] in
+  (* construct kinds: 0 func 1 block 2 loop 3 if/try;
+     array stack: structured mega functions nest one
+     construct per forward target, so br-depth kind lookup
+     must be O(1), not List.nth over the nesting depth *)
+  let stack_arr = ref (Array.make 64 0) in
+  let stack_sp = ref 1 in
+  let stack_push k =
+    if !stack_sp = Array.length !stack_arr then begin
+      let bigger = Array.make (2 * !stack_sp) 0 in
+      Array.blit !stack_arr 0 bigger 0 !stack_sp;
+      stack_arr := bigger
+    end;
+    !stack_arr.(!stack_sp) <- k; incr stack_sp in
+  let stack_pop () =
+    if !stack_sp = 0 then raise Exit;
+    decr stack_sp; !stack_arr.(!stack_sp) in
+  let stack_top () =
+    if !stack_sp = 0 then raise Exit;
+    !stack_arr.(!stack_sp - 1) in
   let decode () =
     let acc = ref [] in
     while !pos < n do
@@ -390,18 +408,11 @@ let peephole_body (src : string) : string =
       (match op with
        | 0x00 | 0x01 | 0x0a | 0x0f | 0x19 | 0x1a | 0x1b
        | 0xd1 -> ()
-       | 0x05 ->
-           (match !stack with
-            | 3 :: rest -> stack := 3 :: rest
-            | _ -> raise Exit)
-       | 0x0b ->
-           (match !stack with
-            | _ :: rest -> stack := rest
-            | [] -> raise Exit)
+       | 0x05 -> if stack_top () <> 3 then raise Exit
+       | 0x0b -> ignore (stack_pop ())
        | 0x02 | 0x03 | 0x04 | 0x06 ->
            ignore (sleb_r 33);
-           stack := (match op with 0x03 -> 2 | 0x02 -> 1 | _ -> 3)
-                    :: !stack
+           stack_push (match op with 0x03 -> 2 | 0x02 -> 1 | _ -> 3)
        | 0x1f ->
            ignore (sleb_r 33);
            let cnt = uleb_r () in
@@ -410,16 +421,15 @@ let peephole_body (src : string) : string =
              if kind = 0 || kind = 1 then ignore (uleb_r ());
              ignore (uleb_r ())
            done;
-           stack := 3 :: !stack
+           stack_push 3
        | 0x07 | 0x08 | 0x09 -> arg := uleb_r ()
        | 0x18 ->
-           arg := uleb_r ();
-           (match !stack with
-            | _ :: rest -> stack := rest | [] -> raise Exit)
+           arg := uleb_r (); ignore (stack_pop ())
        | 0x0c | 0x0d ->
            arg := uleb_r ();
-           aux := (match List.nth_opt !stack !arg with
-                   | Some k -> k | None -> raise Exit)
+           aux := (if !arg < !stack_sp
+                   then !stack_arr.(!stack_sp - 1 - !arg)
+                   else raise Exit)
        | 0x0e ->
            let cnt = uleb_r () in
            for _ = 0 to cnt do ignore (uleb_r ()) done
@@ -454,7 +464,7 @@ let peephole_body (src : string) : string =
                praw = String.sub src start (!pos - start) }
              :: !acc
     done;
-    if !stack <> [] then raise Exit;
+    if !stack_sp <> 0 then raise Exit;
     List.rev !acc in
   let mk op arg =
     let b = Buffer.create 8 in
@@ -544,130 +554,133 @@ let peephole_body (src : string) : string =
                                  (Int64.logand b 0xffffffffL) >= 0
                            then 1L else 0L))
     | _ -> None in
-  let rec rewrite = function
-    | [] -> []
+  (* tail-recursive accumulator form: mega functions
+     have 100k+ instructions; the cons-recursive form
+     stack-overflowed at ococ scale *)
+  let rec rewrite acc = function
+    | [] -> List.rev acc
     | { pop = 0x01; _ } :: rest ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x7d | 0x85 -> true | _ -> false) ->
-        incr peephole_rewrites; mkc64 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc64 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x6b | 0x73 -> true | _ -> false) ->
-        incr peephole_rewrites; mkc32 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x51 | 0x46 | 0x57 | 0x58 | 0x59 | 0x5a
                | 0x4c | 0x4d | 0x4e | 0x4f -> true
                | _ -> false) ->
-        incr peephole_rewrites; mkc32 1L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 1L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x52 | 0x47 | 0x53 | 0x54 | 0x55 | 0x56
                | 0x48 | 0x49 | 0x4a | 0x4b -> true
                | _ -> false) ->
-        incr peephole_rewrites; mkc32 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x83 | 0x84 | 0x71 | 0x72 -> true
                | _ -> false) ->
-        incr peephole_rewrites; a :: rewrite rest
+        incr peephole_rewrites; rewrite (a :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x42 && b.pop = 0x42 ->
         (match fold64 c.pop a.parg64 b.parg64 with
          | Some r
            when String.length r.praw
                 <= String.length a.praw + String.length b.praw + 1 ->
-             incr peephole_rewrites; r :: rewrite rest
-         | _ -> a :: rewrite (b :: c :: rest))
+             incr peephole_rewrites; rewrite (r :: acc) rest
+         | _ -> rewrite (a :: acc) (b :: c :: rest))
     | a :: b :: c :: rest
       when a.pop = 0x41 && b.pop = 0x41 ->
         (match fold32 c.pop a.parg64 b.parg64 with
          | Some r
            when String.length r.praw
                 <= String.length a.praw + String.length b.praw + 1 ->
-             incr peephole_rewrites; r :: rewrite rest
-         | _ -> a :: rewrite (b :: c :: rest))
+             incr peephole_rewrites; rewrite (r :: acc) rest
+         | _ -> rewrite (a :: acc) (b :: c :: rest))
     | a :: b :: rest
       when a.pop = 0x21 && b.pop = 0x20 && a.parg = b.parg ->
-        incr peephole_rewrites; mk 0x22 a.parg :: rewrite rest
+        incr peephole_rewrites; rewrite (mk 0x22 a.parg :: acc) rest
     | a :: b :: rest
       when a.pop = 0x20 && b.pop = 0x21 && a.parg = b.parg ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest when a.pop = 0x22 && b.pop = 0x1a ->
-        incr peephole_rewrites; mk 0x21 a.parg :: rewrite rest
+        incr peephole_rewrites; rewrite (mk 0x21 a.parg :: acc) rest
     | a :: b :: rest
       when b.pop = 0x1a
            && (match a.pop with
                | 0x20 | 0x23 | 0x41 | 0x42 | 0x43 | 0x44 | 0xd2
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x0c && a.parg = 0 && a.paux <> 2
            && b.pop = 0x0b ->
-        incr peephole_rewrites; b :: rewrite rest
+        incr peephole_rewrites; rewrite (b :: acc) rest
     | a :: b :: rest
       when a.pop = 0x42 && a.parg64 = 0L
            && (match b.pop with
                | 0x7c | 0x7d | 0x84 | 0x85 | 0x86 | 0x87 | 0x88
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x42 && a.parg64 = -1L && b.pop = 0x83 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x41 && a.parg64 = 0L
            && (match b.pop with
                | 0x6a | 0x6b | 0x72 | 0x73 | 0x74 | 0x75 | 0x76
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x41 && a.parg64 = -1L && b.pop = 0x71 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when (a.pop = 0xac || a.pop = 0xad) && b.pop = 0xa7 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest when a.pop = 0xa7 && b.pop = 0xac ->
-        incr peephole_rewrites; mkop 0xc2 :: rewrite rest
+        incr peephole_rewrites; rewrite (mkop 0xc2 :: acc) rest
     | a :: b :: rest
       when a.pop = b.pop
            && (match a.pop with
                | 0xc0 | 0xc1 | 0xc2 | 0xc3 | 0xc4 -> true
                | _ -> false) ->
-        incr peephole_rewrites; a :: rewrite rest
+        incr peephole_rewrites; rewrite (a :: acc) rest
     | a :: b :: rest when a.pop = 0x41 && b.pop = 0xad ->
         incr peephole_rewrites;
-        mkc64 (Int64.logand a.parg64 0xffffffffL) :: rewrite rest
+  rewrite (mkc64 (Int64.logand a.parg64 0xffffffffL) :: acc) rest
     | a :: b :: rest when a.pop = 0x41 && b.pop = 0xac ->
         incr peephole_rewrites;
-        mkc64 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xa7 ->
         incr peephole_rewrites;
-        mkc32 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc32 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc0 ->
         incr peephole_rewrites;
-        mkc64 (sext 8 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 8 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc1 ->
         incr peephole_rewrites;
-        mkc64 (sext 16 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 16 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc2 ->
         incr peephole_rewrites;
-        mkc64 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest
       when (a.pop = 0x42 && b.pop = 0x50)
            || (a.pop = 0x41 && b.pop = 0x45) ->
         incr peephole_rewrites;
-        mkc32 (if a.parg64 = 0L then 1L else 0L) :: rewrite rest
-    | a :: rest -> a :: rewrite rest in
+  rewrite (mkc32 (if a.parg64 = 0L then 1L else 0L) :: acc) rest
+    | a :: rest -> rewrite (a :: acc) rest in
   (* Cluster 22 propagation.  known: slot -> `C64 v | `C32 v
      | `Copy src.  A store invalidates copies of its slot. *)
   let propagate_enabled =
@@ -840,7 +853,7 @@ let peephole_body (src : string) : string =
     let instrs = decode () in
     let rec fixpoint rounds cur =
       let before = !peephole_rewrites in
-      let next = rewrite (propagate cur) in
+      let next = rewrite [] (propagate cur) in
       if !peephole_rewrites = before || rounds >= 16 then next
       else fixpoint (rounds + 1) next in
     let out = Buffer.create n in
@@ -1249,110 +1262,257 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
   let preds = Array.make nblocks [] in
   Array.iteri (fun bi ts ->
     List.iter (fun t -> preds.(t) <- bi :: preds.(t)) ts) succ;
+  (* Code-section slim: structured analysis must scale to
+     ococ-size functions.  The previous form kept an
+     nblocks x nblocks dominator matrix and rescanned loop
+     lists per block/edge -- a synthetic 8k-diamond function
+     (24k blocks) OOMed at ~5.9GiB even with
+     SA_WASM_NO_STRUCTURED=1 (analysis ran before the env
+     check), which is why large programs had to stay on the
+     dispatch form (+30B/function measured on syn20k).
+     Replacement, same eligibility semantics: Cooper et al.
+     iterative idom over reverse postorder + tin/tout
+     dominance queries, timestamped natural-loop walks
+     (count/min/max instead of a bool array per header),
+     interval sweeps for laminar/region checks, and hash
+     lookups for header/latch/target/depth.  All iterative:
+     no recursion depth proportional to block count. *)
   let reachable = Array.make nblocks false in
-  let rec reach i =
-    if not reachable.(i) then begin
-      reachable.(i) <- true; List.iter reach succ.(i)
-    end in
-  reach 0;
-  (* dominators, iterative over reachable blocks *)
-  let dom = Array.init nblocks (fun i ->
-    Array.init nblocks (fun j -> i = 0 && j = 0 || i <> 0)) in
-  let dom_changed = ref true in
-  while !dom_changed do
-    dom_changed := false;
-    for i = 1 to nblocks - 1 do
-      if reachable.(i) then begin
-        let rp = List.filter (fun p -> reachable.(p)) preds.(i) in
-        (match rp with
-         | [] -> ()
-         | p0 :: rest ->
-             let nd = Array.copy dom.(p0) in
-             List.iter (fun p ->
-               for j = 0 to nblocks - 1 do
-                 nd.(j) <- nd.(j) && dom.(p).(j)
-               done) rest;
-             nd.(i) <- true;
-             if nd <> dom.(i) then begin
-               dom.(i) <- nd; dom_changed := true
-             end)
-      end
+  let rpo_rev = ref [] in
+  if nblocks > 0 then begin
+    (* iterative DFS: postorder list, reversed = RPO *)
+    let stack = ref [ (0, false) ] in
+    reachable.(0) <- true;
+    while !stack <> [] do
+      match !stack with
+      | [] -> ()
+      | (i, true) :: rest ->
+          stack := rest; rpo_rev := i :: !rpo_rev
+      | (i, false) :: rest ->
+          stack := (i, true) :: rest;
+          List.iter (fun t ->
+            if not reachable.(t) then begin
+              reachable.(t) <- true;
+              stack := (t, false) :: !stack
+            end) succ.(i)
     done
-  done;
-  (* natural loops from back edges (target dominates source) *)
-  let loop_body : (int, bool array) Hashtbl.t = Hashtbl.create 8 in
+  end;
+  let rpo = !rpo_rev in
+  let rpo_pos = Array.make nblocks (-1) in
+  List.iteri (fun i b -> rpo_pos.(b) <- i) rpo;
+  let idom = Array.make nblocks (-1) in
+  if nblocks > 0 then begin
+    idom.(0) <- 0;
+    let intersect a b =
+      let a = ref a and b = ref b in
+      while !a <> !b do
+        while rpo_pos.(!a) > rpo_pos.(!b) do a := idom.(!a) done;
+        while rpo_pos.(!b) > rpo_pos.(!a) do b := idom.(!b) done
+      done;
+      !a in
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      List.iter (fun b ->
+        if b <> 0 then begin
+          let new_idom = ref (-1) in
+          List.iter (fun pr ->
+            if reachable.(pr) && idom.(pr) >= 0 then
+              new_idom :=
+                (if !new_idom < 0 then pr
+                 else intersect pr !new_idom)) preds.(b);
+          if !new_idom >= 0 && idom.(b) <> !new_idom then begin
+            idom.(b) <- !new_idom; changed := true
+          end
+        end) rpo
+    done
+  end;
+  (* tin/tout on the idom tree for O(1) dominance queries *)
+  let dom_tin = Array.make nblocks (-1) in
+  let dom_tout = Array.make nblocks (-1) in
+  if nblocks > 0 then begin
+    let children = Array.make nblocks [] in
+    for i = 1 to nblocks - 1 do
+      if idom.(i) >= 0 then
+        children.(idom.(i)) <- i :: children.(idom.(i))
+    done;
+    let timer = ref 0 in
+    let stack = ref [ (0, false) ] in
+    while !stack <> [] do
+      match !stack with
+      | [] -> ()
+      | (i, true) :: rest ->
+          stack := rest; dom_tout.(i) <- !timer
+      | (i, false) :: rest ->
+          dom_tin.(i) <- !timer; incr timer;
+          stack := (i, true) :: rest;
+          List.iter (fun c -> stack := (c, false) :: !stack)
+            children.(i)
+    done
+  end;
+  let dominates t bi =
+    dom_tin.(t) >= 0 && dom_tin.(t) <= dom_tin.(bi)
+    && dom_tout.(bi) <= dom_tout.(t) in
+  (* natural loops from back edges (target dominates source);
+     per header keep only (gen, count, min, max) over a shared
+     timestamp array -- no bool array per header *)
+  let loop_seen = Array.make nblocks 0 in
+  let loop_gen = ref 0 in
+  let loop_acc : (int, int * int ref * int ref * int ref) Hashtbl.t =
+    Hashtbl.create 8 in
   Array.iteri (fun bi ts ->
     List.iter (fun t ->
-      if reachable.(bi) && dom.(bi).(t) && t <= bi then begin
-        let body = match Hashtbl.find_opt loop_body t with
-          | Some b -> b
-          | None -> let b = Array.make nblocks false in
-                    Hashtbl.replace loop_body t b; b in
-        body.(t) <- true;
-        let rec walk i =
-          if not body.(i) then begin
-            body.(i) <- true;
-            List.iter walk preds.(i)
-          end in
-        walk bi
+      if reachable.(bi) && t <= bi && dominates t bi then begin
+        let (gen, count, mn, mx) =
+          match Hashtbl.find_opt loop_acc t with
+          | Some a -> a
+          | None ->
+              incr loop_gen;
+              let a = (!loop_gen, ref 0, ref t, ref t) in
+              Hashtbl.replace loop_acc t a; a in
+        let stack = ref [ bi ] in
+        if loop_seen.(t) <> gen then begin
+          loop_seen.(t) <- gen; incr count
+        end;
+        while !stack <> [] do
+          match !stack with
+          | [] -> ()
+          | i :: rest ->
+              stack := rest;
+              if loop_seen.(i) <> gen then begin
+                loop_seen.(i) <- gen; incr count;
+                if i < !mn then mn := i;
+                if i > !mx then mx := i;
+                stack := preds.(i) @ !stack
+              end
+        done
       end) ts) succ;
+  (* loops as (header, latch, body_count, body_min), sorted
+     by header; latch = max body block (old semantics) *)
   let loops =
-    Hashtbl.fold (fun h body acc ->
-      let s = ref h in
-      Array.iteri (fun i inb -> if inb && i > !s then s := i) body;
-      (h, !s, body) :: acc) loop_body []
+    Hashtbl.fold (fun h (_, count, mn, mx) acc ->
+      (h, !mx, !count, !mn) :: acc) loop_acc []
     |> List.sort compare in
   let structured_ok = ref
     (Sys.getenv_opt "SA_WASM_NO_STRUCTURED" = None
      && Array.for_all (fun r -> r) reachable) in
-  (* loop ranges contiguous and laminar *)
-  List.iter (fun (h, s, body) ->
-    for i = h to s do
-      if not body.(i) then structured_ok := false
-    done) loops;
-  List.iter (fun (h1, s1, _) ->
-    List.iter (fun (h2, s2, _) ->
-      if h1 < h2 && h2 <= s1 && s1 < s2 then
-        structured_ok := false) loops) loops;
-  let is_header t = List.exists (fun (h, _, _) -> h = t) loops in
-  let in_loop i (h, s, _) = h <= i && i <= s in
+  (* loop ranges contiguous: body blocks are distinct ints
+     in [min, latch]; contiguous on [h, latch] with nothing
+     outside iff min = h and count = latch - h + 1 *)
+  List.iter (fun (h, s, count, mn) ->
+    if mn <> h || count <> s - h + 1 then
+      structured_ok := false) loops;
+  (* laminar: interval sweep over header-sorted loops *)
+  let () =
+    let stack = ref [] in
+    List.iter (fun (h, s, _, _) ->
+      let rec pop () =
+        match !stack with
+        | (_, ps) :: rest when ps < h -> stack := rest; pop ()
+        | _ -> () in
+      pop ();
+      (match !stack with
+       | (_, ps) :: _ when s > ps -> structured_ok := false
+       | _ -> ());
+      stack := (h, s) :: !stack) loops in
+  let header_latch : (int, int) Hashtbl.t = Hashtbl.create 8 in
+  List.iter (fun (h, s, _, _) ->
+    Hashtbl.replace header_latch h s) loops;
+  (* innermost loop region containing block t as a non-header
+     member (h < t <= latch); None = top region.  Sweep with
+     a nesting stack; exact under laminar ranges, and
+     non-laminar already forces dispatch above. *)
+  let region_of_block : (int * int) option array =
+    Array.make nblocks None in
+  let () =
+    let pending = ref loops in
+    let stack = ref [] in
+    for t = 0 to nblocks - 1 do
+      let rec add () =
+        match !pending with
+        | (h, s, _, _) :: rest when h < t ->
+            pending := rest; stack := (h, s) :: !stack; add ()
+        | _ -> () in
+      add ();
+      let rec pop () =
+        match !stack with
+        | (_, s) :: rest when s < t -> stack := rest; pop ()
+        | _ -> () in
+      pop ();
+      region_of_block.(t) <-
+        (match !stack with top :: _ -> Some top | [] -> None)
+    done in
   Array.iteri (fun bi ts ->
     List.iter (fun t ->
       if t <= bi
-         && not (is_header t
-                 && List.exists (fun lp ->
-                      fst3 lp = t && in_loop bi lp) loops)
+         && not (match Hashtbl.find_opt header_latch t with
+                 | Some s -> bi <= s
+                 | None -> false)
       then structured_ok := false;
-      (* entry into a loop middle from outside the loop *)
-      List.iter (fun ((h, s, _) as lp) ->
-        if h < t && t <= s && not (in_loop bi lp)
-        then structured_ok := false) loops) ts) succ;
+      (* entry into a loop middle from outside the loop:
+         the innermost loop containing t as a non-header
+         member must also contain bi (ancestors then do) *)
+      (match region_of_block.(t) with
+       | Some (h, s) when not (h <= bi && bi <= s) ->
+           structured_ok := false
+       | _ -> ())) ts) succ;
   let structured = !structured_ok in
   if preassign = None then
     (if structured then incr structured_funcs else incr dispatch_funcs);
   (* forward targets needing a block construct *)
-  let fwd_targets =
-    let acc = ref [] in
-    Array.iteri (fun bi ts ->
-      List.iter (fun t ->
-        if t > bi + 1 && not (List.mem t !acc) then acc := t :: !acc) ts)
-      succ;
-    !acc in
-  (* innermost loop region containing target block t as a
-     non-header member; None = top region *)
-  let region_of t =
-    let best = ref None in
-    List.iter (fun (h, s, _) ->
-      if h < t && t <= s then
-        (match !best with
-         | Some (bh, _) when bh >= h -> ()
-         | _ -> best := Some (h, s))) loops;
-    !best in
+  let is_fwd_target = Array.make nblocks false in
+  let fwd_targets = ref [] in
+  Array.iteri (fun bi ts ->
+    List.iter (fun t ->
+      if t > bi + 1 && not is_fwd_target.(t) then begin
+        is_fwd_target.(t) <- true;
+        fwd_targets := t :: !fwd_targets
+      end) ts) succ;
+  (* targets grouped by region header (-1 = top), each list
+     descending (outermost/largest target opens first) *)
+  let targets_by_region : (int, int list) Hashtbl.t =
+    Hashtbl.create 8 in
+  List.iter (fun t ->
+    let key =
+      match region_of_block.(t) with
+      | Some (h, _) -> h | None -> -1 in
+    let cur =
+      match Hashtbl.find_opt targets_by_region key with
+      | Some l -> l | None -> [] in
+    Hashtbl.replace targets_by_region key (t :: cur)) !fwd_targets;
+  Hashtbl.iter (fun k l ->
+    Hashtbl.replace targets_by_region k
+      (List.sort (fun a b -> compare b a) l)) targets_by_region;
   let targets_in_region region =
-    List.filter (fun t -> region_of t = region) fwd_targets
-    |> List.sort (fun a b -> compare b a) in
-  (* open construct stack, innermost first: (is_loop, id) *)
+    let key = match region with Some (h, _) -> h | None -> -1 in
+    match Hashtbl.find_opt targets_by_region key with
+    | Some l -> l | None -> [] in
+  (* loops by latch, headers descending (innermost first) *)
+  let loops_by_latch : (int, int list) Hashtbl.t =
+    Hashtbl.create 8 in
+  List.iter (fun (h, s, _, _) ->
+    let cur =
+      match Hashtbl.find_opt loops_by_latch s with
+      | Some l -> l | None -> [] in
+    Hashtbl.replace loops_by_latch s (h :: cur)) loops;
+  Hashtbl.iter (fun k l ->
+    Hashtbl.replace loops_by_latch k
+      (List.sort (fun a b -> compare b a) l)) loops_by_latch;
+  (* open construct stack, innermost first: (is_loop, id);
+     position map gives O(1) br depth (stack can hold one
+     construct per forward target in mega functions) *)
   let cstack : (bool * int) list ref = ref [] in
+  let cstack_pos : (bool * int, int) Hashtbl.t = Hashtbl.create 16 in
+  let cstack_size = ref 0 in
+  let cpush c =
+    Hashtbl.replace cstack_pos c !cstack_size;
+    incr cstack_size; cstack := c :: !cstack in
+  let cpop () =
+    match !cstack with
+    | c :: rest ->
+        Hashtbl.remove cstack_pos c;
+        decr cstack_size; cstack := rest; Some c
+    | [] -> None in
   let pc = if structured then -1 else declare "$pc" I32 in
   let saw_return = ref false in
   let b_ c = Buffer.add_char body (Char.chr c) in
@@ -1362,7 +1522,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
      escape -- checkpoint the heap pointer on entry and rewind
      it on return, so repeated calls reuse the same region
      instead of growing pages.  Wider shapes stay bump-only
-     (release no-op debt disclosed): rewinding past a heap
+     (wider shapes stay bump): rewinding past a heap
      object that escaped would corrupt it. *)
   let stack_restore =
     let has_stack = ref false and unsafe = ref false in
@@ -1388,7 +1548,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     (* open top-region forward-target blocks, outermost
        (largest target) first *)
     List.iter (fun t ->
-      b_ 0x02; b_ 0x40; cstack := (false, t) :: !cstack)
+      b_ 0x02; b_ 0x40; cpush (false, t))
       (targets_in_region None)
   end else begin
     b_ 0x03; b_ 0x40;
@@ -1404,19 +1564,19 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          before its code, then open a loop construct if this
          block is a natural-loop header, with the loop
          region's target blocks inside it *)
-      if List.mem bi fwd_targets then begin
-        (match !cstack with
-         | (false, t) :: rest when t = bi -> cstack := rest
+      if is_fwd_target.(bi) then begin
+        (match cpop () with
+         | Some (false, t) when t = bi -> ()
          | _ -> err ("structured block stack mismatch in " ^ sg.fname));
         b_ 0x0b
       end;
-      List.iter (fun (h, s, _) ->
-        if h = bi then begin
-          b_ 0x03; b_ 0x40; cstack := (true, h) :: !cstack;
-          List.iter (fun t ->
-            b_ 0x02; b_ 0x40; cstack := (false, t) :: !cstack)
-            (targets_in_region (Some (h, s)))
-        end) loops
+      (match Hashtbl.find_opt header_latch bi with
+       | Some s ->
+           b_ 0x03; b_ 0x40; cpush (true, bi);
+           List.iter (fun t ->
+             b_ 0x02; b_ 0x40; cpush (false, t))
+             (targets_in_region (Some (bi, s)))
+       | None -> ())
     end else b_ 0x0b;
     (* Cluster 17 fallthrough: block bi's code sits just before
        block bi+1's code (nested-block dispatch layout), so a
@@ -1431,12 +1591,13 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
              back edge: br to the loop construct (continue) *)
           let construct =
             if target <= bi then (true, target) else (false, target) in
-          let rec depth d = function
-            | [] -> err ("structured goto target not open in "
-                         ^ sg.fname)
-            | x :: _ when x = construct -> d
-            | _ :: rest -> depth (d + 1) rest in
-          b_ 0x0c; uleb body (depth 0 !cstack + extra)
+          let depth =
+            match Hashtbl.find_opt cstack_pos construct with
+            | Some pos -> !cstack_size - 1 - pos
+            | None ->
+                err ("structured goto target not open in "
+                     ^ sg.fname) in
+          b_ 0x0c; uleb body (depth + extra)
         end else begin
           b_ 0x41; sleb64 body (Int64.of_int target);
           b_ 0x21; uleb body pc;
@@ -1795,6 +1956,75 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                     else op in
                   Buffer.add_char body (Char.chr (binop_byte w op)));
              Buffer.add_char body '\x21'; uleb body di)
+    | Call { dst; func; args }
+      when func = "sa_wasm_mem_reserve"
+           || func = "sa_wasm_mem_commit" ->
+        (* mmap lazy commit primops (runtime-mem): reserve
+           advances the heap frontier (global 0) 16-aligned
+           without memory.grow, so a PROT_NONE reserve at
+           the tail does not count in byteLength; commit
+           grows linear memory to addr+len (segment commit
+           via mprotect).  Interior reserves are covered
+           when a later allocation grows past them --
+           linear memory is contiguous, disclosed. *)
+        let b c = Buffer.add_char body (Char.chr c) in
+        let lg i = b 0x20; uleb body i in
+        let ls i = b 0x21; uleb body i in
+        let imm64 v = b 0x42; sleb64 body v in
+        if func = "sa_wasm_mem_reserve" then begin
+          (match args, dst with
+           | [ a ], Some d ->
+               set_prim d Sa_types.Ptr;
+               let len = declare "$rsv_len" I64 in
+               let base = declare "$rsv_base" I64 in
+               let nw = declare "$rsv_new" I64 in
+               let di = declare d I64 in
+               emit_value I64 a.aval; ls len;
+               b 0x23; uleb body 0; b 0xad;
+               imm64 15L; b 0x7c; imm64 (-16L); b 0x83; ls base;
+               lg base; lg len; b 0x7c; ls nw;
+               lg nw; imm64 4294967296L; b 0x55;
+               lg nw; lg base; b 0x53; b 0x72;
+               b 0x04; b 0x40;
+               imm64 0L; ls di;
+               b 0x05;
+               lg nw; b 0xa7; b 0x24; uleb body 0;
+               lg base; ls di;
+               b 0x0b
+           | _ -> err "sa_wasm_mem_reserve arity")
+        end else begin
+          (match args, dst with
+           | [ a; l ], Some d ->
+               set_prim d Sa_types.I32;
+               let addr = declare "$cmt_addr" I64 in
+               let ende = declare "$cmt_end" I64 in
+               let cur = declare "$cmt_cur" I64 in
+               let di = declare d I32 in
+               emit_value I64 a.aval; ls addr;
+               lg addr; emit_value I64 l.aval; b 0x7c; ls ende;
+               lg ende; imm64 4294967296L; b 0x55;
+               lg ende; lg addr; b 0x53; b 0x72;
+               b 0x04; b 0x40;
+               b 0x41; sleb64 body (-1L); ls di;
+               b 0x05;
+               b 0x3f; b 0x00; b 0xad; imm64 65536L; b 0x7e; ls cur;
+               lg ende; lg cur; b 0x55;
+               b 0x04; b 0x40;
+               lg ende; lg cur; b 0x7d;
+               imm64 65535L; b 0x7c; imm64 65536L; b 0x80;
+               b 0xa7; b 0x40; b 0x00;
+               b 0x41; sleb64 body (-1L); b 0x46;
+               b 0x04; b 0x40;
+               b 0x41; sleb64 body (-1L); ls di;
+               b 0x05;
+               b 0x41; sleb64 body 0L; ls di;
+               b 0x0b;
+               b 0x05;
+               b 0x41; sleb64 body 0L; ls di;
+               b 0x0b;
+               b 0x0b
+           | _ -> err "sa_wasm_mem_commit arity")
+        end
     | Call { dst; func; args } ->
         (match dst, Hashtbl.find_opt sigs func with
          | Some d, Some callee -> set_prim d callee.return_ty
@@ -2346,15 +2576,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     if structured then
       (* close loop constructs whose latch is this block,
          innermost (largest header) first *)
-      List.iter (fun (h, s, _) ->
-        if s = bi then begin
-          (match !cstack with
-           | (true, t) :: rest when t = h -> cstack := rest
-           | _ -> err ("structured loop stack mismatch in "
-                       ^ sg.fname));
-          b_ 0x0b
-        end)
-        (List.sort (fun (a, _, _) (b, _, _) -> compare b a) loops)
+      List.iter (fun h ->
+        (match cpop () with
+         | Some (true, t) when t = h -> ()
+         | _ -> err ("structured loop stack mismatch in "
+                     ^ sg.fname));
+        b_ 0x0b)
+        (match Hashtbl.find_opt loops_by_latch bi with
+         | Some l -> l | None -> [])
   ) blocks;
   if not !saw_return then err ("no return in " ^ sg.fname);
   if structured then begin
@@ -2427,19 +2656,20 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     emit_func_gen None m sigs index_of const_addr indirect
       table_size try_table_form thr_tag sg in
   locals_before := !locals_before + List.length slots;
-  (* cluster 28: coalesce cost is superlinear in slot count
-     (list-set liveness/interference); skip it for large
-     functions (SA_WASM_COALESCE_MAX_SLOTS, default 128) --
-     on the 54571-line shape it cost ~90% of build time for
-     no volume win.  Small functions keep cluster 19. *)
+  (* cluster 28 cap, revisited in code-section slim: the
+     list-set liveness/interference below was superlinear,
+     so large functions skipped coalescing -- but those are
+     exactly where local indices exceed one uleb byte and
+     slot reuse pays per get/set.  Interval coloring (below)
+     is near-linear, so the default cap rises to 32768. *)
   (* cluster 30 (lion 98333 #5): caps are clamped, so a huge
      env value cannot turn a performance knob into unbounded
      compile time/memory; semantics unchanged at any cap. *)
   let coalesce_max =
     match Sys.getenv_opt "SA_WASM_COALESCE_MAX_SLOTS" with
     | Some v -> (match int_of_string_opt v with
-        | Some n -> max 0 (min 1024 n) | None -> 128)
-    | None -> 128 in
+        | Some n -> max 0 (min 131072 n) | None -> 32768)
+    | None -> 32768 in
   if Sys.getenv_opt "SA_WASM_NO_COALESCE" <> None
      || List.length slots > coalesce_max then begin
     locals_after := !locals_after + List.length slots; out1
@@ -2530,6 +2760,9 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
       | Rdtsc dst -> ([], [ dst ])
       | Label _ | Native _ -> ([], [])
     in
+    if List.length slots <= 128 then begin
+    (* small functions: exact interference graph
+       (cluster 19) merges more than intervals *)
     (* backward liveness at block granularity with in-block
        replay for interference: live_out[bi], then walk the
        block backwards; at each def, the defined name
@@ -2659,7 +2892,172 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         emit_func_gen (Some preassign) m sigs index_of const_addr
           indirect table_size try_table_form thr_tag sg in
       out2
+    end else begin
+    (* Code-section slim: interval coloring replaces the
+       list-set liveness/interference graph (superlinear in
+       names x blocks; capped at 128 slots, so mega
+       functions kept 2-3 byte local indices on every
+       get/set).  Each name gets a conservative live
+       interval over layout instruction order:
+       [first def (0 if read before def), last use],
+       extended to the latch of any loop (back-edge range)
+       containing a use -- a value used in a loop may be
+       needed again next iteration, so it stays live to
+       the latch even past its last textual use.  Two names
+       whose intervals do not overlap are never both needed
+       at one program point (any path from the later def
+       back to the earlier use crosses a back edge whose
+       latch would have extended the earlier interval past
+       the later def), so they may share a slot.  This
+       over-approximates interference vs the old graph
+       (copy-source exclusion is dropped): it can merge
+       less, never unsoundly.  Coloring is greedy by
+       interval start per width class. *)
+    let block_off = Array.make (nblocks + 1) 0 in
+    Array.iteri (fun bi insts ->
+      block_off.(bi + 1) <- block_off.(bi) + List.length insts)
+      blocks;
+    (* loop ranges: header -> max back-edge source *)
+    let loop_latch : (int, int) Hashtbl.t = Hashtbl.create 8 in
+    Array.iteri (fun bi ts ->
+      List.iter (fun t ->
+        if t <= bi then
+          let cur = match Hashtbl.find_opt loop_latch t with
+            | Some l -> l | None -> t in
+          if bi > cur then Hashtbl.replace loop_latch t bi) ts)
+      succ;
+    (* per block: max latch among loop ranges covering it,
+       via sweep events + segment tree over latch values *)
+    let block_extend = Array.make nblocks (-1) in
+    if Hashtbl.length loop_latch > 0 && nblocks > 0 then begin
+      let size = ref 1 in
+      while !size < nblocks do size := !size * 2 done;
+      let seg = Array.make (2 * !size) 0 in
+      let seg_add latch delta =
+        let i = ref (latch + !size) in
+        seg.(!i) <- seg.(!i) + delta;
+        i := !i / 2;
+        while !i >= 1 do
+          seg.(!i) <- seg.(2 * !i) + seg.(2 * !i + 1);
+          i := !i / 2
+        done in
+      let seg_max () =
+        if seg.(1) = 0 then -1
+        else begin
+          let i = ref 1 in
+          while !i < !size do
+            i := if seg.(2 * !i + 1) > 0 then 2 * !i + 1
+                 else 2 * !i
+          done;
+          !i - !size
+        end in
+      let starts = Array.make nblocks [] in
+      let ends = Array.make nblocks [] in
+      Hashtbl.iter (fun h latch ->
+        starts.(h) <- latch :: starts.(h);
+        if latch + 1 < nblocks then
+          ends.(latch + 1) <- latch :: ends.(latch + 1))
+        loop_latch;
+      for bi = 0 to nblocks - 1 do
+        List.iter (fun l -> seg_add l (-1)) ends.(bi);
+        List.iter (fun l -> seg_add l 1) starts.(bi);
+        block_extend.(bi) <- seg_max ()
+      done
+    end;
+    (* name intervals *)
+    let iv_start : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let iv_end : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let iv_def : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    Array.iteri (fun bi insts ->
+      List.iteri (fun ii inst ->
+        let idx = block_off.(bi) + ii in
+        let (u, d) = uses_defs inst in
+        List.iter (fun x ->
+          if not (Hashtbl.mem iv_start x) then
+            Hashtbl.replace iv_start x
+              (match Hashtbl.find_opt iv_def x with
+               | Some _ -> idx | None -> 0);
+          let e = match Hashtbl.find_opt iv_end x with
+            | Some e -> e | None -> idx in
+          let e = max e idx in
+          let e =
+            if block_extend.(bi) >= 0 then
+              max e (block_off.(block_extend.(bi) + 1) - 1)
+            else e in
+          Hashtbl.replace iv_end x e) u;
+        List.iter (fun x ->
+          if not (Hashtbl.mem iv_def x) then begin
+            Hashtbl.replace iv_def x idx;
+            if not (Hashtbl.mem iv_start x) then
+              Hashtbl.replace iv_start x idx
+          end;
+          (* last def extends the interval too: a later
+             redefinition overwrites a merged slot *)
+          let e = match Hashtbl.find_opt iv_end x with
+            | Some e -> max e idx | None -> idx in
+          Hashtbl.replace iv_end x e) d)
+        insts) blocks;
+    let interval nm =
+      (match Hashtbl.find_opt iv_start nm with
+       | Some s -> s | None -> 0),
+      (match Hashtbl.find_opt iv_end nm with
+       | Some e -> e | None -> 0) in
+    (* coloring: params and '$' slots pinned at their index;
+       other slots greedy by interval start, same-wty
+       classes colored independently *)
+    let pinned (nm, i) =
+      i < n_params || String.contains nm '$' in
+    let preassign : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let next_idx = ref n_params in
+    let fresh_idx () =
+      let i = !next_idx in incr next_idx; i in
+    List.iter (fun (key, nm, _w, i) ->
+      if pinned (nm, i) then
+        Hashtbl.replace preassign key
+          (if i < n_params then i else fresh_idx ())) slots;
+    let rest =
+      List.filter (fun (_key, nm, _w, i) -> not (pinned (nm, i))) slots
+      |> List.sort (fun (_, a, _, _) (_, b, _, _) ->
+           compare (fst (interval a)) (fst (interval b))) in
+    (* color classes: (wty, index, last interval end) *)
+    let classes : (wty * int * int) list ref = ref [] in
+    List.iter (fun (key, nm, w, _i) ->
+      let (st, en) = interval nm in
+      let rec pick best = function
+        | [] -> best
+        | (w', i, last_end) :: tl ->
+            let best =
+              if w' = w && last_end < st then
+                match best with
+                | Some (_, be) when be >= last_end -> best
+                | _ -> Some (i, last_end)
+              else best in
+            pick best tl in
+      let idx =
+        match pick None !classes with
+        | Some (i, _) -> i
+        | None -> fresh_idx () in
+      classes :=
+        (match List.find_opt (fun (w', i, _) -> w' = w && i = idx)
+                 !classes with
+         | Some _ ->
+             List.map (fun (w', i, last_end) ->
+               if w' = w && i = idx then (w', i, en)
+               else (w', i, last_end)) !classes
+         | None -> (w, idx, en) :: !classes);
+      Hashtbl.replace preassign key idx) rest;
+    let distinct =
+      Hashtbl.fold (fun _ i acc ->
+        if List.mem i acc then acc else i :: acc) preassign [] in
+    locals_after := !locals_after + List.length distinct;
+    if List.length distinct >= List.length slots then out1
+    else
+      let (out2, _, _) =
+        emit_func_gen (Some preassign) m sigs index_of const_addr
+          indirect table_size try_table_form thr_tag sg in
+      out2
   end
+    end
 
 (* Extern capability imports (cluster 3b; classification
    extended cluster 13).  Capability mask aligned with
@@ -2685,7 +3083,13 @@ let wasm_extern_cap_mask name =
     && String.sub name 0 (String.length p) = p in
   let mask = ref 0 in
   if starts "fd_" || starts "sqlite3_"
-     || List.mem name [ "dlopen"; "dlsym"; "dlclose" ]
+     || List.mem name [ "dlopen"; "dlsym"; "dlclose";
+          (* komodo FS extern batch 2026-12-28 *)
+          "sa_access"; "sa_chmod"; "sa_dup2";
+          "sa_fchmod"; "sa_fcntl"; "sa_fstat";
+          "sa_ioctl"; "sa_lstat"; "sa_pipe"; "sa_stat";
+          "sa_std_fd_dup_raw";
+          "sa_std_fd_is_terminal" ]
   then mask := !mask lor Cap_contract.cap_fs_bit;
   if starts "npm_" || starts "sa_js_" || starts "sa_env_"
      || starts "sa_time_" || starts "sa_modstate_"
@@ -2828,7 +3232,7 @@ let items_of m =
    analogue); main tid is 1, not the pid; chan capacity is
    recorded, not enforced (interp queue is unbounded). *)
 let thread_runtime_src =
-  let zeros = String.concat "" (List.init 96 (fun _ -> "\\x00")) in
+  let zeros = String.concat "" (List.init 192 (fun _ -> "\\x00")) in
   "@const SA_WASM_THR_STATE = hex:" ^ zeros ^ "\n"
   ^ "@const SA_WASM_CHAN_CLOSED_MSG = utf8:\"sa_task: send on closed channel\"\n"
   ^ {|
@@ -3778,31 +4182,446 @@ L_ENTRY:
 L_ENTRY:
     memcpy dst, src, n
     return dst
-@realloc(p: ptr, size: u64) -> ptr:
+@sa_wasm_mem_class(size: u64) -> i64:
 L_ENTRY:
-    br_null p -> L_ALLOC, L_COPY
-L_ALLOC:
-    q = alloc size
+    c0 = ult size, 17
+    br c0 -> L_R0, L_C1
+L_R0:
+    return 0
+L_C1:
+    c1 = ult size, 33
+    br c1 -> L_R1, L_C2
+L_R1:
+    return 1
+L_C2:
+    c2 = ult size, 65
+    br c2 -> L_R2, L_C3
+L_R2:
+    return 2
+L_C3:
+    c3 = ult size, 129
+    br c3 -> L_R3, L_C4
+L_R3:
+    return 3
+L_C4:
+    c4 = ult size, 257
+    br c4 -> L_R4, L_C5
+L_R4:
+    return 4
+L_C5:
+    c5 = ult size, 513
+    br c5 -> L_R5, L_C6
+L_R5:
+    return 5
+L_C6:
+    c6 = ult size, 1025
+    br c6 -> L_R6, L_C7
+L_R6:
+    return 6
+L_C7:
+    c7 = ult size, 2049
+    br c7 -> L_R7, L_C8
+L_R7:
+    return 7
+L_C8:
+    c8 = ult size, 4097
+    br c8 -> L_R8, L_C9
+L_R8:
+    return 8
+L_C9:
+    c9 = ult size, 8193
+    br c9 -> L_R9, L_C10
+L_R9:
+    return 9
+L_C10:
+    c10 = ult size, 16385
+    br c10 -> L_R10, L_C11
+L_R10:
+    return 10
+L_C11:
+    c11 = ult size, 32769
+    br c11 -> L_R11, L_C12
+L_R11:
+    return 11
+L_C12:
+    c12 = ult size, 65537
+    br c12 -> L_R12, L_R13
+L_R12:
+    return 12
+L_R13:
+    return 13
+@sa_wasm_mem_push(p: ptr, size: u64) -> void:
+L_ENTRY:
+    cur = add p, 0
+    cursize = add size, 0
+    tomun = add 0, 0
+    jmp L_SCAN
+L_SCAN:
+    idx = add 0, 0
+    jmp L_BLOOP
+L_BLOOP:
+    over = sgt idx, 13
+    br over -> L_MSCAN, L_BSLOT
+L_BSLOT:
+    st = &SA_WASM_THR_STATE
+    off = mul idx, 8
+    slot0 = add st, 80
+    prev = ptr_add slot0, off
+    node = load prev+0 as i64
+    jmp L_NLOOP
+L_NLOOP:
+    br_null node -> L_NEXTB, L_NCHK
+L_NCHK:
+    cap = load node+8 as i64
+    curend = add cur, cursize
+    nodehdr = sub node, 8
+    adj1 = eq curend, nodehdr
+    br adj1 -> L_MERGE, L_ADJ2
+L_ADJ2:
+    nodeend = add node, cap
+    curhdr = sub cur, 8
+    adj2 = eq nodeend, curhdr
+    br adj2 -> L_MERGE, L_NNEXT
+L_NNEXT:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_NLOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BLOOP
+L_MERGE:
+    nxt = load node+0 as i64
+    store prev+0, nxt as i64
+    lt = ult node, cur
+    br lt -> L_MLO, L_MSIZE
+L_MLO:
+    cur = add node, 0
+    jmp L_MSIZE
+L_MSIZE:
+    cursize = add cursize, cap
+    cursize = add cursize, 8
+    jmp L_SCAN
+L_MSCAN:
+    st3 = &SA_WASM_THR_STATE
+    mprev = add st3, 64
+    mnode = load mprev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null mnode -> L_DECIDE, L_MCHK
+L_MCHK:
+    mlen = load mnode+8 as i64
+    curlo = sub cur, 8
+    curhi = add cur, cursize
+    mhi = add mnode, mlen
+    madj1 = eq curhi, mnode
+    br madj1 -> L_MMERGE, L_MADJ2
+L_MADJ2:
+    madj2 = eq mhi, curlo
+    br madj2 -> L_MMERGE, L_MOVL
+L_MOVL:
+    mo1 = ult curlo, mhi
+    mo2 = ult mnode, curhi
+    movl = and mo1, mo2
+    br movl -> L_ABORT, L_MNEXT
+L_MNEXT:
+    mprev = add mnode, 0
+    mnode = load mnode+0 as i64
+    jmp L_MLOOP
+L_MMERGE:
+    mnxt = load mnode+0 as i64
+    store mprev+0, mnxt as i64
+    mlt = ult mnode, curlo
+    br mlt -> L_MLO1, L_MLO2
+L_MLO1:
+    mlo = add mnode, 0
+    jmp L_MHI
+L_MLO2:
+    mlo = add curlo, 0
+    jmp L_MHI
+L_MHI:
+    mgt = ugt mhi, curhi
+    br mgt -> L_MHI1, L_MHI2
+L_MHI1:
+    mtop = add mhi, 0
+    jmp L_MSET
+L_MHI2:
+    mtop = add curhi, 0
+    jmp L_MSET
+L_MSET:
+    cursize = sub mtop, mlo
+    cursize = sub cursize, 8
+    cur = add mlo, 8
+    tomun = add 0, 1
+    jmp L_SCAN
+L_DECIDE:
+    br tomun -> L_MINSERT, L_INSERT
+L_MINSERT:
+    mlo2 = sub cur, 8
+    mlen2 = add cursize, 8
+    mhead = load st3+64 as i64
+    store mlo2+0, mhead as i64
+    store mlo2+8, mlen2 as i64
+    store st3+64, mlo2 as i64
+    return
+L_ABORT:
+    return
+L_INSERT:
+    idx2 = call @sa_wasm_mem_class(cursize)
+    st2 = &SA_WASM_THR_STATE
+    off2 = mul idx2, 8
+    slot02 = add st2, 80
+    slot = ptr_add slot02, off2
+    head = load slot+0 as i64
+    store cur+0, head as i64
+    store cur+8, cursize as i64
+    store slot+0, cur as i64
+    hdr = sub cur, 8
+    one = add 0, 1
+    sign = shl one, 63
+    marked = or cursize, sign
+    store hdr+0, marked as i64
+    return
+@sa_wasm_mem_give(p: ptr) -> void:
+L_ENTRY:
+    br_null p -> L_RET, L_HDR
+L_HDR:
+    hdr = sub p, 8
+    size = load hdr+0 as u64
+    dup = slt size, 0
+    br dup -> L_RET, L_SMALL
+L_SMALL:
+    small = ult size, 16
+    br small -> L_RET, L_PUSH
+L_PUSH:
+    call @sa_wasm_mem_push(p, size)
+    return
+L_RET:
+    return
+@sa_wasm_mem_arena_restore(ptr: u64) -> void:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    prev = add st, 64
+    node = load prev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null node -> L_BUCKETS, L_MCHK
+L_MCHK:
+    nlen = load node+8 as i64
+    nend = add node, nlen
+    mdrop = ult ptr, nend
+    br mdrop -> L_MDROP, L_MKEEP
+L_MKEEP:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_MLOOP
+L_MDROP:
+    mnxt = load node+0 as i64
+    store prev+0, mnxt as i64
+    node = add mnxt, 0
+    jmp L_MLOOP
+L_BUCKETS:
+    idx = add 0, 0
+    jmp L_BLOOP
+L_BLOOP:
+    over = sgt idx, 13
+    br over -> L_RET, L_BSLOT
+L_BSLOT:
+    off = mul idx, 8
+    slot0 = add st, 80
+    bprev = ptr_add slot0, off
+    bnode = load bprev+0 as i64
+    jmp L_NLOOP
+L_NLOOP:
+    br_null bnode -> L_NEXTB, L_NCHK
+L_NCHK:
+    cap = load bnode+8 as i64
+    bend = add bnode, cap
+    bdrop = ult ptr, bend
+    br bdrop -> L_NDROP, L_NKEEP
+L_NKEEP:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_NLOOP
+L_NDROP:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    bnode = add bnxt, 0
+    jmp L_NLOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BLOOP
+L_RET:
+    return
+@sa_wasm_mem_take(size: u64) -> ptr:
+L_ENTRY:
+    tiny = ult size, 16
+    br tiny -> L_MIN, L_IDX
+L_MIN:
+    size = add 0, 16
+    jmp L_IDX
+L_IDX:
+    idx = call @sa_wasm_mem_class(size)
+    st = &SA_WASM_THR_STATE
+    jmp L_BUCKET
+L_BUCKET:
+    over = sgt idx, 13
+    br over -> L_MSCAN, L_SLOT
+L_SLOT:
+    off = mul idx, 8
+    slot0 = add st, 80
+    prev = ptr_add slot0, off
+    node = load prev+0 as i64
+    jmp L_LOOP
+L_LOOP:
+    br_null node -> L_NEXTB, L_CHK
+L_CHK:
+    cap = load node+8 as i64
+    fits = uge cap, size
+    br fits -> L_TAKE, L_NEXT
+L_NEXT:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_LOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BUCKET
+L_TAKE:
+    nxt = load node+0 as i64
+    store prev+0, nxt as i64
+    t = add size, 7
+    used = and t, -8
+    rem = sub cap, used
+    split = uge rem, 24
+    br split -> L_SPLIT, L_WHOLE
+L_SPLIT:
+    rbase = add node, used
+    robj = add rbase, 8
+    rcap = sub rem, 8
+    store rbase+0, rcap as i64
+    call @sa_wasm_mem_push(robj, rcap)
+    hdr = sub node, 8
+    store hdr+0, used as i64
+    return node
+L_WHOLE:
+    hdr2 = sub node, 8
+    store hdr2+0, cap as i64
+    return node
+L_MSCAN:
+    mprev = add st, 64
+    mnode = load mprev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null mnode -> L_NONE, L_MCHK
+L_MCHK:
+    mlen = load mnode+8 as i64
+    mneed = add size, 8
+    mfit = uge mlen, mneed
+    br mfit -> L_MALIGN, L_MNEXT
+L_MALIGN:
+    mal = and mnode, 7
+    br mal -> L_MNEXT, L_MTAKE
+L_MNEXT:
+    mprev = add mnode, 0
+    mnode = load mnode+0 as i64
+    jmp L_MLOOP
+L_MTAKE:
+    mnxt = load mnode+0 as i64
+    store mprev+0, mnxt as i64
+    mt = add size, 7
+    mused = and mt, -8
+    mcmt = add mused, 32
+    mcap = sub mlen, 8
+    mrem = sub mcap, mused
+    mhasrem = uge mrem, 24
+    br mhasrem -> L_MCMT, L_MCMTALL
+L_MCMTALL:
+    mcmt = add mlen, 0
+    jmp L_MCMT
+L_MCMT:
+    mc = call @sa_wasm_mem_commit(mnode, mcmt)
+    mbadc = ne mc, 0
+    br mbadc -> L_NONE, L_MHDR
+L_MHDR:
+    br mhasrem -> L_MSPLIT, L_MWHOLE
+L_MSPLIT:
+    store mnode+0, mused as i64
+    mrstart = add mnode, 8
+    mrstart = add mrstart, mused
+    store mrstart+0, 0 as i64
+    mrobj = add mrstart, 8
+    mrcap = sub mrem, 8
+    call @sa_wasm_mem_push(mrobj, mrcap)
+    mobj = add mnode, 8
+    return mobj
+L_MWHOLE:
+    store mnode+0, mcap as i64
+    mobj2 = add mnode, 8
+    return mobj2
+L_NONE:
+    return 0
+@sa_wasm_mem_alloc(size: u64, nozero: i64) -> ptr:
+L_ENTRY:
+    small = ult size, 16
+    br small -> L_MIN, L_EFF
+L_MIN:
+    eff = add 0, 16
+    jmp L_GO
+L_EFF:
+    eff = add size, 0
+    jmp L_GO
+L_GO:
+    q = call @sa_wasm_mem_take(eff)
+    br_null q -> L_BUMP, L_HAVE
+L_BUMP:
+    q = alloc eff
+    jmp L_HAVE
+L_HAVE:
+    br_null nozero -> L_ZERO, L_RET
+L_ZERO:
     memset q, 0, size
     return q
-L_COPY:
+L_RET:
+    return q
+@realloc(p: ptr, size: u64) -> ptr:
+L_ENTRY:
+    zero = eq size, 0
+    br zero -> L_ZERO, L_NONZERO
+L_ZERO:
+    br_null p -> L_ALLOC, L_KEEP
+L_KEEP:
+    return p
+L_NONZERO:
+    br_null p -> L_ALLOC, L_OLD
+L_OLD:
     hdr = sub p, 8
     old = load hdr+0 as u64
-    big = ugt old, size
-    br big -> L_SHRINK, L_GROW
-L_SHRINK:
-    q2 = alloc size
-    memcpy q2, p, size
-    return q2
-L_GROW:
-    q3 = alloc size
-    memcpy q3, p, old
-    tail = add q3, old
+    fits = uge old, size
+    br fits -> L_KEEP, L_MOVE
+L_MOVE:
+    q = call @sa_wasm_mem_take(size)
+    br_null q -> L_BUMP, L_COPY
+L_BUMP:
+    q = call @sa_wasm_mem_alloc(size, 1)
+    jmp L_COPY
+L_COPY:
+    memcpy q, p, old
+    tail = add q, old
     tlen = sub size, old
     memset tail, 0, tlen
-    return q3
+    call @sa_wasm_mem_give(p)
+    return q
+L_ALLOC:
+    q2 = call @sa_wasm_mem_take(size)
+    br_null q2 -> L_BUMP2, L_ZEROIT
+L_BUMP2:
+    q2 = call @sa_wasm_mem_alloc(size, 1)
+    jmp L_ZEROIT
+L_ZEROIT:
+    memset q2, 0, size
+    return q2
 @sa_mem_free(p: ptr) -> void:
 L_ENTRY:
+    call @sa_wasm_mem_give(p)
     return
 @sa_time_sleep_ns(ns: u64) -> i32:
 L_ENTRY:
@@ -3822,14 +4641,22 @@ L_LEN:
     br badlen -> L_ENOMEM, L_ZERO
 L_ZERO:
     zerolen = eq len, 0
-    br zerolen -> L_EINVAL, L_SCAN
+    br zerolen -> L_EINVAL, L_PROT
+L_PROT:
+    isnone = eq prot, 0
+    br isnone -> L_RESERVE, L_SCAN
+L_RESERVE:
+    q = call @sa_wasm_mem_reserve(len)
+    br_null q -> L_ENOMEM, L_RETQ
+L_RETQ:
+    return q
 L_SCAN:
     st = &SA_WASM_THR_STATE
     prev = add st, 64
     node = load prev+0 as i64
     jmp L_LOOP
 L_LOOP:
-    br_null node -> L_ALLOC, L_CHK
+    br_null node -> L_BSCAN, L_CHK
 L_CHK:
     nlen = load node+8 as i64
     fits = uge nlen, len
@@ -3854,8 +4681,67 @@ L_SPLIT:
     store st+64, rnode as i64
     jmp L_ZEROIT
 L_ZEROIT:
+    c = call @sa_wasm_mem_commit(node, len)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_MEMSET
+L_MEMSET:
     memset node, 0, len
     return node
+L_BSCAN:
+    bidx = add 0, 0
+    jmp L_BBLOOP
+L_BBLOOP:
+    bover = sgt bidx, 13
+    br bover -> L_ALLOC, L_BBSLOT
+L_BBSLOT:
+    boff = mul bidx, 8
+    bslot0 = add st, 80
+    bprev = ptr_add bslot0, boff
+    bnode = load bprev+0 as i64
+    jmp L_BNLOOP
+L_BNLOOP:
+    br_null bnode -> L_BNEXTB, L_BNCHK
+L_BNCHK:
+    bcap = load bnode+8 as i64
+    bspan = add bcap, 8
+    bfit = uge bspan, len
+    br bfit -> L_BTAKE, L_BNNEXT
+L_BNNEXT:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_BNLOOP
+L_BNEXTB:
+    bidx = add bidx, 1
+    jmp L_BBLOOP
+L_BTAKE:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    baddr = sub bnode, 8
+    bt = add len, 15
+    balen = and bt, -16
+    brem = sub bspan, balen
+    bhasrem = sge brem, 24
+    br bhasrem -> L_BSPLIT, L_BREM16
+L_BSPLIT:
+    brstart = add baddr, balen
+    store brstart+0, 0 as i64
+    brobj = add brstart, 8
+    brcap = sub brem, 8
+    call @sa_wasm_mem_push(brobj, brcap)
+    jmp L_BZERO
+L_BREM16:
+    bhas16 = sge brem, 16
+    br bhas16 -> L_BNODE, L_BZERO
+L_BNODE:
+    brstart2 = add baddr, balen
+    bhead = load st+64 as i64
+    store brstart2+0, bhead as i64
+    store brstart2+8, brem as i64
+    store st+64, brstart2 as i64
+    jmp L_BZERO
+L_BZERO:
+    memset baddr, 0, len
+    return baddr
 L_ALLOC:
     q = alloc len
     memset q, 0, len
@@ -3887,7 +4773,7 @@ L_SCAN:
     node = load prev+0 as i64
     jmp L_LOOP
 L_LOOP:
-    br_null node -> L_PUSH, L_CHK
+    br_null node -> L_BSCAN, L_CHK
 L_CHK:
     nlen = load node+8 as i64
     cend = add cur, curlen
@@ -3917,7 +4803,59 @@ L_MLO:
 L_MLEN:
     curlen = add curlen, nlen
     jmp L_SCAN
+L_BSCAN:
+    bidx = add 0, 0
+    jmp L_BBLOOP
+L_BBLOOP:
+    bover = sgt bidx, 13
+    br bover -> L_PUSH, L_BBSLOT
+L_BBSLOT:
+    boff = mul bidx, 8
+    bslot0 = add st, 80
+    bprev = ptr_add bslot0, boff
+    bnode = load bprev+0 as i64
+    jmp L_BNLOOP
+L_BNLOOP:
+    br_null bnode -> L_BNEXTB, L_BNCHK
+L_BNCHK:
+    bcap = load bnode+8 as i64
+    blo = sub bnode, 8
+    bhi = add bnode, bcap
+    bcend = add cur, curlen
+    badj1 = eq bcend, blo
+    br badj1 -> L_BMERGE, L_BADJ2
+L_BADJ2:
+    badj2 = eq bhi, cur
+    br badj2 -> L_BMERGE, L_BOVL
+L_BOVL:
+    bo1 = ult cur, bhi
+    bo2 = ult blo, bcend
+    bovl = and bo1, bo2
+    br bovl -> L_BAD, L_BNNEXT
+L_BNNEXT:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_BNLOOP
+L_BNEXTB:
+    bidx = add bidx, 1
+    jmp L_BBLOOP
+L_BMERGE:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    blt = ult blo, cur
+    br blt -> L_BMLO, L_BMLEN
+L_BMLO:
+    cur = add blo, 0
+    jmp L_BMLEN
+L_BMLEN:
+    curlen = add curlen, bcap
+    curlen = add curlen, 8
+    jmp L_SCAN
 L_PUSH:
+    c = call @sa_wasm_mem_commit(cur, 16)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_NODE
+L_NODE:
     head = load st+64 as i64
     store cur+0, head as i64
     store cur+8, curlen as i64
@@ -3928,6 +4866,34 @@ L_OK:
 L_BAD:
     st2 = &SA_WASM_THR_STATE
     store st2+72, 22 as i64
+    return -1
+L_ENOMEM:
+    st3 = &SA_WASM_THR_STATE
+    store st3+72, 12 as i64
+    return -1
+@mprotect(addr: ptr, len: u64, prot: i32) -> i32:
+L_ENTRY:
+    badaddr = eq addr, 0
+    br badaddr -> L_EINVAL, L_LEN
+L_LEN:
+    zerolen = eq len, 0
+    br zerolen -> L_EINVAL, L_PROT
+L_PROT:
+    isnone = eq prot, 0
+    br isnone -> L_OK, L_COMMIT
+L_COMMIT:
+    c = call @sa_wasm_mem_commit(addr, len)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_OK
+L_OK:
+    return 0
+L_EINVAL:
+    st = &SA_WASM_THR_STATE
+    store st+72, 22 as i64
+    return -1
+L_ENOMEM:
+    st2 = &SA_WASM_THR_STATE
+    store st2+72, 12 as i64
     return -1
 @sa_wasm_last_errno() -> i32:
 L_ENTRY:
@@ -5538,10 +6504,91 @@ let thread_runtime_deps = function
   | _ -> []
 
 let is_thread_helper name =
-  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_thr_"
+  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_mem_"
+  || String.length name >= 12 && String.sub name 0 12 = "sa_wasm_thr_"
   || String.length name >= 13 && String.sub name 0 13 = "sa_wasm_chan_"
   || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_cz_"
   || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_mp_"
+
+(* Runtime-mem slim 2 (alloc/release reuse): heap [Alloc]
+   lowers to a call to sa_wasm_mem_alloc (free-list take or
+   bump, zeroed unless nozero, minimum 16 bytes so every
+   block can hold a free-list node), and [Release] of a
+   provenance root lowers to sa_wasm_mem_give.  The boundary
+   is Release_prov, shared with ASM/interp so the routes
+   cannot drift: a register defined exactly once by a heap
+   Alloc (not stack, not arena), plus home-slot loads that
+   inherit that provenance, with multi-release alias groups
+   pruned (ABA).  Everything else -- stack/arena alloc,
+   borrow, scalar, assign, call result, param, @const --
+   keeps Release a no-op: leak but safe.  Stack alloc stays
+   bump (stack-exit restore rewinds it); arena alloc stays
+   bump (ownership already transferred to the arena/GC).
+   Rewriting to plain Calls keeps Dce/inline/recheck seeing
+   the helper edges. *)
+let alloc_roots_of (sg : func_sig) (insts : instruction list) =
+  let arr = Array.of_list insts in
+  let defs : (string, int) Hashtbl.t = Hashtbl.create 32 in
+  let bump_def r =
+    Hashtbl.replace defs r
+      ((match Hashtbl.find_opt defs r with Some n -> n | None -> 0) + 1)
+  in
+  List.iter (fun prm -> bump_def prm.pname) sg.params;
+  Array.iter (fun inst ->
+      match inst.body with
+      | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+      | Atomic_rmw { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
+      | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
+      | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+      | Assume_borrow { dst; _ } | Rdtsc dst -> bump_def dst
+      | Cmpxchg { dst; ok; _ } ->
+          bump_def dst;
+          (match ok with Some o -> bump_def o | None -> ())
+      | Call { dst = Some d; _ } | Call_indirect { dst = Some d; _ } ->
+          bump_def d
+      | _ -> ()) arr;
+  let roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  Array.iter (fun inst ->
+      match inst.body with
+      | Alloc { dst; stack = false; arena = false; _ }
+        when Hashtbl.find_opt defs dst = Some 1 ->
+          Hashtbl.replace roots dst ()
+      | _ -> ()) arr;
+  Release_prov.extend
+    ~single:(fun r -> Hashtbl.find_opt defs r = Some 1)
+    ~roots arr 0 (Array.length arr);
+  roots
+
+let is_mem_helper name =
+  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_mem_"
+
+(* Rewrite one function body; returns (body, mem_needed).
+   The mem helpers themselves keep the bump primitive. *)
+let rewrite_mem_body (sg : func_sig) (insts : instruction list) =
+  if is_mem_helper sg.fname || not (has_body sg)
+     || sg.fkind = Test_func then (insts, false)
+  else begin
+    let roots = alloc_roots_of sg insts in
+    let needed = ref false in
+    let arg aval = { acap = By_value; aval } in
+    let body =
+      List.map (fun inst ->
+          match inst.body with
+          | Alloc { dst; size; stack = false; arena = false; nozero } ->
+              needed := true;
+              { inst with body =
+                  Call { dst = Some dst; func = "sa_wasm_mem_alloc";
+                         args = [ arg size;
+                                  arg (Imm (if nozero then 1L else 0L)) ] } }
+          | Release r when Hashtbl.mem roots r ->
+              needed := true;
+              { inst with body =
+                  Call { dst = None; func = "sa_wasm_mem_give";
+                         args = [ arg (Reg r) ] } }
+          | _ -> inst) insts
+    in
+    (body, !needed)
+  end
 
 let inject_thread_runtime (m : module_) : module_ =
   let defined = defined_of m in
@@ -5633,7 +6680,26 @@ let inject_thread_runtime (m : module_) : module_ =
         | Some canon when sig_key sg = sig_key canon -> Some sg.fname
         | _ -> None) called
   in
-  if wanted = [] then m
+  (* alloc/release reuse needs the mem helpers even when no
+     runtime extern is called; then only the mem
+     helpers + state const are injected, not the whole
+     thread runtime. *)
+  let user_rewritten =
+    List.map (fun (sg, body) ->
+        let (body, needed) = rewrite_mem_body sg body in
+        (sg, body, needed)) (items_of m) in
+  let mem_needed =
+    List.exists (fun (_, _, needed) -> needed) user_rewritten in
+  (* Glue free-list: host-side allocations (allocBytes /
+     allocZero / descriptor / makeClosure) take the same
+     free list as sa_mem_free / alloc-release, so the mem
+     helpers are also injected (and alloc/give exported
+     for the glue) whenever the module imports any extern
+     a default-host face may allocate for.  Pure modules
+     with no extern and no heap alloc/release keep the
+     old shape (free list would be empty anyway). *)
+  let glue_needed = called <> [] in
+  if wanted = [] && not mem_needed && not glue_needed then m
   else begin
     let rt = Lazy.force rt in
     if List.exists (fun s -> is_thread_helper s.fname) m.sigs
@@ -5648,15 +6714,26 @@ let inject_thread_runtime (m : module_) : module_ =
           (thread_runtime_deps n)) wanted;
     let rt_items =
       List.filter_map (fun sg ->
-          if is_thread_helper sg.fname || List.mem sg.fname !keep
-          then Some (sg, body_insts rt sg) else None) rt.sigs in
+          if (wanted <> [] && is_thread_helper sg.fname)
+             || is_mem_helper sg.fname
+             || List.mem sg.fname !keep
+          then
+            let (body, _) =
+              rewrite_mem_body sg (body_insts rt sg) in
+            Some (sg, body)
+          else None) rt.sigs in
+    let rt_consts =
+      if wanted <> [] then rt.consts
+      else List.filter (fun c -> c.cname = "SA_WASM_THR_STATE")
+          rt.consts in
     let user_items =
-      List.filter (fun (sg, _) -> not (List.mem sg.fname wanted))
-        (items_of m) in
+      List.filter_map (fun (sg, body, _) ->
+          if List.mem sg.fname wanted then None
+          else Some (sg, body)) user_rewritten in
     let items = user_items @ rt_items in
     let items =
       List.mapi (fun i (sg, body) -> ({ sg with fid = i }, body)) items in
-    rebuild m items (m.consts @ rt.consts)
+    rebuild m items (m.consts @ rt_consts)
   end
 
 (* Stage 1: reachability.  Test functions are not wasm
@@ -5671,13 +6748,20 @@ let shrink_reachable (p : prepared) : prepared =
       m.consts
   in
   let dce = Dce.analyze no_test Dce.Full in
+  (* Mem helpers are glue entry points (alloc/give exported
+     for host allocation) even when no in-module call
+     reaches them; keep them and their state const. *)
   let kept =
     List.filter (fun (sg, _) ->
-        not (has_body sg) || not (Hashtbl.mem dce.Dce.dead_fids sg.fid))
+        is_mem_helper sg.fname
+        || not (has_body sg)
+        || not (Hashtbl.mem dce.Dce.dead_fids sg.fid))
       (items_of no_test)
   in
   let consts =
-    List.filter (fun c -> not (Hashtbl.mem dce.Dce.dead_consts c.cname))
+    List.filter (fun c ->
+        c.cname = "SA_WASM_THR_STATE"
+        || not (Hashtbl.mem dce.Dce.dead_consts c.cname))
       no_test.consts
   in
   let kept_names =
@@ -6009,8 +7093,7 @@ let shrink_dedup (p : prepared) : prepared =
       match inst.body with
       | Call ({ func; _ } as c) ->
           (match Hashtbl.find_opt rename func with
-           | Some f -> { inst with body = Call { c with func = f };
-                                   raw_text = "" }
+           | Some f -> { inst with body = Call { c with func = f } }
            | None -> inst)
       | _ -> inst
     in
@@ -6458,7 +7541,9 @@ let shrink_recheck (p : prepared) : prepared =
       List.iter (fun inst ->
           (match inst.body with
            | Call { func; _ } ->
-               if not (Hashtbl.mem names func) then
+               if func <> "sa_wasm_mem_reserve"
+                  && func <> "sa_wasm_mem_commit"
+                  && not (Hashtbl.mem names func) then
                  err ("shrink recheck: call to missing " ^ func)
            | _ -> ());
           let check_value = function
@@ -6493,6 +7578,16 @@ let prepare (stage : int) (m0 : module_) : prepared =
     else
       List.map (fun sg -> (sg.fname, sg.fname)) defined
   in
+  (* Glue entry points: export mem alloc/give whenever the
+     helpers were injected, without making them wasm roots
+     (a library unit keeps every definition exported). *)
+  let exports =
+    List.fold_left (fun acc name ->
+        if List.exists (fun sg -> sg.fname = name) defined
+           && not (List.mem_assoc name acc)
+        then acc @ [ (name, name) ] else acc)
+      exports [ "sa_wasm_mem_alloc"; "sa_wasm_mem_give";
+                "sa_wasm_mem_arena_restore" ] in
   let p = { pmodule = m; pexports = exports } in
   if stage <= 0 then p
   else if stage = 1 then shrink_reachable p
@@ -6610,12 +7705,21 @@ let glue_filter_default_host (extern_names : string list)
                   || has_prefix "sa_http_websocket"
                   || has "sa_http_fetch_bytes" in
   let need_auth = has_prefix "fd_" || has_prefix "sa_fd_"
-                  || has_prefix "sa_fs_" in
+                  || has_prefix "sa_fs_"
+                  || has_prefix "sa_std_fs_"
+                  || has_prefix "sa_std_fd_"
+                  || List.exists has
+                       [ "sa_access"; "sa_chmod"; "sa_dup2";
+                         "sa_fchmod"; "sa_fcntl";
+                         "sa_fstat"; "sa_ioctl";
+                         "sa_lstat"; "sa_pipe";
+                         "sa_stat" ] in
   let need_ws = has_prefix "sa_http_websocket"
                 || has "sa_http_client_websocket_connect"
                 || has "sa_http_client_websocket_connect_v2" in
   let need_server = has_prefix "sa_http_server" in
-  let need_sha = has "hash_digest" in
+  let need_sha = has "hash_digest" || need_auth in
+  let need_md5 = has "sa_md5" in
   (* cluster 31: preamble segment reachability *)
   let ident_char c =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -6708,7 +7812,39 @@ let glue_filter_default_host (extern_names : string list)
         "fsReaddir"; "fsMkdir"; "fsCopyFile"; "fsRename";
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
-        "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff";
+        "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
+        "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree"; "fsCompare";
+        "fsMirror"; "fsManifest"; "fsVerifyManifest";
+        "fsSnapshot"; "fsRestoreSnapshot"; "fsFind";
+        "fsHead"; "fsTail";
+        "fsReadJson"; "fsWriteJson";
+        "fsReadLines"; "fsWriteLines";
+        "fsReadCsv"; "fsWriteCsv";
+        "fsReadIni"; "fsWriteIni";
+        "fsReadEnv"; "fsWriteEnv";
+        "fsReadNdjson"; "fsWriteNdjson";
+        "fsAppendNdjson";
+        "fsReadToml"; "fsWriteToml";
+        "fsReadBase64"; "fsWriteBase64";
+        "fsReadHex"; "fsWriteHex";
+        "fsReadYaml"; "fsWriteYaml";
+        "fsReadXml"; "fsWriteXml";
+        "fsReadProperties"; "fsWriteProperties";
+        "fsReadQuery"; "fsWriteQuery";
+        "fsReadCookie"; "fsWriteCookie";
+        "fsReadHeaders"; "fsWriteHeaders";
+        "fsReadIcs"; "fsWriteIcs";
+        "fsReadVcard"; "fsWriteVcard";
+        "fsReadM3u"; "fsWriteM3u";
+        "fsReadSrt"; "fsWriteSrt";
+        "fsReadVtt"; "fsWriteVtt";
+        "fsReadAss"; "fsWriteAss";
+        "fsReadLrc"; "fsWriteLrc";
+        "fsReadOpml"; "fsWriteOpml";
+        "fsReadRss"; "fsWriteRss";
+        "fsReadAtom"; "fsWriteAtom";
+        "fsReadJsonFeed"; "fsWriteJsonFeed";
+        "fsReadSitemap"; "fsWriteSitemap";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6791,6 +7927,75 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsDu" line
                 || starts "    fsGrep" line
                 || starts "    fsDiff" line
+                || starts "    fsPatch" line
+                || starts "    fsReplace" line
+                || starts "    fsHash" line
+                || starts "    fsDuplicates" line
+                || starts "    fsTree" line
+                || starts "    fsCompare" line
+                || starts "    fsMirror" line
+                || starts "    fsManifest" line
+                || starts "    fsVerifyManifest" line
+                || starts "    fsSnapshot" line
+                || starts "    fsRestoreSnapshot" line
+                || starts "    fsFind" line
+                || starts "    fsHead" line
+                || starts "    fsTail" line
+                || starts "    fsReadJson" line
+                || starts "    fsWriteJson" line
+                || starts "    fsReadLines" line
+                || starts "    fsWriteLines" line
+                || starts "    fsReadCsv" line
+                || starts "    fsWriteCsv" line
+                || starts "    fsReadIni" line
+                || starts "    fsWriteIni" line
+                || starts "    fsReadEnv" line
+                || starts "    fsWriteEnv" line
+                || starts "    fsReadNdjson" line
+                || starts "    fsWriteNdjson" line
+                || starts "    fsAppendNdjson" line
+                || starts "    fsReadToml" line
+                || starts "    fsWriteToml" line
+                || starts "    fsReadBase64" line
+                || starts "    fsWriteBase64" line
+                || starts "    fsReadHex" line
+                || starts "    fsWriteHex" line
+                || starts "    fsReadYaml" line
+                || starts "    fsWriteYaml" line
+                || starts "    fsReadXml" line
+                || starts "    fsWriteXml" line
+                || starts "    fsReadProperties" line
+                || starts "    fsWriteProperties" line
+                || starts "    fsReadQuery" line
+                || starts "    fsWriteQuery" line
+                || starts "    fsReadCookie" line
+                || starts "    fsWriteCookie" line
+                || starts "    fsReadHeaders" line
+                || starts "    fsWriteHeaders" line
+                || starts "    fsReadIcs" line
+                || starts "    fsWriteIcs" line
+                || starts "    fsReadVcard" line
+                || starts "    fsWriteVcard" line
+                || starts "    fsReadM3u" line
+                || starts "    fsWriteM3u" line
+                || starts "    fsReadSrt" line
+                || starts "    fsWriteSrt" line
+                || starts "    fsReadVtt" line
+                || starts "    fsWriteVtt" line
+                || starts "    fsReadAss" line
+                || starts "    fsWriteAss" line
+                || starts "    fsReadLrc" line
+                || starts "    fsWriteLrc" line
+                || starts "    fsReadOpml" line
+                || starts "    fsWriteOpml" line
+                || starts "    fsReadRss" line
+                || starts "    fsWriteRss" line
+                || starts "    fsReadAtom" line
+                || starts "    fsWriteAtom" line
+                || starts "    fsReadJsonFeed" line
+                || starts "    fsWriteJsonFeed" line
+                || starts "    fsReadSitemap" line
+                || starts "    fsWriteSitemap" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -6988,6 +8193,9 @@ let glue_filter_default_host (extern_names : string list)
              end else if starts "function saSha256" line
                          && not need_sha then
                go `Skip_sha rest
+             else if starts "function saMd5" line
+                         && not need_md5 then
+               go `Skip_sha rest
              else if starts "function saDefaultHost" line
                      && kept = [] then
                go `Skip_host rest
@@ -7048,9 +8256,9 @@ let glue_filter_default_host (extern_names : string list)
   go `Normal lines;
   (Buffer.contents out, auth_chunk)
 
-let emit_glue_files_stage_exn (stage : int) (try_table_form : bool)
-    (m0 : module_) : string * string option =
-  let m = (prepare stage m0).pmodule in
+let emit_glue_files_prepared (try_table_form : bool)
+    (prepared : prepared) : string * string option =
+  let m = prepared.pmodule in
   let defined = defined_of m in
   let externs = collect_externs m defined in
   begin
@@ -7110,6 +8318,15 @@ export const defaultHostExterns = [
   "sa_fs_copy_file","sa_fs_metadata","sa_fs_metadata_json",
   "sa_fs_metadata_len","sa_fs_metadata_is_file",
   "sa_fs_metadata_is_directory","sa_fs_metadata_free",
+  "sa_fs_create_dir_mode","sa_fs_set_times_ms",
+  "sa_fs_dir_entries_len","sa_fs_dir_entries_entry",
+  "sa_std_fd_dup_raw","sa_std_fd_is_terminal",
+  "sa_std_fs_canonicalize","sa_std_fs_open_options",
+  "sa_std_fs_read_dir_entries","sa_std_fs_read_link",
+  "sa_std_fs_remove","sa_std_fs_exists",
+  "sa_access","sa_chmod","sa_dup2","sa_fchmod",
+  "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+  "sa_pipe","sa_stat","sa_md5","sa_last_errno",
   "sa_http_client_new","sa_http_client_new_v2",
   "sa_http_client_req_new","sa_http_client_req_new_v2",
   "sa_http_client_req_add_header","sa_http_client_req_add_header_v2",
@@ -7196,6 +8413,52 @@ function saSha256(bytes) {
   h.forEach((v, i) => odv.setUint32(4 * i, v >>> 0));
   return out;
 }
+function saMd5(bytes) {
+  const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+    5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+    4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+    6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+  const K = [];
+  for (let i = 0; i < 64; i++)
+    K.push(Math.floor(Math.abs(Math.sin(i + 1))
+      * 4294967296) | 0);
+  const bitLen = bytes.length * 8;
+  const total = (((bytes.length + 9 + 63) >> 6) << 6);
+  const msg = new Uint8Array(total);
+  msg.set(bytes); msg[bytes.length] = 0x80;
+  const dv = new DataView(msg.buffer);
+  dv.setUint32(total - 8, bitLen >>> 0, true);
+  dv.setUint32(total - 4,
+    Math.floor(bitLen / 4294967296), true);
+  let a0 = 0x67452301 | 0, b0 = 0xefcdab89 | 0;
+  let c0 = 0x98badcfe | 0, d0 = 0x10325476 | 0;
+  const rl = (x, n) => (x << n) | (x >>> (32 - n));
+  for (let off = 0; off < total; off += 64) {
+    const M = [];
+    for (let i = 0; i < 16; i++)
+      M.push(dv.getInt32(off + 4 * i, true));
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) {
+        F = (D & B) | (~D & C); g = (5 * i + 1) & 15;
+      } else if (i < 48) {
+        F = B ^ C ^ D; g = (3 * i + 5) & 15;
+      } else { F = C ^ (B | ~D); g = (7 * i) & 15; }
+      F = (F + A + K[i] + M[g]) | 0;
+      A = D; D = C; C = B;
+      B = (B + rl(F, S[i])) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0;
+    c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  const out = new Uint8Array(16);
+  const odv = new DataView(out.buffer);
+  odv.setInt32(0, a0, true); odv.setInt32(4, b0, true);
+  odv.setInt32(8, c0, true); odv.setInt32(12, d0, true);
+  return out;
+}
 function saDefaultHost(ctx) {
   const opts = ctx.options || {};
   const node = ctx.node || {};
@@ -7234,22 +8497,44 @@ function saDefaultHost(ctx) {
       .setBigUint64(Number(ptr), BigInt(v), true);
   };
   const newHandle = (v) => { const h = nextHandle++; handles.set(h, v); return BigInt(h); };
-  // Bump-allocate bytes in linear memory (same heap pointer the
-  // module uses; grow failure throws, never wraps).
+  // Host allocations take the module free list (same pool
+  // as sa_mem_free / alloc-release) via the exported
+  // sa_wasm_mem_alloc/give helpers when present: 8-aligned,
+  // minimum 16 bytes, 8-byte size header at ptr-8, zeroed
+  // unless nozero.  Freed host blocks (sa_env_buffer_free,
+  // api.memFree, program sa_mem_free) return to the pool;
+  // double-free is rejected by the give header mark.
+  // Modules without the helpers (pure, no extern/alloc)
+  // keep the bump fallback; their free list is empty.
+  const memAllocRaw = (n, nozero) => {
+    const f = ctx.instance.exports.sa_wasm_mem_alloc;
+    return f ? Number(f(BigInt(n), BigInt(nozero))) : 0;
+  };
+  const freeBytes = (ptr) => {
+    const f = ctx.instance.exports.sa_wasm_mem_give;
+    if (f && ptr) f(BigInt(ptr));
+  };
   const allocBytes = (bytes) => {
-    const heap = ctx.instance.exports.sa_heap_ptr;
-    const ptr = heap.value;
-    const end = ptr + bytes.length;
-    const have = ctx.instance.exports.memory.buffer.byteLength;
-    if (end > have) {
-      const pages = Math.ceil((end - have) / 65536);
-      let grown;
-      try { grown = ctx.instance.exports.memory.grow(pages); }
-      catch (e) { grown = -1; }
-      if (grown === -1)
-        throw new Error("sa-wasm: memory grow failed in default host");
+    let ptr;
+    try { ptr = memAllocRaw(bytes.length, 1); }
+    catch (e) {
+      throw new Error("sa-wasm: memory grow failed in default host");
     }
-    heap.value = (end + 7) & ~7;
+    if (!ptr) {
+      const heap = ctx.instance.exports.sa_heap_ptr;
+      ptr = heap.value;
+      const end = ptr + bytes.length;
+      const have = ctx.instance.exports.memory.buffer.byteLength;
+      if (end > have) {
+        const pages = Math.ceil((end - have) / 65536);
+        let grown;
+        try { grown = ctx.instance.exports.memory.grow(pages); }
+        catch (e) { grown = -1; }
+        if (grown === -1)
+          throw new Error("sa-wasm: memory grow failed in default host");
+      }
+      heap.value = (end + 7) & ~7;
+    }
     mem().set(bytes, ptr);
     return ptr;
   };
@@ -7283,10 +8568,15 @@ function saDefaultHost(ctx) {
   // reserves are not enforced -- the frontend wasm profile
   // must shrink GC reservations, host cannot fake them).
   const allocZero = (n) => {
+    if (!(n >= 0) || n > 1073741824) return 0;
+    try {
+      const p = memAllocRaw(n, 0);
+      if (p) return p;
+    } catch (e) { return 0; }
     const heap = ctx.instance.exports.sa_heap_ptr;
     const ptr = heap.value;
     const end = ptr + n;
-    if (!(n >= 0) || end > 1073741824) return 0;
+    if (end > 1073741824) return 0;
     const have = ctx.instance.exports.memory.buffer.byteLength;
     if (end > have) {
       const pages = Math.ceil((end - have) / 65536);
@@ -7327,7 +8617,8 @@ function saDefaultHost(ctx) {
     throw e;
   };
   // env descriptor (interp shape): [len u64][pad][bytes],
-  // data at ptr+16, bump-allocated (free is a no-op).
+  // data at ptr+16, free-list allocated;
+  // sa_env_buffer_free returns the block to the pool.
   const descriptorAlloc = (bytes) => {
     const buf = new Uint8Array(16 + bytes.length);
     new DataView(buf.buffer).setBigUint64(0,
@@ -7387,6 +8678,15 @@ function saDefaultHost(ctx) {
         inode: v.slice(3), bytes: new Uint8Array(0),
         lastModified: null, mode: null,
         uid: null, gid: null };
+    if (v.startsWith("d4:")) {
+      const f = v.slice(3).split(":");
+      return { dir: true, bytes: new Uint8Array(0),
+        lastModified: /^\d+$/.test(f[0])
+          ? Number(f[0]) : null,
+        mode: validMode(parseInt(f[1], 8)),
+        uid: validOwnerId(Number(f[2])),
+        gid: validOwnerId(Number(f[3])) };
+    }
     if (v.startsWith("d3:")) {
       const f = v.slice(3).split(":");
       return { dir: true, bytes: new Uint8Array(0),
@@ -7927,10 +9227,13 @@ function saDefaultHost(ctx) {
     // entry's mode (fresh writes / rename do not strip
     // permissions); an explicit number sets it, null
     // clears it.
-    const lastModified = isDir ? null
+    const prevEntry = vfsGetRaw(norm);
+    const lastModified = isDir
+      ? (mtime === undefined
+          ? (prevEntry?.lastModified ?? null)
+          : validMtime(mtime))
       : mtime === undefined ? Date.now()
       : validMtime(mtime);
-    const prevEntry = vfsGetRaw(norm);
     const hint = fsWatchHint; fsWatchHint = null;
     const keepMode = mode === undefined
       ? ((prevEntry || {}).mode ?? null)
@@ -8005,7 +9308,11 @@ function saDefaultHost(ctx) {
     const hasOwner = owner.uid !== null
       || owner.gid !== null;
     const val = isDir
-      ? hasOwner
+      ? lastModified !== null
+        ? "d4:" + lastModified + ":"
+          + (keepMode ?? 0o755).toString(8) + ":"
+          + (owner.uid ?? "") + ":" + (owner.gid ?? "")
+        : hasOwner
         ? "d3:" + (keepMode ?? 0o755).toString(8)
           + ":" + (owner.uid ?? "") + ":"
           + (owner.gid ?? "")
@@ -10003,7 +11310,11 @@ function saDefaultHost(ctx) {
     }
     const hunks = [];
     const changed = ops.map((o, ix) =>
-      o.type !== " " ? ix : -1).filter((x) => x >= 0);
+      (o.type !== " "
+        || (a.nl !== b.nl
+          && ((o.leftLine === n && !a.nl)
+            || (o.rightLine === m && !b.nl))))
+        ? ix : -1).filter((x) => x >= 0);
     if (changed.length) {
       let start = Math.max(0, changed[0] - context);
       let prev = changed[0];
@@ -10039,17 +11350,10098 @@ function saDefaultHost(ctx) {
         out.push("@@ -" + h.leftStart + ","
           + h.leftLines + " +" + h.rightStart + ","
           + h.rightLines + " @@");
-        for (const o of h.lines)
-          out.push(o.type + o.text);
+        for (const o of h.lines) {
+          const finL = o.leftLine === n && !a.nl;
+          const finR = o.rightLine === m && !b.nl;
+          if (o.type === " " && a.nl !== b.nl
+              && (finL || finR)) {
+            out.push("-" + o.text);
+            if (finL)
+              out.push("\\ No newline at end of file");
+            out.push("+" + o.text);
+            if (finR)
+              out.push("\\ No newline at end of file");
+          } else {
+            out.push(o.type + o.text);
+            if ((o.type === "-" && finL)
+                || (o.type === "+" && finR))
+              out.push("\\ No newline at end of file");
+          }
+        }
       }
       unified = out.join("\n") + "\n";
     }
-    return { equal: added === 0 && removed === 0,
+    return { equal: added === 0 && removed === 0
+        && a.nl === b.nl,
       left: L.label, right: R.label,
       leftLines: n, rightLines: m,
       leftEndsWithNewline: a.nl,
       rightEndsWithNewline: b.nl,
       added, removed, unchanged, hunks, unified };
+  };
+  // fsPatch(target, patch, {fuzz, reverse, dryRun,
+  // maxLines, maxHunks}): apply a unified diff
+  // (cluster 67, pairs with fsDiff).  Target is a
+  // path (simulated + overlay, symlink followed,
+  // hardlink inode shared) or {text} buffer; patch
+  // is unified text (fsDiff shape or external git
+  // single-file shape) or an fsDiff result object
+  // (its hunks applied directly).  ---/+++ header
+  // paths are validated but never select the target
+  // (the argument does, so a patch cannot redirect
+  // the write); a second file header refuses
+  // EINVAL:1.  Every hunk is located by content
+  // (nearest match to its declared position,
+  // equidistant ambiguity refuses), {fuzz:0..3}
+  // may ignore that many head/tail context lines,
+  // and the whole patch validates before one write:
+  // any mismatch refuses with e.hunkIndex /
+  // e.expected / e.actual and the target unchanged.
+  // Trailing-newline state is preserved unless a
+  // "\ No newline at end of file" marker (or an
+  // fsDiff object's endsWithNewline flags) says
+  // otherwise.  Empty patch applies zero hunks.
+  ctx.fsPatch = (target, patch, options = {}) => {
+    const perr = (msg, line, hunkIndex) => {
+      const e = fsDirErr("EINVAL", 1, "fsPatch " + msg);
+      if (line !== undefined) e.line = line;
+      if (hunkIndex !== undefined)
+        e.hunkIndex = hunkIndex;
+      return e;
+    };
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw perr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxLines = capN("maxLines",
+      options.maxLines, 5000);
+    const maxHunks = capN("maxHunks",
+      options.maxHunks, 1000);
+    const fuzz = options.fuzz ?? 0;
+    if (!(Number.isInteger(fuzz) && fuzz >= 0
+        && fuzz <= 3))
+      throw perr("fuzz must be an integer 0..3, got "
+        + fuzz);
+    const reverse = options.reverse === true;
+    let norm = null, text;
+    if (target && typeof target === "object"
+        && typeof target.text === "string") {
+      if (target.text.includes("\0"))
+        throw perr("binary target (NUL byte)");
+      text = target.text;
+    } else if (typeof target === "string") {
+      norm = fsNormArg("fsPatch", target, false);
+      const r = vfsResolve(norm);
+      if (r.loop) throw eloopError(norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsPatch no such path: " + norm);
+      if (r.got.dir)
+        throw fsDirErr("EISDIR", 6,
+          "fsPatch is a directory: " + norm);
+      if (r.got.bytes.includes(0))
+        throw perr("binary file (NUL byte): " + norm);
+      text = new TextDecoder().decode(r.got.bytes);
+    } else {
+      throw perr("target must be a path string or "
+        + "{text}");
+    }
+    const split = (t) => {
+      if (t === "") return { lines: [], nl: false };
+      const nl = t.endsWith("\n");
+      const ls = (nl ? t.slice(0, -1) : t).split("\n")
+        .map((l) => l.endsWith("\r")
+          ? l.slice(0, -1) : l);
+      return { lines: ls, nl };
+    };
+    const orig = split(text);
+    if (orig.lines.length > maxLines)
+      throw perr("target has " + orig.lines.length
+        + " lines over maxLines " + maxLines);
+    let hunks = [], endsNl = null;
+    if (typeof patch === "string") {
+      if (patch.includes("\0"))
+        throw perr("binary patch (NUL byte)");
+      if (patch.trim() !== "") {
+        const pl = patch.split("\n").map((l) =>
+          l.endsWith("\r") ? l.slice(0, -1) : l);
+        let seenHeader = false, seenHunk = false;
+        let i = 0;
+        const preamble = /^(diff --git |index |new file mode |deleted file mode |old mode |new mode |similarity index |rename (from|to) |copy (from|to) )/;
+        while (i < pl.length) {
+          const line = pl[i];
+          if (line === "") { i++; continue; }
+          if (preamble.test(line)) {
+            if (seenHeader || seenHunk)
+              throw perr("multi-file patch not "
+                + "supported", i + 1);
+            i++; continue;
+          }
+          if (line.startsWith("--- ")) {
+            if (seenHeader || seenHunk)
+              throw perr("multi-file patch not "
+                + "supported", i + 1);
+            if (i + 1 >= pl.length
+                || !pl[i + 1].startsWith("+++ "))
+              throw perr("--- header without +++ "
+                + "header", i + 1);
+            seenHeader = true; i += 2; continue;
+          }
+          if (line.startsWith("+++ "))
+            throw perr("+++ header without --- "
+              + "header", i + 1);
+          if (!line.startsWith("@@"))
+            throw perr("unexpected patch line: "
+              + line.slice(0, 40), i + 1);
+          const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@( .*)?$/
+            .exec(line);
+          if (!m)
+            throw perr("illegal hunk header: " + line,
+              i + 1);
+          seenHunk = true;
+          const h = { oldStart: +m[1],
+            oldLines: m[2] === undefined ? 1 : +m[2],
+            newStart: +m[3],
+            newLines: m[4] === undefined ? 1 : +m[4],
+            lines: [] };
+          if ((h.oldLines > 0 && h.oldStart < 1)
+              || (h.newLines > 0 && h.newStart < 1)
+              || (h.oldLines === 0 && h.oldStart < 0)
+              || (h.newLines === 0 && h.newStart < 0))
+            throw perr("illegal hunk start in: "
+              + line, i + 1);
+          i++;
+          let oldNeed = h.oldLines, newNeed = h.newLines;
+          const marker = () => {
+            const prev = h.lines[h.lines.length - 1];
+            if (!prev || prev.noNl
+                || !pl[i].startsWith(
+                  "\\ No newline at end of file"))
+              throw perr("illegal no-newline marker",
+                i + 1);
+            prev.noNl = true; i++;
+          };
+          while (oldNeed > 0 || newNeed > 0) {
+            if (i >= pl.length)
+              throw perr("truncated hunk body", i + 1);
+            const l = pl[i];
+            if (l.startsWith("\\")) { marker(); continue; }
+            const type = l === "" ? " " : l[0];
+            if (type !== " " && type !== "-"
+                && type !== "+")
+              throw perr("illegal hunk body line: "
+                + l.slice(0, 40), i + 1);
+            if (type !== "+") oldNeed--;
+            if (type !== "-") newNeed--;
+            if (oldNeed < 0 || newNeed < 0)
+              throw perr("hunk body overruns header "
+                + "counts", i + 1);
+            h.lines.push({ type,
+              text: l === "" ? "" : l.slice(1),
+              noNl: false });
+            i++;
+          }
+          if (i < pl.length && pl[i].startsWith("\\"))
+            marker();
+          hunks.push(h);
+        }
+        if (!seenHunk && !seenHeader)
+          throw perr("no hunks in patch", 1);
+      }
+    } else if (patch && typeof patch === "object"
+        && Array.isArray(patch.hunks)) {
+      hunks = patch.hunks.map((h, hi) => {
+        if (!h || !Array.isArray(h.lines)
+            || !Number.isInteger(h.leftStart)
+            || !Number.isInteger(h.rightStart))
+          throw perr("illegal diff-object hunk", undefined,
+            hi);
+        const lines = h.lines.map((o) => {
+          if (!o || (o.type !== " " && o.type !== "-"
+              && o.type !== "+")
+              || typeof o.text !== "string"
+              || o.text.includes("\0")
+              || o.text.includes("\n"))
+            throw perr("illegal diff-object line",
+              undefined, hi);
+          return { type: o.type, text: o.text,
+            noNl: false };
+        });
+        const oldLines = lines.filter((o) =>
+          o.type !== "+").length;
+        const newLines = lines.filter((o) =>
+          o.type !== "-").length;
+        if ((h.leftLines !== undefined
+            && h.leftLines !== oldLines)
+            || (h.rightLines !== undefined
+              && h.rightLines !== newLines))
+          throw perr("diff-object hunk counts do not "
+            + "match its lines", undefined, hi);
+        return { oldStart: h.leftStart, oldLines,
+          newStart: h.rightStart, newLines, lines };
+      });
+      const flag = reverse
+        ? patch.leftEndsWithNewline
+        : patch.rightEndsWithNewline;
+      if (typeof flag === "boolean") endsNl = flag;
+    } else {
+      throw perr("patch must be a unified-diff string "
+        + "or an fsDiff result object");
+    }
+    if (hunks.length > maxHunks)
+      throw perr(hunks.length + " hunks over "
+        + "maxHunks " + maxHunks);
+    const sumOld = hunks.reduce((s, h) =>
+      s + h.oldLines, 0);
+    const sumNew = hunks.reduce((s, h) =>
+      s + h.newLines, 0);
+    if (sumOld > maxLines || sumNew > maxLines)
+      throw perr("patch side over maxLines "
+        + maxLines);
+    if (reverse)
+      hunks = hunks.map((h) => ({
+        oldStart: h.newStart, oldLines: h.newLines,
+        newStart: h.oldStart, newLines: h.oldLines,
+        lines: h.lines.map((o) => ({
+          type: o.type === "+" ? "-"
+            : o.type === "-" ? "+" : " ",
+          text: o.text, noNl: o.noNl })) }));
+    let added = 0, removed = 0;
+    for (const h of hunks)
+      for (const o of h.lines) {
+        if (o.type === "+") added++;
+        else if (o.type === "-") removed++;
+      }
+    const working = orig.lines.slice();
+    let delta = 0, prevEnd = 0, lastTouchesEof = false;
+    hunks.forEach((h, hi) => {
+      const oldSeq = h.lines.filter((o) =>
+        o.type !== "+").map((o) => o.text);
+      const newSeq = h.lines.filter((o) =>
+        o.type !== "-").map((o) => o.text);
+      let lead = 0;
+      while (lead < h.lines.length
+          && h.lines[lead].type === " ") lead++;
+      let trail = 0;
+      while (trail < h.lines.length - lead
+          && h.lines[h.lines.length - 1 - trail].type
+            === " ") trail++;
+      let trimLead = Math.min(fuzz, lead);
+      let trimTrail = Math.min(fuzz, trail);
+      while (trimLead + trimTrail >= h.lines.length
+          && (trimLead > 0 || trimTrail > 0)) {
+        if (trimTrail > 0) trimTrail--;
+        else trimLead--;
+      }
+      const coreOld = oldSeq.slice(trimLead,
+        oldSeq.length - trimTrail);
+      const coreNew = newSeq.slice(trimLead,
+        newSeq.length - trimTrail);
+      const expected = (h.oldLines === 0
+        ? h.oldStart : h.oldStart - 1)
+        + delta + trimLead;
+      const matches = [];
+      if (coreOld.length === 0) {
+        if (expected >= prevEnd
+            && expected <= working.length)
+          matches.push(expected);
+      } else {
+        for (let p = prevEnd;
+            p + coreOld.length <= working.length; p++) {
+          let ok = true;
+          for (let k = 0; k < coreOld.length; k++)
+            if (working[p + k] !== coreOld[k]) {
+              ok = false; break;
+            }
+          if (ok) matches.push(p);
+        }
+      }
+      if (!matches.length) {
+        const e = perr("hunk does not match target",
+          undefined, hi);
+        const at = Math.max(0, Math.min(expected,
+          working.length));
+        let k = 0;
+        while (k < coreOld.length
+            && working[at + k] === coreOld[k]) k++;
+        e.expected = k < coreOld.length
+          ? coreOld[k] : null;
+        e.actual = at + k < working.length
+          ? working[at + k] : null;
+        throw e;
+      }
+      matches.sort((x, y) =>
+        Math.abs(x - expected) - Math.abs(y - expected)
+        || x - y);
+      if (matches.length > 1
+          && Math.abs(matches[0] - expected)
+            === Math.abs(matches[1] - expected)) {
+        const e = perr("hunk matches ambiguously at "
+          + matches[0] + " and " + matches[1],
+          undefined, hi);
+        e.expected = coreOld[0] ?? null;
+        e.actual = working[matches[0]] ?? null;
+        throw e;
+      }
+      const p = matches[0];
+      lastTouchesEof = hi === hunks.length - 1
+        && (p - delta - trimLead + oldSeq.length
+          === orig.lines.length);
+      working.splice(p, coreOld.length, ...coreNew);
+      delta += newSeq.length - oldSeq.length;
+      prevEnd = p + coreNew.length;
+    });
+    if (working.length > maxLines)
+      throw perr("result has " + working.length
+        + " lines over maxLines " + maxLines);
+    let resultNl = orig.nl;
+    if (endsNl !== null) resultNl = endsNl;
+    else if (hunks.length && lastTouchesEof) {
+      const nb = hunks[hunks.length - 1].lines
+        .filter((o) => o.type !== "-");
+      resultNl = nb.length ? !nb[nb.length - 1].noNl
+        : working.length > 0;
+    }
+    if (!working.length) resultNl = false;
+    const resultText = working.join("\n")
+      + (resultNl && working.length ? "\n" : "");
+    const origText = orig.lines.join("\n")
+      + (orig.nl && orig.lines.length ? "\n" : "");
+    const changed = resultText !== origText;
+    if (norm && options.dryRun !== true && changed) {
+      const rc = vfsSet(norm,
+        new TextEncoder().encode(resultText),
+        false, undefined, undefined);
+      if (rc !== 0)
+        throw new Error("sa-wasm: fsPatch failed "
+          + "(code " + rc + ") at " + norm + ": "
+          + (ctx.lastError || "quota"));
+    }
+    const out = { applied: true,
+      hunksApplied: hunks.length, added, removed,
+      changed };
+    if (norm) out.path = norm;
+    if (!norm || options.dryRun === true)
+      out.text = resultText;
+    return out;
+  };
+  // fsReplace(pattern, replacement, {path, regex,
+  // ignoreCase, wholeWord, dryRun, followSymlinks,
+  // maxReplacements, maxFiles, maxFileBytes}):
+  // search-replace face pairing with fsGrep
+  // (cluster 68).  Pattern is literal unless
+  // {regex:true} or a RegExp; {wholeWord:true}
+  // wraps \b(?:..)\b (literal escaped first).
+  // Replacement string is verbatim in literal mode
+  // ($ not special) and JS $1/$$ expansion in regex
+  // mode; a function is called (match, ...groups,
+  // offset, text, path) and must return a string.
+  // Matching is over the whole file text (may span
+  // lines).  path names a file, a subtree, or ""
+  // for the root; missing is ENOENT:3.  Tree scans
+  // skip symlinks (skippedLinks) unless
+  // {followSymlinks:true}; an explicitly named
+  // symlink file is followed and written through.
+  // Hardlink paths and followed links to an already
+  // processed target are deduplicated (inode /
+  // resolved-path key) so content replaces once.
+  // NUL files count skippedBinary, oversize count
+  // skippedLarge.  Everything is computed before
+  // any write: over maxReplacements / maxFiles
+  // refuses loud with zero writes, never truncates;
+  // {dryRun:true} writes nothing and changed files
+  // carry a text preview.  Unchanged text is not
+  // rewritten (no mtime/watch churn); writes keep
+  // mode/owner and emit one modify watch each.
+  ctx.fsReplace = (pattern, replacement,
+      options = {}) => {
+    const rerr = (msg) => fsDirErr("EINVAL", 1,
+      "fsReplace " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw rerr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxReplacements = capN("maxReplacements",
+      options.maxReplacements, 10000);
+    const maxFiles = capN("maxFiles",
+      options.maxFiles, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 1048576);
+    if (typeof replacement !== "string"
+        && typeof replacement !== "function")
+      throw rerr("replacement must be a string "
+        + "or function");
+    if (typeof replacement === "string"
+        && replacement.includes("\0"))
+      throw rerr("replacement contains NUL");
+    const isRe = pattern instanceof RegExp
+      || options.regex === true;
+    let src;
+    if (isRe) {
+      src = pattern instanceof RegExp
+        ? pattern.source : pattern;
+      if (typeof src !== "string" || !src)
+        throw rerr("pattern must be a non-empty "
+          + "string or RegExp");
+    } else {
+      if (typeof pattern !== "string" || !pattern)
+        throw rerr("pattern must be a non-empty "
+          + "string or RegExp");
+      src = pattern.replace(
+        /[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+    if (options.wholeWord === true)
+      src = "\\b(?:" + src + ")\\b";
+    let flags = "g";
+    if (options.ignoreCase === true
+        || (pattern instanceof RegExp
+            && pattern.ignoreCase))
+      flags += "i";
+    if (pattern instanceof RegExp
+        && pattern.multiline) flags += "m";
+    if (pattern instanceof RegExp
+        && pattern.dotAll) flags += "s";
+    if (pattern instanceof RegExp
+        && pattern.unicode) flags += "u";
+    let re;
+    try { re = new RegExp(src, flags); }
+    catch (e) {
+      throw rerr("invalid regex " + src + ": "
+        + e.message);
+    }
+    const norm = fsNormArg("fsReplace",
+      options.path ?? "", true);
+    const raw = norm ? vfsGetRaw(norm) : null;
+    const under = vfsList().filter((e) => !norm
+      || e.path === norm
+      || e.path.startsWith(norm + "/"));
+    if (norm && !raw && !under.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsReplace no such path: " + norm);
+    const explicitFile = !!(raw && !raw.dir);
+    const cands = under.filter((e) => !e.dir);
+    if (cands.length > maxFiles)
+      throw rerr((norm || ".") + " has "
+        + cands.length + " candidate files over "
+        + "maxFiles " + maxFiles
+        + "; raise the cap or narrow the path");
+    let filesScanned = 0, skippedBinary = 0,
+      skippedLarge = 0, skippedLinks = 0;
+    const seen = new Set();
+    const plan = [];
+    let total = 0;
+    for (const e of cands) {
+      let bytes = null, key = null;
+      if (e.symlink) {
+        if (!(explicitFile && e.path === norm)
+            && options.followSymlinks !== true) {
+          skippedLinks++; continue;
+        }
+        const r = vfsResolve(e.path);
+        if (r.loop || !r.got || r.got.dir) {
+          skippedLinks++; continue;
+        }
+        bytes = r.got.bytes;
+        key = "path:" + r.path;
+      } else {
+        const got = vfsGetRaw(e.path);
+        if (!got || got.dir) continue;
+        bytes = got.bytes;
+        key = e.inode !== null && e.inode !== undefined
+          ? "inode:" + e.inode : "path:" + e.path;
+      }
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (bytes.length > maxFileBytes) {
+        skippedLarge++; continue;
+      }
+      if (bytes.includes(0)) {
+        skippedBinary++; continue;
+      }
+      filesScanned++;
+      const text = new TextDecoder().decode(bytes);
+      const count = [...text.matchAll(
+        new RegExp(re.source, re.flags))].length;
+      let next = text;
+      if (count && typeof replacement === "function")
+        next = text.replace(re, (...args) => {
+          const groups = args.slice(1, -2);
+          const offset = args[args.length - 2];
+          const out = replacement(args[0],
+            ...groups, offset, text, e.path);
+          if (typeof out !== "string"
+              || out.includes("\0"))
+            throw rerr("replacement function must "
+              + "return a string without NUL");
+          return out;
+        });
+      else if (count && isRe)
+        next = text.replace(re, replacement);
+      else if (count)
+        next = text.replace(re, () => replacement);
+      if (!count) continue;
+      total += count;
+      if (total > maxReplacements)
+        throw rerr("replacements over "
+          + "maxReplacements " + maxReplacements
+          + "; raise the cap or narrow the path");
+      plan.push({ path: e.path, replacements: count,
+        changed: next !== text, text: next });
+    }
+    const written = [];
+    if (options.dryRun !== true) {
+      for (const p of plan) {
+        if (!p.changed) continue;
+        const rc = vfsSet(p.path,
+          new TextEncoder().encode(p.text),
+          false, undefined, undefined);
+        if (rc !== 0) {
+          const e2 = new Error("sa-wasm: fsReplace "
+            + "failed (code " + rc + ") at "
+            + p.path + ": "
+            + (ctx.lastError || "quota"));
+          e2.written = written.slice();
+          throw e2;
+        }
+        written.push(p.path);
+      }
+    }
+    return { replacements: total,
+      filesChanged: plan.filter((p) =>
+        p.changed).length,
+      filesScanned, skippedBinary, skippedLarge,
+      skippedLinks,
+      files: plan.map((p) => {
+        const o = { path: p.path,
+          replacements: p.replacements,
+          changed: p.changed };
+        if (options.dryRun === true && p.changed)
+          o.text = p.text;
+        return o;
+      }) };
+  };
+  // fsHash(target, {algorithm, encoding,
+  // followSymlinks, maxFiles, maxFileBytes}):
+  // SHA-256 integrity face (cluster 69), reusing
+  // the pure-JS saSha256.  Target is a path (file
+  // -> single digest; dir / "" -> sorted tree
+  // digests), {text} or {bytes}.  Explicit symlink
+  // followed (dangle ENOENT:3, loop ELOOP:40);
+  // tree scans skip symlinks (skippedLinks) unless
+  // {followSymlinks:true}; hardlink paths each
+  // hashed.  Binary hashed as-is; tree oversize
+  // counts skippedLarge, explicit/buffer oversize
+  // and over-maxFiles refuse loud EINVAL:1 with
+  // no partial result.  Read-only: no watch/mtime
+  // churn.  digest hex (default) / base64 / bytes.
+  ctx.fsHash = (target, options = {}) => {
+    const herr = (msg) => fsDirErr("EINVAL", 1,
+      "fsHash " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw herr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const algorithm = options.algorithm ?? "sha256";
+    if (algorithm !== "sha256")
+      throw herr("algorithm must be sha256, got "
+        + algorithm);
+    const encoding = options.encoding ?? "hex";
+    if (!["hex", "base64", "bytes"]
+        .includes(encoding))
+      throw herr("encoding must be hex, base64 "
+        + "or bytes, got " + encoding);
+    const maxFiles = capN("maxFiles",
+      options.maxFiles, 1000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 16777216);
+    const enc = (bytes) => {
+      const d = saSha256(bytes);
+      if (encoding === "bytes") return d.slice();
+      if (encoding === "base64") {
+        let bin = "";
+        for (const b of d)
+          bin += String.fromCharCode(b);
+        return btoa(bin);
+      }
+      return [...d].map((b) =>
+        b.toString(16).padStart(2, "0")).join("");
+    };
+    const one = (bytes, path) => {
+      if (bytes.length > maxFileBytes)
+        throw herr((path || "buffer") + " is "
+          + bytes.length + " bytes over "
+          + "maxFileBytes " + maxFileBytes);
+      const o = { algorithm, digest: enc(bytes),
+        size: bytes.length };
+      if (path) o.path = path;
+      return o;
+    };
+    if (target && typeof target === "object") {
+      if (typeof target.text === "string")
+        return one(new TextEncoder()
+          .encode(target.text), null);
+      const b = target.bytes;
+      if (b instanceof ArrayBuffer)
+        return one(new Uint8Array(b), null);
+      if (ArrayBuffer.isView(b))
+        return one(new Uint8Array(b.buffer,
+          b.byteOffset, b.byteLength), null);
+      throw herr("target object must carry "
+        + "{text} or {bytes}");
+    }
+    if (typeof target !== "string")
+      throw herr("target must be a path string, "
+        + "{text} or {bytes}");
+    let norm = fsNormArg("fsHash", target, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsHash symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsHash no such path: " + norm);
+      if (!r.got.dir) return one(r.got.bytes, norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir) return one(raw.bytes, norm);
+    const under = vfsList().filter((e) => !norm
+      || e.path === norm
+      || e.path.startsWith(norm + "/"));
+    if (norm && !raw && !under.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsHash no such path: " + norm);
+    const cands = under.filter((e) => !e.dir)
+      .sort((a, b) => a.path < b.path ? -1
+        : a.path > b.path ? 1 : 0);
+    if (cands.length > maxFiles)
+      throw herr((norm || ".") + " has "
+        + cands.length + " candidate files over "
+        + "maxFiles " + maxFiles
+        + "; raise the cap or narrow the path");
+    let skippedLinks = 0, skippedLarge = 0;
+    const files = [];
+    for (const e of cands) {
+      let bytes;
+      if (e.symlink) {
+        if (options.followSymlinks !== true) {
+          skippedLinks++; continue;
+        }
+        const r = vfsResolve(e.path);
+        if (r.loop || !r.got || r.got.dir) {
+          skippedLinks++; continue;
+        }
+        bytes = r.got.bytes;
+      } else {
+        const got = vfsGetRaw(e.path);
+        if (!got || got.dir) continue;
+        bytes = got.bytes;
+      }
+      if (bytes.length > maxFileBytes) {
+        skippedLarge++; continue;
+      }
+      files.push({ path: e.path,
+        digest: enc(bytes), size: bytes.length });
+    }
+    return { algorithm, files,
+      filesHashed: files.length,
+      skippedLinks, skippedLarge };
+  };
+  // fsDuplicates(path, {minSize, followSymlinks,
+  // maxFiles, maxFileBytes, maxGroups}): duplicate
+  // cleanup face (cluster 70) over fsHash tree
+  // digests.  Groups by size+digest; copies counts
+  // distinct inodes so hardlink paths waste 0.
+  ctx.fsDuplicates = (path = "", options = {}) => {
+    const derr = (msg) => fsDirErr("EINVAL", 1,
+      "fsDuplicates " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw derr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    if (typeof path !== "string")
+      throw derr("path must be a string, got "
+        + typeof path);
+    const minSize = capN("minSize",
+      options.minSize, 1);
+    const maxGroups = capN("maxGroups",
+      options.maxGroups, 1000);
+    let norm = fsNormArg("fsDuplicates", path, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsDuplicates symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsDuplicates no such path: " + norm);
+      if (!r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsDuplicates not a directory: " + norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsDuplicates not a directory: " + norm);
+    const tree = ctx.fsHash(norm, {
+      followSymlinks: options.followSymlinks,
+      maxFiles: options.maxFiles,
+      maxFileBytes: options.maxFileBytes });
+    const inodeOf = new Map(vfsList()
+      .map((e) => [e.path, e.inode ?? null]));
+    const byKey = new Map();
+    for (const f of tree.files) {
+      if (f.size < minSize) continue;
+      const key = f.size + ":" + f.digest;
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(f);
+    }
+    const groups = [];
+    for (const fs of byKey.values()) {
+      if (fs.length < 2) continue;
+      const paths = fs.map((f) => f.path).sort();
+      const inodes = new Set(paths.map((p) =>
+        inodeOf.get(p) ?? ("path:" + p)));
+      const copies = inodes.size;
+      groups.push({ digest: fs[0].digest,
+        size: fs[0].size, paths,
+        count: paths.length, copies,
+        wastedBytes: fs[0].size * (copies - 1),
+        hardlinkOnly: copies === 1 });
+    }
+    groups.sort((a, b) =>
+      b.wastedBytes - a.wastedBytes
+      || b.size - a.size
+      || (a.digest < b.digest ? -1 : 1));
+    if (groups.length > maxGroups)
+      throw derr(groups.length
+        + " duplicate groups over maxGroups "
+        + maxGroups + "; raise the cap or narrow"
+        + " the path");
+    return { groups,
+      groupCount: groups.length,
+      duplicateFiles: groups.reduce(
+        (n, g) => n + g.count, 0),
+      totalWastedBytes: groups.reduce(
+        (n, g) => n + g.wastedBytes, 0),
+      filesScanned: tree.filesHashed,
+      skippedLinks: tree.skippedLinks,
+      skippedLarge: tree.skippedLarge };
+  };
+  // fsTree(path, {maxDepth, maxEntries, sizes,
+  // dirsOnly}): tree listing face (cluster 71).
+  // DFS pre-order, siblings name-sorted (pure name
+  // order, dirs not hoisted), implicit dirs
+  // synthesized, symlinks leaves never descended.
+  ctx.fsTree = (path = "", options = {}) => {
+    const terr = (msg) => fsDirErr("EINVAL", 1,
+      "fsTree " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw terr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    if (typeof path !== "string")
+      throw terr("path must be a string, got "
+        + typeof path);
+    const maxDepth = capN("maxDepth",
+      options.maxDepth, Infinity);
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    let norm = fsNormArg("fsTree", path, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsTree symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsTree no such path: " + norm);
+      if (!r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsTree not a directory: " + norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsTree not a directory: " + norm);
+    const all = ctx.fsReaddir(norm,
+      { recursive: true, maxEntries: Infinity });
+    if (!raw && norm && all.length === 0)
+      throw fsDirErr("ENOENT", 3,
+        "fsTree no such path: " + norm);
+    const kids = new Map();
+    let totalBytes = 0;
+    for (const e of all) {
+      if (!e.dir && !e.symlink)
+        totalBytes += e.size ?? 0;
+      const parent = e.path.includes("/")
+        ? e.path.slice(0, e.path.lastIndexOf("/"))
+        : "";
+      if (!kids.has(parent)) kids.set(parent, []);
+      kids.get(parent).push(e);
+    }
+    for (const list of kids.values())
+      list.sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const entries = [];
+    const walk = (parent, depth) => {
+      if (depth > maxDepth) return;
+      for (const e of kids.get(parent) ?? []) {
+        if (!(options.dirsOnly === true && !e.dir))
+          entries.push({ name: e.name, path: e.path,
+            depth, dir: !!e.dir,
+            symlink: !!e.symlink,
+            target: e.target ?? null,
+            size: e.size ?? 0,
+            implicit: !!e.implicit });
+        if (e.dir && !e.symlink)
+          walk(e.path, depth + 1);
+      }
+    };
+    if (maxDepth >= 1) walk(norm, 1);
+    if (entries.length > maxEntries)
+      throw terr(entries.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap or narrow the path");
+    const lines = [norm || "."];
+    for (const e of entries)
+      lines.push("  ".repeat(e.depth) + e.name
+        + (e.dir ? "/"
+          : e.symlink ? " -> " + (e.target ?? "")
+          : options.sizes === true
+            ? " (" + e.size + " B)" : ""));
+    return { root: norm, entries,
+      text: lines.join("\n"),
+      files: entries.filter((e) =>
+        !e.dir && !e.symlink).length,
+      dirs: entries.filter((e) => e.dir).length,
+      symlinks: entries.filter((e) =>
+        e.symlink).length,
+      totalBytes };
+  };
+  // fsCompare(left, right, {maxEntries,
+  // maxFileBytes, includeSame}): directory compare
+  // face (cluster 72).  Relative-path union; file
+  // content by size+bytes, symlink by target.
+  ctx.fsCompare = (left, right, options = {}) => {
+    const cerr = (msg) => fsDirErr("EINVAL", 1,
+      "fsCompare " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw cerr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 16777216);
+    const side = (path) => {
+      if (typeof path !== "string")
+        throw cerr("paths must be strings, got "
+          + typeof path);
+      let norm = fsNormArg("fsCompare", path, true);
+      let raw = norm ? vfsGetRaw(norm) : null;
+      if (raw && raw.symlink) {
+        const r = vfsResolve(norm);
+        if (r.loop)
+          throw fsDirErr("ELOOP", 40,
+            "fsCompare symlink loop: " + norm);
+        if (!r.got)
+          throw fsDirErr("ENOENT", 3,
+            "fsCompare no such path: " + norm);
+        if (!r.got.dir)
+          throw fsDirErr("ENOTDIR", 6,
+            "fsCompare not a directory: " + norm);
+        norm = r.path; raw = r.got;
+      }
+      if (raw && !raw.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsCompare not a directory: " + norm);
+      const all = ctx.fsReaddir(norm,
+        { recursive: true, maxEntries: Infinity });
+      if (!raw && norm && all.length === 0)
+        throw fsDirErr("ENOENT", 3,
+          "fsCompare no such path: " + norm);
+      const map = new Map();
+      for (const e of all) {
+        const rel = norm
+          ? e.path.slice(norm.length + 1) : e.path;
+        map.set(rel, { path: e.path,
+          kind: e.symlink ? "symlink"
+            : e.dir ? "dir" : "file",
+          size: e.size ?? 0,
+          target: e.target ?? null });
+      }
+      return { root: norm, map };
+    };
+    const L = side(left), R = side(right);
+    const rels = [...new Set(
+      [...L.map.keys(), ...R.map.keys()])].sort();
+    if (rels.length > maxEntries)
+      throw cerr(rels.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap or narrow the paths");
+    const onlyLeft = [], onlyRight = [],
+      different = [], samePaths = [];
+    const bytesOf = (e) => {
+      const got = vfsGetRaw(e.path);
+      const b = got ? got.bytes : new Uint8Array(0);
+      if (b.length > maxFileBytes)
+        throw cerr(e.path + " is " + b.length
+          + " bytes over maxFileBytes "
+          + maxFileBytes);
+      return b;
+    };
+    for (const rel of rels) {
+      const a = L.map.get(rel), b = R.map.get(rel);
+      if (!b) { onlyLeft.push({ path: rel,
+        kind: a.kind, size: a.size }); continue; }
+      if (!a) { onlyRight.push({ path: rel,
+        kind: b.kind, size: b.size }); continue; }
+      let reason = null;
+      if (a.kind !== b.kind) reason = "kind";
+      else if (a.kind === "symlink"
+          && a.target !== b.target) reason = "target";
+      else if (a.kind === "file") {
+        const ba = bytesOf(a), bb = bytesOf(b);
+        if (ba.length !== bb.length
+            || ba.some((v, i) => v !== bb[i]))
+          reason = "content";
+      }
+      if (reason) different.push({ path: rel,
+        leftKind: a.kind, rightKind: b.kind,
+        reason, leftSize: a.size,
+        rightSize: b.size });
+      else samePaths.push(rel);
+    }
+    const out = { left: L.root, right: R.root,
+      equal: !onlyLeft.length && !onlyRight.length
+        && !different.length,
+      same: samePaths.length,
+      onlyLeft, onlyRight, different };
+    if (options.includeSame === true)
+      out.samePaths = samePaths;
+    return out;
+  };
+  // fsMirror(src, dst, {deleteExtra, dryRun,
+  // maxEntries, maxFileBytes}): sync face (cluster
+  // 73), pairs fsCompare.  Plan first, caps refuse
+  // before any write; dryRun returns the plan.
+  ctx.fsMirror = (src, dst, options = {}) => {
+    const merr = (msg) => fsDirErr("EINVAL", 1,
+      "fsMirror " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw merr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 16777216);
+    for (const p of [src, dst])
+      if (typeof p !== "string")
+        throw merr("paths must be strings, got "
+          + typeof p);
+    let s = fsNormArg("fsMirror", src, false);
+    let d = fsNormArg("fsMirror", dst, false);
+    if (s === d || d.startsWith(s + "/")
+        || s.startsWith(d + "/"))
+      throw merr("source and destination overlap: "
+        + s + " -> " + d);
+    const rootDir = (norm, mustExist) => {
+      let raw = vfsGetRaw(norm);
+      if (raw && raw.symlink) {
+        const r = vfsResolve(norm);
+        if (r.loop)
+          throw fsDirErr("ELOOP", 40,
+            "fsMirror symlink loop: " + norm);
+        if (!r.got)
+          throw fsDirErr("ENOENT", 3,
+            "fsMirror no such path: " + norm);
+        if (!r.got.dir)
+          throw fsDirErr("ENOTDIR", 6,
+            "fsMirror not a directory: " + norm);
+        return { norm: r.path, exists: true };
+      }
+      if (raw && !raw.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsMirror not a directory: " + norm);
+      let kids = [];
+      try {
+        kids = ctx.fsReaddir(norm,
+          { recursive: true, maxEntries: Infinity });
+      } catch (e) {
+        if (!e || e.code !== "ENOENT") throw e;
+      }
+      if (!raw && kids.length === 0) {
+        if (mustExist)
+          throw fsDirErr("ENOENT", 3,
+            "fsMirror no such path: " + norm);
+        return { norm, exists: false };
+      }
+      return { norm, exists: true };
+    };
+    s = rootDir(s, true).norm;
+    const dstRoot = rootDir(d, false);
+    d = dstRoot.norm;
+    if (s === d || d.startsWith(s + "/")
+        || s.startsWith(d + "/"))
+      throw merr("source and destination overlap: "
+        + s + " -> " + d);
+    const srcEntries = ctx.fsReaddir(s,
+      { recursive: true, maxEntries: Infinity });
+    for (const e of srcEntries)
+      if (!e.dir && !e.symlink
+          && (e.size ?? 0) > maxFileBytes)
+        throw merr(e.path + " is " + e.size
+          + " bytes over maxFileBytes "
+          + maxFileBytes);
+    const cmp = dstRoot.exists
+      ? ctx.fsCompare(s, d, { maxEntries,
+          maxFileBytes, includeSame: true })
+      : { same: 0, different: [], onlyRight: [],
+          onlyLeft: srcEntries.map((e) => ({
+            path: e.path.slice(s.length + 1),
+            kind: e.symlink ? "symlink"
+              : e.dir ? "dir" : "file",
+            size: e.size ?? 0 })) };
+    if (!dstRoot.exists
+        && cmp.onlyLeft.length > maxEntries)
+      throw merr(cmp.onlyLeft.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap or narrow the paths");
+    const kindRoots = cmp.different
+      .filter((e) => e.reason === "kind")
+      .map((e) => e.path);
+    const forced = cmp.onlyRight
+      .filter((e) => kindRoots.some((k) =>
+        e.path.startsWith(k + "/")))
+      .map((e) => e.path);
+    const extra = cmp.onlyRight.map((e) => e.path)
+      .filter((p) => !forced.includes(p));
+    const created = cmp.onlyLeft.map((e) => e.path)
+      .sort();
+    const updated = cmp.different
+      .map((e) => e.path).sort();
+    const deleted = [...forced,
+      ...(options.deleteExtra === true
+        ? extra : [])].sort();
+    const keptExtra = options.deleteExtra === true
+      ? [] : extra.sort();
+    const plan = { src: s, dst: d, created,
+      updated, deleted, keptExtra,
+      unchanged: cmp.same,
+      dryRun: options.dryRun === true };
+    if (plan.dryRun) return plan;
+    const done = { created: [], updated: [],
+      deleted: [] };
+    try {
+      // Materialize an implicit dst root too:
+      // fsCopyFile requires an explicit parent.
+      ctx.fsMkdir(d, { recursive: true });
+      const deepFirst = [...deleted].sort((a, b) =>
+        b.split("/").length - a.split("/").length
+        || (a < b ? 1 : -1));
+      for (const rel of deepFirst) {
+        ctx.fsRemove(d + "/" + rel,
+          { recursive: true, missingOk: true });
+        done.deleted.push(rel);
+      }
+      for (const e of cmp.different)
+        if (e.reason === "kind"
+            && vfsGetRaw(d + "/" + e.path))
+          ctx.fsRemove(d + "/" + e.path,
+            { recursive: true, missingOk: true });
+      const writes = [
+        ...created.map((p) => [p, "created"]),
+        ...updated.map((p) => [p, "updated"])]
+        .sort((a, b) => a[0] < b[0] ? -1 : 1);
+      for (const [rel, bucket] of writes) {
+        const sp = s + "/" + rel, dp = d + "/" + rel;
+        const raw = vfsGetRaw(sp);
+        if (!raw || raw.dir) {
+          ctx.fsMkdir(dp, { recursive: true,
+            mode: raw ? (raw.mode ?? null) : null,
+            uid: raw ? (raw.uid ?? null) : null,
+            gid: raw ? (raw.gid ?? null) : null });
+        } else if (raw.symlink) {
+          if (isAuthPath(dp))
+            throw new Error("sa-wasm: fsMirror "
+              + "symlink is simulated-layer only "
+              + "(authorized/OPFS roots cannot "
+              + "create symlinks): " + dp);
+          if (vfsGetRaw(dp))
+            ctx.fsRemove(dp, { recursive: true });
+          fsOwnerHint = { uid: raw.uid ?? null,
+            gid: raw.gid ?? null };
+          const rc = vfsSetLink(dp, raw.target,
+            raw.lastModified ?? null,
+            raw.mode ?? null);
+          fsOwnerHint = undefined;
+          if (rc !== 0)
+            throw new Error("sa-wasm: fsMirror "
+              + "failed (code " + rc + ") at " + dp
+              + ": " + (ctx.lastError || "quota"));
+        } else {
+          ctx.fsCopyFile(sp, dp,
+            { overwrite: true });
+        }
+        done[bucket].push(rel);
+      }
+    } catch (e) {
+      e.mirrored = done;
+      throw e;
+    }
+    return plan;
+  };
+  // fsManifest(path, {maxEntries, maxFileBytes}) /
+  // fsVerifyManifest(path, manifest, {...}):
+  // integrity manifest face (cluster 74), pairs
+  // fsHash/fsCompare/fsMirror.  Entries are sorted
+  // relative paths (root "."), files carry sha256
+  // digest, symlinks their target, dirs (incl.
+  // implicit) metadata.  Manifest digest is sha256
+  // of canonical entry lines (mtime excluded as
+  // volatile; verify still reports mtime drift as
+  // metadata).  Read-only.
+  ctx.fsManifest = (path = "", options = {}) => {
+    const merr = (msg) => fsDirErr("EINVAL", 1,
+      "fsManifest " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw merr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 16777216);
+    if (typeof path !== "string")
+      throw merr("path must be a string, got "
+        + typeof path);
+    let norm = fsNormArg("fsManifest", path, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsManifest symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsManifest no such path: " + norm);
+      if (!r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsManifest not a directory: " + norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsManifest not a directory: " + norm);
+    const all = ctx.fsReaddir(norm,
+      { recursive: true, maxEntries: Infinity });
+    if (all.length + 1 > maxEntries)
+      throw merr((all.length + 1)
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap or narrow the path");
+    const hex = (bytes) => [...saSha256(bytes)]
+      .map((b) => b.toString(16)
+        .padStart(2, "0")).join("");
+    const meta = (e) => ({
+      mode: e ? (e.mode ?? null) : null,
+      mtime: e ? (e.lastModified ?? null) : null,
+      uid: e ? (e.uid ?? null) : null,
+      gid: e ? (e.gid ?? null) : null });
+    const entries = [{ path: ".", kind: "dir",
+      ...meta(raw && raw.dir ? raw : null) }];
+    let files = 0, dirs = 1, symlinks = 0,
+      totalBytes = 0;
+    for (const e of all) {
+      const rel = norm
+        ? e.path.slice(norm.length + 1) : e.path;
+      if (e.symlink) {
+        symlinks++;
+        entries.push({ path: rel,
+          kind: "symlink", target: e.target ?? null,
+          ...meta(e) });
+      } else if (e.dir) {
+        dirs++;
+        entries.push({ path: rel, kind: "dir",
+          ...meta(e) });
+      } else {
+        const got = vfsGetRaw(e.path);
+        const bytes = got ? got.bytes
+          : new Uint8Array(0);
+        if (bytes.length > maxFileBytes)
+          throw merr(e.path + " is " + bytes.length
+            + " bytes over maxFileBytes "
+            + maxFileBytes);
+        files++; totalBytes += bytes.length;
+        entries.push({ path: rel, kind: "file",
+          size: bytes.length, digest: hex(bytes),
+          ...meta(e) });
+      }
+    }
+    entries.sort((a, b) => a.path < b.path ? -1
+      : a.path > b.path ? 1 : 0);
+    const canon = entries.map((e) =>
+      JSON.stringify([e.path, e.kind,
+        e.size ?? null, e.digest ?? null,
+        e.target ?? null, e.mode, e.uid, e.gid]))
+      .join("\n");
+    return { root: norm, algorithm: "sha256",
+      entries, files, dirs, symlinks, totalBytes,
+      digest: hex(new TextEncoder()
+        .encode(canon)) };
+  };
+  ctx.fsVerifyManifest = (path, manifest,
+      options = {}) => {
+    const verr = (msg) => fsDirErr("EINVAL", 1,
+      "fsVerifyManifest " + msg);
+    let man = manifest;
+    if (typeof man === "string") {
+      try { man = JSON.parse(man); }
+      catch (e) {
+        throw verr("manifest is not valid JSON");
+      }
+    }
+    if (!man || typeof man !== "object"
+        || !Array.isArray(man.entries))
+      throw verr("manifest must be a fsManifest "
+        + "result or its JSON string");
+    const want = new Map();
+    for (const e of man.entries) {
+      if (!e || typeof e.path !== "string"
+          || !e.path || e.path.startsWith("/")
+          || e.path.split("/").includes("..")
+          || !["file", "dir", "symlink"]
+            .includes(e.kind)
+          || (e.kind === "file"
+            && typeof e.digest !== "string"))
+        throw verr("malformed manifest entry: "
+          + JSON.stringify(e));
+      if (want.has(e.path))
+        throw verr("duplicate manifest path: "
+          + e.path);
+      want.set(e.path, e);
+    }
+    const cur = ctx.fsManifest(path, options);
+    const have = new Map(cur.entries
+      .map((e) => [e.path, e]));
+    const missing = [], extra = [], changed = [];
+    const rels = [...new Set(
+      [...want.keys(), ...have.keys()])].sort();
+    for (const rel of rels) {
+      const a = want.get(rel), b = have.get(rel);
+      if (!b) { missing.push(rel); continue; }
+      if (!a) { extra.push(rel); continue; }
+      let reason = null;
+      if (a.kind !== b.kind) reason = "kind";
+      else if (a.kind === "file"
+          && (a.size !== b.size
+            || a.digest !== b.digest))
+        reason = "content";
+      else if (a.kind === "symlink"
+          && (a.target ?? null) !== b.target)
+        reason = "target";
+      else if ((a.mode ?? null) !== b.mode
+          || (a.mtime ?? null) !== b.mtime
+          || (a.uid ?? null) !== b.uid
+          || (a.gid ?? null) !== b.gid)
+        reason = "metadata";
+      if (reason) changed.push({ path: rel,
+        reason });
+    }
+    return { ok: !missing.length && !extra.length
+        && !changed.length,
+      root: cur.root, digest: cur.digest,
+      expectedDigest: man.digest ?? null,
+      missing, extra, changed };
+  };
+  // fsSnapshot(path, {maxEntries, maxFileBytes,
+  // maxTotalBytes}) / fsRestoreSnapshot(dst,
+  // snapshot, {overwrite, deleteExtra, dryRun,
+  // ...caps}): portable backup/restore face
+  // (cluster 75), pairs fsManifest/fsMirror.  A
+  // snapshot is the manifest entries plus base64
+  // file content, JSON-serializable; restore
+  // validates the whole snapshot (incl. sha256 of
+  // decoded content) before any write.
+  const snapCapN = (face, name, v, dflt) => {
+    const n = v ?? dflt;
+    if (!(n === Infinity
+        || (Number.isInteger(n) && n >= 0)))
+      throw fsDirErr("EINVAL", 1, face + " " + name
+        + " must be a non-negative integer, got "
+        + n);
+    return n;
+  };
+  const snapB64Enc = (bytes) => {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 32768)
+      out += btoa(String.fromCharCode(
+        ...bytes.subarray(i, i + 32768)));
+    return out;
+  };
+  const snapB64Dec = (s) => {
+    if (typeof s !== "string"
+        || s.length !== Math.floor(s.length / 4) * 4
+        || !/^[A-Za-z0-9+/]*={0,2}$/.test(s))
+      return null;
+    try {
+      const bin = atob(s);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++)
+        out[i] = bin.charCodeAt(i);
+      return out;
+    } catch (e) { return null; }
+  };
+  ctx.fsSnapshot = (path = "", options = {}) => {
+    const maxTotalBytes = snapCapN("fsSnapshot",
+      "maxTotalBytes", options.maxTotalBytes,
+      67108864);
+    const man = ctx.fsManifest(path, options);
+    if (man.totalBytes > maxTotalBytes)
+      throw fsDirErr("EINVAL", 1, "fsSnapshot "
+        + man.totalBytes
+        + " total bytes over maxTotalBytes "
+        + maxTotalBytes);
+    const entries = man.entries.map((e) => {
+      if (e.kind !== "file") return { ...e };
+      const full = man.root
+        ? man.root + "/" + e.path : e.path;
+      const got = vfsGetRaw(full);
+      return { ...e, content: snapB64Enc(
+        got ? got.bytes : new Uint8Array(0)) };
+    });
+    return { version: 1, root: man.root,
+      algorithm: man.algorithm, digest: man.digest,
+      entries, files: man.files, dirs: man.dirs,
+      symlinks: man.symlinks,
+      totalBytes: man.totalBytes };
+  };
+  ctx.fsRestoreSnapshot = (dst, snapshot,
+      options = {}) => {
+    const rerr = (msg) => fsDirErr("EINVAL", 1,
+      "fsRestoreSnapshot " + msg);
+    const maxEntries = snapCapN(
+      "fsRestoreSnapshot", "maxEntries",
+      options.maxEntries, 10000);
+    const maxFileBytes = snapCapN(
+      "fsRestoreSnapshot", "maxFileBytes",
+      options.maxFileBytes, 16777216);
+    const maxTotalBytes = snapCapN(
+      "fsRestoreSnapshot", "maxTotalBytes",
+      options.maxTotalBytes, 67108864);
+    if (typeof dst !== "string")
+      throw rerr("dst must be a string, got "
+        + typeof dst);
+    const d = fsNormArg("fsRestoreSnapshot", dst,
+      false);
+    let snap = snapshot;
+    if (typeof snap === "string") {
+      try { snap = JSON.parse(snap); }
+      catch (e) {
+        throw rerr("snapshot is not valid JSON");
+      }
+    }
+    if (!snap || typeof snap !== "object"
+        || snap.version !== 1
+        || !Array.isArray(snap.entries))
+      throw rerr("snapshot must be a fsSnapshot "
+        + "result (version 1) or its JSON string");
+    if (snap.entries.length > maxEntries)
+      throw rerr(snap.entries.length
+        + " entries over maxEntries " + maxEntries);
+    const hex = (bytes) => [...saSha256(bytes)]
+      .map((b) => b.toString(16)
+        .padStart(2, "0")).join("");
+    const want = new Map();
+    const bytesOf = new Map();
+    let totalBytes = 0;
+    for (const e of snap.entries) {
+      if (!e || typeof e.path !== "string"
+          || !e.path || e.path.startsWith("/")
+          || e.path.split("/").includes("..")
+          || e.path.split("/").includes("")
+          || !["file", "dir", "symlink"]
+            .includes(e.kind)
+          || (e.path === "." && e.kind !== "dir"))
+        throw rerr("malformed snapshot entry: "
+          + JSON.stringify(e));
+      if (want.has(e.path))
+        throw rerr("duplicate snapshot path: "
+          + e.path);
+      if (e.kind === "file") {
+        const bytes = snapB64Dec(e.content);
+        if (!bytes || typeof e.digest !== "string"
+            || bytes.length !== e.size
+            || hex(bytes) !== e.digest)
+          throw rerr("snapshot content does not "
+            + "match size/digest at " + e.path);
+        if (bytes.length > maxFileBytes)
+          throw rerr(e.path + " is "
+            + bytes.length
+            + " bytes over maxFileBytes "
+            + maxFileBytes);
+        totalBytes += bytes.length;
+        bytesOf.set(e.path, bytes);
+      } else if (e.kind === "symlink") {
+        if (typeof e.target !== "string"
+            || !e.target || e.path === "."
+            || !linkTargetPath(d + "/" + e.path,
+              e.target))
+          throw rerr("snapshot symlink target "
+            + "escapes destination at " + e.path);
+      }
+      want.set(e.path, e);
+    }
+    if (totalBytes > maxTotalBytes)
+      throw rerr(totalBytes
+        + " total bytes over maxTotalBytes "
+        + maxTotalBytes);
+    let raw = vfsGetRaw(d);
+    if (raw && raw.symlink) {
+      const r = vfsResolve(d);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsRestoreSnapshot symlink loop: " + d);
+      if (r.got && !r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsRestoreSnapshot destination is not "
+          + "a directory: " + d);
+      raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsRestoreSnapshot destination is not "
+        + "a directory: " + d);
+    let kids = [];
+    try {
+      kids = ctx.fsReaddir(d, { recursive: true,
+        maxEntries: Infinity });
+    } catch (e) {
+      if (!e || e.code !== "ENOENT") throw e;
+    }
+    const exists = !!raw || kids.length > 0;
+    let created, updated, extra;
+    if (exists) {
+      const v = ctx.fsVerifyManifest(d, snap,
+        { maxEntries: Infinity,
+          maxFileBytes: Infinity });
+      created = v.missing.filter((p) => p !== ".");
+      updated = v.changed.map((c) => c.path)
+        .filter((p) => p !== ".");
+      extra = v.extra.filter((p) => p !== ".");
+      var kindRoots = v.changed
+        .filter((c) => c.reason === "kind")
+        .map((c) => c.path);
+    } else {
+      created = [...want.keys()]
+        .filter((p) => p !== ".").sort();
+      updated = []; extra = [];
+      var kindRoots = [];
+    }
+    const forced = extra.filter((p) =>
+      kindRoots.some((k) =>
+        p.startsWith(k + "/")));
+    const deleted = [...forced,
+      ...(options.deleteExtra === true
+        ? extra.filter((p) =>
+            !forced.includes(p)) : [])].sort();
+    const keptExtra = options.deleteExtra === true
+      ? [] : extra.filter((p) =>
+          !forced.includes(p)).sort();
+    const plan = { dst: d,
+      created: created.sort(),
+      updated: updated.sort(), deleted, keptExtra,
+      unchanged: [...want.keys()]
+        .filter((p) => p !== ".").length
+        - created.length - updated.length,
+      dryRun: options.dryRun === true,
+      digest: snap.digest ?? null };
+    if (plan.dryRun) return plan;
+    if (options.overwrite !== true
+        && updated.length)
+      throw fsDirErr("EEXIST", 6,
+        "fsRestoreSnapshot destination differs at "
+        + updated.join(", ")
+        + " (pass {overwrite:true})");
+    const done = { created: [], updated: [],
+      deleted: [] };
+    try {
+      ctx.fsMkdir(d, { recursive: true });
+      const deepFirst = [...deleted].sort((a, b) =>
+        b.split("/").length - a.split("/").length
+        || (a < b ? 1 : -1));
+      for (const rel of deepFirst) {
+        ctx.fsRemove(d + "/" + rel,
+          { recursive: true, missingOk: true });
+        done.deleted.push(rel);
+      }
+      const writes = [
+        ...created.map((p) => [p, "created"]),
+        ...updated.map((p) => [p, "updated"])]
+        .sort((a, b) => a[0] < b[0] ? -1 : 1);
+      for (const [rel, bucket] of writes) {
+        const e = want.get(rel);
+        const dp = d + "/" + rel;
+        if (e.kind === "dir") {
+          const prev = vfsGetRaw(dp);
+          if (prev && !prev.dir)
+            ctx.fsRemove(dp, { recursive: true });
+          ctx.fsMkdir(dp, { recursive: true,
+            mode: e.mode ?? null,
+            uid: e.uid ?? null,
+            gid: e.gid ?? null });
+          if (prev && prev.dir) {
+            if (e.mode != null)
+              ctx.fsChmod(dp, e.mode);
+            if (e.uid != null || e.gid != null)
+              ctx.fsChown(dp, e.uid ?? null,
+                e.gid ?? null);
+          }
+        } else if (e.kind === "symlink") {
+          if (isAuthPath(dp))
+            throw new Error("sa-wasm: "
+              + "fsRestoreSnapshot symlink is "
+              + "simulated-layer only (authorized/"
+              + "OPFS roots cannot create "
+              + "symlinks): " + dp);
+          if (vfsGetRaw(dp))
+            ctx.fsRemove(dp, { recursive: true });
+          const parent = fsParentOf(dp);
+          if (parent)
+            ctx.fsMkdir(parent,
+              { recursive: true });
+          fsOwnerHint = { uid: e.uid ?? null,
+            gid: e.gid ?? null };
+          const rc = vfsSetLink(dp, e.target,
+            e.mtime ?? null, e.mode ?? null);
+          fsOwnerHint = undefined;
+          if (rc !== 0)
+            throw new Error("sa-wasm: "
+              + "fsRestoreSnapshot failed (code "
+              + rc + ") at " + dp + ": "
+              + (ctx.lastError || "quota"));
+        } else {
+          const prev = vfsGetRaw(dp);
+          if (prev && (prev.dir || prev.symlink))
+            ctx.fsRemove(dp, { recursive: true });
+          ctx.fsWriteFile(dp, bytesOf.get(rel), {
+            createParents: true,
+            mode: e.mode ?? null,
+            lastModified: e.mtime ?? undefined,
+            uid: e.uid ?? undefined,
+            gid: e.gid ?? undefined });
+        }
+        done[bucket].push(rel);
+      }
+    } catch (e) {
+      e.restored = done;
+      throw e;
+    }
+    return plan;
+  };
+  // fsFind(path, {name, pattern, regex, ignoreCase,
+  // type, extension, minSize, maxSize,
+  // modifiedAfter, modifiedBefore, maxDepth,
+  // maxEntries, maxMatches, sort, descending}):
+  // criteria find face (cluster 76), pairs
+  // fsGlob/fsGrep.  Criteria ANDed; symlinks are
+  // leaves; implicit dirs included; caps refuse
+  // loud with no partial result.  Read-only.
+  ctx.fsFind = (path = "", options = {}) => {
+    const ferr = (msg) => fsDirErr("EINVAL", 1,
+      "fsFind " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw ferr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    if (typeof path !== "string")
+      throw ferr("path must be a string, got "
+        + typeof path);
+    const maxDepth = capN("maxDepth",
+      options.maxDepth, Infinity);
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    const maxMatches = capN("maxMatches",
+      options.maxMatches, 1000);
+    const minSize = capN("minSize",
+      options.minSize, 0);
+    const maxSize = capN("maxSize",
+      options.maxSize, Infinity);
+    if (minSize > maxSize)
+      throw ferr("minSize " + minSize
+        + " over maxSize " + maxSize);
+    const timeN = (name, v) => {
+      if (v === undefined || v === null) return null;
+      if (!(typeof v === "number"
+          && Number.isFinite(v) && v >= 0))
+        throw ferr(name
+          + " must be a finite number >= 0 (ms), got "
+          + v);
+      return v;
+    };
+    const after = timeN("modifiedAfter",
+      options.modifiedAfter);
+    const before = timeN("modifiedBefore",
+      options.modifiedBefore);
+    if (after !== null && before !== null
+        && after > before)
+      throw ferr("modifiedAfter " + after
+        + " over modifiedBefore " + before);
+    const type = options.type ?? null;
+    if (type !== null
+        && !["file", "dir", "symlink"].includes(type))
+      throw ferr("type must be file|dir|symlink, got "
+        + type);
+    const sort = options.sort ?? "path";
+    if (!["path", "name", "size", "mtime"]
+        .includes(sort))
+      throw ferr("sort must be path|name|size|mtime,"
+        + " got " + sort);
+    const icase = options.ignoreCase === true;
+    let nameRe = null;
+    if (options.name !== undefined
+        && options.name !== null) {
+      if (typeof options.name !== "string"
+          || !options.name
+          || options.name.includes("/"))
+        throw ferr("name must be a non-empty segment"
+          + " glob without /, got " + options.name);
+      let re = "^";
+      for (const c of options.name) {
+        if (c === "*") re += "[^/]*";
+        else if (c === "?") re += "[^/]";
+        else re += c.replace(/[.+^${}()|\\[\]]/g,
+          "\\$&");
+      }
+      nameRe = new RegExp(re + "$",
+        icase ? "i" : "");
+    }
+    let patRe = null, patLit = null;
+    if (options.pattern !== undefined
+        && options.pattern !== null) {
+      if (options.pattern instanceof RegExp) {
+        patRe = new RegExp(options.pattern.source,
+          icase && !options.pattern.flags.includes("i")
+            ? options.pattern.flags + "i"
+            : options.pattern.flags.replace("g", ""));
+      } else if (typeof options.pattern === "string"
+          && options.pattern) {
+        if (options.regex === true) {
+          try {
+            patRe = new RegExp(options.pattern,
+              icase ? "i" : "");
+          } catch (e) {
+            throw ferr("invalid regex pattern: "
+              + options.pattern);
+          }
+        } else patLit = icase
+          ? options.pattern.toLowerCase()
+          : options.pattern;
+      } else throw ferr("pattern must be a non-empty"
+        + " string or RegExp, got "
+        + options.pattern);
+    }
+    let ext = null;
+    if (options.extension !== undefined
+        && options.extension !== null) {
+      if (typeof options.extension !== "string"
+          || !options.extension.replace(/^\./, ""))
+        throw ferr("extension must be a non-empty"
+          + " string, got " + options.extension);
+      ext = "." + options.extension.replace(/^\./, "");
+      if (icase) ext = ext.toLowerCase();
+    }
+    let norm = fsNormArg("fsFind", path, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsFind symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsFind no such path: " + norm);
+      if (!r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsFind not a directory: " + norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsFind not a directory: " + norm);
+    const all = maxDepth === 0 ? []
+      : ctx.fsReaddir(norm,
+          { recursive: true, maxEntries: Infinity });
+    if (!raw && norm && maxDepth !== 0
+        && all.length === 0)
+      throw fsDirErr("ENOENT", 3,
+        "fsFind no such path: " + norm);
+    if (!raw && norm && maxDepth === 0
+        && !vfsList().some((e) =>
+            e.path.startsWith(norm + "/")))
+      throw fsDirErr("ENOENT", 3,
+        "fsFind no such path: " + norm);
+    const prefix = norm ? norm + "/" : "";
+    const entries = [];
+    let scanned = 0;
+    for (const e of all) {
+      const rel = e.path.slice(prefix.length);
+      const depth = rel.split("/").length;
+      if (depth > maxDepth) continue;
+      scanned++;
+      if (scanned > maxEntries)
+        throw ferr(scanned + " entries scanned over"
+          + " maxEntries " + maxEntries
+          + "; raise the cap or narrow the path");
+      const kind = e.symlink ? "symlink"
+        : e.dir ? "dir" : "file";
+      if (type !== null && kind !== type) continue;
+      const size = e.size ?? 0;
+      if (size < minSize || size > maxSize) continue;
+      const mtime = e.lastModified ?? null;
+      if ((after !== null || before !== null)
+          && (mtime === null
+            || (after !== null && mtime < after)
+            || (before !== null && mtime > before)))
+        continue;
+      if (nameRe && !nameRe.test(e.name)) continue;
+      if (ext !== null
+          && !(icase ? e.name.toLowerCase() : e.name)
+            .endsWith(ext)) continue;
+      if (patRe && !patRe.test(e.path)) continue;
+      if (patLit !== null
+          && !(icase ? e.path.toLowerCase() : e.path)
+            .includes(patLit)) continue;
+      entries.push({ path: e.path, name: e.name,
+        kind, size, depth, mtime,
+        mode: e.mode ?? null, uid: e.uid ?? null,
+        gid: e.gid ?? null,
+        target: e.target ?? null,
+        implicit: !!e.implicit });
+      if (entries.length > maxMatches)
+        throw ferr(entries.length
+          + " matches over maxMatches " + maxMatches
+          + "; raise the cap or narrow the criteria");
+    }
+    const dirMul = options.descending === true
+      ? -1 : 1;
+    const byPath = (a, b) => a.path < b.path ? -1
+      : a.path > b.path ? 1 : 0;
+    entries.sort((a, b) => {
+      let c = 0;
+      if (sort === "name")
+        c = (a.name < b.name ? -1
+          : a.name > b.name ? 1 : 0) * dirMul;
+      else if (sort === "size")
+        c = (b.size - a.size) * dirMul;
+      else if (sort === "mtime") {
+        if (a.mtime === null && b.mtime === null)
+          c = 0;
+        else if (a.mtime === null) return 1;
+        else if (b.mtime === null) return -1;
+        else c = (b.mtime - a.mtime) * dirMul;
+      } else c = byPath(a, b) * dirMul;
+      return c || byPath(a, b);
+    });
+    return { root: norm, entries,
+      matches: entries.length, scanned,
+      files: entries.filter((e) =>
+        e.kind === "file").length,
+      dirs: entries.filter((e) =>
+        e.kind === "dir").length,
+      symlinks: entries.filter((e) =>
+        e.kind === "symlink").length,
+      totalBytes: entries.reduce((n, e) =>
+        n + (e.kind === "file" ? e.size : 0), 0) };
+  };
+  // fsHead/fsTail(path, {lines, bytes, maxLines,
+  // maxBytes}): text head/tail face (cluster 77),
+  // pairs fsGrep/fsDiff.  Line mode refuses NUL
+  // binary; byte mode copies raw.  Caps refuse loud
+  // with no partial result.  Read-only.
+  const fsHeadTail = (face, tail, path, options) => {
+    const ferr = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw ferr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    if (typeof path !== "string" || !path)
+      throw ferr("path must be a non-empty string");
+    const maxLines = capN("maxLines",
+      options.maxLines, 10000);
+    const maxBytes = capN("maxBytes",
+      options.maxBytes, 1048576);
+    const byteMode = options.bytes !== undefined
+      && options.bytes !== null;
+    if (byteMode && options.lines !== undefined
+        && options.lines !== null)
+      throw ferr("give lines or bytes, not both");
+    const wantBytes = byteMode
+      ? capN("bytes", options.bytes, 0) : null;
+    const wantLines = byteMode ? null
+      : capN("lines", options.lines, 10);
+    if (wantLines !== null && wantLines > maxLines)
+      throw ferr(wantLines + " lines requested over"
+        + " maxLines " + maxLines
+        + "; raise the cap or ask for fewer");
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    const bytes = got.bytes;
+    if (bytes.length > maxBytes)
+      throw ferr(bytes.length + " bytes over"
+        + " maxBytes " + maxBytes
+        + "; raise the cap or narrow the file");
+    if (byteMode) {
+      const n = Math.min(wantBytes, bytes.length);
+      const offset = tail ? bytes.length - n : 0;
+      const out = bytes.slice(offset, offset + n);
+      return { path: norm, size: bytes.length,
+        bytes: out, offset,
+        text: new TextDecoder().decode(out),
+        truncated: bytes.length > n };
+    }
+    if (bytes.includes(0))
+      throw ferr("binary file (NUL byte) at " + norm
+        + "; use {bytes} mode or fsReadFile");
+    const whole = new TextDecoder().decode(bytes);
+    const endsNl = whole.endsWith("\n");
+    const all = whole === "" ? []
+      : (endsNl ? whole.slice(0, -1) : whole)
+          .split("\n");
+    const total = all.length;
+    const start = tail
+      ? Math.max(0, total - wantLines) : 0;
+    const picked = tail ? all.slice(start)
+      : all.slice(0, wantLines);
+    const segEndsNl = picked.length > 0
+      && (start + picked.length < total || endsNl);
+    return { path: norm, size: bytes.length,
+      totalLines: total,
+      fromLine: picked.length ? start + 1 : null,
+      toLine: picked.length
+        ? start + picked.length : null,
+      lines: picked.map((text, i) =>
+        ({ number: start + i + 1, text })),
+      text: picked.length
+        ? picked.join("\n") + (segEndsNl ? "\n" : "")
+        : "",
+      truncated: tail ? start > 0
+        : total > picked.length };
+  };
+  ctx.fsHead = (path, options = {}) =>
+    fsHeadTail("fsHead", false, path, options);
+  ctx.fsTail = (path, options = {}) =>
+    fsHeadTail("fsTail", true, path, options);
+  // fsReadJson/fsWriteJson (cluster 78): JSON
+  // config face pairing fsReadFile/fsWriteFile.
+  // Serialize/parse fully before any write, so a
+  // bad value never clobbers the target.
+  const fsJsonCap = (face, options) => {
+    const n = options.maxBytes ?? 1048576;
+    if (!(n === Infinity
+        || (Number.isInteger(n) && n >= 0)))
+      throw fsDirErr("EINVAL", 1, face
+        + " maxBytes must be a non-negative integer"
+        + ", got " + n);
+    return n;
+  };
+  ctx.fsReadJson = (path, options = {}) => {
+    const face = "fsReadJson";
+    const maxBytes = fsJsonCap(face, options);
+    if (options.reviver !== undefined
+        && typeof options.reviver !== "function")
+      throw fsDirErr("EINVAL", 1, face
+        + " reviver must be a function");
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    if (!text.trim())
+      throw fsDirErr("EINVAL", 1, face
+        + " empty JSON document at " + norm);
+    let value;
+    try {
+      value = JSON.parse(text, options.reviver);
+    } catch (e) {
+      const err = fsDirErr("EINVAL", 1, face
+        + " invalid JSON at " + norm + ": "
+        + (e && e.message || e));
+      const m = /position (\d+)/.exec(
+        String(e && e.message || ""));
+      if (m) err.position = Number(m[1]);
+      throw err;
+    }
+    return { path: norm, size: got.bytes.length,
+      value, text };
+  };
+  ctx.fsWriteJson = (path, value, options = {}) => {
+    const face = "fsWriteJson";
+    const maxBytes = fsJsonCap(face, options);
+    const indent = options.indent ?? 2;
+    if (!((Number.isInteger(indent)
+            && indent >= 0 && indent <= 10)
+        || (typeof indent === "string"
+            && indent.length <= 10)))
+      throw fsDirErr("EINVAL", 1, face
+        + " indent must be an integer 0..10 or a"
+        + " string up to 10 chars, got " + indent);
+    if (options.replacer !== undefined
+        && typeof options.replacer !== "function"
+        && !Array.isArray(options.replacer))
+      throw fsDirErr("EINVAL", 1, face
+        + " replacer must be a function or array");
+    let text;
+    try {
+      text = JSON.stringify(value,
+        options.replacer, indent);
+    } catch (e) {
+      throw fsDirErr("EINVAL", 1, face
+        + " value is not JSON-serializable: "
+        + (e && e.message || e));
+    }
+    if (text === undefined)
+      throw fsDirErr("EINVAL", 1, face
+        + " value is not JSON-serializable"
+        + " (undefined/function/symbol)");
+    if (options.newline !== false) text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + size + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text };
+  };
+  // fsReadLines/fsWriteLines (cluster 79): line-list
+  // face pairing fsHead/fsTail/fsReadJson. Validate
+  // fully before any write.
+  const fsLinesCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxLines", 10000)];
+  };
+  ctx.fsReadLines = (path, options = {}) => {
+    const face = "fsReadLines";
+    const [maxBytes, maxLines] =
+      fsLinesCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const endsWithNewline =
+      text.endsWith("\n") || text.endsWith("\r");
+    let lines = text === "" ? []
+      : text.replace(/\r\n?/g, "\n")
+          .replace(/\n$/, "").split("\n");
+    const totalLines = lines.length;
+    if (totalLines > maxLines)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + totalLines + " lines over maxLines "
+        + maxLines + "; raise the cap");
+    if (options.trim)
+      lines = lines.map((l) => l.trim());
+    if (options.skipEmpty)
+      lines = lines.filter((l) => l !== "");
+    return { path: norm, size: got.bytes.length,
+      totalLines, lines, endsWithNewline };
+  };
+  ctx.fsWriteLines = (path, lines, options = {}) => {
+    const face = "fsWriteLines";
+    const [maxBytes, maxLines] =
+      fsLinesCap(face, options);
+    if (!Array.isArray(lines))
+      throw fsDirErr("EINVAL", 1, face
+        + " lines must be an array of strings");
+    for (const l of lines)
+      if (typeof l !== "string"
+          || l.includes("\n") || l.includes("\r"))
+        throw fsDirErr("EINVAL", 1, face
+          + " each line must be a string without"
+          + " newline characters");
+    if (lines.length > maxLines)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + lines.length + " lines over maxLines "
+        + maxLines + "; raise the cap");
+    let text = lines.join("\n");
+    if (lines.length && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + size + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, count: lines.length, text };
+  };
+  // fsReadCsv/fsWriteCsv (cluster 80): CSV table
+  // face pairing fsReadLines/fsReadJson. RFC4180
+  // quoting; validate fully before any write.
+  const fsCsvCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const delimiter = options.delimiter ?? ",";
+    if (typeof delimiter !== "string"
+        || delimiter.length !== 1
+        || delimiter === "\"" || delimiter === "\r"
+        || delimiter === "\n" || delimiter === "\0")
+      throw fsDirErr("EINVAL", 1, face
+        + " delimiter must be one character other"
+        + " than quote/CR/LF/NUL, got " + delimiter);
+    return [cap("maxBytes", 1048576),
+      cap("maxRows", 10000),
+      cap("maxColumns", 1000), delimiter];
+  };
+  ctx.fsReadCsv = (path, options = {}) => {
+    const face = "fsReadCsv";
+    const [maxBytes, maxRows, maxColumns, delimiter] =
+      fsCsvCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg + " at " + norm);
+    const table = [];
+    let row = [], field = "", quoted = false;
+    let inQuotes = false, afterQuote = false;
+    let fieldStart = true, rowDirty = false;
+    const endField = () => {
+      row.push(field); field = "";
+      quoted = false; afterQuote = false;
+      fieldStart = true;
+    };
+    const endRow = () => {
+      endField();
+      if (!(options.skipEmpty && row.length === 1
+          && row[0] === ""))
+        table.push(row);
+      row = []; rowDirty = false;
+    };
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (inQuotes) {
+        if (c === "\"") {
+          if (text[i + 1] === "\"") {
+            field += "\""; i++;
+          } else { inQuotes = false; afterQuote = true; }
+        } else field += c;
+        continue;
+      }
+      if (afterQuote && c !== delimiter
+          && c !== "\r" && c !== "\n")
+        throw bad("junk after closing quote");
+      if (c === "\"") {
+        if (!fieldStart)
+          throw bad("quote inside unquoted field");
+        inQuotes = true; quoted = true;
+        fieldStart = false; rowDirty = true;
+      } else if (c === delimiter) {
+        endField(); rowDirty = true;
+      } else if (c === "\r" || c === "\n") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        endRow();
+      } else {
+        field += c; fieldStart = false; rowDirty = true;
+      }
+    }
+    if (inQuotes) throw bad("unterminated quoted field");
+    if (rowDirty || row.length) endRow();
+    if (table.length > maxRows + (options.header ? 1 : 0))
+      throw fsDirErr("EINVAL", 1, face + " "
+        + table.length + " rows over maxRows "
+        + maxRows + "; raise the cap");
+    let header = null, data = table;
+    if (options.header && table.length) {
+      header = table[0]; data = table.slice(1);
+      const seen = new Set();
+      for (const h of header) {
+        if (h === "" || seen.has(h))
+          throw bad("header names must be non-empty"
+            + " and unique, got " + JSON.stringify(h));
+        seen.add(h);
+      }
+    }
+    const width = table.length ? table[0].length : 0;
+    if (width > maxColumns)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + width + " columns over maxColumns "
+        + maxColumns + "; raise the cap");
+    for (let i = 0; i < table.length; i++)
+      if (table[i].length !== width)
+        throw bad("ragged row " + i + ": "
+          + table[i].length + " fields, want " + width);
+    const rows = header
+      ? data.map((r) => Object.fromEntries(
+          header.map((h, j) => [h, r[j]])))
+      : data;
+    return { path: norm, size: got.bytes.length,
+      delimiter, header, rows,
+      totalRows: rows.length };
+  };
+  ctx.fsWriteCsv = (path, rows, options = {}) => {
+    const face = "fsWriteCsv";
+    const [maxBytes, maxRows, maxColumns, delimiter] =
+      fsCsvCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (!Array.isArray(rows))
+      throw bad("rows must be an array");
+    if (rows.length > maxRows)
+      throw bad(rows.length + " rows over maxRows "
+        + maxRows + "; raise the cap");
+    const lineEnding = options.lineEnding ?? "\r\n";
+    if (lineEnding !== "\r\n" && lineEnding !== "\n")
+      throw bad("lineEnding must be CRLF or LF");
+    let header = null;
+    if (Array.isArray(options.header)) {
+      header = options.header;
+      const seen = new Set();
+      for (const h of header) {
+        if (typeof h !== "string" || h === ""
+            || seen.has(h))
+          throw bad("header names must be non-empty"
+            + " unique strings");
+        seen.add(h);
+      }
+    } else if (options.header === true) {
+      if (rows.length) {
+        if (!rows[0] || typeof rows[0] !== "object"
+            || Array.isArray(rows[0]))
+          throw bad("header:true needs object rows");
+        header = Object.keys(rows[0]);
+        if (!header.length
+            || header.some((h) => h === ""))
+          throw bad("header names must be non-empty");
+      }
+    } else if (options.header !== undefined
+        && options.header !== false)
+      throw bad("header must be true, false or an"
+        + " array of names");
+    const cell = (v) => {
+      if (v === null) return "";
+      if (typeof v === "string") return v;
+      if (typeof v === "boolean") return String(v);
+      if (typeof v === "number"
+          && Number.isFinite(v)) return String(v);
+      throw bad("cells must be string, finite number,"
+        + " boolean or null");
+    };
+    const table = [];
+    if (header) table.push(header.slice());
+    let width = header ? header.length : null;
+    for (const r of rows) {
+      let vals;
+      if (Array.isArray(r)) {
+        vals = r.map(cell);
+      } else if (header && r
+          && typeof r === "object") {
+        for (const k of Object.keys(r))
+          if (!header.includes(k))
+            throw bad("row key not in header: " + k);
+        vals = header.map((h) =>
+          h in r ? cell(r[h]) : "");
+      } else
+        throw bad("rows must be arrays"
+          + (header ? " or objects" : ""));
+      if (width === null) width = vals.length;
+      if (vals.length !== width)
+        throw bad("ragged row: " + vals.length
+          + " fields, want " + width);
+      table.push(vals);
+    }
+    if ((width ?? 0) > maxColumns)
+      throw bad(width + " columns over maxColumns "
+        + maxColumns + "; raise the cap");
+    const esc = (s) =>
+      s.includes(delimiter) || s.includes("\"")
+        || s.includes("\r") || s.includes("\n")
+        ? "\"" + s.replaceAll("\"", "\"\"") + "\""
+        : s;
+    let text = table
+      .map((r) => r.map(esc).join(delimiter))
+      .join(lineEnding);
+    if (table.length && options.newline !== false)
+      text += lineEnding;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, count: rows.length, header, text };
+  };
+  // fsReadIni/fsWriteIni (cluster 81): INI config
+  // face pairing fsReadJson/fsReadCsv. Sections,
+  // global keys, comments, quoted values; validate
+  // fully before any write.
+  const fsIniCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxSections", 1000),
+      cap("maxKeys", 10000)];
+  };
+  ctx.fsReadIni = (path, options = {}) => {
+    const face = "fsReadIni";
+    const [maxBytes, maxSections, maxKeys] =
+      fsIniCap(face, options);
+    const duplicate = options.duplicate ?? "error";
+    if (duplicate !== "error" && duplicate !== "last")
+      throw fsDirErr("EINVAL", 1, face
+        + " duplicate must be \"error\" or \"last\"");
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (ln, msg) => fsDirErr("EINVAL", 1,
+      face + " line " + ln + ": " + msg
+      + " at " + norm);
+    const global = {}, sections = {};
+    const sectionNames = [];
+    let cur = global, curName = null, keyCount = 0;
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const ln = i + 1, raw = lines[i].trim();
+      if (raw === "" || raw[0] === ";"
+          || raw[0] === "#") continue;
+      if (raw[0] === "[") {
+        if (!raw.endsWith("]") || raw.length < 3)
+          throw bad(ln, "malformed section header");
+        const name = raw.slice(1, -1).trim();
+        if (name === "" || name.includes("]")
+            || name.includes("["))
+          throw bad(ln, "bad section name");
+        if (!sections[name]) {
+          if (sectionNames.length >= maxSections)
+            throw bad(ln, "over maxSections "
+              + maxSections + "; raise the cap");
+          sections[name] = {};
+          sectionNames.push(name);
+        }
+        cur = sections[name]; curName = name;
+        continue;
+      }
+      const eq = raw.search(/[=:]/);
+      let key, value;
+      if (eq < 0) { key = raw; value = true; }
+      else {
+        key = raw.slice(0, eq).trim();
+        value = raw.slice(eq + 1).trim();
+        if (value.startsWith("\"")) {
+          let out = "", j = 1, closed = false;
+          for (; j < value.length; j++) {
+            const c = value[j];
+            if (c === "\\") {
+              const n = value[++j];
+              if (n === "\"" || n === "\\") out += n;
+              else if (n === "n") out += "\n";
+              else if (n === "t") out += "\t";
+              else if (n === "r") out += "\r";
+              else throw bad(ln,
+                "bad escape in quoted value");
+            } else if (c === "\"") {
+              closed = true; j++; break;
+            } else out += c;
+          }
+          if (!closed)
+            throw bad(ln, "unterminated quoted value");
+          if (value.slice(j).trim() !== "")
+            throw bad(ln,
+              "junk after closing quote");
+          value = out;
+        }
+      }
+      if (key === "" || /[\[\]=:;#]/.test(key))
+        throw bad(ln, "bad key "
+          + JSON.stringify(key));
+      if (key in cur && duplicate === "error")
+        throw bad(ln, "duplicate key " + key
+          + (curName ? " in [" + curName + "]"
+                     : " in global"));
+      if (!(key in cur)) {
+        keyCount++;
+        if (keyCount > maxKeys)
+          throw bad(ln, "over maxKeys " + maxKeys
+            + "; raise the cap");
+      }
+      cur[key] = value;
+    }
+    return { path: norm, size: got.bytes.length,
+      global, sections, sectionNames, keyCount };
+  };
+  ctx.fsWriteIni = (path, data, options = {}) => {
+    const face = "fsWriteIni";
+    const [maxBytes, maxSections, maxKeys] =
+      fsIniCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("data must be an object");
+    let global = {}, sections = {};
+    if ("global" in data || "sections" in data) {
+      for (const k of Object.keys(data))
+        if (k !== "global" && k !== "sections")
+          throw bad("unknown top-level key: " + k);
+      global = data.global ?? {};
+      sections = data.sections ?? {};
+    } else {
+      for (const [k, v] of Object.entries(data))
+        if (v && typeof v === "object"
+            && !Array.isArray(v)) sections[k] = v;
+        else global[k] = v;
+    }
+    const isMap = (v) => v && typeof v === "object"
+      && !Array.isArray(v);
+    if (!isMap(global) || !isMap(sections))
+      throw bad("global/sections must be objects");
+    const secNames = Object.keys(sections);
+    if (secNames.length > maxSections)
+      throw bad(secNames.length
+        + " sections over maxSections " + maxSections
+        + "; raise the cap");
+    let keyCount = 0;
+    const val = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean") return String(v);
+      if (typeof v === "number"
+          && Number.isFinite(v)) return String(v);
+      if (typeof v !== "string")
+        throw bad("values must be string, finite"
+          + " number, boolean or null");
+      if (v.includes("\n") || v.includes("\r")
+          || v.includes("\0"))
+        throw bad("value contains newline/NUL");
+      if (v !== v.trim() || v.startsWith(";")
+          || v.startsWith("#") || v.includes("\"")
+          || v.includes("\\"))
+        return "\"" + v.replaceAll("\\", "\\\\")
+          .replaceAll("\"", "\\\"") + "\"";
+      return v;
+    };
+    const block = (map, secName) => {
+      if (!isMap(map))
+        throw bad("section " + secName
+          + " must be an object");
+      const out = [];
+      for (const [k, v] of Object.entries(map)) {
+        if (k === "" || k !== k.trim()
+            || /[\[\]=:;#\r\n\0]/.test(k))
+          throw bad("bad key "
+            + JSON.stringify(k));
+        keyCount++;
+        if (keyCount > maxKeys)
+          throw bad("over maxKeys " + maxKeys
+            + "; raise the cap");
+        out.push(k + "=" + val(v));
+      }
+      return out;
+    };
+    const parts = [];
+    const g = block(global, null);
+    if (g.length) parts.push(g.join("\n"));
+    for (const name of secNames) {
+      if (name === "" || name !== name.trim()
+          || /[\[\]\r\n\0]/.test(name))
+        throw bad("bad section name "
+          + JSON.stringify(name));
+      const b = block(sections[name], name);
+      parts.push("[" + name + "]"
+        + (b.length ? "\n" + b.join("\n") : ""));
+    }
+    let text = parts.join("\n\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, sectionCount: secNames.length,
+      keyCount, text };
+  };
+  // fsReadEnv/fsWriteEnv (cluster 82): dotenv face
+  // pairing fsReadIni/fsReadJson. export prefix,
+  // quoting, inline comments, optional expansion;
+  // validate fully before any write.
+  const fsEnvCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000)];
+  };
+  const fsEnvKeyOk = (k) =>
+    /^[A-Za-z_][A-Za-z0-9_.]*$/.test(k);
+  ctx.fsReadEnv = (path, options = {}) => {
+    const face = "fsReadEnv";
+    const [maxBytes, maxKeys] =
+      fsEnvCap(face, options);
+    const duplicate = options.duplicate ?? "error";
+    if (duplicate !== "error" && duplicate !== "last")
+      throw fsDirErr("EINVAL", 1, face
+        + " duplicate must be \"error\" or \"last\"");
+    const expand = !!options.expand;
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (ln, msg) => fsDirErr("EINVAL", 1,
+      face + " line " + ln + ": " + msg
+      + " at " + norm);
+    const values = {}, keys = [];
+    const expandVal = (s, ln) => {
+      let out = "";
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === "\\" && s[i + 1] === "$") {
+          out += "$"; i++; continue;
+        }
+        if (c !== "$") { out += c; continue; }
+        let name = null;
+        if (s[i + 1] === "{") {
+          const end = s.indexOf("}", i + 2);
+          if (end < 0)
+            throw bad(ln, "unterminated ${...}");
+          name = s.slice(i + 2, end);
+          if (!fsEnvKeyOk(name))
+            throw bad(ln, "bad expansion name "
+              + JSON.stringify(name));
+          i = end;
+        } else {
+          const m = /^[A-Za-z_][A-Za-z0-9_.]*/
+            .exec(s.slice(i + 1));
+          if (!m) { out += "$"; continue; }
+          name = m[0]; i += name.length;
+        }
+        out += name in values ? values[name] : "";
+      }
+      return out;
+    };
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const ln = i + 1;
+      let raw = lines[i].trim();
+      if (raw === "" || raw[0] === "#") continue;
+      if (/^export\s+/.test(raw))
+        raw = raw.replace(/^export\s+/, "");
+      const eq = raw.indexOf("=");
+      let key, rest;
+      if (eq < 0) { key = raw.trim(); rest = null; }
+      else {
+        key = raw.slice(0, eq).trim();
+        rest = raw.slice(eq + 1).trim();
+      }
+      if (!fsEnvKeyOk(key))
+        throw bad(ln, "bad key "
+          + JSON.stringify(key));
+      let value = "";
+      if (rest !== null && rest !== "") {
+        const q = rest[0];
+        if (q === "'" || q === "\"") {
+          let body = rest.slice(1);
+          let closedAt = -1;
+          for (;;) {
+            for (let j = 0; j < body.length; j++) {
+              if (q === "\"" && body[j] === "\\") {
+                j++; continue;
+              }
+              if (body[j] === q) {
+                closedAt = j; break;
+              }
+            }
+            if (closedAt >= 0) break;
+            if (i + 1 >= lines.length)
+              throw bad(ln,
+                "unterminated quoted value");
+            i++;
+            body += "\n" + lines[i];
+          }
+          const tail = body.slice(closedAt + 1)
+            .trim();
+          if (tail !== "" && !tail.startsWith("#"))
+            throw bad(ln,
+              "junk after closing quote");
+          body = body.slice(0, closedAt);
+          if (q === "'") {
+            value = body;
+          } else {
+            let out = "";
+            for (let j = 0; j < body.length; j++) {
+              const c = body[j];
+              if (c !== "\\") { out += c; continue; }
+              const n = body[++j];
+              if (n === "\"") out += "\u0001";
+              else if (n === "\\") out += "\u0002";
+              else if (n === "$") out += "\\$";
+              else if (n === "n") out += "\n";
+              else if (n === "t") out += "\t";
+              else if (n === "r") out += "\r";
+              else throw bad(ln,
+                "bad escape in quoted value");
+            }
+            if (body.includes("\u0001")
+                || body.includes("\u0002"))
+              throw bad(ln,
+                "control character in quoted value");
+            value = (expand ? expandVal(out, ln)
+              : out.replaceAll("\\$", "$"))
+              .replaceAll("\u0001", "\"")
+              .replaceAll("\u0002", "\\");
+          }
+        } else {
+          const hash = rest.search(/\s#/);
+          value = (hash >= 0
+            ? rest.slice(0, hash) : rest).trim();
+          if (expand) value = expandVal(value, ln);
+          else value = value.replaceAll("\\$", "$");
+        }
+      }
+      if (key in values && duplicate === "error")
+        throw bad(ln, "duplicate key " + key);
+      if (!(key in values)) {
+        if (keys.length >= maxKeys)
+          throw bad(ln, "over maxKeys " + maxKeys
+            + "; raise the cap");
+        keys.push(key);
+      }
+      values[key] = value;
+    }
+    return { path: norm, size: got.bytes.length,
+      values, keys, keyCount: keys.length };
+  };
+  ctx.fsWriteEnv = (path, data, options = {}) => {
+    const face = "fsWriteEnv";
+    const [maxBytes, maxKeys] =
+      fsEnvCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const quote = options.quote ?? "auto";
+    if (quote !== "auto" && quote !== "always"
+        && quote !== "never")
+      throw bad("quote must be \"auto\", "
+        + "\"always\" or \"never\"");
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("values must be an object");
+    let entries = Object.entries(data);
+    if (entries.length > maxKeys)
+      throw bad(entries.length
+        + " keys over maxKeys " + maxKeys
+        + "; raise the cap");
+    if (options.sort)
+      entries = entries.slice()
+        .sort((a, b) => a[0] < b[0] ? -1
+          : a[0] > b[0] ? 1 : 0);
+    const out = [];
+    for (const [k, v] of entries) {
+      if (!fsEnvKeyOk(k))
+        throw bad("bad key " + JSON.stringify(k));
+      let s;
+      if (v === null) s = "";
+      else if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        s = String(v);
+      else if (typeof v === "string") s = v;
+      else throw bad("values must be string, finite"
+        + " number, boolean or null");
+      if (s.includes("\0"))
+        throw bad("value contains NUL");
+      const needs = s !== ""
+        && (s !== s.trim() || /[\s#"'\\$]/.test(s));
+      if (needs && quote === "never")
+        throw bad("value for " + k
+          + " needs quoting, quote:\"never\"");
+      if (s !== "" && (needs || quote === "always"))
+        s = "\"" + s.replaceAll("\\", "\\\\")
+          .replaceAll("\"", "\\\"")
+          .replaceAll("$", "\\$")
+          .replaceAll("\n", "\\n")
+          .replaceAll("\r", "\\r")
+          .replaceAll("\t", "\\t") + "\"";
+      out.push(k + "=" + s);
+    }
+    let text = out.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: entries.length,
+      text };
+  };
+  // fsReadNdjson/fsWriteNdjson/fsAppendNdjson
+  // (cluster 83): NDJSON record face pairing
+  // fsReadJson/fsReadLines. Serialize/parse fully
+  // before any write, so a bad record never
+  // clobbers or half-appends the target.
+  const fsNdjsonCap = (face, options, dfltBytes) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", dfltBytes),
+      cap("maxRecords", 10000)];
+  };
+  const fsNdjsonLines = (face, records, options,
+      maxRecords) => {
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (options.replacer !== undefined
+        && typeof options.replacer !== "function"
+        && !Array.isArray(options.replacer))
+      throw bad("replacer must be a function"
+        + " or array");
+    if (!Array.isArray(records))
+      throw bad("records must be an array");
+    if (records.length > maxRecords)
+      throw bad(records.length
+        + " records over maxRecords " + maxRecords
+        + "; raise the cap");
+    const out = [];
+    for (let i = 0; i < records.length; i++) {
+      let s;
+      try {
+        s = JSON.stringify(records[i],
+          options.replacer);
+      } catch (e) {
+        throw bad("record " + i
+          + " is not JSON-serializable: "
+          + (e && e.message || e));
+      }
+      if (s === undefined)
+        throw bad("record " + i
+          + " is not JSON-serializable"
+          + " (undefined/function/symbol)");
+      out.push(s);
+    }
+    return out;
+  };
+  ctx.fsReadNdjson = (path, options = {}) => {
+    const face = "fsReadNdjson";
+    const [maxBytes, maxRecords] =
+      fsNdjsonCap(face, options, 1048576);
+    if (options.reviver !== undefined
+        && typeof options.reviver !== "function")
+      throw fsDirErr("EINVAL", 1, face
+        + " reviver must be a function");
+    const skipEmpty = options.skipEmpty !== false;
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const lines = text === "" ? []
+      : text.replace(/\r\n|\r/g, "\n")
+          .replace(/\n$/, "").split("\n");
+    const records = [];
+    let skippedEmpty = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = i + 1;
+      if (!lines[i].trim()) {
+        if (!skipEmpty) {
+          const err = fsDirErr("EINVAL", 1, face
+            + " line " + ln + ": blank line at "
+            + norm + " (skipEmpty:false)");
+          err.line = ln;
+          throw err;
+        }
+        skippedEmpty++;
+        continue;
+      }
+      if (records.length >= maxRecords)
+        throw fsDirErr("EINVAL", 1, face + " line "
+          + ln + ": over maxRecords " + maxRecords
+          + "; raise the cap");
+      try {
+        records.push(JSON.parse(lines[i],
+          options.reviver));
+      } catch (e) {
+        const err = fsDirErr("EINVAL", 1, face
+          + " line " + ln + ": invalid JSON at "
+          + norm + ": " + (e && e.message || e));
+        err.line = ln;
+        const m = /position (\d+)/.exec(
+          String(e && e.message || ""));
+        if (m) err.position = Number(m[1]);
+        throw err;
+      }
+    }
+    return { path: norm, size: got.bytes.length,
+      records, recordCount: records.length,
+      totalLines: lines.length, skippedEmpty };
+  };
+  ctx.fsWriteNdjson = (path, records,
+      options = {}) => {
+    const face = "fsWriteNdjson";
+    const [maxBytes, maxRecords] =
+      fsNdjsonCap(face, options, 1048576);
+    const out = fsNdjsonLines(face, records,
+      options, maxRecords);
+    let text = out.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " " + size
+        + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, recordCount: out.length, text };
+  };
+  ctx.fsAppendNdjson = (path, records,
+      options = {}) => {
+    const face = "fsAppendNdjson";
+    const [maxBytes, maxRecords] =
+      fsNdjsonCap(face, options, 16777216);
+    const out = fsNdjsonLines(face, records,
+      options, maxRecords);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const prev = vfsGet(norm);
+    if (prev && prev.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (prev && prev.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " existing file is binary (NUL byte) at "
+        + norm + "; refusing to append records");
+    let text = out.length ? out.join("\n") + "\n" : "";
+    if (text && prev && prev.bytes.length
+        && prev.bytes[prev.bytes.length - 1] !== 10
+        && prev.bytes[prev.bytes.length - 1] !== 13)
+      text = "\n" + text;
+    const size = (prev ? prev.bytes.length : 0)
+      + new TextEncoder().encode(text).length;
+    if (size > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + "resulting " + size
+        + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, true);
+    return { ...r, recordCount: out.length, text };
+  };
+  // fsReadToml/fsWriteToml (cluster 84): TOML config
+  // face pairing fsReadIni/fsReadEnv/fsReadJson.
+  // Recursive-descent parse; serialize fully before
+  // any write, so a bad value never clobbers target.
+  // Datetimes read as source strings (disclosed).
+  const fsTomlCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000),
+      cap("maxDepth", 100)];
+  };
+  const fsTomlParse = (face, text, maxKeys,
+      maxDepth) => {
+    let pos = 0;
+    let keyCount = 0;
+    const root = {};
+    const definedTables = new Set();
+    const dottedTables = new Set();
+    let current = root;
+    let currentPath = [];
+    const lineOf = (p) =>
+      text.slice(0, p).split("\n").length;
+    const bad = (msg, p) => {
+      const ln = lineOf(p ?? pos);
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + ln + ": " + msg);
+      err.line = ln;
+      return err;
+    };
+    const peek = () => text[pos] ?? "";
+    const skipWs = () => {
+      while (peek() === " " || peek() === "\t")
+        pos++;
+    };
+    const skipWsCommentsNewlines = () => {
+      for (;;) {
+        const c = peek();
+        if (c === " " || c === "\t" || c === "\n"
+            || c === "\r") { pos++; continue; }
+        if (c === "#") {
+          while (peek() && peek() !== "\n") pos++;
+          continue;
+        }
+        return;
+      }
+    };
+    const expectEol = () => {
+      skipWs();
+      if (peek() === "#")
+        while (peek() && peek() !== "\n") pos++;
+      if (pos < text.length && peek() !== "\n"
+          && peek() !== "\r")
+        throw bad("expected end of line, got "
+          + JSON.stringify(peek()));
+      while (peek() === "\n" || peek() === "\r")
+        pos++;
+    };
+    const parseBasicString = (multi) => {
+      const start = pos;
+      pos += multi ? 3 : 1;
+      if (multi && peek() === "\r"
+          && text[pos + 1] === "\n") pos += 2;
+      else if (multi && peek() === "\n") pos++;
+      let out = "";
+      for (;;) {
+        if (pos >= text.length)
+          throw bad("unterminated string", start);
+        if (multi && text.startsWith('"""', pos)) {
+          pos += 3;
+          // up to two extra quotes belong to value
+          let extra = 0;
+          while (peek() === '"' && extra < 2) {
+            out += '"'; pos++; extra++;
+          }
+          return out;
+        }
+        const c = text[pos++];
+        if (!multi && c === '"') return out;
+        if (!multi && (c === "\n" || c === "\r"))
+          throw bad("newline in string", start);
+        if (c === "\\") {
+          if (multi) {
+            const save = pos;
+            skipWs();
+            if (peek() === "\n" || peek() === "\r") {
+              skipWsCommentsNewlines();
+              continue;
+            }
+            pos = save;
+          }
+          const e = text[pos++];
+          const esc = { b: "\b", t: "\t", n: "\n",
+            f: "\f", r: "\r", '"': '"', "\\": "\\",
+            e: "\x1b" };
+          if (e in esc) { out += esc[e]; continue; }
+          if (e === "u" || e === "U") {
+            const n = e === "u" ? 4 : 8;
+            const hex = text.slice(pos, pos + n);
+            if (!new RegExp("^[0-9A-Fa-f]{"
+                + n + "}$").test(hex))
+              throw bad("bad unicode escape", start);
+            const cp = parseInt(hex, 16);
+            if (cp > 0x10ffff
+                || (cp >= 0xd800 && cp <= 0xdfff))
+              throw bad("bad unicode code point",
+                start);
+            out += String.fromCodePoint(cp);
+            pos += n;
+            continue;
+          }
+          throw bad("bad escape \\" + e, start);
+        }
+        out += c;
+      }
+    };
+    const parseLiteralString = (multi) => {
+      const start = pos;
+      pos += multi ? 3 : 1;
+      if (multi && peek() === "\r"
+          && text[pos + 1] === "\n") pos += 2;
+      else if (multi && peek() === "\n") pos++;
+      let out = "";
+      for (;;) {
+        if (pos >= text.length)
+          throw bad("unterminated string", start);
+        if (multi && text.startsWith("'''", pos)) {
+          pos += 3;
+          let extra = 0;
+          while (peek() === "'" && extra < 2) {
+            out += "'"; pos++; extra++;
+          }
+          return out;
+        }
+        const c = text[pos++];
+        if (!multi && c === "'") return out;
+        if (!multi && (c === "\n" || c === "\r"))
+          throw bad("newline in string", start);
+        out += c;
+      }
+    };
+    const parseKeySegment = () => {
+      skipWs();
+      if (peek() === '"')
+        return parseBasicString(false);
+      if (peek() === "'")
+        return parseLiteralString(false);
+      const m = /^[A-Za-z0-9_-]+/.exec(
+        text.slice(pos));
+      if (!m) throw bad("expected a key");
+      pos += m[0].length;
+      return m[0];
+    };
+    const parseDottedKey = () => {
+      const segs = [parseKeySegment()];
+      for (;;) {
+        skipWs();
+        if (peek() !== ".") return segs;
+        pos++;
+        segs.push(parseKeySegment());
+      }
+    };
+    const isPlainObj = (v) => v !== null
+      && typeof v === "object" && !Array.isArray(v);
+    const assign = (table, segs, value, p,
+        pathPrefix) => {
+      let node = table;
+      for (let i = 0; i < segs.length - 1; i++) {
+        const k = segs[i];
+        if (!(k in node)) {
+          node[k] = {};
+          dottedTables.add(
+            [...pathPrefix, ...segs.slice(0, i + 1)]
+              .join("\0"));
+        } else if (Array.isArray(node[k])) {
+          const last = node[k][node[k].length - 1];
+          if (!isPlainObj(last))
+            throw bad("key " + k
+              + " conflicts with array value", p);
+          node = last;
+          continue;
+        } else if (!isPlainObj(node[k])) {
+          throw bad("key " + k
+            + " conflicts with scalar value", p);
+        }
+        node = node[k];
+      }
+      const last = segs[segs.length - 1];
+      if (last in node)
+        throw bad("duplicate key " + last, p);
+      node[last] = value;
+      keyCount++;
+      if (keyCount > maxKeys)
+        throw bad("over maxKeys " + maxKeys
+          + "; raise the cap", p);
+    };
+    const parseValue = (depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      skipWs();
+      const start = pos;
+      const c = peek();
+      if (c === '"')
+        return parseBasicString(
+          text.startsWith('"""', pos));
+      if (c === "'")
+        return parseLiteralString(
+          text.startsWith("'''", pos));
+      if (c === "[") {
+        pos++;
+        const arr = [];
+        for (;;) {
+          skipWsCommentsNewlines();
+          if (peek() === "]") { pos++; return arr; }
+          if (pos >= text.length)
+            throw bad("unterminated array", start);
+          arr.push(parseValue(depth + 1));
+          skipWsCommentsNewlines();
+          if (peek() === ",") { pos++; continue; }
+          if (peek() === "]") { pos++; return arr; }
+          throw bad("expected , or ] in array");
+        }
+      }
+      if (c === "{") {
+        pos++;
+        const obj = {};
+        skipWs();
+        if (peek() === "}") { pos++; return obj; }
+        for (;;) {
+          const segs = parseDottedKey();
+          skipWs();
+          if (peek() !== "=")
+            throw bad("expected = in inline table");
+          pos++;
+          const v = parseValue(depth + 1);
+          assign(obj, segs, v, start, []);
+          skipWs();
+          if (peek() === ",") {
+            pos++;
+            skipWs();
+            if (peek() === "}")
+              throw bad("trailing comma in"
+                + " inline table");
+            continue;
+          }
+          if (peek() === "}") { pos++; return obj; }
+          throw bad("expected , or } in"
+            + " inline table");
+        }
+      }
+      // bare token: bool / number / datetime
+      let end = pos;
+      while (end < text.length
+          && !" \t\r\n,]}#".includes(text[end]))
+        end++;
+      // datetime may contain a space before time
+      let tok = text.slice(pos, end);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(tok)
+          && text[end] === " "
+          && /^\d{2}:\d{2}/.test(
+            text.slice(end + 1, end + 6))) {
+        let e2 = end + 1;
+        while (e2 < text.length
+            && !" \t\r\n,]}#".includes(text[e2]))
+          e2++;
+        tok = text.slice(pos, e2);
+        end = e2;
+      }
+      if (!tok) throw bad("expected a value", start);
+      pos = end;
+      if (tok === "true") return true;
+      if (tok === "false") return false;
+      const dt = /^(\d{4}-\d{2}-\d{2}([Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?)?|\d{2}:\d{2}:\d{2}(\.\d+)?)$/;
+      if (dt.test(tok)) return tok;
+      const num = tok.replace(/_/g, "");
+      if (/^[+-]?0x[0-9A-Fa-f]+$/.test(num)
+          || /^[+-]?0o[0-7]+$/.test(num)
+          || /^[+-]?0b[01]+$/.test(num)) {
+        const sign = num.startsWith("-") ? -1 : 1;
+        const body = num.replace(/^[+-]/, "");
+        const radix = body[1] === "x" ? 16
+          : body[1] === "o" ? 8 : 2;
+        return sign * parseInt(body.slice(2), radix);
+      }
+      if (/^[+-]?(inf|nan)$/.test(num))
+        return num.includes("nan") ? NaN
+          : (num.startsWith("-") ? -Infinity
+            : Infinity);
+      if (/^[+-]?(\d+(\.\d+)?([eE][+-]?\d+)?|\d+[eE][+-]?\d+)$/
+          .test(num)
+          && !/^[+-]?0\d/.test(num)
+          && !tok.includes("__")
+          && !tok.startsWith("_")
+          && !tok.endsWith("_")
+          && !/[.eE]_|_[.eE]/.test(tok))
+        return Number(num);
+      throw bad("invalid value " + tok, start);
+    };
+    const openTable = (segs, isArray, p) => {
+      let node = root;
+      for (let i = 0; i < segs.length; i++) {
+        const k = segs[i];
+        const lastSeg = i === segs.length - 1;
+        const pathKey = segs.slice(0, i + 1)
+          .join("\0");
+        if (lastSeg && isArray) {
+          if (!(k in node)) node[k] = [];
+          if (!Array.isArray(node[k]))
+            throw bad("table " + segs.join(".")
+              + " conflicts with earlier value", p);
+          const item = {};
+          node[k].push(item);
+          return item;
+        }
+        if (!(k in node)) {
+          node[k] = {};
+        } else if (Array.isArray(node[k])) {
+          const last = node[k][node[k].length - 1];
+          if (!isPlainObj(last))
+            throw bad("table " + segs.join(".")
+              + " conflicts with array value", p);
+          node = last;
+          continue;
+        } else if (!isPlainObj(node[k])) {
+          throw bad("table " + segs.join(".")
+            + " conflicts with scalar value", p);
+        }
+        if (lastSeg) {
+          if (definedTables.has(pathKey)
+              || dottedTables.has(pathKey))
+            throw bad("duplicate table "
+              + segs.join("."), p);
+          definedTables.add(pathKey);
+        }
+        node = node[k];
+      }
+      return node;
+    };
+    for (;;) {
+      skipWs();
+      if (pos >= text.length) break;
+      const c = peek();
+      if (c === "\n" || c === "\r" || c === "#") {
+        expectEol();
+        continue;
+      }
+      const start = pos;
+      if (c === "[") {
+        const isArray = text[pos + 1] === "[";
+        pos += isArray ? 2 : 1;
+        const segs = parseDottedKey();
+        skipWs();
+        if (isArray) {
+          if (!text.startsWith("]]", pos))
+            throw bad("expected ]]", start);
+          pos += 2;
+        } else {
+          if (peek() !== "]")
+            throw bad("expected ]", start);
+          pos++;
+        }
+        current = openTable(segs, isArray, start);
+        currentPath = segs;
+        expectEol();
+        continue;
+      }
+      const segs = parseDottedKey();
+      skipWs();
+      if (peek() !== "=")
+        throw bad("expected = after key", start);
+      pos++;
+      const value = parseValue(0);
+      assign(current, segs, value, start,
+        currentPath);
+      expectEol();
+    }
+    return { value: root, keyCount };
+  };
+  ctx.fsReadToml = (path, options = {}) => {
+    const face = "fsReadToml";
+    const [maxBytes, maxKeys, maxDepth] =
+      fsTomlCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const parsed = fsTomlParse(face, text, maxKeys,
+      maxDepth);
+    return { path: norm, size: got.bytes.length,
+      value: parsed.value,
+      keyCount: parsed.keyCount };
+  };
+  ctx.fsWriteToml = (path, value,
+      options = {}) => {
+    const face = "fsWriteToml";
+    const [maxBytes, maxKeys, maxDepth] =
+      fsTomlCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const isPlain = (v) => {
+      if (v === null || typeof v !== "object"
+          || Array.isArray(v)) return false;
+      const proto = Object.getPrototypeOf(v);
+      return proto === Object.prototype
+        || proto === null;
+    };
+    if (!isPlain(value))
+      throw bad("value must be a plain object");
+    let keyCount = 0;
+    const seen = new Set();
+    const keyText = (k) =>
+      /^[A-Za-z0-9_-]+$/.test(k) ? k
+        : JSON.stringify(k);
+    const scalarText = (v, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (typeof v === "string")
+        return JSON.stringify(v);
+      if (typeof v === "boolean")
+        return v ? "true" : "false";
+      if (typeof v === "number") {
+        if (Number.isNaN(v)) return "nan";
+        if (v === Infinity) return "inf";
+        if (v === -Infinity) return "-inf";
+        return String(v);
+      }
+      if (Array.isArray(v)) {
+        if (seen.has(v))
+          throw bad("circular array value");
+        seen.add(v);
+        const parts = v.map((item) =>
+          scalarText(item, depth + 1));
+        seen.delete(v);
+        return "[" + parts.join(", ") + "]";
+      }
+      if (isPlain(v)) {
+        if (seen.has(v))
+          throw bad("circular object value");
+        seen.add(v);
+        const parts = Object.entries(v).map(
+          ([k, item]) => {
+            keyCount++;
+            return keyText(k) + " = "
+              + scalarText(item, depth + 1);
+          });
+        seen.delete(v);
+        return "{" + parts.join(", ") + "}";
+      }
+      throw bad("unsupported value type "
+        + (v === null ? "null" : typeof v)
+        + " (TOML has no null/undefined/bigint)");
+    };
+    const lines = [];
+    const emitTable = (obj, pathSegs, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (seen.has(obj))
+        throw bad("circular object value");
+      seen.add(obj);
+      if (pathSegs.length)
+        lines.push("[" + pathSegs.map(keyText)
+          .join(".") + "]");
+      const entries = Object.entries(obj);
+      for (const [k, v] of entries) {
+        if (isPlain(v)) continue;
+        keyCount++;
+        lines.push(keyText(k) + " = "
+          + scalarText(v, depth + 1));
+      }
+      for (const [k, v] of entries) {
+        if (!isPlain(v)) continue;
+        emitTable(v, [...pathSegs, k], depth + 1);
+      }
+      seen.delete(obj);
+    };
+    emitTable(value, [], 0);
+    if (keyCount > maxKeys)
+      throw bad(keyCount + " keys over maxKeys "
+        + maxKeys + "; raise the cap");
+    let text = lines.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount, text };
+  };
+  // fsReadBase64/fsWriteBase64/fsReadHex/fsWriteHex
+  // (cluster 85): binary text-encoding face pairing
+  // fsSnapshot/fsHash. Canonical encode; strict decode
+  // fully validated before any write, so bad input
+  // never clobbers the target.
+  const fsEncCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("wrap", 0)];
+  };
+  const fsEncRead = (face, path, maxBytes) => {
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    return [norm, got.bytes.slice()];
+  };
+  const fsEncWrap = (text, wrap) => {
+    if (!wrap || !text) return text;
+    const lines = [];
+    for (let i = 0; i < text.length; i += wrap)
+      lines.push(text.slice(i, i + wrap));
+    return lines.join("\n") + "\n";
+  };
+  const fsEncBad = (face, msg, position) => {
+    const e = fsDirErr("EINVAL", 1, face + " " + msg);
+    if (position !== undefined) e.position = position;
+    return e;
+  };
+  ctx.fsReadBase64 = (path, options = {}) => {
+    const face = "fsReadBase64";
+    const [maxBytes, wrap] = fsEncCap(face, options);
+    if (wrap %% 4 !== 0)
+      throw fsEncBad(face,
+        "wrap must be a multiple of 4, got " + wrap);
+    const [norm, bytes] =
+      fsEncRead(face, path, maxBytes);
+    return { path: norm, size: bytes.length,
+      text: fsEncWrap(b64enc(bytes), wrap) };
+  };
+  ctx.fsWriteBase64 = (path, text, options = {}) => {
+    const face = "fsWriteBase64";
+    const [maxBytes] = fsEncCap(face, options);
+    if (typeof text !== "string")
+      throw fsEncBad(face, "text must be a string");
+    const urlSafe = options.urlSafe === true;
+    const chars = [];
+    let hasStd = false;
+    let hasUrl = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === " " || c === "\t" || c === "\n"
+          || c === "\r") continue;
+      if (c === "+" || c === "/") hasStd = true;
+      if (c === "-" || c === "_") {
+        hasUrl = true;
+        if (!urlSafe)
+          throw fsEncBad(face,
+            "url-safe character " + c
+            + " needs {urlSafe:true}", i);
+      }
+      chars.push([c, i]);
+    }
+    if (hasStd && hasUrl)
+      throw fsEncBad(face,
+        "mixed standard and url-safe alphabets");
+    let pad = 0;
+    while (pad < chars.length
+        && chars[chars.length - 1 - pad][0] === "=")
+      pad++;
+    if (pad > 2)
+      throw fsEncBad(face, "too much = padding",
+        chars[chars.length - pad][1]);
+    const core = chars.slice(0, chars.length - pad);
+    const alpha =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      + "abcdefghijklmnopqrstuvwxyz0123456789+/";
+    let std = "";
+    for (const [c, i] of core) {
+      const m = c === "-" ? "+"
+        : c === "_" ? "/" : c;
+      if (!alpha.includes(m))
+        throw fsEncBad(face,
+          "invalid base64 character "
+          + JSON.stringify(c), i);
+      std += m;
+    }
+    if (!urlSafe && chars.length %% 4 !== 0)
+      throw fsEncBad(face,
+        "length must be a multiple of 4 with "
+        + "= padding (or pass {urlSafe:true})");
+    if (urlSafe && pad && chars.length %% 4 !== 0)
+      throw fsEncBad(face,
+        "padded length must be a multiple of 4");
+    if (std.length %% 4 === 1)
+      throw fsEncBad(face,
+        "impossible base64 length " + std.length);
+    const canonPad = (4 - std.length %% 4) %% 4;
+    if (pad && pad !== canonPad)
+      throw fsEncBad(face,
+        "padding does not match data length");
+    const canon = std + "=".repeat(canonPad);
+    const bytes = canon ? b64dec(canon)
+      : new Uint8Array(0);
+    if (b64enc(bytes) !== canon)
+      throw fsEncBad(face,
+        "non-canonical trailing bits");
+    if (bytes.length > maxBytes)
+      throw fsEncBad(face, bytes.length
+        + " decoded bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, bytes,
+      options, false);
+    return { ...r, text: canon };
+  };
+  ctx.fsReadHex = (path, options = {}) => {
+    const face = "fsReadHex";
+    const [maxBytes, wrap] = fsEncCap(face, options);
+    if (wrap %% 2 !== 0)
+      throw fsEncBad(face,
+        "wrap must be even, got " + wrap);
+    const [norm, bytes] =
+      fsEncRead(face, path, maxBytes);
+    let text = "";
+    for (const b of bytes)
+      text += b.toString(16).padStart(2, "0");
+    if (options.uppercase === true)
+      text = text.toUpperCase();
+    return { path: norm, size: bytes.length,
+      text: fsEncWrap(text, wrap) };
+  };
+  ctx.fsWriteHex = (path, text, options = {}) => {
+    const face = "fsWriteHex";
+    const [maxBytes] = fsEncCap(face, options);
+    if (typeof text !== "string")
+      throw fsEncBad(face, "text must be a string");
+    const chars = [];
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === " " || c === "\t" || c === "\n"
+          || c === "\r") continue;
+      chars.push([c, i]);
+    }
+    if (chars.length >= 2 && chars[0][0] === "0"
+        && (chars[1][0] === "x"
+          || chars[1][0] === "X"))
+      chars.splice(0, 2);
+    if (chars.length %% 2 !== 0)
+      throw fsEncBad(face,
+        "odd number of hex digits " + chars.length);
+    const bytes = new Uint8Array(chars.length / 2);
+    let canon = "";
+    for (let i = 0; i < chars.length; i += 2) {
+      const pair = chars[i][0] + chars[i + 1][0];
+      if (!/^[0-9a-fA-F]{2}$/.test(pair)) {
+        const badAt = /[0-9a-fA-F]/.test(chars[i][0])
+          ? chars[i + 1] : chars[i];
+        throw fsEncBad(face,
+          "invalid hex character "
+          + JSON.stringify(badAt[0]), badAt[1]);
+      }
+      bytes[i / 2] = parseInt(pair, 16);
+      canon += pair.toLowerCase();
+    }
+    if (bytes.length > maxBytes)
+      throw fsEncBad(face, bytes.length
+        + " decoded bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, bytes,
+      options, false);
+    return { ...r, text: canon };
+  };
+  // fsReadYaml/fsWriteYaml (cluster 86): YAML config
+  // face pairing fsReadToml/fsReadIni/fsReadJson.
+  // Single document; anchors/alias/merge supported,
+  // unsupported shapes loud EINVAL, never silent.
+  // Serialize fully before any write.
+  const fsYamlCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000),
+      cap("maxDepth", 100)];
+  };
+  const fsYamlParse = (face, text, maxKeys,
+      maxDepth) => {
+    const lines = text.split(/\r\n|\r|\n/);
+    let idx = 0;
+    let keyCount = 0;
+    const anchors = new Map();
+    const bad = (msg, ln) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + ln + ": " + msg);
+      err.line = ln;
+      return err;
+    };
+    const indentOf = (raw, ln) => {
+      let n = 0;
+      while (raw[n] === " ") n++;
+      if (raw[n] === "\t")
+        throw bad("tab indentation", ln);
+      return n;
+    };
+    // next significant line index or -1; does not move idx
+    const peekSig = (from) => {
+      let i = from;
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (t === "" || t.startsWith("#")) { i++; continue; }
+        return i;
+      }
+      return -1;
+    };
+    const stripComment = (s) => {
+      let q = "";
+      let depth = 0;
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (q) {
+          if (q === '"' && c === "\\") i++;
+          else if (c === q) {
+            if (q === "'" && s[i + 1] === "'") i++;
+            else q = "";
+          }
+          continue;
+        }
+        if (c === '"' || c === "'") q = c;
+        else if (c === "[" || c === "{") depth++;
+        else if (c === "]" || c === "}") depth--;
+        else if (c === "#" && depth === 0
+            && (i === 0 || s[i - 1] === " "
+              || s[i - 1] === "\t"))
+          return s.slice(0, i).replace(/\s+$/, "");
+      }
+      return s.replace(/\s+$/, "");
+    };
+    const plainValue = (s, ln) => {
+      if (s === "" || s === "~" || s === "null"
+          || s === "Null" || s === "NULL") return null;
+      if (s === "true" || s === "True" || s === "TRUE")
+        return true;
+      if (s === "false" || s === "False"
+          || s === "FALSE") return false;
+      if (/^[-+]?0x[0-9a-fA-F_]+$/.test(s))
+        return parseInt(s.replace(/_/g, ""), 16);
+      if (/^[-+]?0o[0-7_]+$/.test(s)) {
+        const neg = s.startsWith("-");
+        const v = parseInt(
+          s.replace(/^[-+]?0o/, "").replace(/_/g, ""),
+          8);
+        return neg ? -v : v;
+      }
+      if (/^[-+]?[0-9][0-9_]*$/.test(s))
+        return Number(s.replace(/_/g, ""));
+      if (s === ".inf" || s === ".Inf" || s === ".INF"
+          || s === "+.inf") return Infinity;
+      if (s === "-.inf" || s === "-.Inf"
+          || s === "-.INF") return -Infinity;
+      if (s === ".nan" || s === ".NaN" || s === ".NAN")
+        return NaN;
+      if (/^[-+]?(\.[0-9]+|[0-9][0-9_]*(\.[0-9_]*)?)([eE][-+]?[0-9]+)?$/
+          .test(s) && /[.eE]/.test(s))
+        return Number(s.replace(/_/g, ""));
+      return s;
+    };
+    const parseQuoted = (s, ln) => {
+      if (s[0] === "'") {
+        let out = "";
+        let i = 1;
+        for (;;) {
+          if (i >= s.length)
+            throw bad("unterminated single-quoted", ln);
+          if (s[i] === "'") {
+            if (s[i + 1] === "'") { out += "'"; i += 2; }
+            else { i++; break; }
+          } else out += s[i++];
+        }
+        if (s.slice(i).trim() !== "")
+          throw bad("trailing characters after quote",
+            ln);
+        return out;
+      }
+      // double-quoted: JSON escapes plus \x \0 \a \v \e
+      let out = "";
+      let i = 1;
+      const esc = { "0": "\0", a: "\x07", b: "\b",
+        t: "\t", "\t": "\t", n: "\n", v: "\x0b",
+        f: "\f", r: "\r", e: "\x1b", '"': '"',
+        "/": "/", "\\": "\\", " ": " ", N: "\x85",
+        _: "\xa0" };
+      for (;;) {
+        if (i >= s.length)
+          throw bad("unterminated double-quoted", ln);
+        const c = s[i++];
+        if (c === '"') break;
+        if (c !== "\\") { out += c; continue; }
+        const e = s[i++];
+        if (e in esc) { out += esc[e]; continue; }
+        if (e === "x" || e === "u" || e === "U") {
+          const n = e === "x" ? 2 : e === "u" ? 4 : 8;
+          const hex = s.slice(i, i + n);
+          if (!new RegExp("^[0-9a-fA-F]{" + n + "}$")
+              .test(hex))
+            throw bad("bad hex escape", ln);
+          out += String.fromCodePoint(
+            parseInt(hex, 16));
+          i += n;
+          continue;
+        }
+        throw bad("unknown escape \\" + e, ln);
+      }
+      if (s.slice(i).trim() !== "")
+        throw bad("trailing characters after quote", ln);
+      return out;
+    };
+    const parseFlow = (s, ln, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth,
+          ln);
+      let pos = 0;
+      const ws = () => {
+        while (s[pos] === " " || s[pos] === "\t") pos++;
+      };
+      const flowVal = (d) => {
+        if (d > maxDepth)
+          throw bad("nesting over maxDepth " + maxDepth,
+            ln);
+        ws();
+        const c = s[pos];
+        if (c === "[") {
+          pos++;
+          const arr = [];
+          ws();
+          if (s[pos] === "]") { pos++; return arr; }
+          for (;;) {
+            arr.push(flowVal(d + 1));
+            ws();
+            if (s[pos] === ",") { pos++; continue; }
+            if (s[pos] === "]") { pos++; return arr; }
+            throw bad("expected , or ] in flow", ln);
+          }
+        }
+        if (c === "{") {
+          pos++;
+          const obj = {};
+          ws();
+          if (s[pos] === "}") { pos++; return obj; }
+          for (;;) {
+            ws();
+            let k;
+            if (s[pos] === '"' || s[pos] === "'") {
+              const start = pos;
+              // find quoted end
+              const q = s[pos];
+              pos++;
+              for (;;) {
+                if (pos >= s.length)
+                  throw bad("unterminated quote", ln);
+                if (q === '"' && s[pos] === "\\") pos++;
+                else if (s[pos] === q) {
+                  if (q === "'" && s[pos + 1] === "'")
+                    pos++;
+                  else break;
+                }
+                pos++;
+              }
+              pos++;
+              k = parseQuoted(s.slice(start, pos), ln);
+            } else {
+              const start = pos;
+              while (pos < s.length
+                  && !":,{}[]".includes(s[pos])) pos++;
+              k = s.slice(start, pos).trim();
+              if (!k) throw bad("empty flow key", ln);
+            }
+            ws();
+            if (s[pos] !== ":")
+              throw bad("expected : in flow map", ln);
+            pos++;
+            keyCount++;
+            if (keyCount > maxKeys)
+              throw bad("keys over maxKeys " + maxKeys,
+                ln);
+            if (Object.hasOwn(obj, k))
+              throw bad("duplicate key " + k, ln);
+            obj[k] = flowVal(d + 1);
+            ws();
+            if (s[pos] === ",") { pos++; continue; }
+            if (s[pos] === "}") { pos++; return obj; }
+            throw bad("expected , or } in flow", ln);
+          }
+        }
+        if (c === '"' || c === "'") {
+          const start = pos;
+          const q = c;
+          pos++;
+          for (;;) {
+            if (pos >= s.length)
+              throw bad("unterminated quote", ln);
+            if (q === '"' && s[pos] === "\\") pos++;
+            else if (s[pos] === q) {
+              if (q === "'" && s[pos + 1] === "'") pos++;
+              else break;
+            }
+            pos++;
+          }
+          pos++;
+          return parseQuoted(s.slice(start, pos), ln);
+        }
+        if (c === "*") {
+          const m = /^\*([A-Za-z0-9_-]+)/.exec(
+            s.slice(pos));
+          if (!m) throw bad("bad alias", ln);
+          pos += m[0].length;
+          if (!anchors.has(m[1]))
+            throw bad("unknown alias *" + m[1], ln);
+          return anchors.get(m[1]);
+        }
+        if (c === "&" || c === "!") {
+          const m = /^([&!][^\s,\]}]+)\s*/.exec(
+            s.slice(pos));
+          if (!m) throw bad("bad anchor/tag", ln);
+          pos += m[0].length;
+          const v = flowVal(d);
+          if (m[1][0] === "&") anchors.set(m[1].slice(1),
+            v);
+          else return applyTag(m[1], v, ln);
+          return v;
+        }
+        const start = pos;
+        while (pos < s.length
+            && !",]}".includes(s[pos])) pos++;
+        const raw = s.slice(start, pos).trim();
+        if (!raw) throw bad("empty flow value", ln);
+        return plainValue(raw, ln);
+      };
+      const v = flowVal(depth);
+      ws();
+      if (pos < s.length)
+        throw bad("trailing characters after flow", ln);
+      return v;
+    };
+    const applyTag = (tag, v, ln) => {
+      if (tag === "!!str") return String(v);
+      if (tag === "!!int" || tag === "!!float") {
+        const n = typeof v === "number" ? v
+          : Number(v);
+        if (Number.isNaN(n))
+          throw bad("tag " + tag + " on non-number", ln);
+        return n;
+      }
+      if (tag === "!!bool") {
+        if (typeof v === "boolean") return v;
+        throw bad("tag !!bool on non-bool", ln);
+      }
+      if (tag === "!!null") return null;
+      throw bad("unsupported tag " + tag, ln);
+    };
+    // inline value; returns {value} or {needBlock,
+    // anchor, tag} when only anchor/tag given
+    const parseInline = (rawS, ln, depth) => {
+      let s = stripComment(rawS.trim());
+      let anchor = null;
+      let tag = null;
+      for (;;) {
+        const m = /^([&!][^\s]+)(?:\s+|$)/.exec(s);
+        if (!m) break;
+        if (m[1][0] === "&") anchor = m[1].slice(1);
+        else tag = m[1];
+        s = s.slice(m[0].length).trim();
+      }
+      if (s === "") return { needBlock: true, anchor,
+        tag };
+      let v;
+      if (s[0] === "[" || s[0] === "{")
+        v = parseFlow(s, ln, depth);
+      else if (s[0] === '"' || s[0] === "'")
+        v = parseQuoted(s, ln);
+      else if (s[0] === "*") {
+        if (!/^\*[A-Za-z0-9_-]+$/.test(s))
+          throw bad("bad alias " + s, ln);
+        if (!anchors.has(s.slice(1)))
+          throw bad("unknown alias " + s, ln);
+        v = anchors.get(s.slice(1));
+      } else if (s[0] === "|" || s[0] === ">")
+        throw bad("block scalar not in block position",
+          ln);
+      else {
+        if (/:(\s|$)/.test(s))
+          throw bad("mapping value in plain scalar", ln);
+        v = plainValue(s, ln);
+      }
+      if (tag) v = applyTag(tag, v, ln);
+      if (anchor) anchors.set(anchor, v);
+      return { value: v };
+    };
+    const blockScalar = (header, parentIndent, ln) => {
+      const m = /^([|>])([+-]?)([0-9]?)$/.exec(header);
+      if (!m) throw bad("bad block scalar header", ln);
+      const collected = [];
+      let blockIndent = m[3]
+        ? parentIndent + Number(m[3]) : -1;
+      while (idx < lines.length) {
+        const raw = lines[idx];
+        if (raw.trim() === "") {
+          collected.push("");
+          idx++;
+          continue;
+        }
+        const ind = indentOf(raw, idx + 1);
+        if (blockIndent < 0) {
+          if (ind <= parentIndent) break;
+          blockIndent = ind;
+        }
+        if (ind < blockIndent) break;
+        collected.push(raw.slice(blockIndent));
+        idx++;
+      }
+      // trailing blank lines belong to chomping
+      let trailing = 0;
+      while (collected.length
+          && collected[collected.length - 1] === "") {
+        collected.pop();
+        trailing++;
+      }
+      let body;
+      if (m[1] === "|") body = collected.join("\n");
+      else {
+        body = "";
+        for (let i = 0; i < collected.length; i++) {
+          if (i === 0) body = collected[0];
+          else if (collected[i] === ""
+              || collected[i - 1] === "")
+            body += "\n" + collected[i];
+          else body += " " + collected[i];
+        }
+      }
+      if (collected.length === 0) return "";
+      if (m[2] === "-") return body;
+      if (m[2] === "+")
+        return body + "\n" + "\n".repeat(trailing);
+      return body + "\n";
+    };
+    // key colon scan: returns {key, rest} or null
+    const splitKey = (content, ln) => {
+      if (content.startsWith("? ")
+          || content === "?")
+        throw bad("complex ? keys unsupported", ln);
+      if (content[0] === '"' || content[0] === "'") {
+        const q = content[0];
+        let i = 1;
+        for (;;) {
+          if (i >= content.length)
+            throw bad("unterminated quoted key", ln);
+          if (q === '"' && content[i] === "\\") i++;
+          else if (content[i] === q) {
+            if (q === "'" && content[i + 1] === "'") i++;
+            else break;
+          }
+          i++;
+        }
+        const key = parseQuoted(content.slice(0, i + 1),
+          ln);
+        const rest = content.slice(i + 1);
+        if (!/^:(\s|$)/.test(rest))
+          return null;
+        return { key, rest: rest.slice(1).trim() };
+      }
+      let depth = 0;
+      for (let i = 0; i < content.length; i++) {
+        const c = content[i];
+        if (c === "[" || c === "{") depth++;
+        else if (c === "]" || c === "}") depth--;
+        else if (c === ":" && depth === 0
+            && (i + 1 >= content.length
+              || content[i + 1] === " "
+              || content[i + 1] === "\t")) {
+          const key = content.slice(0, i).trim();
+          if (!key) throw bad("empty key", ln);
+          if (/[\[\]{},]/.test(key))
+            throw bad("complex key unsupported", ln);
+          return { key,
+            rest: content.slice(i + 1).trim() };
+        }
+      }
+      return null;
+    };
+    const parseBlock = (minIndent, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth,
+          idx + 1);
+      const sig = peekSig(idx);
+      if (sig < 0) { idx = lines.length; return null; }
+      idx = sig;
+      const ln = idx + 1;
+      const ind = indentOf(lines[idx], ln);
+      if (ind < minIndent) return null;
+      const content = lines[idx].slice(ind);
+      if (content === "-" || content.startsWith("- "))
+        return parseSeq(ind, depth);
+      const kv = splitKey(stripComment(content), ln);
+      if (kv) return parseMap(ind, depth);
+      // single scalar document / nested scalar
+      idx++;
+      const r = parseInline(content, ln, depth);
+      if (r.needBlock) {
+        const v = parseBlock(ind + 1, depth + 1);
+        if (r.tag) applyTag(r.tag, v, ln);
+        if (r.anchor) anchors.set(r.anchor, v);
+        return v;
+      }
+      return r.value;
+    };
+    const parseSeq = (seqIndent, depth) => {
+      const arr = [];
+      for (;;) {
+        const sig = peekSig(idx);
+        if (sig < 0) { idx = lines.length; break; }
+        const ln = sig + 1;
+        const ind = indentOf(lines[sig], ln);
+        if (ind !== seqIndent) break;
+        const content = lines[sig].slice(ind);
+        if (!(content === "-"
+            || content.startsWith("- "))) break;
+        idx = sig;
+        const rest = content === "-"
+          ? "" : content.slice(2).trim();
+        if (rest === "") {
+          idx++;
+          arr.push(parseBlock(seqIndent + 1,
+            depth + 1));
+          continue;
+        }
+        if (/^[|>][+-]?[0-9]?$/.test(
+            stripComment(rest))) {
+          idx++;
+          arr.push(blockScalar(stripComment(rest),
+            seqIndent, ln));
+          continue;
+        }
+        const kv = splitKey(stripComment(rest), ln);
+        if (kv) {
+          // sequence-of-maps: rewrite as map line at
+          // seqIndent+2, following keys align there
+          lines[idx] = " ".repeat(seqIndent + 2)
+            + content.slice(2);
+          arr.push(parseMap(seqIndent + 2, depth + 1));
+          continue;
+        }
+        idx++;
+        const r = parseInline(rest, ln, depth + 1);
+        if (r.needBlock) {
+          const v = parseBlock(seqIndent + 1,
+            depth + 1);
+          if (r.anchor) anchors.set(r.anchor, v);
+          arr.push(v);
+        } else arr.push(r.value);
+      }
+      return arr;
+    };
+    const parseMap = (mapIndent, depth) => {
+      const obj = {};
+      const explicit = new Set();
+      for (;;) {
+        const sig = peekSig(idx);
+        if (sig < 0) { idx = lines.length; break; }
+        const ln = sig + 1;
+        const ind = indentOf(lines[sig], ln);
+        if (ind < mapIndent) break;
+        if (ind > mapIndent)
+          throw bad("bad indentation (expected "
+            + mapIndent + " spaces)", ln);
+        const content = lines[sig].slice(ind);
+        if (content === "-" || content.startsWith("- "))
+          break;
+        const kv = splitKey(stripComment(content), ln);
+        if (!kv)
+          throw bad("expected key: value", ln);
+        idx = sig + 1;
+        keyCount++;
+        if (keyCount > maxKeys)
+          throw bad("keys over maxKeys " + maxKeys, ln);
+        let value;
+        const rest = kv.rest;
+        if (rest !== "" && /^[|>][+-]?[0-9]?$/.test(
+            stripComment(rest))) {
+          value = blockScalar(stripComment(rest),
+            mapIndent, ln);
+        } else if (rest !== "") {
+          const r = parseInline(rest, ln, depth + 1);
+          if (r.needBlock) {
+            value = nestedValue(mapIndent, depth, ln);
+            if (r.tag) value = applyTag(r.tag, value,
+              ln);
+            if (r.anchor) anchors.set(r.anchor, value);
+          } else value = r.value;
+        } else {
+          value = nestedValue(mapIndent, depth, ln);
+        }
+        if (kv.key === "<<") {
+          const sources = Array.isArray(value)
+            ? value : [value];
+          for (const src of sources) {
+            if (src === null || typeof src !== "object"
+                || Array.isArray(src))
+              throw bad("merge << needs a mapping", ln);
+            for (const [k, v] of Object.entries(src))
+              if (!explicit.has(k)
+                  && !Object.hasOwn(obj, k))
+                obj[k] = v;
+          }
+          continue;
+        }
+        if (explicit.has(kv.key))
+          throw bad("duplicate key " + kv.key, ln);
+        explicit.add(kv.key);
+        obj[kv.key] = value;
+      }
+      return obj;
+    };
+    const nestedValue = (mapIndent, depth, ln) => {
+      const sig = peekSig(idx);
+      if (sig < 0) { idx = lines.length; return null; }
+      const ind = indentOf(lines[sig], sig + 1);
+      const content = lines[sig].slice(ind);
+      if (ind > mapIndent)
+        return parseBlock(ind, depth + 1);
+      if (ind === mapIndent
+          && (content === "-"
+            || content.startsWith("- ")))
+        return parseSeq(ind, depth + 1);
+      return null;
+    };
+    // document framing
+    let sig = peekSig(0);
+    if (sig < 0) return { value: null, keyCount: 0 };
+    idx = sig;
+    if (/^---($|\s)/.test(lines[idx].trim())) {
+      const after = lines[idx].trim().slice(3).trim();
+      idx++;
+      if (after !== "") {
+        // --- value on same line: rewrite as content
+        lines.splice(idx, 0, after);
+      }
+    }
+    sig = peekSig(idx);
+    if (sig < 0) return { value: null, keyCount: 0 };
+    const firstIndent = indentOf(lines[sig], sig + 1);
+    const value = parseBlock(firstIndent, 0);
+    sig = peekSig(idx);
+    if (sig >= 0) {
+      const t = lines[sig].trim();
+      if (t === "..." || t.startsWith("... ")) {
+        idx = sig + 1;
+        sig = peekSig(idx);
+        if (sig < 0) return { value, keyCount };
+        throw bad("multiple documents unsupported",
+          sig + 1);
+      }
+      if (/^---($|\s)/.test(t))
+        throw bad("multiple documents unsupported",
+          sig + 1);
+      throw bad("trailing content / bad indentation",
+        sig + 1);
+    }
+    return { value, keyCount };
+  };
+  ctx.fsReadYaml = (path, options = {}) => {
+    const face = "fsReadYaml";
+    const [maxBytes, maxKeys, maxDepth] =
+      fsYamlCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const parsed = fsYamlParse(face, text, maxKeys,
+      maxDepth);
+    return { path: norm, size: got.bytes.length,
+      value: parsed.value,
+      keyCount: parsed.keyCount };
+  };
+  ctx.fsWriteYaml = (path, value, options = {}) => {
+    const face = "fsWriteYaml";
+    const [maxBytes, maxKeys, maxDepth] =
+      fsYamlCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 1 && indentOpt <= 8))
+      throw bad("indent must be an integer 1..8, got "
+        + indentOpt);
+    const isPlain = (v) => {
+      if (v === null || typeof v !== "object"
+          || Array.isArray(v)) return false;
+      const proto = Object.getPrototypeOf(v);
+      return proto === Object.prototype
+        || proto === null;
+    };
+    let keyCount = 0;
+    const seen = new Set();
+    const plainSafe = (s) => {
+      if (s === "" || s !== s.trim()) return false;
+      if (/^(null|Null|NULL|~|true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)$/
+          .test(s)) return false;
+      if (/^[-+]?(0x[0-9a-fA-F]+|0o[0-7]+|[0-9][0-9_]*(\.[0-9]*)?([eE][-+]?[0-9]+)?|\.[0-9]+|\.inf|\.Inf|\.INF|\.nan|\.NaN|\.NAN)$/
+          .test(s)) return false;
+      if (/[\n\r\t\x00-\x1f\x7f]/.test(s)) return false;
+      if (/^[-?:,\[\]{}#&*!|>'"%@`]/.test(s))
+        return false;
+      if (/:(\s|$)/.test(s) || /\s#/.test(s))
+        return false;
+      if (/[\[\]{},]/.test(s)) return false;
+      return true;
+    };
+    const scalarText = (v) => {
+      if (v === null) return "null";
+      if (typeof v === "boolean")
+        return v ? "true" : "false";
+      if (typeof v === "number") {
+        if (Number.isNaN(v)) return ".nan";
+        if (v === Infinity) return ".inf";
+        if (v === -Infinity) return "-.inf";
+        return String(v);
+      }
+      if (typeof v === "string")
+        return plainSafe(v) ? v : JSON.stringify(v);
+      throw bad("unsupported value type "
+        + (v === null ? "null" : typeof v));
+    };
+    const keyText = (k) =>
+      plainSafe(k) && !k.includes(":") ? k
+        : JSON.stringify(k);
+    const isScalar = (v) => v === null
+      || ["boolean", "number", "string"]
+        .includes(typeof v);
+    const emit = (v, level, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth
+          + "; raise the cap");
+      const pad = " ".repeat(indentOpt * level);
+      if (isScalar(v)) return [pad + scalarText(v)];
+      if (Array.isArray(v)) {
+        if (v.length === 0) return [pad + "[]"];
+        if (seen.has(v))
+          throw bad("circular array value");
+        seen.add(v);
+        const out = [];
+        for (const item of v) {
+          if (isScalar(item)
+              || (Array.isArray(item)
+                && item.length === 0)
+              || (isPlain(item)
+                && Object.keys(item).length === 0)) {
+            out.push(pad + "- " + (isScalar(item)
+              ? scalarText(item)
+              : Array.isArray(item) ? "[]" : "{}"));
+          } else {
+            const sub = emit(item, level + 1,
+              depth + 1);
+            sub[0] = pad + "- "
+              + sub[0].slice(pad.length + indentOpt);
+            out.push(...sub);
+          }
+        }
+        seen.delete(v);
+        return out;
+      }
+      if (isPlain(v)) {
+        const entries = Object.entries(v);
+        if (entries.length === 0) return [pad + "{}"];
+        if (seen.has(v))
+          throw bad("circular object value");
+        seen.add(v);
+        const out = [];
+        for (const [k, item] of entries) {
+          keyCount++;
+          if (isScalar(item)) {
+            out.push(pad + keyText(k) + ": "
+              + scalarText(item));
+          } else if (Array.isArray(item)
+              && item.length === 0) {
+            out.push(pad + keyText(k) + ": []");
+          } else if (isPlain(item)
+              && Object.keys(item).length === 0) {
+            out.push(pad + keyText(k) + ": {}");
+          } else if (Array.isArray(item)
+              || isPlain(item)) {
+            out.push(pad + keyText(k) + ":");
+            out.push(...emit(item, level + 1,
+              depth + 1));
+          } else {
+            throw bad("unsupported value type "
+              + (item === null ? "null"
+                : typeof item));
+          }
+        }
+        seen.delete(v);
+        return out;
+      }
+      throw bad("unsupported value type "
+        + (v === null ? "null" : typeof v));
+    };
+    const lines = emit(value, 0, 0);
+    if (keyCount > maxKeys)
+      throw bad(keyCount + " keys over maxKeys "
+        + maxKeys + "; raise the cap");
+    let text = lines.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount, text };
+  };
+  // fsReadXml/fsWriteXml (cluster 87): XML config
+  // face pairing fsReadYaml/fsReadToml/fsReadJson.
+  // Plain-object mapping (@attr / #text / repeated
+  // elements as arrays); DOCTYPE loud EINVAL, never
+  // silent.  Serialize fully before any write.
+  const fsXmlCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxElements", 10000),
+      cap("maxDepth", 100)];
+  };
+  const fsXmlNameRe =
+    /^[\p{L}_:][\p{L}\p{N}_\-.:]*$/u;
+  const fsXmlParse = (face, rawText, maxElements,
+      maxDepth) => {
+    const text = rawText.replace(/\r\n|\r/g, "\n");
+    let pos = 0;
+    let elementCount = 0;
+    const lineAt = (at) => {
+      let ln = 1;
+      for (let i = 0; i < at && i < text.length; i++)
+        if (text[i] === "\n") ln++;
+      return ln;
+    };
+    const bad = (msg, at) => {
+      const ln = lineAt(at === undefined ? pos : at);
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + ln + ": " + msg);
+      err.line = ln;
+      return err;
+    };
+    const decode = (s, at) => {
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s))
+        throw bad("control character in content", at);
+      let out = "";
+      let i = 0;
+      for (;;) {
+        const amp = s.indexOf("&", i);
+        if (amp < 0) { out += s.slice(i); break; }
+        out += s.slice(i, amp);
+        const semi = s.indexOf(";", amp);
+        if (semi < 0 || semi - amp > 12)
+          throw bad("bare & (use &amp;)", at + amp);
+        const ent = s.slice(amp + 1, semi);
+        const named = { amp: "&", lt: "<", gt: ">",
+          apos: "'", quot: '"' };
+        if (ent in named) out += named[ent];
+        else if (/^#[0-9]+$/.test(ent)
+            || /^#x[0-9a-fA-F]+$/.test(ent)) {
+          const cp = ent[1] === "x"
+            ? parseInt(ent.slice(2), 16)
+            : parseInt(ent.slice(1), 10);
+          if (!(cp === 9 || cp === 10 || cp === 13
+              || (cp >= 0x20 && cp <= 0xd7ff)
+              || (cp >= 0xe000 && cp <= 0xfffd)
+              || (cp >= 0x10000 && cp <= 0x10ffff)))
+            throw bad("character reference &#" + cp
+              + "; is not a valid XML character",
+              at + amp);
+          out += String.fromCodePoint(cp);
+        } else
+          throw bad("unknown entity &" + ent + ";",
+            at + amp);
+        i = semi + 1;
+      }
+      return out;
+    };
+    const skipWs = () => {
+      while (pos < text.length
+          && " \t\n".includes(text[pos])) pos++;
+    };
+    // comments / PIs / declaration; returns true when
+    // one was consumed
+    const skipMiscOne = (allowDecl) => {
+      if (text.startsWith("<!--", pos)) {
+        const end = text.indexOf("-->", pos + 4);
+        if (end < 0)
+          throw bad("unterminated comment");
+        if (text.slice(pos + 4, end).includes("--"))
+          throw bad("-- inside comment");
+        pos = end + 3;
+        return true;
+      }
+      if (text.startsWith("<?", pos)) {
+        const end = text.indexOf("?>", pos + 2);
+        if (end < 0)
+          throw bad("unterminated processing "
+            + "instruction");
+        const target = /^<\?([^\s?]+)/
+          .exec(text.slice(pos, end));
+        if (target
+            && target[1].toLowerCase() === "xml"
+            && !allowDecl)
+          throw bad("XML declaration only at the "
+            + "start of the document");
+        pos = end + 2;
+        return true;
+      }
+      if (text.startsWith("<!DOCTYPE", pos))
+        throw bad("DOCTYPE unsupported (no DTD / "
+          + "entity expansion)");
+      if (text.startsWith("<!", pos))
+        throw bad("unsupported markup declaration");
+      return false;
+    };
+    const parseName = () => {
+      const m = /^[^\s\/>=<]+/.exec(text.slice(pos));
+      if (!m || !fsXmlNameRe.test(m[0]))
+        throw bad("invalid element/attribute name "
+          + JSON.stringify(m ? m[0] : ""));
+      pos += m[0].length;
+      return m[0];
+    };
+    const parseElement = (depth) => {
+      const start = pos;
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth,
+          start);
+      elementCount++;
+      if (elementCount > maxElements)
+        throw bad("elements over maxElements "
+          + maxElements, start);
+      pos++; // <
+      const name = parseName();
+      const attrs = {};
+      for (;;) {
+        const beforeWs = pos;
+        skipWs();
+        if (text.startsWith("/>", pos)) {
+          pos += 2;
+          return [name, buildValue(attrs, [], [])];
+        }
+        if (text[pos] === ">") { pos++; break; }
+        if (pos >= text.length)
+          throw bad("unterminated start tag <" + name
+            + ">", start);
+        if (pos === beforeWs)
+          throw bad("expected whitespace before "
+            + "attribute in <" + name + ">");
+        const attrName = parseName();
+        if (Object.hasOwn(attrs, "@" + attrName))
+          throw bad("duplicate attribute " + attrName);
+        skipWs();
+        if (text[pos] !== "=")
+          throw bad("expected = after attribute "
+            + attrName);
+        pos++;
+        skipWs();
+        const q = text[pos];
+        if (q !== '"' && q !== "'")
+          throw bad("attribute " + attrName
+            + " value must be quoted");
+        const valStart = pos + 1;
+        const valEnd = text.indexOf(q, valStart);
+        if (valEnd < 0)
+          throw bad("unterminated attribute value",
+            valStart);
+        const rawVal = text.slice(valStart, valEnd);
+        if (rawVal.includes("<"))
+          throw bad("< in attribute value", valStart);
+        attrs["@" + attrName] = decode(
+          rawVal.replace(/[\t\n]/g, " "), valStart);
+        pos = valEnd + 1;
+      }
+      const children = [];
+      const chunks = [];
+      for (;;) {
+        if (pos >= text.length)
+          throw bad("unclosed element <" + name + ">",
+            start);
+        if (text.startsWith("</", pos)) {
+          pos += 2;
+          const close = parseName();
+          skipWs();
+          if (text[pos] !== ">")
+            throw bad("expected > in closing tag");
+          pos++;
+          if (close !== name)
+            throw bad("mismatched closing tag </"
+              + close + "> for <" + name + ">", start);
+          return [name,
+            buildValue(attrs, children, chunks)];
+        }
+        if (text.startsWith("<![CDATA[", pos)) {
+          const end = text.indexOf("]]>", pos + 9);
+          if (end < 0)
+            throw bad("unterminated CDATA section");
+          const raw = text.slice(pos + 9, end);
+          if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(raw))
+            throw bad("control character in CDATA");
+          chunks.push(raw);
+          pos = end + 3;
+          continue;
+        }
+        if (skipMiscOne(false)) continue;
+        if (text[pos] === "<") {
+          children.push(parseElement(depth + 1));
+          continue;
+        }
+        const next = text.indexOf("<", pos);
+        const raw = text.slice(pos,
+          next < 0 ? text.length : next);
+        if (raw.includes("]]>"))
+          throw bad("]]> in text content");
+        chunks.push(decode(raw, pos));
+        pos = next < 0 ? text.length : next;
+      }
+    };
+    const buildValue = (attrs, children, chunks) => {
+      const textVal = chunks.map((c) => c.trim())
+        .filter((c) => c !== "").join(" ");
+      if (Object.keys(attrs).length === 0
+          && children.length === 0)
+        return textVal;
+      const obj = { ...attrs };
+      for (const [childName, childVal] of children) {
+        if (Object.hasOwn(obj, childName)) {
+          if (Array.isArray(obj[childName]))
+            obj[childName].push(childVal);
+          else obj[childName] = [obj[childName],
+            childVal];
+        } else obj[childName] = childVal;
+      }
+      if (textVal !== "") obj["#text"] = textVal;
+      return obj;
+    };
+    // document framing
+    skipWs();
+    let first = true;
+    for (;;) {
+      if (!skipMiscOne(first)) break;
+      first = false;
+      skipWs();
+    }
+    if (pos >= text.length)
+      throw bad("empty document (no root element)");
+    if (text[pos] !== "<")
+      throw bad("text outside the root element");
+    const [root, content] = parseElement(1);
+    skipWs();
+    for (;;) {
+      if (!skipMiscOne(false)) break;
+      skipWs();
+    }
+    if (pos < text.length)
+      throw bad(text[pos] === "<"
+        ? "multiple root elements"
+        : "text outside the root element");
+    return { root, value: { [root]: content },
+      elementCount };
+  };
+  ctx.fsReadXml = (path, options = {}) => {
+    const face = "fsReadXml";
+    const [maxBytes, maxElements, maxDepth] =
+      fsXmlCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const parsed = fsXmlParse(face, text,
+      maxElements, maxDepth);
+    return { path: norm, size: got.bytes.length,
+      root: parsed.root, value: parsed.value,
+      elementCount: parsed.elementCount };
+  };
+  ctx.fsWriteXml = (path, value, options = {}) => {
+    const face = "fsWriteXml";
+    const [maxBytes, maxElements, maxDepth] =
+      fsXmlCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8, got "
+        + indentOpt);
+    const isPlain = (v) => {
+      if (v === null || typeof v !== "object"
+          || Array.isArray(v)) return false;
+      const proto = Object.getPrototypeOf(v);
+      return proto === Object.prototype
+        || proto === null;
+    };
+    const isScalar = (v) => v === null
+      || ["boolean", "number", "string"]
+        .includes(typeof v);
+    const checkText = (s) => {
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s))
+        throw bad("control character in text/attribute "
+          + "value");
+      return s;
+    };
+    const escText = (s) => checkText(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    const escAttr = (s) => checkText(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    let elementCount = 0;
+    const seen = new Set();
+    const emit = (name, content, level, depth) => {
+      if (!fsXmlNameRe.test(name))
+        throw bad("invalid element name "
+          + JSON.stringify(name));
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth
+          + "; raise the cap");
+      elementCount++;
+      const pad = " ".repeat(indentOpt * level);
+      if (Array.isArray(content))
+        throw bad("array content for <" + name
+          + "> (arrays repeat a child element; the "
+          + "root cannot repeat)");
+      if (isScalar(content)) {
+        const t = content === null
+          ? "" : String(content);
+        if (t === "") return [pad + "<" + name + "/>"];
+        return [pad + "<" + name + ">" + escText(t)
+          + "</" + name + ">"];
+      }
+      if (!isPlain(content))
+        throw bad("unsupported value type "
+          + (content === null ? "null"
+            : typeof content) + " for <" + name + ">");
+      if (seen.has(content))
+        throw bad("circular object value at <" + name
+          + ">");
+      seen.add(content);
+      let attrText = "";
+      let textVal = "";
+      const childLines = [];
+      for (const [k, v] of Object.entries(content)) {
+        if (k.startsWith("@")) {
+          const attrName = k.slice(1);
+          if (!fsXmlNameRe.test(attrName))
+            throw bad("invalid attribute name "
+              + JSON.stringify(k));
+          if (!isScalar(v) || v === null)
+            throw bad("attribute " + k
+              + " needs a scalar value");
+          attrText += " " + attrName + "=\""
+            + escAttr(String(v)) + "\"";
+        } else if (k === "#text") {
+          if (!isScalar(v))
+            throw bad("#text needs a scalar value");
+          textVal = v === null ? "" : String(v);
+        } else if (Array.isArray(v)) {
+          if (seen.has(v))
+            throw bad("circular array value at <"
+              + k + ">");
+          seen.add(v);
+          for (const item of v) {
+            if (Array.isArray(item))
+              throw bad("nested array at <" + k + ">");
+            childLines.push(...emit(k, item,
+              level + 1, depth + 1));
+          }
+          seen.delete(v);
+        } else {
+          childLines.push(...emit(k, v,
+            level + 1, depth + 1));
+        }
+      }
+      seen.delete(content);
+      const open = pad + "<" + name + attrText;
+      if (childLines.length === 0) {
+        if (textVal === "")
+          return [open + "/>"];
+        return [open + ">" + escText(textVal)
+          + "</" + name + ">"];
+      }
+      const lines = [open + ">"];
+      if (textVal !== "")
+        lines.push(" ".repeat(indentOpt * (level + 1))
+          + escText(textVal));
+      lines.push(...childLines);
+      lines.push(pad + "</" + name + ">");
+      return lines;
+    };
+    if (!isPlain(value))
+      throw bad("value must be a plain object with "
+        + "exactly one root element key");
+    const roots = Object.keys(value);
+    if (roots.length !== 1)
+      throw bad("value must have exactly one root "
+        + "element key, got " + roots.length);
+    const lines = emit(roots[0], value[roots[0]],
+      0, 1);
+    if (elementCount > maxElements)
+      throw bad(elementCount
+        + " elements over maxElements " + maxElements
+        + "; raise the cap");
+    let text = (options.declaration === false
+        ? "" : "<?xml version=\"1.0\" "
+          + "encoding=\"UTF-8\"?>"
+          + (indentOpt > 0 ? "\n" : ""))
+      + lines.join(indentOpt > 0 ? "\n" : "");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, elementCount, text };
+  };
+  // fsReadProperties/fsWriteProperties (cluster 88):
+  // Java properties config face pairing fsReadIni/
+  // fsReadEnv. java.util.Properties load semantics;
+  // serialize fully before any write.
+  const fsPropsCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000)];
+  };
+  ctx.fsReadProperties = (path, options = {}) => {
+    const face = "fsReadProperties";
+    const [maxBytes, maxKeys] =
+      fsPropsCap(face, options);
+    const duplicate = options.duplicate ?? "error";
+    if (duplicate !== "error" && duplicate !== "last")
+      throw fsDirErr("EINVAL", 1, face
+        + " duplicate must be \"error\" or \"last\"");
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (ln, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + ln + ": " + msg + " at " + norm);
+      err.line = ln;
+      return err;
+    };
+    const unescape = (s, ln) => {
+      let out = "";
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c !== "\\") { out += c; continue; }
+        const n = s[++i];
+        if (n === undefined)
+          throw bad(ln, "trailing backslash");
+        if (n === "t") out += "\t";
+        else if (n === "n") out += "\n";
+        else if (n === "r") out += "\r";
+        else if (n === "f") out += "\f";
+        else if (n === "u") {
+          while (s[i + 1] === "u") i++;
+          const hex = s.slice(i + 1, i + 5);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex))
+            throw bad(ln,
+              "bad unicode escape \\u" + hex);
+          out += String.fromCharCode(
+            parseInt(hex, 16));
+          i += 4;
+        } else out += n;
+      }
+      return out;
+    };
+    const phys = text.split(/\r\n|\r|\n/);
+    const values = {}, keys = [];
+    for (let i = 0; i < phys.length; i++) {
+      const ln = i + 1;
+      let line = phys[i];
+      for (;;) {
+        let bs = 0;
+        while (bs < line.length
+            && line[line.length - 1 - bs] === "\\")
+          bs++;
+        if (bs %% 2 === 0 || i + 1 >= phys.length)
+          break;
+        i++;
+        line = line.slice(0, -1)
+          + phys[i].replace(/^[ \t\f]+/, "");
+      }
+      if (/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(line))
+        throw bad(ln, "control character");
+      const body = line.replace(/^[ \t\f]+/, "");
+      if (body === "" || body[0] === "#"
+          || body[0] === "!")
+        continue;
+      let j = 0;
+      while (j < body.length) {
+        const c = body[j];
+        if (c === "\\") { j += 2; continue; }
+        if (c === "=" || c === ":" || c === " "
+            || c === "\t" || c === "\f")
+          break;
+        j++;
+      }
+      const key = unescape(body.slice(0, j), ln);
+      while (j < body.length
+          && " \t\f".includes(body[j])) j++;
+      if (body[j] === "=" || body[j] === ":") {
+        j++;
+        while (j < body.length
+            && " \t\f".includes(body[j])) j++;
+      }
+      const value = unescape(body.slice(j), ln);
+      if (key in values && duplicate === "error")
+        throw bad(ln, "duplicate key " + key);
+      if (!(key in values)) {
+        if (keys.length >= maxKeys)
+          throw bad(ln, "over maxKeys " + maxKeys
+            + "; raise the cap");
+        keys.push(key);
+      }
+      values[key] = value;
+    }
+    return { path: norm, size: got.bytes.length,
+      values, keys, keyCount: keys.length };
+  };
+  ctx.fsWriteProperties = (path, data,
+      options = {}) => {
+    const face = "fsWriteProperties";
+    const [maxBytes, maxKeys] =
+      fsPropsCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("values must be an object");
+    let entries = Object.entries(data);
+    if (entries.length > maxKeys)
+      throw bad(entries.length
+        + " keys over maxKeys " + maxKeys
+        + "; raise the cap");
+    if (options.sort)
+      entries = entries.slice()
+        .sort((a, b) => a[0] < b[0] ? -1
+          : a[0] > b[0] ? 1 : 0);
+    const ascii = options.ascii !== false;
+    const esc = (s, isKey) => {
+      let out = "";
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i], code = s.charCodeAt(i);
+        if (c === "\\") out += "\\\\";
+        else if (c === "\t") out += "\\t";
+        else if (c === "\n") out += "\\n";
+        else if (c === "\r") out += "\\r";
+        else if (c === "\f") out += "\\f";
+        else if (c === " " && (isKey || i === 0))
+          out += "\\ ";
+        else if ("=:#!".includes(c))
+          out += "\\" + c;
+        else if (code < 0x20 || code === 0x7f
+            || (ascii && code > 0x7e))
+          out += "\\u"
+            + code.toString(16).padStart(4, "0");
+        else out += c;
+      }
+      return out;
+    };
+    const out = [];
+    for (const [k, v] of entries) {
+      if (k.includes("\0"))
+        throw bad("key contains NUL");
+      let s;
+      if (v === null) s = "";
+      else if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        s = String(v);
+      else if (typeof v === "string") s = v;
+      else throw bad("values must be string, finite"
+        + " number, boolean or null");
+      if (s.includes("\0"))
+        throw bad("value contains NUL");
+      out.push(esc(k, true) + "=" + esc(s, false));
+    }
+    let text = out.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: entries.length,
+      text };
+  };
+  // fsReadQuery/fsWriteQuery (cluster 89): URL query
+  // string config face pairing fsReadEnv/
+  // fsReadProperties. form-urlencoded semantics;
+  // serialize fully before any write.
+  const fsQueryCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxPairs", 10000)];
+  };
+  ctx.fsReadQuery = (path, options = {}) => {
+    const face = "fsReadQuery";
+    const [maxBytes, maxPairs] =
+      fsQueryCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    text = text.trim();
+    if (text[0] === "?") text = text.slice(1);
+    const bad = (seg, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " segment " + seg + ": " + msg
+        + " at " + norm);
+      err.segment = seg;
+      return err;
+    };
+    const decode = (s, seg) => {
+      const bytes = [];
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === "+") bytes.push(0x20);
+        else if (c === "%%") {
+          const hex = s.slice(i + 1, i + 3);
+          if (!/^[0-9a-fA-F]{2}$/.test(hex))
+            throw bad(seg,
+              "bad percent escape %%" + hex);
+          bytes.push(parseInt(hex, 16));
+          i += 2;
+        } else {
+          const cp = s.codePointAt(i);
+          if (cp < 0x21 || cp === 0x7f)
+            throw bad(seg,
+              "raw whitespace/control character");
+          for (const b of new TextEncoder()
+              .encode(String.fromCodePoint(cp)))
+            bytes.push(b);
+          if (cp > 0xffff) i++;
+        }
+      }
+      try {
+        return new TextDecoder("utf-8",
+          { fatal: true }).decode(
+            new Uint8Array(bytes));
+      } catch {
+        throw bad(seg, "invalid UTF-8");
+      }
+    };
+    const values = Object.create(null), keys = [];
+    let pairCount = 0;
+    const segs = text === "" ? [] : text.split("&");
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (seg === "") continue;
+      if (pairCount >= maxPairs)
+        throw bad(i + 1, "over maxPairs " + maxPairs
+          + "; raise the cap");
+      const eq = seg.indexOf("=");
+      const key = decode(eq < 0 ? seg
+        : seg.slice(0, eq), i + 1);
+      const value = decode(eq < 0 ? ""
+        : seg.slice(eq + 1), i + 1);
+      pairCount++;
+      if (!(key in values)) {
+        keys.push(key);
+        values[key] = value;
+      } else if (Array.isArray(values[key]))
+        values[key].push(value);
+      else values[key] = [values[key], value];
+    }
+    return { path: norm, size: got.bytes.length,
+      values, keys, keyCount: keys.length,
+      pairCount };
+  };
+  ctx.fsWriteQuery = (path, data,
+      options = {}) => {
+    const face = "fsWriteQuery";
+    const [maxBytes, maxPairs] =
+      fsQueryCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("values must be an object");
+    let entries = Object.entries(data);
+    if (options.sort)
+      entries = entries.slice()
+        .sort((a, b) => a[0] < b[0] ? -1
+          : a[0] > b[0] ? 1 : 0);
+    const enc = (s) => {
+      let out = "";
+      for (const b of new TextEncoder().encode(s)) {
+        const c = String.fromCharCode(b);
+        if (/[A-Za-z0-9\-._~]/.test(c)) out += c;
+        else if (b === 0x20) out += "+";
+        else out += "%%"
+          + b.toString(16).toUpperCase()
+            .padStart(2, "0");
+      }
+      return out;
+    };
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    const out = [];
+    for (const [k, v] of entries) {
+      if (k.includes("\0"))
+        throw bad("key contains NUL");
+      const list = Array.isArray(v) ? v : [v];
+      for (const item of list) {
+        const s = scalar(item);
+        if (s.includes("\0"))
+          throw bad("value contains NUL");
+        out.push(enc(k) + "=" + enc(s));
+      }
+    }
+    if (out.length > maxPairs)
+      throw bad(out.length + " pairs over maxPairs "
+        + maxPairs + "; raise the cap");
+    let text = (options.prefix ? "?" : "")
+      + out.join("&");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: entries.length,
+      pairCount: out.length, text };
+  };
+  // fsReadCookie/fsWriteCookie (cluster 90): Cookie
+  // header config face pairing fsReadQuery.
+  // Serialize fully before any write.
+  const fsCookieCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxCookies", 10000)];
+  };
+  const fsCookieAttrs = {
+    path: "path", domain: "domain",
+    expires: "expires", "max-age": "maxAge",
+    secure: "secure", httponly: "httpOnly",
+    samesite: "sameSite", partitioned: "partitioned",
+  };
+  const fsCookieToken =
+    /^[!#$%%&'*+\-.^_`|~0-9A-Za-z]+$/;
+  ctx.fsReadCookie = (path, options = {}) => {
+    const face = "fsReadCookie";
+    const [maxBytes, maxCookies] =
+      fsCookieCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    text = text.trim();
+    const label = /^(?:set-)?cookie\s*:/i.exec(text);
+    if (label) text = text.slice(label[0].length);
+    const bad = (seg, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " segment " + seg + ": " + msg
+        + " at " + norm);
+      err.segment = seg;
+      return err;
+    };
+    const segs = [];
+    let cur = "", quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted && c === "\\" && i + 1 < text.length)
+        cur += c + text[++i];
+      else if (c === '"') {
+        quoted = !quoted;
+        cur += c;
+      } else if (c === ";" && !quoted) {
+        segs.push(cur);
+        cur = "";
+      } else cur += c;
+    }
+    if (quoted)
+      throw bad(segs.length + 1,
+        "unterminated quoted value");
+    segs.push(cur);
+    const parseValue = (raw, seg) => {
+      const v = raw.trim();
+      if (v.startsWith('"')) {
+        if (v.length < 2 || !v.endsWith('"'))
+          throw bad(seg, "unterminated quoted value");
+        let out = "";
+        for (let i = 1; i < v.length - 1; i++) {
+          const c = v[i];
+          if (c === "\\") {
+            if (i + 1 >= v.length - 1)
+              throw bad(seg, "trailing backslash");
+            out += v[++i];
+          } else if (c === '"')
+            throw bad(seg, "unescaped quote in value");
+          else out += c;
+        }
+        if (/[\x00-\x1f\x7f]/.test(out))
+          throw bad(seg, "control character in value");
+        return out;
+      }
+      if (/[\x00-\x20\x7f",;\\]/.test(v))
+        throw bad(seg, "bad character in value");
+      return v;
+    };
+    const cookies = [], values = Object.create(null);
+    const keys = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i].trim();
+      if (seg === "") continue;
+      const eq = seg.indexOf("=");
+      const name = (eq < 0 ? seg
+        : seg.slice(0, eq)).trim();
+      const raw = eq < 0 ? null : seg.slice(eq + 1);
+      if (!fsCookieToken.test(name))
+        throw bad(i + 1, "bad cookie name " + name);
+      const attr = fsCookieAttrs[name.toLowerCase()];
+      if (attr) {
+        const last = cookies[cookies.length - 1];
+        if (!last)
+          throw bad(i + 1, "attribute " + name
+            + " before any cookie");
+        if (attr in last.attributes)
+          throw bad(i + 1, "duplicate attribute "
+            + name);
+        if (attr === "secure" || attr === "httpOnly"
+            || attr === "partitioned") {
+          if (raw !== null)
+            throw bad(i + 1, "flag attribute " + name
+              + " takes no value");
+          last.attributes[attr] = true;
+        } else {
+          if (raw === null || raw.trim() === "")
+            throw bad(i + 1, "attribute " + name
+              + " needs a value");
+          const v = attr === "expires"
+            ? raw.trim() : parseValue(raw, i + 1);
+          if (/[\x00-\x1f\x7f]/.test(v))
+            throw bad(i + 1, "control character");
+          if (attr === "maxAge") {
+            if (!/^-?[0-9]+$/.test(v))
+              throw bad(i + 1, "bad Max-Age " + v);
+            last.attributes.maxAge = Number(v);
+          } else if (attr === "sameSite") {
+            const ss = { strict: "Strict",
+              lax: "Lax", none: "None" }
+              [v.toLowerCase()];
+            if (!ss)
+              throw bad(i + 1, "bad SameSite " + v);
+            last.attributes.sameSite = ss;
+          } else if (attr === "expires") {
+            if (Number.isNaN(Date.parse(v)))
+              throw bad(i + 1, "bad Expires " + v);
+            last.attributes.expires = v;
+          } else last.attributes[attr] = v;
+        }
+        continue;
+      }
+      if (cookies.length >= maxCookies)
+        throw bad(i + 1, "over maxCookies "
+          + maxCookies + "; raise the cap");
+      const value = raw === null ? ""
+        : parseValue(raw, i + 1);
+      cookies.push({ name, value, attributes: {} });
+      if (!(name in values)) {
+        keys.push(name);
+        values[name] = value;
+      } else if (Array.isArray(values[name]))
+        values[name].push(value);
+      else values[name] = [values[name], value];
+    }
+    return { path: norm, size: got.bytes.length,
+      cookies, values, keys, keyCount: keys.length,
+      cookieCount: cookies.length };
+  };
+  ctx.fsWriteCookie = (path, data, options = {}) => {
+    const face = "fsWriteCookie";
+    const [maxBytes, maxCookies] =
+      fsCookieCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (options.header !== undefined
+        && options.header !== "cookie"
+        && options.header !== "set-cookie")
+      throw bad("header must be cookie or set-cookie");
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    let list;
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object") {
+      let entries = Object.entries(data);
+      if (options.sort)
+        entries = entries.slice()
+          .sort((a, b) => a[0] < b[0] ? -1
+            : a[0] > b[0] ? 1 : 0);
+      list = [];
+      for (const [name, v] of entries)
+        for (const item of (Array.isArray(v)
+            ? v : [v]))
+          list.push({ name, value: item });
+    } else throw bad("data must be an object or"
+      + " array of {name,value,attributes}");
+    if (list.length > maxCookies)
+      throw bad(list.length + " cookies over"
+        + " maxCookies " + maxCookies
+        + "; raise the cap");
+    const encValue = (s) => {
+      if (/[\x00-\x1f\x7f]/.test(s))
+        throw bad("value contains control character");
+      if (/^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*$/
+          .test(s))
+        return s;
+      return '"' + s.replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"') + '"';
+    };
+    const attrText = (attrs) => {
+      if (attrs === undefined) return "";
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad("attributes must be an object");
+      let out = "";
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "path" || k === "domain") {
+          if (typeof v !== "string" || v === "")
+            throw bad(k + " attribute needs a string");
+          out += "; " + (k === "path" ? "Path"
+            : "Domain") + "=" + encValue(v);
+        } else if (k === "expires") {
+          const d = v instanceof Date ? v
+            : typeof v === "number"
+              && Number.isFinite(v) ? new Date(v)
+            : typeof v === "string"
+              && !Number.isNaN(Date.parse(v))
+              ? new Date(v) : null;
+          if (!d || Number.isNaN(d.getTime()))
+            throw bad("bad expires attribute");
+          out += "; Expires=" + d.toUTCString();
+        } else if (k === "maxAge") {
+          if (!Number.isInteger(v))
+            throw bad("maxAge must be an integer");
+          out += "; Max-Age=" + v;
+        } else if (k === "sameSite") {
+          const ss = typeof v === "string" && {
+            strict: "Strict", lax: "Lax",
+            none: "None" }[v.toLowerCase()];
+          if (!ss) throw bad("bad sameSite attribute");
+          out += "; SameSite=" + ss;
+        } else if (k === "secure" || k === "httpOnly"
+            || k === "partitioned") {
+          if (v === true)
+            out += "; " + { secure: "Secure",
+              httpOnly: "HttpOnly",
+              partitioned: "Partitioned" }[k];
+          else if (v !== false)
+            throw bad(k + " attribute must be boolean");
+        } else throw bad("unknown attribute " + k);
+      }
+      return out;
+    };
+    const parts = [], seen = new Set();
+    for (const item of list) {
+      if (!item || typeof item !== "object"
+          || Array.isArray(item))
+        throw bad("cookie entries must be objects");
+      const { name, value, attributes } = item;
+      if (typeof name !== "string"
+          || !fsCookieToken.test(name)
+          || fsCookieAttrs[name.toLowerCase()])
+        throw bad("bad or reserved cookie name "
+          + name);
+      seen.add(name);
+      parts.push(name + "="
+        + encValue(scalar(value))
+        + attrText(attributes));
+    }
+    let text = (options.header === "cookie"
+        ? "Cookie: " : options.header === "set-cookie"
+        ? "Set-Cookie: " : "") + parts.join("; ");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: seen.size,
+      cookieCount: parts.length, text };
+  };
+  // fsReadHeaders/fsWriteHeaders (cluster 91): HTTP
+  // headers config face pairing fsReadCookie.
+  // Serialize fully before any write.
+  const fsHeadersCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxHeaders", 10000)];
+  };
+  const fsHeadersToken =
+    /^[!#$\x25&'*+\-.^_`|~0-9A-Za-z]+$/;
+  const fsHeadersBadValue = (v) =>
+    /[\x00-\x08\x0a-\x1f\x7f]/.test(v);
+  ctx.fsReadHeaders = (path, options = {}) => {
+    const face = "fsReadHeaders";
+    const [maxBytes, maxHeaders] =
+      fsHeadersCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const headers = [], values = Object.create(null);
+    const keys = [];
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line === "") continue;
+      if (line[0] === " " || line[0] === "\t") {
+        const last = headers[headers.length - 1];
+        if (!last)
+          throw bad(i + 1,
+            "obs-fold continuation before any header");
+        const cont = line.replace(/^[ \t]+|[ \t]+$/g, "");
+        if (fsHeadersBadValue(cont))
+          throw bad(i + 1, "control character");
+        last.value = last.value === "" ? cont
+          : cont === "" ? last.value
+          : last.value + " " + cont;
+        continue;
+      }
+      const colon = line.indexOf(":");
+      if (colon < 0)
+        throw bad(i + 1, "no colon in header line");
+      const name = line.slice(0, colon);
+      if (!fsHeadersToken.test(name))
+        throw bad(i + 1, "bad header name " + name);
+      const value = line.slice(colon + 1)
+        .replace(/^[ \t]+|[ \t]+$/g, "");
+      if (fsHeadersBadValue(value))
+        throw bad(i + 1, "control character in value");
+      if (headers.length >= maxHeaders)
+        throw bad(i + 1, "over maxHeaders "
+          + maxHeaders + "; raise the cap");
+      headers.push({ name, value });
+    }
+    for (const h of headers) {
+      const k = h.name.toLowerCase();
+      if (!(k in values)) {
+        keys.push(k);
+        values[k] = h.value;
+      } else if (Array.isArray(values[k]))
+        values[k].push(h.value);
+      else values[k] = [values[k], h.value];
+    }
+    return { path: norm, size: got.bytes.length,
+      headers, values, keys, keyCount: keys.length,
+      headerCount: headers.length };
+  };
+  ctx.fsWriteHeaders = (path, data, options = {}) => {
+    const face = "fsWriteHeaders";
+    const [maxBytes, maxHeaders] =
+      fsHeadersCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\r\n";
+    if (eol !== "\r\n" && eol !== "\n")
+      throw bad("lineEnding must be CRLF or LF");
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    let list;
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object") {
+      let entries = Object.entries(data);
+      if (options.sort)
+        entries = entries.slice().sort((a, b) => {
+          const x = a[0].toLowerCase();
+          const y = b[0].toLowerCase();
+          return x < y ? -1 : x > y ? 1 : 0;
+        });
+      list = [];
+      for (const [name, v] of entries)
+        for (const item of (Array.isArray(v)
+            ? v : [v]))
+          list.push({ name, value: item });
+    } else throw bad("data must be an object or"
+      + " array of {name,value}");
+    if (list.length > maxHeaders)
+      throw bad(list.length + " headers over"
+        + " maxHeaders " + maxHeaders
+        + "; raise the cap");
+    const parts = [], seen = new Set();
+    for (const item of list) {
+      if (!item || typeof item !== "object"
+          || Array.isArray(item))
+        throw bad("header entries must be objects");
+      const { name, value } = item;
+      if (typeof name !== "string"
+          || !fsHeadersToken.test(name))
+        throw bad("bad header name " + name);
+      const v = scalar(value)
+        .replace(/^[ \t]+|[ \t]+$/g, "");
+      if (fsHeadersBadValue(v))
+        throw bad("value contains control character");
+      seen.add(name.toLowerCase());
+      parts.push(v === "" ? name + ":"
+        : name + ": " + v);
+    }
+    let text = parts.join(eol);
+    if (text && options.newline !== false)
+      text += eol;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: seen.size,
+      headerCount: parts.length, text };
+  };
+  // fsReadIcs/fsWriteIcs (cluster 92): iCalendar
+  // config face. Serialize fully before any write.
+  const fsIcsCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxProperties", 10000),
+      cap("maxComponents", 1000),
+      cap("maxDepth", 100)];
+  };
+  const fsIcsName = /^[A-Za-z0-9-]+$/;
+  const fsIcsCtrl =
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+  const fsIcsUnescape = (v, bad) => {
+    let out = "";
+    for (let i = 0; i < v.length; i++) {
+      if (v[i] !== "\\") { out += v[i]; continue; }
+      const c = v[++i];
+      if (c === "\\") out += "\\";
+      else if (c === "n" || c === "N") out += "\n";
+      else if (c === ",") out += ",";
+      else if (c === ";") out += ";";
+      else throw bad("bad escape \\" + (c ?? ""));
+    }
+    return out;
+  };
+  const fsIcsEscape = (v) => v
+    .replace(/\\/g, "\\\\")
+    .replace(/\r\n|\r|\n/g, "\\n")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,");
+  const fsIcsSplit = (s, sep) => {
+    const out = []; let cur = "", q = false;
+    for (const c of s) {
+      if (c === '"') q = !q;
+      if (c === sep && !q) { out.push(cur); cur = ""; }
+      else cur += c;
+    }
+    out.push(cur);
+    return [out, q];
+  };
+  ctx.fsReadIcs = (path, options = {}) => {
+    const face = "fsReadIcs";
+    const [maxBytes, maxProperties,
+      maxComponents, maxDepth] =
+      fsIcsCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const entries = [];
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < raw.length; i++) {
+      const line = raw[i];
+      if (line === "") continue;
+      if (line[0] === " " || line[0] === "\t") {
+        const last = entries[entries.length - 1];
+        if (!last)
+          throw bad(i + 1,
+            "fold continuation before any property");
+        last.text += line.slice(1);
+        continue;
+      }
+      entries.push({ text: line, line: i + 1 });
+    }
+    let propCount = 0, compCount = 0;
+    let root = null;
+    const stack = [];
+    const finish = (comp) => {
+      comp.values = Object.create(null);
+      comp.keys = [];
+      for (const p of comp.properties) {
+        const k = p.name.toLowerCase();
+        if (!(k in comp.values)) {
+          comp.keys.push(k);
+          comp.values[k] = p.value;
+        } else if (Array.isArray(comp.values[k]))
+          comp.values[k].push(p.value);
+        else comp.values[k] =
+          [comp.values[k], p.value];
+      }
+      comp.propertyCount = comp.properties.length;
+    };
+    for (const e of entries) {
+      if (fsIcsCtrl.test(e.text))
+        throw bad(e.line, "control character");
+      let colon = -1, q = false;
+      for (let i = 0; i < e.text.length; i++) {
+        if (e.text[i] === '"') q = !q;
+        else if (e.text[i] === ":" && !q) {
+          colon = i; break;
+        }
+      }
+      if (colon < 0 || q)
+        throw bad(e.line, "no colon in property line");
+      const [head, headQ] =
+        fsIcsSplit(e.text.slice(0, colon), ";");
+      if (headQ)
+        throw bad(e.line, "unterminated quoted param");
+      const name = head[0].toUpperCase();
+      if (!fsIcsName.test(head[0]))
+        throw bad(e.line, "bad property name "
+          + head[0]);
+      const params = Object.create(null);
+      for (const part of head.slice(1)) {
+        const eq = part.indexOf("=");
+        if (eq < 0)
+          throw bad(e.line, "param without = " + part);
+        const pn = part.slice(0, eq).toUpperCase();
+        if (!fsIcsName.test(part.slice(0, eq)))
+          throw bad(e.line, "bad param name " + pn);
+        const [vals, vq] =
+          fsIcsSplit(part.slice(eq + 1), ",");
+        if (vq)
+          throw bad(e.line, "unterminated quoted param");
+        const clean = vals.map((v) =>
+          v.length >= 2 && v[0] === '"'
+            && v[v.length - 1] === '"'
+            ? v.slice(1, -1) : v);
+        if (clean.some((v) => v.includes('"')))
+          throw bad(e.line, "bad quoted param value");
+        const val = clean.length === 1
+          ? clean[0] : clean;
+        if (pn in params)
+          throw bad(e.line, "duplicate param " + pn);
+        params[pn] = val;
+      }
+      const rawVal = e.text.slice(colon + 1);
+      if (name === "BEGIN" || name === "END") {
+        if (head.length > 1)
+          throw bad(e.line, name + " takes no params");
+        const cname = rawVal.toUpperCase();
+        if (!fsIcsName.test(rawVal))
+          throw bad(e.line, "bad component name "
+            + rawVal);
+        if (name === "BEGIN") {
+          if (stack.length >= maxDepth)
+            throw bad(e.line, "over maxDepth "
+              + maxDepth + "; raise the cap");
+          if (compCount >= maxComponents)
+            throw bad(e.line, "over maxComponents "
+              + maxComponents + "; raise the cap");
+          compCount++;
+          const comp = { name: cname,
+            properties: [], components: [] };
+          if (stack.length === 0) {
+            if (root)
+              throw bad(e.line,
+                "multiple root components");
+            if (cname !== "VCALENDAR")
+              throw bad(e.line,
+                "root component must be VCALENDAR");
+            root = comp;
+          } else
+            stack[stack.length - 1]
+              .components.push(comp);
+          stack.push(comp);
+        } else {
+          const top = stack.pop();
+          if (!top || top.name !== cname)
+            throw bad(e.line, "END:" + cname
+              + " does not match open component");
+          finish(top);
+        }
+        continue;
+      }
+      if (stack.length === 0)
+        throw bad(e.line,
+          "property outside VCALENDAR");
+      if (propCount >= maxProperties)
+        throw bad(e.line, "over maxProperties "
+          + maxProperties + "; raise the cap");
+      propCount++;
+      const value = fsIcsUnescape(rawVal,
+        (m) => bad(e.line, m));
+      stack[stack.length - 1].properties
+        .push({ name, params, value });
+    }
+    if (!root)
+      throw bad(1, "no VCALENDAR component");
+    if (stack.length)
+      throw bad(entries[entries.length - 1].line,
+        "unclosed component "
+        + stack[stack.length - 1].name);
+    const events = root.components
+      .filter((c) => c.name === "VEVENT");
+    return { path: norm, size: got.bytes.length,
+      calendar: root, events,
+      componentCount: compCount,
+      eventCount: events.length };
+  };
+  ctx.fsWriteIcs = (path, data, options = {}) => {
+    const face = "fsWriteIcs";
+    const [maxBytes, maxProperties,
+      maxComponents, maxDepth] =
+      fsIcsCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\r\n";
+    if (eol !== "\r\n" && eol !== "\n")
+      throw bad("lineEnding must be CRLF or LF");
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    let propCount = 0, compCount = 0;
+    const paramText = (params) => {
+      if (params === undefined) return "";
+      if (!params || typeof params !== "object"
+          || Array.isArray(params))
+        throw bad("params must be an object");
+      let out = "";
+      for (const [k, v] of Object.entries(params)) {
+        if (!fsIcsName.test(k))
+          throw bad("bad param name " + k);
+        const vals = (Array.isArray(v) ? v : [v])
+          .map((item) => {
+            const s = scalar(item);
+            if (fsIcsCtrl.test(s) || s.includes('"'))
+              throw bad("bad param value for " + k);
+            return /[:;, ]/.test(s)
+              ? '"' + s + '"' : s;
+          });
+        out += ";" + k.toUpperCase() + "="
+          + vals.join(",");
+      }
+      return out;
+    };
+    const propLines = (props) => {
+      let list;
+      if (props === undefined) list = [];
+      else if (Array.isArray(props)) list = props;
+      else if (props && typeof props === "object") {
+        list = [];
+        for (const [name, v] of Object.entries(props))
+          for (const item of (Array.isArray(v)
+              ? v : [v]))
+            list.push({ name, value: item });
+      } else throw bad("properties must be an object"
+        + " or array of {name,params,value}");
+      const out = [];
+      for (const item of list) {
+        if (!item || typeof item !== "object"
+            || Array.isArray(item))
+          throw bad("property entries must be objects");
+        const { name, params, value } = item;
+        if (typeof name !== "string"
+            || !fsIcsName.test(name))
+          throw bad("bad property name " + name);
+        const upper = name.toUpperCase();
+        if (upper === "BEGIN" || upper === "END")
+          throw bad("BEGIN/END are structural, "
+            + "use components");
+        const v = scalar(value);
+        if (fsIcsCtrl.test(v.replace(/[\r\n]/g, "")))
+          throw bad("value contains control character");
+        if (++propCount > maxProperties)
+          throw bad("over maxProperties "
+            + maxProperties + "; raise the cap");
+        out.push(upper + paramText(params) + ":"
+          + fsIcsEscape(v));
+      }
+      return out;
+    };
+    const compLines = (comp, depth) => {
+      if (!comp || typeof comp !== "object"
+          || Array.isArray(comp))
+        throw bad("components must be objects");
+      if (depth > maxDepth)
+        throw bad("over maxDepth " + maxDepth
+          + "; raise the cap");
+      if (++compCount > maxComponents)
+        throw bad("over maxComponents "
+          + maxComponents + "; raise the cap");
+      const name = (comp.name ?? "VCALENDAR");
+      if (typeof name !== "string"
+          || !fsIcsName.test(name))
+        throw bad("bad component name " + name);
+      const upper = name.toUpperCase();
+      if (depth === 1 && upper !== "VCALENDAR")
+        throw bad("root component must be VCALENDAR");
+      const subs = comp.components ?? [];
+      if (!Array.isArray(subs))
+        throw bad("components must be an array");
+      const out = ["BEGIN:" + upper,
+        ...propLines(comp.properties)];
+      for (const sub of subs)
+        out.push(...compLines(sub, depth + 1));
+      out.push("END:" + upper);
+      return out;
+    };
+    const cal = data && typeof data === "object"
+      && !Array.isArray(data) && data.calendar
+      && typeof data.calendar === "object"
+      ? data.calendar : data;
+    const lines = compLines(cal, 1);
+    const foldLine = (line) => {
+      if (options.fold === false) return [line];
+      const bytes = new TextEncoder().encode(line);
+      if (bytes.length <= 75) return [line];
+      const out = [];
+      let start = 0, limit = 75;
+      while (start < bytes.length) {
+        let end = Math.min(start + limit,
+          bytes.length);
+        while (end < bytes.length
+            && (bytes[end] & 0xc0) === 0x80)
+          end--;
+        const chunk = new TextDecoder()
+          .decode(bytes.slice(start, end));
+        out.push((out.length ? " " : "") + chunk);
+        start = end; limit = 74;
+      }
+      return out;
+    };
+    const text = lines.flatMap(foldLine).join(eol)
+      + eol;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const events = (cal.components ?? [])
+      .filter((c) => c && typeof c.name === "string"
+        && c.name.toUpperCase() === "VEVENT");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, propertyCount: propCount,
+      componentCount: compCount,
+      eventCount: events.length, text };
+  };
+  // fsReadVcard/fsWriteVcard (cluster 93): vCard
+  // contact face. Serialize fully before any write.
+  const fsVcardCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxProperties", 10000),
+      cap("maxCards", 1000)];
+  };
+  ctx.fsReadVcard = (path, options = {}) => {
+    const face = "fsReadVcard";
+    const [maxBytes, maxProperties, maxCards] =
+      fsVcardCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const entries = [];
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < raw.length; i++) {
+      const line = raw[i];
+      if (line === "") continue;
+      if (line[0] === " " || line[0] === "\t") {
+        const last = entries[entries.length - 1];
+        if (!last)
+          throw bad(i + 1,
+            "fold continuation before any property");
+        last.text += line.slice(1);
+        continue;
+      }
+      entries.push({ text: line, line: i + 1 });
+    }
+    let propCount = 0;
+    const cards = [];
+    let card = null;
+    const finish = (c) => {
+      c.values = Object.create(null);
+      c.keys = [];
+      for (const p of c.properties) {
+        const k = p.name.toLowerCase();
+        if (!(k in c.values)) {
+          c.keys.push(k);
+          c.values[k] = p.value;
+        } else if (Array.isArray(c.values[k]))
+          c.values[k].push(p.value);
+        else c.values[k] = [c.values[k], p.value];
+      }
+      c.propertyCount = c.properties.length;
+    };
+    for (const e of entries) {
+      if (fsIcsCtrl.test(e.text))
+        throw bad(e.line, "control character");
+      let colon = -1, q = false;
+      for (let i = 0; i < e.text.length; i++) {
+        if (e.text[i] === '"') q = !q;
+        else if (e.text[i] === ":" && !q) {
+          colon = i; break;
+        }
+      }
+      if (colon < 0 || q)
+        throw bad(e.line, "no colon in property line");
+      const [head, headQ] =
+        fsIcsSplit(e.text.slice(0, colon), ";");
+      if (headQ)
+        throw bad(e.line, "unterminated quoted param");
+      let group = null, namePart = head[0];
+      const dot = head[0].indexOf(".");
+      if (dot >= 0) {
+        group = head[0].slice(0, dot);
+        namePart = head[0].slice(dot + 1);
+        if (!fsIcsName.test(group))
+          throw bad(e.line, "bad group name " + group);
+      }
+      const name = namePart.toUpperCase();
+      if (!fsIcsName.test(namePart))
+        throw bad(e.line, "bad property name "
+          + namePart);
+      const params = Object.create(null);
+      for (const part of head.slice(1)) {
+        const eq = part.indexOf("=");
+        if (eq < 0) {
+          if (!fsIcsName.test(part))
+            throw bad(e.line, "bad bare param " + part);
+          const bare = part.toUpperCase();
+          if (!("TYPE" in params))
+            params.TYPE = bare;
+          else if (Array.isArray(params.TYPE))
+            params.TYPE.push(bare);
+          else params.TYPE = [params.TYPE, bare];
+          continue;
+        }
+        const pn = part.slice(0, eq).toUpperCase();
+        if (!fsIcsName.test(part.slice(0, eq)))
+          throw bad(e.line, "bad param name " + pn);
+        const [vals, vq] =
+          fsIcsSplit(part.slice(eq + 1), ",");
+        if (vq)
+          throw bad(e.line, "unterminated quoted param");
+        const clean = vals.map((v) =>
+          v.length >= 2 && v[0] === '"'
+            && v[v.length - 1] === '"'
+            ? v.slice(1, -1) : v);
+        if (clean.some((v) => v.includes('"')))
+          throw bad(e.line, "bad quoted param value");
+        const val = clean.length === 1
+          ? clean[0] : clean;
+        if (pn in params)
+          throw bad(e.line, "duplicate param " + pn);
+        params[pn] = val;
+      }
+      const rawVal = e.text.slice(colon + 1);
+      if (name === "BEGIN" || name === "END") {
+        if (group || head.length > 1)
+          throw bad(e.line,
+            name + " takes no group or params");
+        if (rawVal.toUpperCase() !== "VCARD")
+          throw bad(e.line, name
+            + " component must be VCARD, got "
+            + rawVal);
+        if (name === "BEGIN") {
+          if (card)
+            throw bad(e.line, "nested BEGIN:VCARD");
+          if (cards.length >= maxCards)
+            throw bad(e.line, "over maxCards "
+              + maxCards + "; raise the cap");
+          card = { properties: [] };
+        } else {
+          if (!card)
+            throw bad(e.line,
+              "END:VCARD without open card");
+          finish(card);
+          cards.push(card);
+          card = null;
+        }
+        continue;
+      }
+      if (!card)
+        throw bad(e.line, "property outside VCARD");
+      if (propCount >= maxProperties)
+        throw bad(e.line, "over maxProperties "
+          + maxProperties + "; raise the cap");
+      propCount++;
+      const value = fsIcsUnescape(rawVal,
+        (m) => bad(e.line, m));
+      card.properties.push({ group, name, params,
+        value });
+    }
+    if (card)
+      throw bad(entries[entries.length - 1].line,
+        "unclosed VCARD");
+    return { path: norm, size: got.bytes.length,
+      cards, cardCount: cards.length,
+      propertyCount: propCount };
+  };
+  ctx.fsWriteVcard = (path, data, options = {}) => {
+    const face = "fsWriteVcard";
+    const [maxBytes, maxProperties, maxCards] =
+      fsVcardCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\r\n";
+    if (eol !== "\r\n" && eol !== "\n")
+      throw bad("lineEnding must be CRLF or LF");
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    let propCount = 0;
+    const paramText = (params) => {
+      if (params === undefined) return "";
+      if (!params || typeof params !== "object"
+          || Array.isArray(params))
+        throw bad("params must be an object");
+      let out = "";
+      for (const [k, v] of Object.entries(params)) {
+        if (!fsIcsName.test(k))
+          throw bad("bad param name " + k);
+        const vals = (Array.isArray(v) ? v : [v])
+          .map((item) => {
+            const s = scalar(item);
+            if (fsIcsCtrl.test(s) || s.includes('"'))
+              throw bad("bad param value for " + k);
+            return /[:;, ]/.test(s)
+              ? '"' + s + '"' : s;
+          });
+        out += ";" + k.toUpperCase() + "="
+          + vals.join(",");
+      }
+      return out;
+    };
+    const propLines = (props) => {
+      let list;
+      if (props === undefined) list = [];
+      else if (Array.isArray(props)) list = props;
+      else if (props && typeof props === "object") {
+        list = [];
+        for (const [key, v] of Object.entries(props))
+          for (const item of (Array.isArray(v)
+              ? v : [v]))
+            list.push({ name: key, value: item });
+      } else throw bad("properties must be an object"
+        + " or array of {group,name,params,value}");
+      const out = [];
+      for (const item of list) {
+        if (!item || typeof item !== "object"
+            || Array.isArray(item))
+          throw bad("property entries must be objects");
+        let { group, name } = item;
+        const { params, value } = item;
+        if (typeof name !== "string")
+          throw bad("bad property name " + name);
+        const dot = name.indexOf(".");
+        if (dot >= 0) {
+          if (group !== undefined && group !== null)
+            throw bad("group given twice for " + name);
+          group = name.slice(0, dot);
+          name = name.slice(dot + 1);
+        }
+        if (group !== undefined && group !== null
+            && (typeof group !== "string"
+              || !fsIcsName.test(group)))
+          throw bad("bad group name " + group);
+        if (!fsIcsName.test(name))
+          throw bad("bad property name " + name);
+        const upper = name.toUpperCase();
+        if (upper === "BEGIN" || upper === "END")
+          throw bad("BEGIN/END are structural");
+        const v = scalar(value);
+        if (fsIcsCtrl.test(v.replace(/[\r\n]/g, "")))
+          throw bad("value contains control character");
+        if (++propCount > maxProperties)
+          throw bad("over maxProperties "
+            + maxProperties + "; raise the cap");
+        out.push((group ? group + "." : "") + upper
+          + paramText(params) + ":"
+          + fsIcsEscape(v));
+      }
+      return out;
+    };
+    let cardList;
+    if (Array.isArray(data)) cardList = data;
+    else if (data && typeof data === "object"
+        && Array.isArray(data.cards))
+      cardList = data.cards;
+    else if (data && typeof data === "object")
+      cardList = [data];
+    else throw bad("data must be a card, array of"
+      + " cards, or read result {cards}");
+    if (cardList.length > maxCards)
+      throw bad("over maxCards " + maxCards
+        + "; raise the cap");
+    const lines = [];
+    for (const c of cardList) {
+      if (!c || typeof c !== "object"
+          || Array.isArray(c))
+        throw bad("cards must be objects");
+      lines.push("BEGIN:VCARD",
+        ...propLines(c.properties), "END:VCARD");
+    }
+    const foldLine = (line) => {
+      if (options.fold === false) return [line];
+      const bytes = new TextEncoder().encode(line);
+      if (bytes.length <= 75) return [line];
+      const out = [];
+      let start = 0, limit = 75;
+      while (start < bytes.length) {
+        let end = Math.min(start + limit,
+          bytes.length);
+        while (end < bytes.length
+            && (bytes[end] & 0xc0) === 0x80)
+          end--;
+        const chunk = new TextDecoder()
+          .decode(bytes.slice(start, end));
+        out.push((out.length ? " " : "") + chunk);
+        start = end; limit = 74;
+      }
+      return out;
+    };
+    const text = lines.length
+      ? lines.flatMap(foldLine).join(eol) + eol
+      : "";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, cardCount: cardList.length,
+      propertyCount: propCount, text };
+  };
+  // fsReadM3u/fsWriteM3u (cluster 94): M3U/M3U8
+  // playlist face. Serialize fully before any write.
+  const fsM3uCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxEntries", 10000)];
+  };
+  const fsM3uKey = /^[A-Za-z0-9_-]+$/;
+  const fsM3uAttrs = (s, bad) => {
+    const out = Object.create(null);
+    let i = 0;
+    while (i < s.length) {
+      while (i < s.length && (s[i] === " "
+          || s[i] === "\t")) i++;
+      if (i >= s.length) break;
+      const ks = i;
+      while (i < s.length && s[i] !== "="
+          && s[i] !== " " && s[i] !== "\t") i++;
+      const key = s.slice(ks, i);
+      if (!fsM3uKey.test(key) || s[i] !== "=")
+        throw bad("bad attribute " + key);
+      i++;
+      let val;
+      if (s[i] === '"') {
+        const vs = ++i;
+        while (i < s.length && s[i] !== '"') i++;
+        if (i >= s.length)
+          throw bad("unterminated attribute value");
+        val = s.slice(vs, i);
+        i++;
+        if (i < s.length && s[i] !== " "
+            && s[i] !== "\t")
+          throw bad("junk after attribute value");
+      } else {
+        const vs = i;
+        while (i < s.length && s[i] !== " "
+            && s[i] !== "\t") i++;
+        val = s.slice(vs, i);
+        if (val === "" || val.includes('"'))
+          throw bad("bad attribute value");
+      }
+      if (key in out)
+        throw bad("duplicate attribute " + key);
+      out[key] = val;
+    }
+    return out;
+  };
+  ctx.fsReadM3u = (path, options = {}) => {
+    const face = "fsReadM3u";
+    const [maxBytes, maxEntries] =
+      fsM3uCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    let extended = false, seenAny = false;
+    let headerAttributes = Object.create(null);
+    const entries = [];
+    let pending = null;
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let ln = 0; ln < raw.length; ln++) {
+      const line = raw[ln].trim();
+      if (line === "") continue;
+      if (fsIcsCtrl.test(line))
+        throw bad(ln + 1, "control character");
+      const isHeader = line === "#EXTM3U"
+        || line.startsWith("#EXTM3U ")
+        || line.startsWith("#EXTM3U\t");
+      if (isHeader) {
+        if (seenAny)
+          throw bad(ln + 1,
+            "#EXTM3U must be the first line");
+        seenAny = true;
+        extended = true;
+        headerAttributes = fsM3uAttrs(
+          line.slice(7), (m) => bad(ln + 1, m));
+        continue;
+      }
+      seenAny = true;
+      if (line.startsWith("#EXTINF:")) {
+        if (pending && pending.extinf)
+          throw bad(ln + 1,
+            "#EXTINF without a location");
+        const rest = line.slice(8);
+        let comma = -1, q = false;
+        for (let i = 0; i < rest.length; i++) {
+          if (rest[i] === '"') q = !q;
+          else if (rest[i] === "," && !q) {
+            comma = i; break;
+          }
+        }
+        if (comma < 0 || q)
+          throw bad(ln + 1,
+            "#EXTINF needs duration,title");
+        const head = rest.slice(0, comma).trim();
+        const sp = head.search(/[ \t]/);
+        const durText = sp < 0 ? head
+          : head.slice(0, sp);
+        if (!/^-?[0-9]+(\.[0-9]+)?$/.test(durText))
+          throw bad(ln + 1,
+            "bad #EXTINF duration " + durText);
+        const duration = Number(durText);
+        if (!(duration === -1 || duration >= 0))
+          throw bad(ln + 1,
+            "#EXTINF duration must be -1 or >= 0");
+        const attributes = sp < 0
+          ? Object.create(null)
+          : fsM3uAttrs(head.slice(sp),
+              (m) => bad(ln + 1, m));
+        pending = { extinf: true, duration,
+          title: rest.slice(comma + 1), attributes,
+          directives: pending
+            ? pending.directives : [],
+          line: ln + 1 };
+        continue;
+      }
+      if (line.startsWith("#EXT")) {
+        if (!/^#EXT[A-Z0-9-]/.test(line))
+          throw bad(ln + 1, "bad directive");
+        if (!pending)
+          pending = { extinf: false,
+            directives: [], line: ln + 1 };
+        pending.directives.push(line);
+        continue;
+      }
+      if (line.startsWith("#")) continue;
+      if (entries.length >= maxEntries)
+        throw bad(ln + 1, "over maxEntries "
+          + maxEntries + "; raise the cap");
+      const relative = !line.startsWith("/")
+        && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(line);
+      entries.push({
+        location: line,
+        duration: pending && pending.extinf
+          ? pending.duration : null,
+        title: pending && pending.extinf
+          ? pending.title : null,
+        attributes: pending && pending.extinf
+          ? pending.attributes
+          : Object.create(null),
+        directives: pending
+          ? pending.directives : [],
+        relative,
+      });
+      pending = null;
+    }
+    if (pending)
+      throw bad(pending.line, pending.extinf
+        ? "#EXTINF without a location"
+        : "directive without a location");
+    return { path: norm, size: got.bytes.length,
+      extended, headerAttributes, entries,
+      entryCount: entries.length };
+  };
+  ctx.fsWriteM3u = (path, data, options = {}) => {
+    const face = "fsWriteM3u";
+    const [maxBytes, maxEntries] =
+      fsM3uCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    let list, headerAttributes = {};
+    let extended = options.extended;
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object"
+        && Array.isArray(data.entries)) {
+      list = data.entries;
+      headerAttributes = data.headerAttributes ?? {};
+      if (extended === undefined)
+        extended = data.extended;
+    } else throw bad("data must be an entry array"
+      + " or {entries,extended?,headerAttributes?}");
+    if (extended === undefined) extended = true;
+    if (typeof extended !== "boolean")
+      throw bad("extended must be a boolean");
+    if (list.length > maxEntries)
+      throw bad("over maxEntries " + maxEntries
+        + "; raise the cap");
+    const clean = (v, what) => {
+      if (typeof v !== "string" || v === ""
+          || fsIcsCtrl.test(v)
+          || v.includes("\n") || v.includes("\r"))
+        throw bad(what + " must be a non-empty"
+          + " string without control characters");
+      return v;
+    };
+    const attrText = (attrs) => {
+      if (attrs === undefined) return "";
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad("attributes must be an object");
+      let out = "";
+      for (const [k, v] of Object.entries(attrs)) {
+        if (!fsM3uKey.test(k))
+          throw bad("bad attribute name " + k);
+        let s;
+        if (v === null) s = "";
+        else if (typeof v === "string") s = v;
+        else if (typeof v === "boolean"
+            || (typeof v === "number"
+                && Number.isFinite(v)))
+          s = String(v);
+        else throw bad("attribute values must be"
+          + " string, finite number, boolean, null");
+        if (fsIcsCtrl.test(s) || s.includes('"')
+            || s.includes("\n") || s.includes("\r"))
+          throw bad("bad attribute value for " + k);
+        out += " " + k + '="' + s + '"';
+      }
+      return out;
+    };
+    const headAttrs = attrText(headerAttributes);
+    if (!extended && headAttrs !== "")
+      throw bad("headerAttributes need extended");
+    const lines = extended
+      ? ["#EXTM3U" + headAttrs] : [];
+    for (const item of list) {
+      const e = typeof item === "string"
+        ? { location: item } : item;
+      if (!e || typeof e !== "object"
+          || Array.isArray(e))
+        throw bad("entries must be strings or"
+          + " {location,duration?,title?,"
+          + "attributes?,directives?}");
+      const location = clean(e.location, "location");
+      if (location.startsWith("#"))
+        throw bad("location must not start with #");
+      const attrs = attrText(e.attributes);
+      const directives = e.directives ?? [];
+      if (!Array.isArray(directives))
+        throw bad("directives must be an array");
+      for (const d of directives) {
+        clean(d, "directive");
+        if (!/^#EXT[A-Z0-9-]/.test(d)
+            || d.startsWith("#EXTM3U")
+            || d.startsWith("#EXTINF"))
+          throw bad("directive must be a raw"
+            + " #EXT... line, got " + d);
+      }
+      let duration = e.duration;
+      const title = e.title;
+      if (title !== undefined && title !== null
+          && (typeof title !== "string"
+            || fsIcsCtrl.test(title)
+            || title.includes("\n")
+            || title.includes("\r")))
+        throw bad("title must be a string without"
+          + " control characters");
+      if (duration !== undefined
+          && duration !== null
+          && !(typeof duration === "number"
+            && Number.isFinite(duration)
+            && (duration === -1 || duration >= 0)))
+        throw bad("duration must be -1 or a"
+          + " finite number >= 0");
+      const hasMeta = attrs !== ""
+        || directives.length > 0
+        || (title !== undefined && title !== null)
+        || (duration !== undefined
+            && duration !== null);
+      if (hasMeta && !extended)
+        throw bad("entry metadata needs extended");
+      if (extended && (hasMeta
+          || directives.length > 0)) {
+        for (const d of directives) lines.push(d);
+        if (attrs !== ""
+            || (title !== undefined
+                && title !== null)
+            || (duration !== undefined
+                && duration !== null)) {
+          if (duration === undefined
+              || duration === null) duration = -1;
+          lines.push("#EXTINF:" + duration + attrs
+            + "," + (title ?? ""));
+        }
+      }
+      lines.push(location);
+    }
+    const text = lines.length
+      ? lines.join(eol) + eol : "";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, entryCount: list.length, text };
+  };
+  // fsReadSrt/fsWriteSrt (cluster 95): SRT subtitle
+  // face. Serialize fully before any write.
+  const fsSrtCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxCues", 10000)];
+  };
+  const fsSrtTimeRe =
+    /^(\d+):([0-5]\d):([0-5]\d)[,.](\d{3})$/;
+  const fsSrtParseTime = (s) => {
+    const m = fsSrtTimeRe.exec(s);
+    if (!m) return null;
+    const ms = ((Number(m[1]) * 60
+      + Number(m[2])) * 60 + Number(m[3])) * 1000
+      + Number(m[4]);
+    return Number.isSafeInteger(ms) ? ms : null;
+  };
+  const fsSrtFmtTime = (ms) => {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const h = Math.floor(ms / 3600000);
+    const mi = Math.floor(ms / 60000) %% 60;
+    const se = Math.floor(ms / 1000) %% 60;
+    return p2(h) + ":" + p2(mi) + ":" + p2(se) + ","
+      + String(ms %% 1000).padStart(3, "0");
+  };
+  const fsSrtCoordRe = /(?:^|\s)X1:(\d+)\s+X2:(\d+)\s+Y1:(\d+)\s+Y2:(\d+)(?:\s|$)/;
+  ctx.fsReadSrt = (path, options = {}) => {
+    const face = "fsReadSrt";
+    const [maxBytes, maxCues] =
+      fsSrtCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const raw = text.split(/\r\n|\r|\n/);
+    const cues = [];
+    let i = 0;
+    while (i < raw.length) {
+      while (i < raw.length
+          && raw[i].trim() === "") i++;
+      if (i >= raw.length) break;
+      const blockLine = i + 1;
+      if (cues.length >= maxCues)
+        throw bad(blockLine, "over maxCues "
+          + maxCues + "; raise the cap");
+      let index = cues.length + 1;
+      if (/^\d+$/.test(raw[i].trim())) {
+        index = Number(raw[i].trim());
+        if (!(index > 0)
+            || !Number.isSafeInteger(index))
+          throw bad(i + 1,
+            "cue index must be a positive integer");
+        i++;
+        if (i >= raw.length
+            || raw[i].trim() === "")
+          throw bad(blockLine,
+            "cue index without a timing line");
+      }
+      const timingLine = i + 1;
+      const timing = raw[i].trim();
+      if (fsIcsCtrl.test(timing))
+        throw bad(timingLine, "control character");
+      const tm = /^(\S+)\s+-->\s+(\S+)(?:\s+(.*?))?$/
+        .exec(timing);
+      if (!tm)
+        throw bad(timingLine,
+          "expected HH:MM:SS,mmm --> HH:MM:SS,mmm");
+      const startMs = fsSrtParseTime(tm[1]);
+      const endMs = fsSrtParseTime(tm[2]);
+      if (startMs === null || endMs === null)
+        throw bad(timingLine,
+          "bad cue timestamp " + tm[1] + " --> "
+          + tm[2]);
+      if (!(endMs > startMs))
+        throw bad(timingLine,
+          "cue end must be after start");
+      const settings = tm[3] ? tm[3].trim() : null;
+      let coordinates = null;
+      if (settings && /(?:^|\s)X1:/.test(settings)) {
+        const cm = fsSrtCoordRe.exec(settings);
+        if (!cm)
+          throw bad(timingLine,
+            "coordinates must be X1:n X2:n Y1:n Y2:n");
+        coordinates = { x1: Number(cm[1]),
+          x2: Number(cm[2]), y1: Number(cm[3]),
+          y2: Number(cm[4]) };
+      }
+      i++;
+      const lines = [];
+      while (i < raw.length
+          && raw[i].trim() !== "") {
+        if (fsIcsCtrl.test(raw[i]))
+          throw bad(i + 1, "control character");
+        lines.push(raw[i]);
+        i++;
+      }
+      if (lines.length === 0)
+        throw bad(timingLine, "cue without text");
+      cues.push({ index, startMs, endMs,
+        start: fsSrtFmtTime(startMs),
+        end: fsSrtFmtTime(endMs),
+        text: lines.join("\n"), lines, settings,
+        coordinates });
+    }
+    return { path: norm, size: got.bytes.length,
+      cues, cueCount: cues.length };
+  };
+  ctx.fsWriteSrt = (path, data, options = {}) => {
+    const face = "fsWriteSrt";
+    const [maxBytes, maxCues] =
+      fsSrtCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\r\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    let list;
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object"
+        && Array.isArray(data.cues))
+      list = data.cues;
+    else throw bad("data must be a cue array"
+      + " or {cues}");
+    if (list.length > maxCues)
+      throw bad("over maxCues " + maxCues
+        + "; raise the cap");
+    const timeOf = (cue, msName, strName) => {
+      let ms = null;
+      if (cue[msName] !== undefined
+          && cue[msName] !== null) {
+        if (!(Number.isInteger(cue[msName])
+            && cue[msName] >= 0))
+          throw bad(msName
+            + " must be an integer >= 0");
+        ms = cue[msName];
+      }
+      if (cue[strName] !== undefined
+          && cue[strName] !== null) {
+        if (typeof cue[strName] !== "string")
+          throw bad(strName
+            + " must be a timestamp string");
+        const parsed =
+          fsSrtParseTime(cue[strName].trim());
+        if (parsed === null)
+          throw bad("bad " + strName
+            + " timestamp " + cue[strName]);
+        if (ms !== null && ms !== parsed)
+          throw bad(msName + " and " + strName
+            + " disagree");
+        ms = parsed;
+      }
+      if (ms === null)
+        throw bad("cue needs " + msName
+          + " or " + strName);
+      return ms;
+    };
+    const blocks = [];
+    list.forEach((cue, n) => {
+      if (!cue || typeof cue !== "object"
+          || Array.isArray(cue))
+        throw bad("cues must be objects"
+          + " {startMs|start,endMs|end,text|lines}");
+      const startMs = timeOf(cue, "startMs", "start");
+      const endMs = timeOf(cue, "endMs", "end");
+      if (!(endMs > startMs))
+        throw bad("cue end must be after start");
+      let lines = null;
+      if (cue.lines !== undefined
+          && cue.lines !== null) {
+        if (!Array.isArray(cue.lines)
+            || cue.lines.some(
+              (l) => typeof l !== "string"))
+          throw bad("lines must be an array"
+            + " of strings");
+        lines = cue.lines;
+      }
+      if (cue.text !== undefined
+          && cue.text !== null) {
+        if (typeof cue.text !== "string")
+          throw bad("text must be a string");
+        const split = cue.text.split(/\r\n|\r|\n/);
+        if (lines !== null
+            && lines.join("\n") !== split.join("\n"))
+          throw bad("text and lines disagree");
+        lines = split;
+      }
+      if (lines === null || lines.length === 0)
+        throw bad("cue needs text or lines");
+      for (const l of lines)
+        if (l.trim() === "" || fsIcsCtrl.test(l))
+          throw bad("cue text lines must be"
+            + " non-blank without control"
+            + " characters");
+      let settings = null;
+      if (cue.settings !== undefined
+          && cue.settings !== null) {
+        if (typeof cue.settings !== "string"
+            || fsIcsCtrl.test(cue.settings)
+            || cue.settings.includes("\n")
+            || cue.settings.includes("\r"))
+          throw bad("settings must be a string"
+            + " without control characters");
+        settings = cue.settings.trim() || null;
+      }
+      if (cue.coordinates !== undefined
+          && cue.coordinates !== null) {
+        const c = cue.coordinates;
+        if (!c || typeof c !== "object"
+            || Array.isArray(c)
+            || ["x1", "x2", "y1", "y2"].some(
+              (k) => !(Number.isInteger(c[k])
+                && c[k] >= 0)))
+          throw bad("coordinates must be"
+            + " {x1,x2,y1,y2} integers >= 0");
+        const coord = "X1:" + c.x1 + " X2:" + c.x2
+          + " Y1:" + c.y1 + " Y2:" + c.y2;
+        if (settings
+            && /(?:^|\s)X1:/.test(settings)) {
+          const cm = fsSrtCoordRe.exec(settings);
+          if (!cm || Number(cm[1]) !== c.x1
+              || Number(cm[2]) !== c.x2
+              || Number(cm[3]) !== c.y1
+              || Number(cm[4]) !== c.y2)
+            throw bad("settings coordinates"
+              + " disagree with coordinates");
+        } else settings = settings
+          ? settings + " " + coord : coord;
+      }
+      blocks.push([String(n + 1),
+        fsSrtFmtTime(startMs) + " --> "
+          + fsSrtFmtTime(endMs)
+          + (settings ? " " + settings : ""),
+        ...lines].join(eol));
+    });
+    const text = blocks.length
+      ? blocks.join(eol + eol) + eol + eol : "";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, cueCount: list.length, text };
+  };
+  // fsReadVtt/fsWriteVtt (cluster 96): WebVTT subtitle
+  // face. Serialize fully before any write.
+  const fsVttCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxCues", 10000),
+      cap("maxBlocks", 10000)];
+  };
+  const fsVttParseTime = (s) => {
+    let m = /^(\d+):([0-5]\d):([0-5]\d)\.(\d{3})$/
+      .exec(s);
+    let ms = null;
+    if (m) ms = ((Number(m[1]) * 60
+      + Number(m[2])) * 60 + Number(m[3])) * 1000
+      + Number(m[4]);
+    else {
+      m = /^(\d{2,}):([0-5]\d)\.(\d{3})$/.exec(s);
+      if (m) ms = (Number(m[1]) * 60
+        + Number(m[2])) * 1000 + Number(m[3]);
+    }
+    return ms !== null && Number.isSafeInteger(ms)
+      ? ms : null;
+  };
+  const fsVttFmtTime = (ms) => {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const totalSec = Math.floor(ms / 1000);
+    const frac = String(ms - totalSec * 1000)
+      .padStart(3, "0");
+    const se = totalSec - Math.floor(totalSec / 60) * 60;
+    const totalMin = Math.floor(totalSec / 60);
+    if (totalMin < 60)
+      return p2(totalMin) + ":" + p2(se) + "." + frac;
+    const h = Math.floor(totalMin / 60);
+    const mi = totalMin - h * 60;
+    return p2(h) + ":" + p2(mi) + ":" + p2(se)
+      + "." + frac;
+  };
+  ctx.fsReadVtt = (path, options = {}) => {
+    const face = "fsReadVtt";
+    const [maxBytes, maxCues, maxBlocks] =
+      fsVttCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const raw = text.split(/\r\n|\r|\n/);
+    if (raw.length === 0
+        || !(raw[0] === "WEBVTT"
+          || raw[0].startsWith("WEBVTT ")
+          || raw[0].startsWith("WEBVTT\t")))
+      throw bad(1, "missing WEBVTT signature");
+    if (fsIcsCtrl.test(raw[0]))
+      throw bad(1, "control character");
+    const header = raw[0].length > 6
+      ? raw[0].slice(7) : null;
+    const notes = [], styles = [], regions = [];
+    const cues = [];
+    let blockCount = 0;
+    let i = 1;
+    while (i < raw.length) {
+      while (i < raw.length
+          && raw[i].trim() === "") i++;
+      if (i >= raw.length) break;
+      const blockLine = i + 1;
+      blockCount++;
+      if (blockCount > maxBlocks)
+        throw bad(blockLine, "over maxBlocks "
+          + maxBlocks + "; raise the cap");
+      const block = [];
+      while (i < raw.length
+          && raw[i].trim() !== "") {
+        if (fsIcsCtrl.test(raw[i]))
+          throw bad(i + 1, "control character");
+        block.push(raw[i]);
+        i++;
+      }
+      const first = block[0];
+      if (first === "NOTE"
+          || first.startsWith("NOTE ")
+          || first.startsWith("NOTE\t")) {
+        notes.push(block.join("\n"));
+        continue;
+      }
+      if (first === "STYLE") {
+        styles.push(block.slice(1).join("\n"));
+        continue;
+      }
+      if (first === "REGION") {
+        regions.push(block.slice(1).join("\n"));
+        continue;
+      }
+      if (cues.length >= maxCues)
+        throw bad(blockLine, "over maxCues "
+          + maxCues + "; raise the cap");
+      let id = null;
+      let tIdx = 0;
+      if (!first.includes("-->")) {
+        id = first;
+        tIdx = 1;
+        if (block.length < 2)
+          throw bad(blockLine,
+            "cue id without a timing line");
+      }
+      const timingLine = blockLine + tIdx;
+      const tm = /^(\S+)\s+-->\s+(\S+)(?:\s+(.*?))?$/
+        .exec(block[tIdx].trim());
+      if (!tm)
+        throw bad(timingLine,
+          "expected [HH:]MM:SS.mmm --> "
+          + "[HH:]MM:SS.mmm");
+      const startMs = fsVttParseTime(tm[1]);
+      const endMs = fsVttParseTime(tm[2]);
+      if (startMs === null || endMs === null)
+        throw bad(timingLine,
+          "bad cue timestamp " + tm[1] + " --> "
+          + tm[2]);
+      if (!(endMs > startMs))
+        throw bad(timingLine,
+          "cue end must be after start");
+      const lines = block.slice(tIdx + 1);
+      if (lines.length === 0)
+        throw bad(timingLine, "cue without text");
+      cues.push({ id, startMs, endMs,
+        start: fsVttFmtTime(startMs),
+        end: fsVttFmtTime(endMs),
+        text: lines.join("\n"), lines,
+        settings: tm[3] ? tm[3].trim() : null });
+    }
+    return { path: norm, size: got.bytes.length,
+      header, notes, styles, regions, cues,
+      cueCount: cues.length, blockCount };
+  };
+  ctx.fsWriteVtt = (path, data, options = {}) => {
+    const face = "fsWriteVtt";
+    const [maxBytes, maxCues, maxBlocks] =
+      fsVttCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    let list, header = null;
+    let notes = [], styles = [], regions = [];
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object"
+        && Array.isArray(data.cues)) {
+      list = data.cues;
+      header = data.header ?? null;
+      notes = data.notes ?? [];
+      styles = data.styles ?? [];
+      regions = data.regions ?? [];
+    } else throw bad("data must be a cue array"
+      + " or {cues}");
+    if (header !== null
+        && (typeof header !== "string"
+          || fsIcsCtrl.test(header)
+          || header.includes("\n")
+          || header.includes("\r")))
+      throw bad("header must be a string without"
+        + " control characters");
+    const rawBlocks = (name, arr, keyword) => {
+      if (!Array.isArray(arr)
+          || arr.some((b) => typeof b !== "string"))
+        throw bad(name + " must be an array"
+          + " of strings");
+      return arr.map((b) => {
+        if (b === "" && keyword !== "NOTE")
+          return keyword;
+        const lines = b.split(/\r\n|\r|\n/);
+        if (lines.some((l) => l.trim() === ""
+            || fsIcsCtrl.test(l)))
+          throw bad(name + " blocks must have"
+            + " non-blank lines without control"
+            + " characters");
+        if (keyword === "NOTE") {
+          if (!(lines[0] === "NOTE"
+              || lines[0].startsWith("NOTE ")
+              || lines[0].startsWith("NOTE\t")))
+            throw bad("notes blocks must start"
+              + " with NOTE");
+          return lines.join(eol);
+        }
+        return keyword + eol + lines.join(eol);
+      });
+    };
+    const noteBlocks = rawBlocks("notes", notes,
+      "NOTE");
+    const styleBlocks = rawBlocks("styles", styles,
+      "STYLE");
+    const regionBlocks = rawBlocks("regions",
+      regions, "REGION");
+    if (list.length > maxCues)
+      throw bad("over maxCues " + maxCues
+        + "; raise the cap");
+    const blockCount = noteBlocks.length
+      + styleBlocks.length + regionBlocks.length
+      + list.length;
+    if (blockCount > maxBlocks)
+      throw bad("over maxBlocks " + maxBlocks
+        + "; raise the cap");
+    const timeOf = (cue, msName, strName) => {
+      let ms = null;
+      if (cue[msName] !== undefined
+          && cue[msName] !== null) {
+        if (!(Number.isInteger(cue[msName])
+            && cue[msName] >= 0))
+          throw bad(msName
+            + " must be an integer >= 0");
+        ms = cue[msName];
+      }
+      if (cue[strName] !== undefined
+          && cue[strName] !== null) {
+        if (typeof cue[strName] !== "string")
+          throw bad(strName
+            + " must be a timestamp string");
+        const parsed =
+          fsVttParseTime(cue[strName].trim());
+        if (parsed === null)
+          throw bad("bad " + strName
+            + " timestamp " + cue[strName]);
+        if (ms !== null && ms !== parsed)
+          throw bad(msName + " and " + strName
+            + " disagree");
+        ms = parsed;
+      }
+      if (ms === null)
+        throw bad("cue needs " + msName
+          + " or " + strName);
+      return ms;
+    };
+    const cueBlocks = list.map((cue) => {
+      if (!cue || typeof cue !== "object"
+          || Array.isArray(cue))
+        throw bad("cues must be objects"
+          + " {id?,startMs|start,endMs|end,"
+          + "text|lines}");
+      const startMs = timeOf(cue, "startMs", "start");
+      const endMs = timeOf(cue, "endMs", "end");
+      if (!(endMs > startMs))
+        throw bad("cue end must be after start");
+      let id = null;
+      if (cue.id !== undefined && cue.id !== null) {
+        if (typeof cue.id !== "string"
+            || cue.id.trim() === ""
+            || cue.id.includes("-->")
+            || fsIcsCtrl.test(cue.id)
+            || cue.id.includes("\n")
+            || cue.id.includes("\r"))
+          throw bad("cue id must be a non-empty"
+            + " string without --> or control"
+            + " characters");
+        id = cue.id;
+      }
+      let lines = null;
+      if (cue.lines !== undefined
+          && cue.lines !== null) {
+        if (!Array.isArray(cue.lines)
+            || cue.lines.some(
+              (l) => typeof l !== "string"))
+          throw bad("lines must be an array"
+            + " of strings");
+        lines = cue.lines;
+      }
+      if (cue.text !== undefined
+          && cue.text !== null) {
+        if (typeof cue.text !== "string")
+          throw bad("text must be a string");
+        const split = cue.text.split(/\r\n|\r|\n/);
+        if (lines !== null
+            && lines.join("\n") !== split.join("\n"))
+          throw bad("text and lines disagree");
+        lines = split;
+      }
+      if (lines === null || lines.length === 0)
+        throw bad("cue needs text or lines");
+      for (const l of lines)
+        if (l.trim() === "" || fsIcsCtrl.test(l))
+          throw bad("cue text lines must be"
+            + " non-blank without control"
+            + " characters");
+      let settings = null;
+      if (cue.settings !== undefined
+          && cue.settings !== null) {
+        if (typeof cue.settings !== "string"
+            || fsIcsCtrl.test(cue.settings)
+            || cue.settings.includes("\n")
+            || cue.settings.includes("\r"))
+          throw bad("settings must be a string"
+            + " without control characters");
+        settings = cue.settings.trim() || null;
+      }
+      const head = [];
+      if (id !== null) head.push(id);
+      head.push(fsVttFmtTime(startMs) + " --> "
+        + fsVttFmtTime(endMs)
+        + (settings ? " " + settings : ""));
+      return head.concat(lines).join(eol);
+    });
+    const blocks = ["WEBVTT"
+      + (header ? " " + header : "")]
+      .concat(noteBlocks, styleBlocks,
+        regionBlocks, cueBlocks);
+    const text = blocks.join(eol + eol) + eol;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, cueCount: list.length,
+      blockCount, text };
+  };
+  // fsReadAss/fsWriteAss (cluster 97): ASS/SSA
+  // subtitle face. Serialize fully before any write.
+  const fsAssCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxEvents", 10000),
+      cap("maxStyles", 10000)];
+  };
+  const fsAssParseTime = (s) => {
+    const m = /^(\d+):([0-5]\d):([0-5]\d)\.(\d{2})$/
+      .exec(s);
+    if (!m) return null;
+    const ms = ((Number(m[1]) * 60
+      + Number(m[2])) * 60 + Number(m[3])) * 1000
+      + Number(m[4]) * 10;
+    return Number.isSafeInteger(ms) ? ms : null;
+  };
+  const fsAssFmtTime = (ms) => {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const totalSec = Math.floor(ms / 1000);
+    const cs = Math.floor((ms - totalSec * 1000) / 10);
+    const se = totalSec - Math.floor(totalSec / 60) * 60;
+    const totalMin = Math.floor(totalSec / 60);
+    const mi = totalMin - Math.floor(totalMin / 60) * 60;
+    const h = Math.floor(totalMin / 60);
+    return h + ":" + p2(mi) + ":" + p2(se)
+      + "." + p2(cs);
+  };
+  const fsAssSplit = (s, n) => {
+    const parts = s.split(",");
+    if (parts.length < n) return null;
+    if (parts.length > n)
+      return parts.slice(0, n - 1)
+        .concat([parts.slice(n - 1).join(",")]);
+    return parts;
+  };
+  const fsAssStyleFormat = ["Name", "Fontname",
+    "Fontsize", "PrimaryColour", "SecondaryColour",
+    "OutlineColour", "BackColour", "Bold", "Italic",
+    "Underline", "StrikeOut", "ScaleX", "ScaleY",
+    "Spacing", "Angle", "BorderStyle", "Outline",
+    "Shadow", "Alignment", "MarginL", "MarginR",
+    "MarginV", "Encoding"];
+  const fsAssEventFormat = ["Layer", "Start", "End",
+    "Style", "Name", "MarginL", "MarginR", "MarginV",
+    "Effect", "Text"];
+  ctx.fsReadAss = (path, options = {}) => {
+    const face = "fsReadAss";
+    const [maxBytes, maxEvents, maxStyles] =
+      fsAssCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const scriptInfo = [];
+    const info = {};
+    const styles = [];
+    const events = [];
+    const extraSections = [];
+    let styleFormat = null;
+    let eventFormat = null;
+    let section = null;
+    let extra = null;
+    const seen = new Set();
+    const parseFormat = (lineNo, rest, what) => {
+      const names = rest.split(",")
+        .map((s) => s.trim());
+      if (names.some((s) => s === ""))
+        throw bad(lineNo, what
+          + " Format has an empty field name");
+      const lower = names.map((s) => s.toLowerCase());
+      if (new Set(lower).size !== lower.length)
+        throw bad(lineNo, what
+          + " Format repeats a field name");
+      return names;
+    };
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < raw.length; i++) {
+      const lineNo = i + 1;
+      const line = raw[i];
+      if (fsIcsCtrl.test(line))
+        throw bad(lineNo, "control character");
+      const trimmed = line.trim();
+      if (trimmed === "" || trimmed.startsWith(";"))
+        continue;
+      const sec = /^\[(.+)\]$/.exec(trimmed);
+      if (sec) {
+        const name = sec[1].trim();
+        const lower = name.toLowerCase();
+        extra = null;
+        if (lower === "script info"
+            || lower === "v4+ styles"
+            || lower === "v4 styles"
+            || lower === "events") {
+          const key = lower === "v4 styles"
+            ? "v4+ styles" : lower;
+          if (seen.has(key))
+            throw bad(lineNo,
+              "duplicate section [" + name + "]");
+          seen.add(key);
+          section = key;
+        } else {
+          section = "extra";
+          extra = { name, lines: [] };
+          extraSections.push(extra);
+        }
+        continue;
+      }
+      if (section === null)
+        throw bad(lineNo,
+          "content before first section header");
+      if (section === "extra") {
+        extra.lines.push(line);
+        continue;
+      }
+      if (section === "script info") {
+        const colon = line.indexOf(":");
+        if (colon < 0)
+          throw bad(lineNo,
+            "Script Info line needs Key: Value");
+        const key = line.slice(0, colon).trim();
+        if (key === "")
+          throw bad(lineNo, "empty Script Info key");
+        const value = line.slice(colon + 1).trim();
+        scriptInfo.push({ key, value });
+        const lk = key.toLowerCase();
+        if (lk in info) {
+          if (Array.isArray(info[lk]))
+            info[lk].push(value);
+          else info[lk] = [info[lk], value];
+        } else info[lk] = value;
+        continue;
+      }
+      const colon = line.indexOf(":");
+      if (colon < 0)
+        throw bad(lineNo, "expected Key: fields");
+      const key = line.slice(0, colon).trim()
+        .toLowerCase();
+      const rest = line.slice(colon + 1);
+      if (section === "v4+ styles") {
+        if (key === "format") {
+          if (styleFormat !== null)
+            throw bad(lineNo, "duplicate Styles Format");
+          styleFormat = parseFormat(lineNo, rest,
+            "Styles");
+          continue;
+        }
+        if (key !== "style")
+          throw bad(lineNo,
+            "Styles line must be Format or Style");
+        if (styleFormat === null)
+          throw bad(lineNo,
+            "Style before Styles Format");
+        if (styles.length >= maxStyles)
+          throw bad(lineNo, "over maxStyles "
+            + maxStyles + "; raise the cap");
+        const fields = fsAssSplit(rest,
+          styleFormat.length);
+        if (fields === null)
+          throw bad(lineNo, "Style has fewer fields"
+            + " than Format");
+        const style = {};
+        styleFormat.forEach((name, j) => {
+          style[name.toLowerCase()] =
+            fields[j].trim();
+        });
+        styles.push(style);
+        continue;
+      }
+      if (key === "format") {
+        if (eventFormat !== null)
+          throw bad(lineNo, "duplicate Events Format");
+        eventFormat = parseFormat(lineNo, rest,
+          "Events");
+        const lower = eventFormat
+          .map((s) => s.toLowerCase());
+        if (!lower.includes("start")
+            || !lower.includes("end"))
+          throw bad(lineNo,
+            "Events Format needs Start and End");
+        continue;
+      }
+      if (key !== "dialogue" && key !== "comment")
+        throw bad(lineNo,
+          "Events line must be Format, Dialogue"
+          + " or Comment");
+      if (eventFormat === null)
+        throw bad(lineNo, "event before Events Format");
+      if (events.length >= maxEvents)
+        throw bad(lineNo, "over maxEvents "
+          + maxEvents + "; raise the cap");
+      const fields = fsAssSplit(rest,
+        eventFormat.length);
+      if (fields === null)
+        throw bad(lineNo, "event has fewer fields"
+          + " than Format");
+      const event = { kind: key === "dialogue"
+        ? "Dialogue" : "Comment" };
+      eventFormat.forEach((name, j) => {
+        const lk = name.toLowerCase();
+        event[lk] = lk === "text" ? fields[j]
+          : fields[j].trim();
+      });
+      const startMs = fsAssParseTime(event.start);
+      const endMs = fsAssParseTime(event.end);
+      if (startMs === null || endMs === null)
+        throw bad(lineNo, "bad event time "
+          + event.start + " --> " + event.end);
+      if (!(endMs > startMs))
+        throw bad(lineNo,
+          "event end must be after start");
+      event.startMs = startMs;
+      event.endMs = endMs;
+      event.start = fsAssFmtTime(startMs);
+      event.end = fsAssFmtTime(endMs);
+      if (event.text === undefined) event.text = null;
+      events.push(event);
+    }
+    if (section === null)
+      throw bad(1, "no section header");
+    return { path: norm, size: got.bytes.length,
+      scriptInfo, info, styles, styleFormat,
+      events, eventFormat, extraSections,
+      sectionCount: seen.size + extraSections.length,
+      styleCount: styles.length,
+      eventCount: events.length };
+  };
+  ctx.fsWriteAss = (path, data, options = {}) => {
+    const face = "fsWriteAss";
+    const [maxBytes, maxEvents, maxStyles] =
+      fsAssCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\r\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    let obj;
+    if (Array.isArray(data)) obj = { events: data };
+    else if (data && typeof data === "object")
+      obj = data;
+    else throw bad("data must be an event array"
+      + " or {events}");
+    const events = obj.events ?? [];
+    const styles = obj.styles ?? [];
+    if (!Array.isArray(events))
+      throw bad("events must be an array");
+    if (!Array.isArray(styles))
+      throw bad("styles must be an array");
+    if (events.length > maxEvents)
+      throw bad("over maxEvents " + maxEvents
+        + "; raise the cap");
+    if (styles.length > maxStyles)
+      throw bad("over maxStyles " + maxStyles
+        + "; raise the cap");
+    const checkFormat = (fmt, dflt, what) => {
+      const names = fmt ?? dflt;
+      if (!Array.isArray(names) || names.length === 0
+          || names.some((s) => typeof s !== "string"
+            || s.trim() === "" || s.includes(",")
+            || fsIcsCtrl.test(s)))
+        throw bad(what + " format must be field names");
+      const clean = names.map((s) => s.trim());
+      const lower = clean.map((s) => s.toLowerCase());
+      if (new Set(lower).size !== lower.length)
+        throw bad(what + " format repeats a field");
+      return clean;
+    };
+    const styleFormat = checkFormat(obj.styleFormat,
+      fsAssStyleFormat, "style");
+    const eventFormat = checkFormat(obj.eventFormat,
+      fsAssEventFormat, "event");
+    const eventLower = eventFormat
+      .map((s) => s.toLowerCase());
+    if (!eventLower.includes("start")
+        || !eventLower.includes("end"))
+      throw bad("event format needs Start and End");
+    const cleanValue = (v, what, last) => {
+      if (v === undefined || v === null) return "";
+      if (typeof v === "number"
+          || typeof v === "boolean") v = String(v);
+      if (typeof v !== "string"
+          || fsIcsCtrl.test(v)
+          || v.includes("\n") || v.includes("\r"))
+        throw bad(what + " must be a string without"
+          + " control characters or newlines");
+      if (!last && v.includes(","))
+        throw bad(what + " must not contain a comma");
+      return v;
+    };
+    const fieldOf = (o, name) => {
+      const lk = name.toLowerCase();
+      if (o[lk] !== undefined) return o[lk];
+      return o[name];
+    };
+    let infoLines;
+    const si = obj.scriptInfo;
+    if (si === undefined || si === null
+        || (Array.isArray(si) && si.length === 0)
+        || (typeof si === "object"
+          && !Array.isArray(si)
+          && Object.keys(si).length === 0))
+      infoLines = ["ScriptType: v4.00+"];
+    else {
+      const pairs = Array.isArray(si)
+        ? si.map((p) => {
+            if (!p || typeof p !== "object")
+              throw bad("scriptInfo entries must be"
+                + " {key,value}");
+            return [p.key, p.value];
+          })
+        : Object.entries(si);
+      infoLines = pairs.map(([k, v]) => {
+        if (typeof k !== "string" || k.trim() === ""
+            || k.includes(":") || fsIcsCtrl.test(k)
+            || k.includes("\n") || k.includes("\r"))
+          throw bad("scriptInfo key must be a"
+            + " non-empty string without a colon");
+        return k.trim() + ": "
+          + cleanValue(v, "scriptInfo value", true);
+      });
+    }
+    const styleLines = styles.map((style) => {
+      if (typeof style === "string") {
+        if (fsIcsCtrl.test(style)
+            || style.includes("\n")
+            || style.includes("\r")
+            || fsAssSplit(style,
+              styleFormat.length) === null)
+          throw bad("raw style string needs at least"
+            + " Format-many fields, no newlines");
+        return "Style: " + style;
+      }
+      if (!style || typeof style !== "object"
+          || Array.isArray(style))
+        throw bad("styles must be objects or strings");
+      return "Style: " + styleFormat
+        .map((name, j) => cleanValue(
+          fieldOf(style, name), "style " + name,
+          j === styleFormat.length - 1).trim())
+        .join(",");
+    });
+    const timeOf = (event, msName, strName) => {
+      let ms = null;
+      if (event[msName] !== undefined
+          && event[msName] !== null) {
+        if (!(Number.isInteger(event[msName])
+            && event[msName] >= 0))
+          throw bad(msName
+            + " must be an integer >= 0");
+        if (Math.floor(event[msName] / 10) * 10
+            !== event[msName])
+          throw bad(msName + " must be a multiple"
+            + " of 10 (centisecond precision)");
+        ms = event[msName];
+      }
+      if (event[strName] !== undefined
+          && event[strName] !== null) {
+        if (typeof event[strName] !== "string")
+          throw bad(strName
+            + " must be a timestamp string");
+        const parsed =
+          fsAssParseTime(event[strName].trim());
+        if (parsed === null)
+          throw bad("bad " + strName
+            + " timestamp " + event[strName]);
+        if (ms !== null && ms !== parsed)
+          throw bad(msName + " and " + strName
+            + " disagree");
+        ms = parsed;
+      }
+      if (ms === null)
+        throw bad("event needs " + msName
+          + " or " + strName);
+      return ms;
+    };
+    const defaults = { layer: "0", style: "Default",
+      name: "", marginl: "0", marginr: "0",
+      marginv: "0", effect: "", text: "" };
+    const eventLines = events.map((event) => {
+      if (!event || typeof event !== "object"
+          || Array.isArray(event))
+        throw bad("events must be objects");
+      const kind = event.kind ?? "Dialogue";
+      if (kind !== "Dialogue" && kind !== "Comment")
+        throw bad("event kind must be Dialogue"
+          + " or Comment");
+      const startMs = timeOf(event, "startMs", "start");
+      const endMs = timeOf(event, "endMs", "end");
+      if (!(endMs > startMs))
+        throw bad("event end must be after start");
+      const fields = eventFormat.map((name, j) => {
+        const lk = name.toLowerCase();
+        const last = j === eventFormat.length - 1;
+        if (lk === "start")
+          return fsAssFmtTime(startMs);
+        if (lk === "end")
+          return fsAssFmtTime(endMs);
+        let v = fieldOf(event, name);
+        if (v === undefined || v === null)
+          v = defaults[lk] ?? "";
+        const clean = cleanValue(v, "event " + name,
+          last);
+        return lk === "text" ? clean : clean.trim();
+      });
+      return kind + ": " + fields.join(",");
+    });
+    const extra = obj.extraSections ?? [];
+    if (!Array.isArray(extra))
+      throw bad("extraSections must be an array");
+    const extraBlocks = extra.map((sec) => {
+      if (!sec || typeof sec !== "object"
+          || typeof sec.name !== "string"
+          || sec.name.trim() === ""
+          || sec.name.includes("[")
+          || sec.name.includes("]")
+          || fsIcsCtrl.test(sec.name)
+          || !Array.isArray(sec.lines)
+          || sec.lines.some((l) => typeof l !== "string"
+            || fsIcsCtrl.test(l)
+            || l.includes("\n") || l.includes("\r")))
+        throw bad("extraSections entries must be"
+          + " {name,lines} without control characters");
+      const lower = sec.name.trim().toLowerCase();
+      if (lower === "script info"
+          || lower === "v4+ styles"
+          || lower === "v4 styles"
+          || lower === "events")
+        throw bad("extraSections must not repeat"
+          + " a known section");
+      return ["[" + sec.name.trim() + "]"]
+        .concat(sec.lines).join(eol);
+    });
+    const blocks = ["[Script Info]" + eol
+      + infoLines.join(eol)];
+    const wantStyles = styles.length > 0
+      || obj.styleFormat !== undefined
+      && obj.styleFormat !== null;
+    if (wantStyles)
+      blocks.push("[V4+ Styles]" + eol
+        + "Format: " + styleFormat.join(", ")
+        + (styleLines.length
+          ? eol + styleLines.join(eol) : ""));
+    blocks.push("[Events]" + eol
+      + "Format: " + eventFormat.join(", ")
+      + (eventLines.length
+        ? eol + eventLines.join(eol) : ""));
+    const all = blocks.concat(extraBlocks);
+    const text = all.join(eol + eol) + eol;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, styleCount: styles.length,
+      eventCount: events.length,
+      sectionCount: all.length, text };
+  };
+  // fsReadLrc/fsWriteLrc (cluster 98): LRC lyrics
+  // face. Serialize fully before any write.
+  const fsLrcCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxLines", 10000)];
+  };
+  const fsLrcParseTime = (s) => {
+    const m = /^(\d+):([0-5]\d)(?:\.(\d{1,3}))?$/
+      .exec(s);
+    if (!m) return null;
+    let ms = (Number(m[1]) * 60 + Number(m[2])) * 1000;
+    if (m[3] !== undefined)
+      ms += Number(m[3]) * (m[3].length === 1 ? 100
+        : m[3].length === 2 ? 10 : 1);
+    return Number.isSafeInteger(ms) ? ms : null;
+  };
+  const fsLrcFmtTime = (ms) => {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const totalSec = Math.floor(ms / 1000);
+    const rem = ms - totalSec * 1000;
+    const se = totalSec %% 60;
+    const mi = Math.floor(totalSec / 60);
+    const frac = rem %% 10 === 0
+      ? p2(Math.floor(rem / 10))
+      : String(rem).padStart(3, "0");
+    return p2(mi) + ":" + p2(se) + "." + frac;
+  };
+  const fsLrcKey = /^[A-Za-z][A-Za-z0-9_-]*$/;
+  ctx.fsReadLrc = (path, options = {}) => {
+    const face = "fsReadLrc";
+    const [maxBytes, maxLines] =
+      fsLrcCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const metadata = [];
+    const info = {};
+    const lines = [];
+    let offsetMs = 0;
+    let offsetSeen = false;
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < raw.length; i++) {
+      const lineNo = i + 1;
+      const line = raw[i];
+      if (fsIcsCtrl.test(line))
+        throw bad(lineNo, "control character");
+      if (line.trim() === "") continue;
+      let rest = line;
+      const times = [];
+      let sawTag = false;
+      while (rest.startsWith("[")) {
+        const close = rest.indexOf("]");
+        if (close < 0)
+          throw bad(lineNo, "unclosed [ tag");
+        const tag = rest.slice(1, close);
+        rest = rest.slice(close + 1);
+        sawTag = true;
+        const t = fsLrcParseTime(tag);
+        if (t !== null) { times.push(t); continue; }
+        const colon = tag.indexOf(":");
+        if (colon < 0)
+          throw bad(lineNo, "bad tag [" + tag + "]");
+        const key = tag.slice(0, colon).trim();
+        const value = tag.slice(colon + 1).trim();
+        if (!fsLrcKey.test(key))
+          throw bad(lineNo, "bad metadata key "
+            + JSON.stringify(key));
+        if (value.includes("["))
+          throw bad(lineNo,
+            "metadata value contains [");
+        metadata.push({ key, value });
+        const lk = key.toLowerCase();
+        if (lk === "offset") {
+          if (offsetSeen)
+            throw bad(lineNo, "duplicate offset tag");
+          if (!/^[+-]?\d+$/.test(value))
+            throw bad(lineNo, "offset must be a"
+              + " signed integer ms, got "
+              + JSON.stringify(value));
+          offsetMs = Number(value);
+          if (!Number.isSafeInteger(offsetMs))
+            throw bad(lineNo, "offset out of range");
+          offsetSeen = true;
+        }
+        if (info[lk] === undefined) info[lk] = value;
+        else if (Array.isArray(info[lk]))
+          info[lk].push(value);
+        else info[lk] = [info[lk], value];
+      }
+      if (!sawTag)
+        throw bad(lineNo,
+          "untimed line (no [tag])");
+      if (times.length === 0) {
+        if (rest.trim() !== "")
+          throw bad(lineNo, "text after metadata"
+            + " tag without a time tag");
+        continue;
+      }
+      for (const timeMs of times) {
+        lines.push({ timeMs,
+          time: fsLrcFmtTime(timeMs), text: rest });
+        if (lines.length > maxLines)
+          throw bad(lineNo, lines.length
+            + " lines over maxLines " + maxLines
+            + "; raise the cap");
+      }
+    }
+    return { path: norm, size: got.bytes.length,
+      metadata, info, offsetMs, lines,
+      lineCount: lines.length };
+  };
+  ctx.fsWriteLrc = (path, data, options = {}) => {
+    const face = "fsWriteLrc";
+    const [maxBytes, maxLines] =
+      fsLrcCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const eol = options.lineEnding ?? "\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    const obj = Array.isArray(data) ? { lines: data }
+      : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be a line array or"
+        + " {metadata?,offsetMs?,lines}");
+    const list = obj.lines ?? [];
+    if (!Array.isArray(list))
+      throw bad("lines must be an array");
+    const cleanText = (v, what) => {
+      if (typeof v !== "string"
+          || fsIcsCtrl.test(v)
+          || v.includes("\n") || v.includes("\r"))
+        throw bad(what + " must be a string without"
+          + " newline/control characters");
+      return v;
+    };
+    let meta = [];
+    const rawMeta = obj.metadata ?? [];
+    if (Array.isArray(rawMeta)) {
+      meta = rawMeta.map((m) => {
+        if (!m || typeof m !== "object"
+            || typeof m.key !== "string")
+          throw bad("metadata entries must be"
+            + " {key,value}");
+        return { key: m.key.trim(),
+          value: cleanText(
+            typeof m.value === "number"
+              || typeof m.value === "boolean"
+              ? String(m.value) : m.value,
+            "metadata " + m.key + " value") };
+      });
+    } else if (rawMeta && typeof rawMeta === "object") {
+      meta = Object.entries(rawMeta).map(([k, v]) => ({
+        key: k.trim(),
+        value: cleanText(
+          typeof v === "number" || typeof v === "boolean"
+            ? String(v) : v,
+          "metadata " + k + " value") }));
+    } else throw bad("metadata must be an array"
+      + " or a flat object");
+    let metaOffset = null;
+    for (const m of meta) {
+      if (!fsLrcKey.test(m.key))
+        throw bad("bad metadata key "
+          + JSON.stringify(m.key));
+      if (m.value.includes("[")
+          || m.value.includes("]"))
+        throw bad("metadata " + m.key
+          + " value must not contain [ or ]");
+      if (m.key.toLowerCase() === "offset") {
+        if (metaOffset !== null)
+          throw bad("duplicate offset metadata");
+        if (!/^[+-]?\d+$/.test(m.value.trim()))
+          throw bad("offset must be a signed"
+            + " integer ms");
+        metaOffset = Number(m.value.trim());
+      }
+    }
+    if (obj.offsetMs !== undefined
+        && obj.offsetMs !== null) {
+      if (!Number.isInteger(obj.offsetMs))
+        throw bad("offsetMs must be an integer");
+      if (metaOffset !== null
+          && metaOffset !== obj.offsetMs)
+        throw bad("offsetMs disagrees with offset"
+          + " metadata");
+      if (metaOffset === null && obj.offsetMs !== 0)
+        meta.push({ key: "offset",
+          value: (obj.offsetMs > 0 ? "+" : "")
+            + obj.offsetMs });
+    }
+    const parseOne = (v, what) => {
+      if (typeof v === "number") {
+        if (!Number.isInteger(v) || v < 0)
+          throw bad(what + " must be a"
+            + " non-negative integer ms");
+        return v;
+      }
+      if (typeof v === "string") {
+        const t = fsLrcParseTime(v.trim());
+        if (t === null)
+          throw bad(what + " bad time "
+            + JSON.stringify(v));
+        return t;
+      }
+      throw bad(what + " must be ms or a time string");
+    };
+    let expanded = 0;
+    const bodyLines = list.map((entry, idx) => {
+      if (!entry || typeof entry !== "object")
+        throw bad("line " + idx + " must be"
+          + " {timeMs|time|times,text}");
+      const text = cleanText(entry.text ?? "",
+        "line " + idx + " text");
+      if (text.startsWith("["))
+        throw bad("line " + idx + " text must not"
+          + " start with [");
+      let times;
+      if (entry.times !== undefined) {
+        if (!Array.isArray(entry.times)
+            || entry.times.length === 0)
+          throw bad("line " + idx + " times must be"
+            + " a non-empty array");
+        times = entry.times.map((v) =>
+          parseOne(v, "line " + idx + " times"));
+      } else {
+        const hasMs = entry.timeMs !== undefined
+          && entry.timeMs !== null;
+        const hasStr = entry.time !== undefined
+          && entry.time !== null;
+        if (!hasMs && !hasStr)
+          throw bad("line " + idx
+            + " needs timeMs, time or times");
+        const a = hasMs
+          ? parseOne(entry.timeMs,
+              "line " + idx + " timeMs") : null;
+        const b = hasStr
+          ? parseOne(entry.time,
+              "line " + idx + " time") : null;
+        if (a !== null && b !== null && a !== b)
+          throw bad("line " + idx
+            + " timeMs and time disagree");
+        times = [a ?? b];
+      }
+      expanded += times.length;
+      if (expanded > maxLines)
+        throw bad(expanded + " lines over maxLines "
+          + maxLines + "; raise the cap");
+      return times.map((t) =>
+        "[" + fsLrcFmtTime(t) + "]").join("")
+        + text;
+    });
+    const metaLines = meta.map((m) =>
+      "[" + m.key + ":" + m.value + "]");
+    const all = metaLines.concat(bodyLines);
+    const text = all.length ? all.join(eol) + eol : "";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, lineCount: expanded,
+      metadataCount: meta.length, text };
+  };
+  // fsReadOpml/fsWriteOpml (cluster 99): OPML
+  // outline/feed-subscription face, reusing the
+  // fsReadXml parser. Serialize fully before write.
+  const fsOpmlCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxOutlines", 10000),
+      cap("maxDepth", 100)];
+  };
+  ctx.fsReadOpml = (path, options = {}) => {
+    const face = "fsReadOpml";
+    const [maxBytes, maxOutlines, maxDepth] =
+      fsOpmlCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg + " at " + norm);
+    const parsed = fsXmlParse(face, text,
+      maxOutlines === Infinity ? Infinity
+        : maxOutlines + 10000,
+      maxDepth === Infinity ? Infinity
+        : maxDepth + 2);
+    if (parsed.root !== "opml")
+      throw bad("root element must be <opml>, got <"
+        + parsed.root + ">");
+    const root = parsed.value.opml;
+    if (typeof root === "string")
+      throw bad("<opml> must contain <head>/<body>");
+    const attributes = {};
+    let version = null;
+    const sections = [];
+    for (const [k, v] of Object.entries(root)) {
+      if (k.startsWith("@")) {
+        if (k === "@version") version = v;
+        else attributes[k.slice(1)] = v;
+      } else if (k === "#text")
+        throw bad("text inside <opml>");
+      else sections.push(k);
+    }
+    const order = sections.join(",");
+    if (order !== "body" && order !== "head,body")
+      throw bad("<opml> children must be optional"
+        + " <head> then <body>, got "
+        + (order || "none"));
+    const head = [];
+    const headValues = {};
+    if (root.head !== undefined) {
+      if (typeof root.head !== "string") {
+        for (const [k, v] of Object.entries(
+            root.head)) {
+          if (k.startsWith("@") || k === "#text")
+            throw bad("attributes/text inside"
+              + " <head>");
+          const vals = Array.isArray(v) ? v : [v];
+          for (const val of vals) {
+            if (typeof val !== "string")
+              throw bad("head element <" + k
+                + "> must be flat text");
+            head.push({ name: k, value: val });
+            if (headValues[k] === undefined)
+              headValues[k] = val;
+            else if (Array.isArray(headValues[k]))
+              headValues[k].push(val);
+            else headValues[k] = [headValues[k], val];
+          }
+        }
+      } else if (root.head !== "")
+        throw bad("text inside <head>");
+    }
+    let outlineCount = 0;
+    const convOutline = (v, depth) => {
+      if (depth > maxDepth)
+        throw bad("outline nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      outlineCount++;
+      if (outlineCount > maxOutlines)
+        throw bad(outlineCount
+          + " outlines over maxOutlines "
+          + maxOutlines + "; raise the cap");
+      if (typeof v === "string")
+        throw bad("<outline> must carry a text"
+          + " attribute");
+      const attrs = {};
+      const children = [];
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "outline") {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            children.push(
+              convOutline(c, depth + 1));
+        } else if (k === "#text")
+          throw bad("text inside <outline>");
+        else
+          throw bad("only <outline> may nest in"
+            + " <outline>, got <" + k + ">");
+      }
+      if (attrs.text === undefined)
+        throw bad("<outline> missing text"
+          + " attribute");
+      return { text: attrs.text, attributes: attrs,
+        children };
+    };
+    const outlines = [];
+    if (typeof root.body !== "string") {
+      for (const [k, v] of Object.entries(
+          root.body)) {
+        if (k === "outline") {
+          const list = Array.isArray(v) ? v : [v];
+          for (const c of list)
+            outlines.push(convOutline(c, 1));
+        } else if (k.startsWith("@"))
+          throw bad("attributes on <body>");
+        else if (k === "#text")
+          throw bad("text inside <body>");
+        else
+          throw bad("only <outline> allowed in"
+            + " <body>, got <" + k + ">");
+      }
+    } else if (root.body !== "")
+      throw bad("text inside <body>");
+    return { path: norm, size: got.bytes.length,
+      version, attributes, head, headValues,
+      outlines, outlineCount };
+  };
+  ctx.fsWriteOpml = (path, data, options = {}) => {
+    const face = "fsWriteOpml";
+    const [maxBytes, maxOutlines, maxDepth] =
+      fsOpmlCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8,"
+        + " got " + indentOpt);
+    const obj = Array.isArray(data)
+      ? { outlines: data } : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an outline array or"
+        + " {version?,attributes?,head?,outlines}");
+    const scalar = (v, what) => {
+      if (typeof v === "string") {
+        if (fsIcsCtrl.test(v))
+          throw bad(what + " contains a control"
+            + " character");
+        return v;
+      }
+      if (typeof v === "number"
+          && Number.isFinite(v)
+          || typeof v === "boolean")
+        return String(v);
+      throw bad(what + " must be a scalar string,"
+        + " number or boolean");
+    };
+    const escAttr = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    const escText = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\r/g, "&#13;");
+    const version = obj.version === undefined
+        || obj.version === null
+      ? "2.0" : scalar(obj.version, "version");
+    const rootAttrs = obj.attributes ?? {};
+    if (!rootAttrs || typeof rootAttrs !== "object"
+        || Array.isArray(rootAttrs))
+      throw bad("attributes must be a flat object");
+    const attrStr = (attrs, what) =>
+      Object.entries(attrs).map(([k, v]) => {
+        if (!fsXmlNameRe.test(k))
+          throw bad(what + " bad attribute name "
+            + JSON.stringify(k));
+        return " " + k + "=\""
+          + escAttr(scalar(v, what + " " + k))
+          + "\"";
+      }).join("");
+    if (Object.hasOwn(rootAttrs, "version"))
+      throw bad("version belongs in the version"
+        + " field, not attributes");
+    let headList = [];
+    const rawHead = obj.head ?? [];
+    if (Array.isArray(rawHead)) {
+      headList = rawHead.map((h) => {
+        if (!h || typeof h !== "object"
+            || typeof h.name !== "string")
+          throw bad("head entries must be"
+            + " {name,value}");
+        return { name: h.name, value: h.value };
+      });
+    } else if (rawHead && typeof rawHead
+        === "object") {
+      for (const [k, v] of Object.entries(rawHead)) {
+        const vals = Array.isArray(v) ? v : [v];
+        for (const val of vals)
+          headList.push({ name: k, value: val });
+      }
+    } else throw bad("head must be an array or a"
+      + " flat object");
+    for (const h of headList) {
+      if (!fsXmlNameRe.test(h.name))
+        throw bad("bad head element name "
+          + JSON.stringify(h.name));
+      h.value = scalar(h.value, "head " + h.name);
+    }
+    const list = obj.outlines ?? [];
+    if (!Array.isArray(list))
+      throw bad("outlines must be an array");
+    let outlineCount = 0;
+    const pad = (depth) =>
+      " ".repeat(indentOpt * depth);
+    const outlineLines = (entry, depth) => {
+      if (depth > maxDepth)
+        throw bad("outline nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      outlineCount++;
+      if (outlineCount > maxOutlines)
+        throw bad(outlineCount
+          + " outlines over maxOutlines "
+          + maxOutlines + "; raise the cap");
+      if (!entry || typeof entry !== "object"
+          || Array.isArray(entry))
+        throw bad("outline must be"
+          + " {text,attributes?,children?}");
+      const attrs = {};
+      const rawAttrs = entry.attributes ?? {};
+      if (!rawAttrs || typeof rawAttrs !== "object"
+          || Array.isArray(rawAttrs))
+        throw bad("outline attributes must be a"
+          + " flat object");
+      for (const [k, v] of Object.entries(rawAttrs))
+        attrs[k] = scalar(v, "outline attribute "
+          + k);
+      for (const [k, v] of Object.entries(entry)) {
+        if (k === "attributes" || k === "children"
+            || k === "text") continue;
+        const val = scalar(v, "outline " + k);
+        if (attrs[k] !== undefined
+            && attrs[k] !== val)
+          throw bad("outline " + k + " disagrees"
+            + " with attributes." + k);
+        attrs[k] = val;
+      }
+      let textVal = null;
+      if (entry.text !== undefined
+          && entry.text !== null)
+        textVal = scalar(entry.text, "outline text");
+      if (attrs.text !== undefined
+          && textVal !== null
+          && attrs.text !== textVal)
+        throw bad("outline text disagrees with"
+          + " attributes.text");
+      if (textVal === null) textVal = attrs.text;
+      if (textVal === undefined || textVal === null)
+        throw bad("outline needs a text attribute");
+      const ordered = { text: textVal };
+      for (const [k, v] of Object.entries(attrs))
+        if (k !== "text") ordered[k] = v;
+      const kids = entry.children ?? [];
+      if (!Array.isArray(kids))
+        throw bad("outline children must be an"
+          + " array");
+      const open = pad(depth) + "<outline"
+        + attrStr(ordered, "outline");
+      if (kids.length === 0)
+        return [open + "/>"];
+      const lines = [open + ">"];
+      for (const c of kids)
+        lines.push(...outlineLines(c, depth + 1));
+      lines.push(pad(depth) + "</outline>");
+      return lines;
+    };
+    const lines = [];
+    if (options.declaration !== false)
+      lines.push("<?xml version=\"1.0\""
+        + " encoding=\"UTF-8\"?>");
+    lines.push("<opml version=\"" + escAttr(version)
+      + "\"" + attrStr(rootAttrs, "opml") + ">");
+    if (headList.length === 0)
+      lines.push(pad(1) + "<head/>");
+    else {
+      lines.push(pad(1) + "<head>");
+      for (const h of headList)
+        lines.push(pad(2) + "<" + h.name + ">"
+          + escText(h.value) + "</" + h.name + ">");
+      lines.push(pad(1) + "</head>");
+    }
+    const bodyLines = [];
+    for (const o of list)
+      bodyLines.push(...outlineLines(o, 2));
+    if (bodyLines.length === 0)
+      lines.push(pad(1) + "<body/>");
+    else {
+      lines.push(pad(1) + "<body>");
+      lines.push(...bodyLines);
+      lines.push(pad(1) + "</body>");
+    }
+    lines.push("</opml>");
+    const text = lines.join("\n") + "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, outlineCount, text };
+  };
+  // fsReadRss/fsWriteRss (cluster 100): RSS feed
+  // face, reusing the fsReadXml parser. Serialize
+  // fully before write.
+  const fsRssCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxItems", 10000),
+      cap("maxDepth", 100)];
+  };
+  ctx.fsReadRss = (path, options = {}) => {
+    const face = "fsReadRss";
+    const [maxBytes, maxItems, maxDepth] =
+      fsRssCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg + " at " + norm);
+    const parsed = fsXmlParse(face, text,
+      maxItems === Infinity ? Infinity
+        : maxItems + 10000,
+      maxDepth === Infinity ? Infinity
+        : maxDepth + 2);
+    if (parsed.root !== "rss")
+      throw bad("root element must be <rss>, got <"
+        + parsed.root + ">");
+    const root = parsed.value.rss;
+    if (typeof root === "string")
+      throw bad("<rss> must contain one <channel>");
+    const attributes = {};
+    let version = null;
+    const sections = [];
+    for (const [k, v] of Object.entries(root)) {
+      if (k.startsWith("@")) {
+        if (k === "@version") version = v;
+        else attributes[k.slice(1)] = v;
+      } else if (k === "#text")
+        throw bad("text inside <rss>");
+      else sections.push(k);
+    }
+    if (sections.join(",") !== "channel"
+        || Array.isArray(root.channel))
+      throw bad("<rss> must contain exactly one"
+        + " <channel>, got "
+        + (sections.join(",") || "none"));
+    const convElement = (name, v, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (typeof v === "string")
+        return { name, attributes: {}, text: v,
+          children: [] };
+      const attrs = {};
+      const children = [];
+      let elText = "";
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "#text") elText = val;
+        else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            children.push(
+              convElement(k, c, depth + 1));
+        }
+      }
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const valuesOf = (elements) => {
+      const values = {};
+      for (const e of elements) {
+        if (e.children.length > 0) continue;
+        if (values[e.name] === undefined)
+          values[e.name] = e.text;
+        else if (Array.isArray(values[e.name]))
+          values[e.name].push(e.text);
+        else values[e.name] = [values[e.name],
+          e.text];
+      }
+      return values;
+    };
+    const convBox = (v, what, splitItems) => {
+      if (typeof v === "string") {
+        if (v !== "")
+          throw bad("text inside <" + what + ">");
+        return [{ attributes: {}, elements: [],
+          values: {} }, []];
+      }
+      const attrs = {};
+      const elements = [];
+      const items = [];
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "#text")
+          throw bad("text inside <" + what + ">");
+        else if (splitItems && k === "item") {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            items.push(convBox(c, "item",
+              false)[0]);
+        } else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            elements.push(convElement(k, c, 1));
+        }
+      }
+      return [{ attributes: attrs, elements,
+        values: valuesOf(elements) }, items];
+    };
+    const [channel, items] =
+      convBox(root.channel, "channel", true);
+    if (items.length > maxItems)
+      throw bad(items.length
+        + " items over maxItems " + maxItems
+        + "; raise the cap");
+    return { path: norm, size: got.bytes.length,
+      version, attributes, channel, items,
+      itemCount: items.length };
+  };
+  ctx.fsWriteRss = (path, data, options = {}) => {
+    const face = "fsWriteRss";
+    const [maxBytes, maxItems, maxDepth] =
+      fsRssCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8,"
+        + " got " + indentOpt);
+    const obj = Array.isArray(data)
+      ? { items: data } : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an item array or"
+        + " {version?,attributes?,channel?,items?}");
+    const scalar = (v, what) => {
+      if (typeof v === "string") {
+        if (fsIcsCtrl.test(v))
+          throw bad(what + " contains a control"
+            + " character");
+        return v;
+      }
+      if (typeof v === "number"
+          && Number.isFinite(v)
+          || typeof v === "boolean")
+        return String(v);
+      throw bad(what + " must be a scalar string,"
+        + " number or boolean");
+    };
+    const escAttr = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    const escText = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\r/g, "&#13;");
+    const version = obj.version === undefined
+        || obj.version === null
+      ? "2.0" : scalar(obj.version, "version");
+    const attrStr = (attrs, what) => {
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad(what + " attributes must be a"
+          + " flat object");
+      return Object.entries(attrs).map(([k, v]) => {
+        if (!fsXmlNameRe.test(k))
+          throw bad(what + " bad attribute name "
+            + JSON.stringify(k));
+        return " " + k + "=\""
+          + escAttr(scalar(v, what + " " + k))
+          + "\"";
+      }).join("");
+    };
+    const rootAttrs = obj.attributes ?? {};
+    if (rootAttrs && typeof rootAttrs === "object"
+        && Object.hasOwn(rootAttrs, "version"))
+      throw bad("version belongs in the version"
+        + " field, not attributes");
+    // Normalize an element spec to
+    // {name,attributes,text,children}.
+    const normElement = (name, spec, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (!fsXmlNameRe.test(name))
+        throw bad("bad element name "
+          + JSON.stringify(name));
+      if (spec === null || spec === undefined)
+        throw bad("element <" + name + "> needs a"
+          + " value");
+      if (typeof spec !== "object")
+        return { name, attributes: {},
+          text: scalar(spec, "element " + name),
+          children: [] };
+      if (Array.isArray(spec))
+        throw bad("element <" + name + "> spec must"
+          + " not be an array here");
+      if (spec.name !== undefined
+          && spec.name !== name)
+        throw bad("element name " + spec.name
+          + " disagrees with " + name);
+      const attrs = {};
+      const rawAttrs = spec.attributes ?? {};
+      if (!rawAttrs || typeof rawAttrs !== "object"
+          || Array.isArray(rawAttrs))
+        throw bad("element <" + name + "> attributes"
+          + " must be a flat object");
+      for (const [k, v] of Object.entries(rawAttrs))
+        attrs[k] = scalar(v, "element " + name
+          + " attribute " + k);
+      const elText = spec.text === undefined
+          || spec.text === null
+        ? "" : scalar(spec.text,
+            "element " + name + " text");
+      const children = [];
+      const rawKids = spec.children ?? [];
+      if (Array.isArray(rawKids)) {
+        for (const c of rawKids) {
+          if (!c || typeof c !== "object"
+              || typeof c.name !== "string")
+            throw bad("children of <" + name
+              + "> must be {name,...} specs");
+          children.push(
+            normElement(c.name, c, depth + 1));
+        }
+      } else if (rawKids && typeof rawKids
+          === "object") {
+        for (const [k, v] of Object.entries(rawKids)) {
+          const list = Array.isArray(v) ? v : [v];
+          for (const c of list)
+            children.push(
+              normElement(k, c, depth + 1));
+        }
+      } else throw bad("children of <" + name
+        + "> must be an array or a flat object");
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const valuesOf = (elements) => {
+      const values = {};
+      for (const e of elements) {
+        if (e.children.length > 0) continue;
+        if (values[e.name] === undefined)
+          values[e.name] = e.text;
+        else if (Array.isArray(values[e.name]))
+          values[e.name].push(e.text);
+        else values[e.name] = [values[e.name],
+          e.text];
+      }
+      return values;
+    };
+    // channel/item box -> {attributes,elements}
+    const normBox = (box, what) => {
+      const src = box ?? {};
+      if (!src || typeof src !== "object"
+          || Array.isArray(src))
+        throw bad(what + " must be an object");
+      const elements = [];
+      const rawElements = src.elements ?? [];
+      if (!Array.isArray(rawElements))
+        throw bad(what + " elements must be an"
+          + " array");
+      for (const e of rawElements) {
+        if (!e || typeof e !== "object"
+            || typeof e.name !== "string")
+          throw bad(what + " elements must be"
+            + " {name,...} specs");
+        elements.push(normElement(e.name, e, 1));
+      }
+      if (src.values !== undefined
+          && src.values !== null) {
+        if (typeof src.values !== "object"
+            || Array.isArray(src.values))
+          throw bad(what + " values must be a flat"
+            + " object");
+        if (rawElements.length > 0) {
+          const derived = valuesOf(elements);
+          if (JSON.stringify(derived)
+              !== JSON.stringify(src.values))
+            throw bad(what + " values disagree with"
+              + " elements");
+        } else {
+          for (const [k, v] of
+              Object.entries(src.values)) {
+            const list = Array.isArray(v) ? v : [v];
+            for (const c of list)
+              elements.push(normElement(k, c, 1));
+          }
+        }
+      }
+      for (const [k, v] of Object.entries(src)) {
+        if (k === "attributes" || k === "elements"
+            || k === "values") continue;
+        const list = Array.isArray(v) ? v : [v];
+        for (const c of list)
+          elements.push(normElement(k, c, 1));
+      }
+      return { attributes: src.attributes ?? {},
+        elements };
+    };
+    const pad = (depth) =>
+      " ".repeat(indentOpt * depth);
+    const elementLines = (e, depth) => {
+      const open = pad(depth) + "<" + e.name
+        + attrStr(e.attributes, "element " + e.name);
+      if (e.children.length === 0) {
+        if (e.text === "") return [open + "/>"];
+        return [open + ">" + escText(e.text)
+          + "</" + e.name + ">"];
+      }
+      const lines = [open + ">"];
+      if (e.text !== "")
+        lines.push(pad(depth + 1)
+          + escText(e.text));
+      for (const c of e.children)
+        lines.push(...elementLines(c, depth + 1));
+      lines.push(pad(depth) + "</" + e.name + ">");
+      return lines;
+    };
+    const channel = normBox(obj.channel, "channel");
+    const rawItems = obj.items ?? [];
+    if (!Array.isArray(rawItems))
+      throw bad("items must be an array");
+    if (rawItems.length > maxItems)
+      throw bad(rawItems.length
+        + " items over maxItems " + maxItems
+        + "; raise the cap");
+    const items = rawItems.map(
+      (it) => normBox(it, "item"));
+    const lines = [];
+    if (options.declaration !== false)
+      lines.push("<?xml version=\"1.0\""
+        + " encoding=\"UTF-8\"?>");
+    lines.push("<rss version=\"" + escAttr(version)
+      + "\"" + attrStr(rootAttrs, "rss") + ">");
+    const chanOpen = pad(1) + "<channel"
+      + attrStr(channel.attributes, "channel");
+    if (channel.elements.length === 0
+        && items.length === 0)
+      lines.push(chanOpen + "/>");
+    else {
+      lines.push(chanOpen + ">");
+      for (const e of channel.elements)
+        lines.push(...elementLines(e, 2));
+      for (const it of items) {
+        const itemOpen = pad(2) + "<item"
+          + attrStr(it.attributes, "item");
+        if (it.elements.length === 0)
+          lines.push(itemOpen + "/>");
+        else {
+          lines.push(itemOpen + ">");
+          for (const e of it.elements)
+            lines.push(...elementLines(e, 3));
+          lines.push(pad(2) + "</item>");
+        }
+      }
+      lines.push(pad(1) + "</channel>");
+    }
+    lines.push("</rss>");
+    const text = lines.join("\n") + "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, itemCount: items.length, text };
+  };
+  // fsReadAtom/fsWriteAtom (cluster 101): Atom feed
+  // face, reusing the fsReadXml parser. Serialize
+  // fully before write.
+  const fsAtomCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxEntries", 10000),
+      cap("maxDepth", 100)];
+  };
+  ctx.fsReadAtom = (path, options = {}) => {
+    const face = "fsReadAtom";
+    const [maxBytes, maxEntries, maxDepth] =
+      fsAtomCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg + " at " + norm);
+    const parsed = fsXmlParse(face, text,
+      maxEntries === Infinity ? Infinity
+        : maxEntries + 10000,
+      maxDepth === Infinity ? Infinity
+        : maxDepth + 2);
+    if (parsed.root !== "feed")
+      throw bad("root element must be <feed>, got <"
+        + parsed.root + ">");
+    const root = parsed.value.feed;
+    const convElement = (name, v, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (typeof v === "string")
+        return { name, attributes: {}, text: v,
+          children: [] };
+      const attrs = {};
+      const children = [];
+      let elText = "";
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "#text") elText = val;
+        else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            children.push(
+              convElement(k, c, depth + 1));
+        }
+      }
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const valuesOf = (elements) => {
+      const values = {};
+      for (const e of elements) {
+        if (e.children.length > 0) continue;
+        if (values[e.name] === undefined)
+          values[e.name] = e.text;
+        else if (Array.isArray(values[e.name]))
+          values[e.name].push(e.text);
+        else values[e.name] = [values[e.name],
+          e.text];
+      }
+      return values;
+    };
+    const convBox = (v, what, splitEntries) => {
+      if (typeof v === "string") {
+        if (v !== "")
+          throw bad("text inside <" + what + ">");
+        return [{ attributes: {}, elements: [],
+          values: {}, links: [] }, []];
+      }
+      const attrs = {};
+      const elements = [];
+      const entries = [];
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "#text")
+          throw bad("text inside <" + what + ">");
+        else if (splitEntries && k === "entry") {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            entries.push(convBox(c, "entry",
+              false)[0]);
+        } else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            elements.push(convElement(k, c, 1));
+        }
+      }
+      const links = elements
+        .filter((e) => e.name === "link")
+        .map((e) => ({ ...e.attributes }));
+      return [{ attributes: attrs, elements,
+        values: valuesOf(elements), links },
+        entries];
+    };
+    const [feed, entries] =
+      convBox(root, "feed", true);
+    if (entries.length > maxEntries)
+      throw bad(entries.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap");
+    return { path: norm, size: got.bytes.length,
+      attributes: feed.attributes, feed, entries,
+      entryCount: entries.length };
+  };
+  ctx.fsWriteAtom = (path, data, options = {}) => {
+    const face = "fsWriteAtom";
+    const [maxBytes, maxEntries, maxDepth] =
+      fsAtomCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8,"
+        + " got " + indentOpt);
+    const obj = Array.isArray(data)
+      ? { entries: data } : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an entry array or"
+        + " {attributes?,feed?,entries?}");
+    const scalar = (v, what) => {
+      if (typeof v === "string") {
+        if (fsIcsCtrl.test(v))
+          throw bad(what + " contains a control"
+            + " character");
+        return v;
+      }
+      if (typeof v === "number"
+          && Number.isFinite(v)
+          || typeof v === "boolean")
+        return String(v);
+      throw bad(what + " must be a scalar string,"
+        + " number or boolean");
+    };
+    const escAttr = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    const escText = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\r/g, "&#13;");
+    const attrStr = (attrs, what) => {
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad(what + " attributes must be a"
+          + " flat object");
+      return Object.entries(attrs).map(([k, v]) => {
+        if (!fsXmlNameRe.test(k))
+          throw bad(what + " bad attribute name "
+            + JSON.stringify(k));
+        return " " + k + "=\""
+          + escAttr(scalar(v, what + " " + k))
+          + "\"";
+      }).join("");
+    };
+    if (obj.attributes !== undefined
+        && obj.feed && typeof obj.feed === "object"
+        && obj.feed.attributes !== undefined
+        && JSON.stringify(obj.attributes)
+          !== JSON.stringify(obj.feed.attributes))
+      throw bad("attributes disagree with"
+        + " feed.attributes");
+    const rootAttrs = obj.attributes
+      ?? (obj.feed && typeof obj.feed === "object"
+          && obj.feed.attributes !== undefined
+        ? obj.feed.attributes
+        : { xmlns:
+            "http://www.w3.org/2005/Atom" });
+    // Normalize an element spec to
+    // {name,attributes,text,children}.
+    const normElement = (name, spec, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (!fsXmlNameRe.test(name))
+        throw bad("bad element name "
+          + JSON.stringify(name));
+      if (spec === null || spec === undefined)
+        throw bad("element <" + name + "> needs a"
+          + " value");
+      if (typeof spec !== "object")
+        return { name, attributes: {},
+          text: scalar(spec, "element " + name),
+          children: [] };
+      if (Array.isArray(spec))
+        throw bad("element <" + name + "> spec must"
+          + " not be an array here");
+      if (spec.name !== undefined
+          && spec.name !== name)
+        throw bad("element name " + spec.name
+          + " disagrees with " + name);
+      const attrs = {};
+      const rawAttrs = spec.attributes ?? {};
+      if (!rawAttrs || typeof rawAttrs !== "object"
+          || Array.isArray(rawAttrs))
+        throw bad("element <" + name + "> attributes"
+          + " must be a flat object");
+      for (const [k, v] of Object.entries(rawAttrs))
+        attrs[k] = scalar(v, "element " + name
+          + " attribute " + k);
+      const elText = spec.text === undefined
+          || spec.text === null
+        ? "" : scalar(spec.text,
+            "element " + name + " text");
+      const children = [];
+      const rawKids = spec.children ?? [];
+      if (Array.isArray(rawKids)) {
+        for (const c of rawKids) {
+          if (!c || typeof c !== "object"
+              || typeof c.name !== "string")
+            throw bad("children of <" + name
+              + "> must be {name,...} specs");
+          children.push(
+            normElement(c.name, c, depth + 1));
+        }
+      } else if (rawKids && typeof rawKids
+          === "object") {
+        for (const [k, v] of Object.entries(rawKids)) {
+          const list = Array.isArray(v) ? v : [v];
+          for (const c of list)
+            children.push(
+              normElement(k, c, depth + 1));
+        }
+      } else throw bad("children of <" + name
+        + "> must be an array or a flat object");
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const valuesOf = (elements) => {
+      const values = {};
+      for (const e of elements) {
+        if (e.children.length > 0) continue;
+        if (values[e.name] === undefined)
+          values[e.name] = e.text;
+        else if (Array.isArray(values[e.name]))
+          values[e.name].push(e.text);
+        else values[e.name] = [values[e.name],
+          e.text];
+      }
+      return values;
+    };
+    // feed/entry box -> {attributes,elements}
+    const normBox = (box, what) => {
+      const src = box ?? {};
+      if (!src || typeof src !== "object"
+          || Array.isArray(src))
+        throw bad(what + " must be an object");
+      const elements = [];
+      const rawElements = src.elements ?? [];
+      if (!Array.isArray(rawElements))
+        throw bad(what + " elements must be an"
+          + " array");
+      for (const e of rawElements) {
+        if (!e || typeof e !== "object"
+            || typeof e.name !== "string")
+          throw bad(what + " elements must be"
+            + " {name,...} specs");
+        elements.push(normElement(e.name, e, 1));
+      }
+      if (src.values !== undefined
+          && src.values !== null) {
+        if (typeof src.values !== "object"
+            || Array.isArray(src.values))
+          throw bad(what + " values must be a flat"
+            + " object");
+        if (rawElements.length > 0) {
+          const derived = valuesOf(elements);
+          if (JSON.stringify(derived)
+              !== JSON.stringify(src.values))
+            throw bad(what + " values disagree with"
+              + " elements");
+        } else {
+          for (const [k, v] of
+              Object.entries(src.values)) {
+            const list = Array.isArray(v) ? v : [v];
+            for (const c of list)
+              elements.push(normElement(k, c, 1));
+          }
+        }
+      }
+      for (const [k, v] of Object.entries(src)) {
+        if (k === "attributes" || k === "elements"
+            || k === "values" || k === "links")
+          continue;
+        const list = Array.isArray(v) ? v : [v];
+        for (const c of list)
+          elements.push(normElement(k, c, 1));
+      }
+      if (src.links !== undefined
+          && src.links !== null) {
+        if (!Array.isArray(src.links))
+          throw bad(what + " links must be an"
+            + " array");
+        const want = src.links.map((l) => {
+          if (!l || typeof l !== "object"
+              || Array.isArray(l))
+            throw bad(what + " links must be flat"
+              + " attribute objects");
+          const o = {};
+          for (const [k, v] of Object.entries(l))
+            o[k] = scalar(v, what + " link " + k);
+          return o;
+        });
+        const derived = elements
+          .filter((e) => e.name === "link")
+          .map((e) => ({ ...e.attributes }));
+        if (derived.length > 0) {
+          if (JSON.stringify(derived)
+              !== JSON.stringify(want))
+            throw bad(what + " links disagree with"
+              + " link elements");
+        } else
+          for (const l of want)
+            elements.push({ name: "link",
+              attributes: l, text: "",
+              children: [] });
+      }
+      return { attributes: src.attributes ?? {},
+        elements };
+    };
+    const pad = (depth) =>
+      " ".repeat(indentOpt * depth);
+    const elementLines = (e, depth) => {
+      const open = pad(depth) + "<" + e.name
+        + attrStr(e.attributes, "element " + e.name);
+      if (e.children.length === 0) {
+        if (e.text === "") return [open + "/>"];
+        return [open + ">" + escText(e.text)
+          + "</" + e.name + ">"];
+      }
+      const lines = [open + ">"];
+      if (e.text !== "")
+        lines.push(pad(depth + 1)
+          + escText(e.text));
+      for (const c of e.children)
+        lines.push(...elementLines(c, depth + 1));
+      lines.push(pad(depth) + "</" + e.name + ">");
+      return lines;
+    };
+    const feed = normBox(obj.feed, "feed");
+    const rawEntries = obj.entries ?? [];
+    if (!Array.isArray(rawEntries))
+      throw bad("entries must be an array");
+    if (rawEntries.length > maxEntries)
+      throw bad(rawEntries.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap");
+    const entries = rawEntries.map(
+      (it) => normBox(it, "entry"));
+    const lines = [];
+    if (options.declaration !== false)
+      lines.push("<?xml version=\"1.0\""
+        + " encoding=\"UTF-8\"?>");
+    const feedOpen = "<feed"
+      + attrStr(rootAttrs, "feed");
+    if (feed.elements.length === 0
+        && entries.length === 0)
+      lines.push(feedOpen + "/>");
+    else {
+      lines.push(feedOpen + ">");
+      for (const e of feed.elements)
+        lines.push(...elementLines(e, 1));
+      for (const it of entries) {
+        const entryOpen = pad(1) + "<entry"
+          + attrStr(it.attributes, "entry");
+        if (it.elements.length === 0)
+          lines.push(entryOpen + "/>");
+        else {
+          lines.push(entryOpen + ">");
+          for (const e of it.elements)
+            lines.push(...elementLines(e, 2));
+          lines.push(pad(1) + "</entry>");
+        }
+      }
+      lines.push("</feed>");
+    }
+    const text = lines.join("\n") + "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, entryCount: entries.length, text };
+  };
+  // fsReadJsonFeed/fsWriteJsonFeed (cluster 102):
+  // JSON Feed face pairing fsReadAtom. Validate
+  // fully before any write, so a bad feed never
+  // clobbers the target.
+  const fsJsonFeedCaps = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxItems", 10000),
+      cap("maxDepth", 100)];
+  };
+  const fsJsonFeedPlain = (v) =>
+    v !== null && typeof v === "object"
+    && !Array.isArray(v)
+    && (Object.getPrototypeOf(v) === Object.prototype
+      || Object.getPrototypeOf(v) === null);
+  const fsJsonFeedCheck = (face, doc, maxItems,
+      maxDepth) => {
+    const bad = (msg) => {
+      throw fsDirErr("EINVAL", 1, face + " " + msg);
+    };
+    const depth = (v, d, seen) => {
+      if (d > maxDepth)
+        bad("nesting over maxDepth " + maxDepth);
+      if (v === null || typeof v === "string"
+          || typeof v === "boolean") return;
+      if (typeof v === "number") {
+        if (!Number.isFinite(v))
+          bad("non-finite number is not JSON");
+        return;
+      }
+      if (Array.isArray(v) || fsJsonFeedPlain(v)) {
+        if (seen.has(v)) bad("circular value");
+        seen.add(v);
+        const vals = Array.isArray(v) ? v
+          : Object.values(v);
+        for (const x of vals) depth(x, d + 1, seen);
+        seen.delete(v);
+        return;
+      }
+      bad("value is not JSON-serializable ("
+        + typeof v + ")");
+    };
+    depth(doc, 0, new Set());
+    if (!fsJsonFeedPlain(doc))
+      bad("top level must be an object");
+    if (typeof doc.version !== "string"
+        || !doc.version.startsWith(
+          "https://jsonfeed.org/version/"))
+      bad("version must be a string starting "
+        + "https://jsonfeed.org/version/");
+    if (typeof doc.title !== "string")
+      bad("title must be a string");
+    if (!Array.isArray(doc.items))
+      bad("items must be an array");
+    if (doc.items.length > maxItems)
+      bad(doc.items.length + " items over maxItems "
+        + maxItems + "; raise the cap");
+    const strFields = (obj, names, where) => {
+      for (const n of names)
+        if (obj[n] !== undefined
+            && typeof obj[n] !== "string")
+          bad(where + " " + n + " must be a string");
+    };
+    const author = (a, where) => {
+      if (!fsJsonFeedPlain(a))
+        bad(where + " must be an object");
+      strFields(a, ["name", "url", "avatar"], where);
+    };
+    const authors = (obj, where) => {
+      if (obj.author !== undefined)
+        author(obj.author, where + " author");
+      if (obj.authors !== undefined) {
+        if (!Array.isArray(obj.authors))
+          bad(where + " authors must be an array");
+        obj.authors.forEach((a, i) =>
+          author(a, where + " authors[" + i + "]"));
+      }
+    };
+    strFields(doc, ["home_page_url", "feed_url",
+      "description", "user_comment", "next_url",
+      "icon", "favicon", "language"], "feed");
+    if (doc.expired !== undefined
+        && typeof doc.expired !== "boolean")
+      bad("feed expired must be a boolean");
+    authors(doc, "feed");
+    if (doc.hubs !== undefined) {
+      if (!Array.isArray(doc.hubs))
+        bad("feed hubs must be an array");
+      doc.hubs.forEach((h, i) => {
+        if (!fsJsonFeedPlain(h)
+            || typeof h.type !== "string"
+            || typeof h.url !== "string")
+          bad("feed hubs[" + i
+            + "] must be an object with string "
+            + "type and url");
+      });
+    }
+    doc.items.forEach((it, i) => {
+      const where = "items[" + i + "]";
+      if (!fsJsonFeedPlain(it))
+        bad(where + " must be an object");
+      if (!(typeof it.id === "string"
+          || (typeof it.id === "number"
+            && Number.isFinite(it.id))))
+        bad(where + " id must be a string or number");
+      if (typeof it.content_html !== "string"
+          && typeof it.content_text !== "string")
+        bad(where + " needs content_html or "
+          + "content_text string");
+      strFields(it, ["url", "external_url", "title",
+        "summary", "image", "banner_image",
+        "language", "content_html", "content_text"],
+        where);
+      for (const n of ["date_published",
+          "date_modified"])
+        if (it[n] !== undefined
+            && (typeof it[n] !== "string"
+              || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(it[n])
+              || Number.isNaN(Date.parse(it[n]))))
+          bad(where + " " + n
+            + " must be an RFC3339 date string");
+      if (it.tags !== undefined
+          && (!Array.isArray(it.tags)
+            || it.tags.some((t) =>
+              typeof t !== "string")))
+        bad(where + " tags must be an array of "
+          + "strings");
+      authors(it, where);
+      if (it.attachments !== undefined) {
+        if (!Array.isArray(it.attachments))
+          bad(where + " attachments must be an array");
+        it.attachments.forEach((a, j) => {
+          const aw = where + " attachments[" + j + "]";
+          if (!fsJsonFeedPlain(a)
+              || typeof a.url !== "string"
+              || typeof a.mime_type !== "string")
+            bad(aw + " must be an object with string "
+              + "url and mime_type");
+          strFields(a, ["title"], aw);
+          for (const n of ["size_in_bytes",
+              "duration_in_seconds"])
+            if (a[n] !== undefined
+                && !(typeof a[n] === "number"
+                  && Number.isFinite(a[n])
+                  && a[n] >= 0))
+              bad(aw + " " + n
+                + " must be a non-negative number");
+        });
+      }
+    });
+  };
+  ctx.fsReadJsonFeed = (path, options = {}) => {
+    const face = "fsReadJsonFeed";
+    const [maxBytes, maxItems, maxDepth] =
+      fsJsonFeedCaps(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    if (!text.trim())
+      throw fsDirErr("EINVAL", 1, face
+        + " empty JSON Feed document at " + norm);
+    let doc;
+    try {
+      doc = JSON.parse(text);
+    } catch (e) {
+      const err = fsDirErr("EINVAL", 1, face
+        + " invalid JSON at " + norm + ": "
+        + (e && e.message || e));
+      const m = /position (\d+)/.exec(
+        String(e && e.message || ""));
+      if (m) err.position = Number(m[1]);
+      throw err;
+    }
+    fsJsonFeedCheck(face, doc, maxItems, maxDepth);
+    const { items, ...feed } = doc;
+    return { path: norm, size: got.bytes.length,
+      version: doc.version, title: doc.title,
+      feed, items, itemCount: items.length };
+  };
+  ctx.fsWriteJsonFeed = (path, data, options = {}) => {
+    const face = "fsWriteJsonFeed";
+    const [maxBytes, maxItems, maxDepth] =
+      fsJsonFeedCaps(face, options);
+    const indent = options.indent ?? 2;
+    if (!(Number.isInteger(indent)
+        && indent >= 0 && indent <= 10))
+      throw fsDirErr("EINVAL", 1, face
+        + " indent must be an integer 0..10, got "
+        + indent);
+    const bad = (msg) => {
+      throw fsDirErr("EINVAL", 1, face + " " + msg);
+    };
+    let fields;
+    let items;
+    if (Array.isArray(data)) {
+      fields = {};
+      items = data;
+    } else if (fsJsonFeedPlain(data)
+        && fsJsonFeedPlain(data.feed)) {
+      fields = { ...data.feed };
+      if (data.items !== undefined) {
+        if (fields.items !== undefined
+            && JSON.stringify(fields.items)
+              !== JSON.stringify(data.items))
+          bad("feed.items disagrees with items");
+        items = data.items;
+      } else {
+        items = fields.items;
+      }
+      for (const n of ["version", "title"])
+        if (data[n] !== undefined
+            && fields[n] !== undefined
+            && data[n] !== fields[n])
+          bad(n + " disagrees with feed." + n);
+        else if (data[n] !== undefined)
+          fields[n] = data[n];
+    } else if (fsJsonFeedPlain(data)) {
+      fields = { ...data };
+      items = fields.items;
+    } else {
+      bad("data must be an item array or feed object");
+    }
+    delete fields.items;
+    if (options.title !== undefined) {
+      if (fields.title !== undefined
+          && fields.title !== options.title)
+        bad("options.title disagrees with title");
+      fields.title = options.title;
+    }
+    const { version, title, ...rest } = fields;
+    const doc = {
+      version: version
+        ?? "https://jsonfeed.org/version/1.1",
+      title, ...rest, items };
+    fsJsonFeedCheck(face, doc, maxItems, maxDepth);
+    let text;
+    try {
+      text = JSON.stringify(doc, null, indent);
+    } catch (e) {
+      bad("value is not JSON-serializable: "
+        + (e && e.message || e));
+    }
+    if (options.newline !== false) text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      bad(size + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text, itemCount: items.length };
+  };
+  // fsReadSitemap/fsWriteSitemap (cluster 103):
+  // sitemap XML face pairing fsReadJsonFeed,
+  // reusing the fsReadXml parser. Serialize fully
+  // before any write.
+  const fsSitemapCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxUrls", 50000),
+      cap("maxDepth", 100)];
+  };
+  const fsSitemapFreq = ["always", "hourly",
+    "daily", "weekly", "monthly", "yearly",
+    "never"];
+  const fsSitemapCheck = (face, kind, e, bad) => {
+    if (typeof e.loc !== "string" || e.loc === "")
+      throw bad("entry loc is required");
+    if (e.loc.length > 2048 || /\s/.test(e.loc))
+      throw bad("entry loc over 2048 chars or"
+        + " contains whitespace: " + e.loc);
+    let u = null;
+    try { u = new URL(e.loc); } catch (err) {}
+    if (!u || (u.protocol !== "http:"
+        && u.protocol !== "https:"))
+      throw bad("entry loc must be an absolute"
+        + " http/https URL: " + e.loc);
+    if (e.lastmod !== null
+        && e.lastmod !== undefined) {
+      const lm = e.lastmod;
+      const dateOk = /^\d{4}(-\d{2}(-\d{2})?)?$/
+        .test(lm);
+      const dtOk = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+        .test(lm) && !Number.isNaN(Date.parse(lm));
+      if (!dateOk && !dtOk)
+        throw bad("entry lastmod must be a W3C"
+          + " date/datetime: " + lm);
+      if (dateOk && lm.length >= 7) {
+        const mo = Number(lm.slice(5, 7));
+        const dy = lm.length >= 10
+          ? Number(lm.slice(8, 10)) : 1;
+        if (mo < 1 || mo > 12 || dy < 1 || dy > 31)
+          throw bad("entry lastmod month/day out"
+            + " of range: " + lm);
+      }
+    }
+    if (kind === "sitemapindex"
+        && (e.changefreq != null
+          || e.priority != null))
+      throw bad("changefreq/priority not allowed"
+        + " in sitemapindex entries");
+    if (e.changefreq != null
+        && !fsSitemapFreq.includes(e.changefreq))
+      throw bad("entry changefreq must be one of "
+        + fsSitemapFreq.join("/") + ", got "
+        + e.changefreq);
+    if (e.priority != null
+        && !(typeof e.priority === "number"
+          && e.priority >= 0 && e.priority <= 1))
+      throw bad("entry priority must be a number"
+        + " 0.0..1.0, got " + e.priority);
+  };
+  ctx.fsReadSitemap = (path, options = {}) => {
+    const face = "fsReadSitemap";
+    const [maxBytes, maxUrls, maxDepth] =
+      fsSitemapCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg + " at " + norm);
+    const parsed = fsXmlParse(face, text,
+      maxUrls === Infinity ? Infinity
+        : maxUrls * 6 + 10000,
+      maxDepth === Infinity ? Infinity
+        : maxDepth + 2);
+    if (parsed.root !== "urlset"
+        && parsed.root !== "sitemapindex")
+      throw bad("root element must be <urlset> or"
+        + " <sitemapindex>, got <" + parsed.root
+        + ">");
+    const kind = parsed.root;
+    const entryName = kind === "urlset"
+      ? "url" : "sitemap";
+    const root = parsed.value[kind];
+    const convElement = (name, v, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (typeof v === "string")
+        return { name, attributes: {}, text: v,
+          children: [] };
+      const attrs = {};
+      const children = [];
+      let elText = "";
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "#text") elText = val;
+        else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            children.push(
+              convElement(k, c, depth + 1));
+        }
+      }
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const known = ["loc", "lastmod",
+      "changefreq", "priority"];
+    const convEntry = (v) => {
+      if (typeof v === "string")
+        throw bad(v === ""
+          ? "entry <" + entryName + "> has no <loc>"
+          : "text inside <" + entryName + ">");
+      const e = { loc: null, lastmod: null,
+        changefreq: null, priority: null,
+        attributes: {}, extensions: [] };
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          e.attributes[k.slice(1)] = val;
+        else if (k === "#text")
+          throw bad("text inside <" + entryName
+            + ">");
+        else if (known.includes(k)) {
+          if (Array.isArray(val))
+            throw bad("duplicate <" + k
+              + "> in entry");
+          if (typeof val !== "string")
+            throw bad("<" + k + "> must be plain"
+              + " text (no attributes/children)");
+          e[k] = k === "priority"
+            ? Number(val) : val;
+          if (k === "priority" && val.trim() === "")
+            throw bad("<priority> must be a number"
+              + " 0.0..1.0");
+        } else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            e.extensions.push(
+              convElement(k, c, 1));
+        }
+      }
+      fsSitemapCheck(face, kind, e, bad);
+      return e;
+    };
+    let attributes = {};
+    let entries = [];
+    if (typeof root === "string") {
+      if (root !== "")
+        throw bad("text inside <" + kind + ">");
+    } else {
+      for (const [k, val] of Object.entries(root)) {
+        if (k.startsWith("@"))
+          attributes[k.slice(1)] = val;
+        else if (k === "#text")
+          throw bad("text inside <" + kind + ">");
+        else if (k === entryName) {
+          const list = Array.isArray(val)
+            ? val : [val];
+          entries = list.map(convEntry);
+        } else
+          throw bad("only <" + entryName
+            + "> children allowed in <" + kind
+            + ">, got <" + k + ">");
+      }
+    }
+    if (entries.length > maxUrls)
+      throw bad(entries.length
+        + " entries over maxUrls " + maxUrls
+        + "; raise the cap");
+    return { path: norm, size: got.bytes.length,
+      kind, attributes, entries,
+      entryCount: entries.length };
+  };
+  ctx.fsWriteSitemap = (path, data, options = {}) => {
+    const face = "fsWriteSitemap";
+    const [maxBytes, maxUrls, maxDepth] =
+      fsSitemapCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8,"
+        + " got " + indentOpt);
+    const obj = Array.isArray(data)
+      ? { entries: data } : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an entry array or"
+        + " {kind?,attributes?,entries?}");
+    const kind = obj.kind ?? "urlset";
+    if (kind !== "urlset" && kind !== "sitemapindex")
+      throw bad("kind must be urlset or"
+        + " sitemapindex, got " + kind);
+    const entryName = kind === "urlset"
+      ? "url" : "sitemap";
+    const alias = kind === "urlset"
+      ? obj.urls : obj.sitemaps;
+    if (kind === "urlset"
+        && obj.sitemaps !== undefined)
+      throw bad("sitemaps only for sitemapindex");
+    if (kind === "sitemapindex"
+        && obj.urls !== undefined)
+      throw bad("urls only for urlset");
+    if (obj.entries !== undefined
+        && alias !== undefined
+        && JSON.stringify(obj.entries)
+          !== JSON.stringify(alias))
+      throw bad("entries disagree with "
+        + (kind === "urlset" ? "urls" : "sitemaps"));
+    const rawEntries = obj.entries ?? alias ?? [];
+    if (!Array.isArray(rawEntries))
+      throw bad("entries must be an array");
+    if (rawEntries.length > maxUrls)
+      throw bad(rawEntries.length
+        + " entries over maxUrls " + maxUrls
+        + "; raise the cap");
+    const scalar = (v, what) => {
+      if (typeof v === "string") {
+        if (fsIcsCtrl.test(v))
+          throw bad(what + " contains a control"
+            + " character");
+        return v;
+      }
+      if (typeof v === "number"
+          && Number.isFinite(v)
+          || typeof v === "boolean")
+        return String(v);
+      throw bad(what + " must be a scalar string,"
+        + " number or boolean");
+    };
+    const escAttr = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    const escText = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\r/g, "&#13;");
+    const attrStr = (attrs, what) => {
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad(what + " attributes must be a"
+          + " flat object");
+      return Object.entries(attrs).map(([k, v]) => {
+        if (!fsXmlNameRe.test(k))
+          throw bad(what + " bad attribute name "
+            + JSON.stringify(k));
+        return " " + k + "=\""
+          + escAttr(scalar(v, what + " " + k))
+          + "\"";
+      }).join("");
+    };
+    const normElement = (name, spec, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (!fsXmlNameRe.test(name))
+        throw bad("bad element name "
+          + JSON.stringify(name));
+      if (spec === null || spec === undefined)
+        throw bad("element <" + name + "> needs a"
+          + " value");
+      if (typeof spec !== "object")
+        return { name, attributes: {},
+          text: scalar(spec, "element " + name),
+          children: [] };
+      if (Array.isArray(spec))
+        throw bad("element <" + name + "> spec must"
+          + " not be an array here");
+      if (spec.name !== undefined
+          && spec.name !== name)
+        throw bad("element name " + spec.name
+          + " disagrees with " + name);
+      const attrs = {};
+      const rawAttrs = spec.attributes ?? {};
+      if (!rawAttrs || typeof rawAttrs !== "object"
+          || Array.isArray(rawAttrs))
+        throw bad("element <" + name + "> attributes"
+          + " must be a flat object");
+      for (const [k, v] of Object.entries(rawAttrs))
+        attrs[k] = scalar(v, "element " + name
+          + " attribute " + k);
+      const elText = spec.text === undefined
+          || spec.text === null
+        ? "" : scalar(spec.text,
+            "element " + name + " text");
+      const children = [];
+      const rawKids = spec.children ?? [];
+      if (Array.isArray(rawKids)) {
+        for (const c of rawKids) {
+          if (!c || typeof c !== "object"
+              || typeof c.name !== "string")
+            throw bad("children of <" + name
+              + "> must be {name,...} specs");
+          children.push(
+            normElement(c.name, c, depth + 1));
+        }
+      } else if (rawKids && typeof rawKids
+          === "object") {
+        for (const [k, v] of Object.entries(rawKids)) {
+          const list = Array.isArray(v) ? v : [v];
+          for (const c of list)
+            children.push(
+              normElement(k, c, depth + 1));
+        }
+      } else throw bad("children of <" + name
+        + "> must be an array or a flat object");
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const pad = (depth) =>
+      " ".repeat(indentOpt * depth);
+    const elementLines = (e, depth) => {
+      const open = pad(depth) + "<" + e.name
+        + attrStr(e.attributes, "element " + e.name);
+      if (e.children.length === 0) {
+        if (e.text === "") return [open + "/>"];
+        return [open + ">" + escText(e.text)
+          + "</" + e.name + ">"];
+      }
+      const lines = [open + ">"];
+      if (e.text !== "")
+        lines.push(pad(depth + 1)
+          + escText(e.text));
+      for (const c of e.children)
+        lines.push(...elementLines(c, depth + 1));
+      lines.push(pad(depth) + "</" + e.name + ">");
+      return lines;
+    };
+    const entryKeys = ["loc", "lastmod",
+      "changefreq", "priority", "attributes",
+      "extensions"];
+    const normEntry = (raw) => {
+      const src = typeof raw === "string"
+        ? { loc: raw } : raw;
+      if (!src || typeof src !== "object"
+          || Array.isArray(src))
+        throw bad("entry must be a loc string or"
+          + " an object");
+      for (const k of Object.keys(src))
+        if (!entryKeys.includes(k))
+          throw bad("unknown entry key " + k);
+      let lastmod = src.lastmod ?? null;
+      if (lastmod instanceof Date) {
+        if (Number.isNaN(lastmod.getTime()))
+          throw bad("entry lastmod Date is invalid");
+        lastmod = lastmod.toISOString();
+      } else if (lastmod !== null
+          && typeof lastmod !== "string")
+        throw bad("entry lastmod must be a string"
+          + " or Date");
+      let priority = src.priority ?? null;
+      if (typeof priority === "string") {
+        if (priority.trim() === "")
+          throw bad("entry priority must be a"
+            + " number 0.0..1.0");
+        priority = Number(priority);
+      }
+      const e = { loc: src.loc ?? null, lastmod,
+        changefreq: src.changefreq ?? null,
+        priority,
+        attributes: src.attributes ?? {},
+        extensions: [] };
+      if (e.changefreq !== null
+          && typeof e.changefreq !== "string")
+        throw bad("entry changefreq must be a"
+          + " string");
+      fsSitemapCheck(face, kind, e, bad);
+      const rawExt = src.extensions ?? [];
+      if (!Array.isArray(rawExt))
+        throw bad("entry extensions must be an"
+          + " array");
+      for (const x of rawExt) {
+        if (!x || typeof x !== "object"
+            || typeof x.name !== "string")
+          throw bad("extensions must be {name,...}"
+            + " specs");
+        if (["loc", "lastmod", "changefreq",
+            "priority"].includes(x.name))
+          throw bad("extension name " + x.name
+            + " is a known field");
+        e.extensions.push(
+          normElement(x.name, x, 1));
+      }
+      return e;
+    };
+    const entries = rawEntries.map(normEntry);
+    const rootAttrs = obj.attributes
+      ?? { xmlns:
+          "http://www.sitemaps.org/schemas/"
+          + "sitemap/0.9" };
+    const lines = [];
+    if (options.declaration !== false)
+      lines.push("<?xml version=\"1.0\""
+        + " encoding=\"UTF-8\"?>");
+    const rootOpen = "<" + kind
+      + attrStr(rootAttrs, kind);
+    if (entries.length === 0)
+      lines.push(rootOpen + "/>");
+    else {
+      lines.push(rootOpen + ">");
+      for (const e of entries) {
+        lines.push(pad(1) + "<" + entryName
+          + attrStr(e.attributes, "entry") + ">");
+        lines.push(pad(2) + "<loc>"
+          + escText(e.loc) + "</loc>");
+        if (e.lastmod !== null)
+          lines.push(pad(2) + "<lastmod>"
+            + escText(e.lastmod) + "</lastmod>");
+        if (e.changefreq !== null)
+          lines.push(pad(2) + "<changefreq>"
+            + escText(e.changefreq)
+            + "</changefreq>");
+        if (e.priority !== null)
+          lines.push(pad(2) + "<priority>"
+            + String(e.priority) + "</priority>");
+        for (const x of e.extensions)
+          lines.push(...elementLines(x, 2));
+        lines.push(pad(1) + "</" + entryName + ">");
+      }
+      lines.push("</" + kind + ">");
+    }
+    const text = lines.join("\n") + "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, kind,
+      entryCount: entries.length, text };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -13974,6 +25366,18 @@ function saDefaultHost(ctx) {
       : code === "EINVAL" ? 1 : code === "EBADF" ? 2
       : code === "EEXIST" ? 6 : 6;
   };
+  const posixErrOf = (e) => {
+    ctx.lastError = String(e && e.message ? e.message : e);
+    const table = { EPERM: 1, ENOENT: 2, EIO: 5,
+      EBADF: 9, EAGAIN: 11, ENOMEM: 12, EACCES: 13,
+      EEXIST: 17, EXDEV: 18, ENODEV: 19, ENOTDIR: 20,
+      EISDIR: 21, EINVAL: 22, ENFILE: 23, EMFILE: 24,
+      ENOTTY: 25, EFBIG: 27, ENOSPC: 28, ESPIPE: 29,
+      EROFS: 30, EPIPE: 32, ENAMETOOLONG: 36,
+      ENOTEMPTY: 39, ELOOP: 40 };
+    const v = table[e && e.code];
+    return v === undefined ? 5 : v;
+  };
   const nodePath = (path) => {
     if (!opts.fsRoot) return path;
     const root = node.path.resolve(opts.fsRoot);
@@ -14020,6 +25424,34 @@ function saDefaultHost(ctx) {
     try { node.fs.writeFileSync(full, Buffer.from(bytes)); return 0; }
     catch (e) { return fsErr(e); }
   };
+  // Shared fd table discipline (komodo batch):
+  // lowest-free allocation, stdio 0/1/2 materialized
+  // on demand (closed stdio stays closed until an
+  // alloc/dup2 reuses the slot), per-fd cloexec map,
+  // refcounted open-file descriptions for dup/pipe.
+  const fdCloexec = new Set();
+  const closedStdio = new Set();
+  // Virtual fds closed through the table: the Node
+  // raw-fd fallback must not resurrect the number
+  // (Node may have reused it internally).
+  const closedFds = new Set();
+  const ensureStdio = () => {
+    for (let fd = 0; fd < 3; fd++)
+      if (!fds.has(fd) && !closedStdio.has(fd))
+        fds.set(fd, { kind: "stdio", fd, pos: 0,
+          readable: fd === 0, writable: fd !== 0,
+          append: false, refs: 1, borrowed: true,
+          mode: 0o666 });
+  };
+  const allocFd = (min) => {
+    ensureStdio();
+    let fd = Math.max(0, min | 0);
+    while (fds.has(fd)) fd++;
+    closedStdio.delete(fd);
+    closedFds.delete(fd);
+    if (fd >= nextFd) nextFd = fd + 1;
+    return fd;
+  };
   // Open-file entries in the shared fds table: {kind:"web",
   // path,pos,readable,writable,append} | {kind:"node",real} |
   // {kind:"null"}.  flags: read 1, write 2, create 4, trunc 8,
@@ -14029,8 +25461,10 @@ function saDefaultHost(ctx) {
     const writable = (flags & 18) !== 0;
     const append = (flags & 16) !== 0;
     if (path === "/dev/null") {
-      const fd = nextFd++;
-      fds.set(fd, { kind: "null", pos: 0, readable, writable, append });
+      const fd = allocFd(0);
+      fds.set(fd, { kind: "null", pos: 0, readable,
+        writable, append, refs: 1, path: "/dev/null",
+        mode: 0o666 });
       return { fd };
     }
     if (webMode()) {
@@ -14046,10 +25480,16 @@ function saDefaultHost(ctx) {
         got = vfsGet(norm);
       }
       if (!got) return { err: 3 };
-      const fd = nextFd++;
+      const fd = allocFd(0);
       fds.set(fd, { kind: "web", path: norm,
         pos: append ? got.bytes.length : 0,
-        readable, writable, append });
+        readable, writable, append, refs: 1,
+        snapshot: got.bytes.slice(),
+        size: got.bytes.length,
+        mode: got.mode ?? null,
+        lastModified: got.lastModified ?? null,
+        uid: got.uid ?? null, gid: got.gid ?? null,
+        inode: got.inode ?? null });
       return { fd };
     }
     const full = nodePath(path);
@@ -14060,59 +25500,191 @@ function saDefaultHost(ctx) {
       : "r";
     try {
       const real = node.fs.openSync(full, mode);
-      const fd = nextFd++;
+      const fd = allocFd(0);
       fds.set(fd, { kind: "node", real,
         pos: append ? node.fs.fstatSync(real).size : 0,
-        readable, writable, append });
+        readable, writable, append, refs: 1,
+        path: full, positional: true });
       return { fd };
     } catch (e) { return { err: fsErr(e) }; }
   };
+  // entryRead: {bytes} or {err: compressed sa_fs
+  // status, errno: raw POSIX}.  Direction is enforced
+  // (read write-end / write read-end = EBADF).
   const entryRead = (entry, cap) => {
-    if (cap <= 0) return new Uint8Array(0);
-    if (entry.kind === "null") return new Uint8Array(0);
+    if (cap <= 0) return { bytes: new Uint8Array(0) };
+    if (entry.pathOnly || !entry.readable)
+      return { err: 2, errno: 9 };
+    if (entry.kind === "null")
+      return { bytes: new Uint8Array(0) };
+    if (entry.kind === "dir" || entry.isDir)
+      return { err: 6, errno: 21 };
+    if (entry.kind === "pipe-w")
+      return { err: 2, errno: 9 };
+    if (entry.kind === "pipe-r") {
+      const pipe = entry.pipe;
+      if (!pipe.bytes)
+        return pipe.writers > 0
+          ? { err: 6, errno: 11 }
+          : { bytes: new Uint8Array(0) };
+      const out = new Uint8Array(
+        Math.min(cap, pipe.bytes));
+      let filled = 0;
+      while (filled < out.length) {
+        const chunk = pipe.chunks[0];
+        const take = Math.min(chunk.length,
+          out.length - filled);
+        out.set(chunk.slice(0, take), filled);
+        filled += take;
+        if (take === chunk.length) pipe.chunks.shift();
+        else pipe.chunks[0] = chunk.slice(take);
+      }
+      pipe.bytes -= out.length;
+      return { bytes: out };
+    }
+    if (entry.kind === "stdio") {
+      if (entry.fd !== 0) return { err: 2, errno: 9 };
+      if (opts.stdin !== undefined) {
+        if (stdinBytes === null)
+          stdinBytes = typeof opts.stdin === "string"
+            ? new TextEncoder().encode(opts.stdin)
+            : new Uint8Array(opts.stdin);
+        const got = stdinBytes.slice(stdinPos,
+          stdinPos + cap);
+        stdinPos += got.length;
+        return { bytes: got };
+      }
+      if (!webMode()) {
+        try {
+          const scratch = Buffer.alloc(cap);
+          const n = node.fs.readSync(0, scratch, 0,
+            cap, null);
+          return { bytes: new Uint8Array(
+            scratch.slice(0, n)) };
+        } catch (e) {
+          return { err: fsErr(e),
+            errno: posixErrOf(e) };
+        }
+      }
+      return { bytes: new Uint8Array(0) };
+    }
     if (entry.kind === "web") {
       const got = vfsGet(entry.path);
-      if (!got || got.dir) return null;
-      const slice = got.bytes.slice(entry.pos, entry.pos + cap);
+      const bytes = got && !got.dir ? got.bytes
+        : entry.snapshot;
+      if (!bytes) return { err: 2, errno: 9 };
+      const slice = bytes.slice(entry.pos,
+        entry.pos + cap);
       entry.pos += slice.length;
-      return slice;
+      return { bytes: slice };
     }
-    const scratch = Buffer.alloc(cap);
-    const n = node.fs.readSync(entry.real, scratch, 0, cap,
-      entry.pos);
-    entry.pos += n;
-    return new Uint8Array(scratch.slice(0, n));
+    try {
+      const scratch = Buffer.alloc(cap);
+      let n;
+      try {
+        n = node.fs.readSync(entry.real, scratch, 0,
+          cap, entry.positional ? entry.pos : null);
+      } catch (e) {
+        if (e && e.code === "ESPIPE"
+            && entry.positional) {
+          entry.positional = false;
+          n = node.fs.readSync(entry.real, scratch, 0,
+            cap, null);
+        } else throw e;
+      }
+      entry.pos += n;
+      return { bytes: new Uint8Array(
+        scratch.slice(0, n)) };
+    } catch (e) {
+      return { err: fsErr(e), errno: posixErrOf(e) };
+    }
   };
   const entryWrite = (entry, bytes) => {
-    if (!entry.writable) return { err: 2 };
-    if (entry.kind === "null") return { n: bytes.length };
+    if (entry.pathOnly || !entry.writable)
+      return { err: 2, errno: 9 };
+    if (entry.kind === "null")
+      return { n: bytes.length };
+    if (entry.kind === "dir")
+      return { err: 6, errno: 21 };
+    if (entry.kind === "pipe-r")
+      return { err: 2, errno: 9 };
+    if (entry.kind === "pipe-w") {
+      const pipe = entry.pipe;
+      if (!pipe.readers) return { err: 6, errno: 32 };
+      if (pipe.bytes + bytes.length > 67108864)
+        return { err: 6, errno: 11 };
+      if (bytes.length) {
+        pipe.chunks.push(bytes.slice());
+        pipe.bytes += bytes.length;
+        pipe.mtimeMs = Date.now();
+      }
+      return { n: bytes.length };
+    }
+    if (entry.kind === "stdio") {
+      if (entry.fd === 0) return { err: 2, errno: 9 };
+      stdoutWrite(bytes, entry.fd);
+      return { n: bytes.length };
+    }
     if (entry.kind === "web") {
       const got = vfsGet(entry.path);
-      if (!got || got.dir) return { err: 2 };
-      if (entry.append) entry.pos = got.bytes.length;
+      const base = got && !got.dir ? got.bytes
+        : entry.snapshot;
+      if (!base) return { err: 2, errno: 9 };
+      if (entry.append) entry.pos = base.length;
       const end = entry.pos + bytes.length;
-      const merged = new Uint8Array(Math.max(got.bytes.length, end));
-      merged.set(got.bytes);
+      const merged = new Uint8Array(
+        Math.max(base.length, end));
+      merged.set(base);
       merged.set(bytes, entry.pos);
       const st = vfsSet(entry.path, merged, false);
-      if (st) return { err: st };
+      if (st) return { err: st,
+        errno: st === 4 ? 13 : 5 };
       entry.pos = end;
+      entry.snapshot = merged;
+      entry.size = merged.length;
+      entry.lastModified = Date.now();
       return { n: bytes.length };
     }
     try {
-      const n = node.fs.writeSync(entry.real, Buffer.from(bytes),
-        0, bytes.length, entry.append ? null : entry.pos);
+      let n;
+      try {
+        n = node.fs.writeSync(entry.real,
+          Buffer.from(bytes), 0, bytes.length,
+          entry.append || !entry.positional
+            ? null : entry.pos);
+      } catch (e) {
+        if (e && e.code === "ESPIPE"
+            && entry.positional) {
+          entry.positional = false;
+          n = node.fs.writeSync(entry.real,
+            Buffer.from(bytes), 0, bytes.length, null);
+        } else throw e;
+      }
       entry.pos += n;
       return { n };
-    } catch (e) { return { err: fsErr(e) }; }
+    } catch (e) {
+      return { err: fsErr(e), errno: posixErrOf(e) };
+    }
   };
   const entryClose = (fd) => {
-    const entry = fds.get(Number(fd));
+    const n = Number(fd);
+    const entry = fds.get(n);
     if (!entry) return -1;
-    fds.delete(Number(fd));
-    if (entry.kind === "node") {
+    fds.delete(n);
+    fdCloexec.delete(n);
+    closedFds.add(n);
+    if (n < 3) closedStdio.add(n);
+    entry.refs = (entry.refs ?? 1) - 1;
+    if (entry.refs > 0) return 0;
+    if (entry.kind === "pipe-r") entry.pipe.readers--;
+    if (entry.kind === "pipe-w") entry.pipe.writers--;
+    if (entry.kind === "node" && !entry.borrowed) {
       try { node.fs.closeSync(entry.real); }
-      catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+      catch (e) {
+        ctx.lastError = String(e && e.message || e);
+        ctx.lastErrno = posixErrOf(e);
+        return -1;
+      }
     }
     return 0;
   };
@@ -14464,6 +26036,925 @@ function saDefaultHost(ctx) {
     }
     writeU64(outPtr, h); return 0;
   };
+  // Komodo FS extern batch (2026-12-28, user: full
+  // cooperation, komodo test-using): the 22 FS/stat/fd
+  // externs + sa_md5 from komodo's semantics table, on
+  // the shared fd table.  Two return conventions, never
+  // mixed: status i64 (0 ok, nonzero fail, sa_last_errno
+  // raw POSIX) vs negated-errno i32.  Handles out are
+  // fd + 1000000; string descriptors len+0 / bytes+16.
+  // Web: simulated + overlay vfs; Node: real syscalls
+  // where Node exposes them, virtual dup/pipe/fcntl.
+  const komodoFs = (() => {
+    const EPERM = 1, ENOENT = 2, EIO = 5, EBADF = 9;
+    const EAGAIN = 11, EACCES = 13, EEXIST = 17;
+    const ENOTDIR = 20, EISDIR = 21, EINVAL = 22;
+    const ENOTTY = 25, ENOSPC = 28, EPIPE = 32;
+    const ENAMETOOLONG = 36, ENOTEMPTY = 39, ELOOP = 40;
+    const setErr = (e) => {
+      ctx.lastErrno = e;
+      ctx.lastError = "sa-wasm: fs errno " + e;
+      return e;
+    };
+    const sFail = (e) => { setErr(e); return BigInt(e); };
+    const nFail = (e) => { setErr(e); return -e; };
+    const memOk = (ptr, len) => {
+      const p = Number(ptr), n = Number(len);
+      return Number.isInteger(p) && Number.isInteger(n)
+        && p >= 0 && n >= 0
+        && p + n <= ctx.instance.exports.memory
+          .buffer.byteLength;
+    };
+    const pathArg = (ptr, len) => {
+      if (!memOk(ptr, len)) return { errno: EINVAL };
+      const bytes = readBytes(ptr, len);
+      if (bytes.includes(0)) return { errno: EINVAL };
+      const path = new TextDecoder("utf-8").decode(bytes);
+      if (path === "") return { errno: ENOENT };
+      if (path.length > 4096)
+        return { errno: ENAMETOOLONG };
+      return { path };
+    };
+    const implicitDir = (norm) => norm !== ""
+      && vfsList().some((e) =>
+          e.path.startsWith(norm + "/"));
+    const parentErrno = (norm) => {
+      const parts = norm.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const prefix = parts.slice(0, i).join("/");
+        const r = vfsResolve(prefix);
+        if (r.loop) return ELOOP;
+        if (r.got && !r.got.dir) return ENOTDIR;
+        if (!r.got && !implicitDir(prefix))
+          return ENOENT;
+      }
+      return 0;
+    };
+    // Web lookup: {got,path,implicit} or {errno}.
+    // follow=false keeps the final symlink raw.
+    const webLookup = (path, follow) => {
+      if (path === "/dev/null")
+        return { devNull: true, path };
+      const norm0 = normPath(path);
+      if (norm0 === null) return { errno: EACCES };
+      const norm = norm0.normalize("NFC");
+      if (norm === "")
+        return { got: vfsGet(""), path: "", implicit: true };
+      const pe = parentErrno(norm);
+      if (pe) return { errno: pe };
+      const base = resolveParent(norm);
+      if (follow) {
+        const r = vfsResolve(base);
+        if (r.loop) return { errno: ELOOP };
+        if (r.got) return { got: r.got, path: r.path };
+        if (implicitDir(base))
+          return { got: { dir: true,
+              bytes: new Uint8Array(0),
+              lastModified: null, mode: null },
+            path: base, implicit: true };
+        return { errno: ENOENT };
+      }
+      const raw = vfsGetRaw(norm);
+      if (raw) return { got: raw, path: base };
+      if (implicitDir(base))
+        return { got: { dir: true,
+            bytes: new Uint8Array(0),
+            lastModified: null, mode: null },
+          path: base, implicit: true };
+      return { errno: ENOENT };
+    };
+    const inoOf = (s) => {
+      let h = 2166136261;
+      for (let i = 0; i < s.length; i++) {
+        h = (h ^ s.charCodeAt(i)) >>> 0;
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+      return h + 1;
+    };
+    const statShape = (o) => {
+      const ms = o.mtimeMs || 0;
+      const sec = Math.floor(ms / 1000);
+      return { dev: BigInt(o.dev ?? 1),
+        ino: BigInt(o.ino ?? 1),
+        nlink: BigInt(o.nlink ?? 1),
+        mode: o.mode | 0, uid: o.uid ?? 0,
+        gid: o.gid ?? 0, rdev: BigInt(o.rdev ?? 0),
+        size: BigInt(o.size ?? 0),
+        blksize: BigInt(o.blksize ?? 4096),
+        blocks: BigInt(o.blocks
+          ?? Math.ceil((o.size ?? 0) / 512)),
+        atimeSec: BigInt(o.atimeSec ?? sec),
+        atimeNsec: BigInt(o.atimeNsec
+          ?? (ms - sec * 1000) * 1000000),
+        mtimeSec: BigInt(o.mtimeSec ?? sec),
+        mtimeNsec: BigInt(o.mtimeNsec
+          ?? (ms - sec * 1000) * 1000000),
+        ctimeSec: BigInt(o.ctimeSec ?? sec),
+        ctimeNsec: BigInt(o.ctimeNsec
+          ?? (ms - sec * 1000) * 1000000) };
+    };
+    const webStatShape = (lk) => {
+      if (lk.devNull)
+        return statShape({ ino: inoOf("/dev/null"),
+          mode: 0o020666, rdev: 0x103, size: 0 });
+      const got = lk.got;
+      const type = got.dir ? 0o040000
+        : got.symlink ? 0o120000 : 0o100000;
+      const perm = got.mode ?? (got.dir ? 0o755
+        : got.symlink ? 0o777 : 0o644);
+      const nlink = got.dir ? 2
+        : got.inode ? vfsList().filter((e) =>
+            e.inode === got.inode).length : 1;
+      return statShape({
+        ino: got.inode ? inoOf("inode|" + got.inode)
+          : inoOf("/" + lk.path),
+        nlink, mode: type | perm,
+        uid: got.uid ?? 0, gid: got.gid ?? 0,
+        size: got.dir ? 0 : got.bytes.length,
+        mtimeMs: got.lastModified ?? 0 });
+    };
+    const nodeStatShape = (st) => {
+      const split = (ns) => [ns / 1000000000n,
+        ns - (ns / 1000000000n) * 1000000000n];
+      const [as, an] = split(st.atimeNs);
+      const [ms2, mn] = split(st.mtimeNs);
+      const [cs, cn] = split(st.ctimeNs);
+      return statShape({ dev: st.dev, ino: st.ino,
+        nlink: st.nlink, mode: Number(st.mode),
+        uid: Number(st.uid), gid: Number(st.gid),
+        rdev: st.rdev, size: st.size,
+        blksize: st.blksize, blocks: st.blocks,
+        atimeSec: as, atimeNsec: an,
+        mtimeSec: ms2, mtimeNsec: mn,
+        ctimeSec: cs, ctimeNsec: cn });
+    };
+    const writeStat = (out, st) => {
+      if (!memOk(out, 144)) return false;
+      const buf = ctx.instance.exports.memory.buffer;
+      mem().fill(0, Number(out), Number(out) + 144);
+      const dv = new DataView(buf, Number(out), 144);
+      dv.setBigInt64(0, st.dev, true);
+      dv.setBigInt64(8, st.ino, true);
+      dv.setBigInt64(16, st.nlink, true);
+      dv.setInt32(24, st.mode, true);
+      dv.setInt32(28, st.uid, true);
+      dv.setInt32(32, st.gid, true);
+      dv.setBigInt64(40, st.rdev, true);
+      dv.setBigInt64(48, st.size, true);
+      dv.setBigInt64(56, st.blksize, true);
+      dv.setBigInt64(64, st.blocks, true);
+      dv.setBigInt64(72, st.atimeSec, true);
+      dv.setBigInt64(80, st.atimeNsec, true);
+      dv.setBigInt64(88, st.mtimeSec, true);
+      dv.setBigInt64(96, st.mtimeNsec, true);
+      dv.setBigInt64(104, st.ctimeSec, true);
+      dv.setBigInt64(112, st.ctimeNsec, true);
+      return true;
+    };
+    const descriptor = (bytes, outHandle) => {
+      if (!memOk(outHandle, 8)) return false;
+      writeU64(outHandle, descriptorAlloc(bytes));
+      return true;
+    };
+    const getEntry = (fd) => {
+      const n = Number(fd);
+      if (!Number.isInteger(n) || n < 0) return null;
+      ensureStdio();
+      const e = fds.get(n);
+      if (e) return e;
+      if (!webMode() && n > 2) {
+        try {
+          node.fs.fstatSync(n);
+          const adopted = { kind: "node", real: n,
+            borrowed: true, refs: 1, pos: 0,
+            readable: true, writable: true,
+            append: false, path: null,
+            positional: false };
+          fds.set(n, adopted);
+          return adopted;
+        } catch (err) { return null; }
+      }
+      return null;
+    };
+    const permOk = (got, want) => {
+      // want bits r=4 w=2 x=1; any-class, mode null
+      // unrestricted (api.fsAccess shape).
+      if (!got || got.mode === null
+          || got.mode === undefined) return true;
+      const m = got.mode;
+      if ((want & 4) && !(m & 0o444)) return false;
+      if ((want & 2) && !(m & 0o222)) return false;
+      if ((want & 1) && !(m & 0o111)) return false;
+      return true;
+    };
+    const dirSnaps = new Map();
+    let nextDirSnap = 1;
+    let nextPipeIno = 1;
+    const openOptions = (pathPtr, pathLen, flags,
+        createMode, customFlags, outHandle) => {
+      const pa = pathArg(pathPtr, pathLen);
+      if (pa.errno) return sFail(pa.errno);
+      if (!memOk(outHandle, 8)) return sFail(EINVAL);
+      const fl = Number(flags) >>> 0;
+      const cf = Number(customFlags) >>> 0;
+      if (fl & ~31) return sFail(EINVAL);
+      const known = 64 | 128 | 256 | 512 | 1024 | 2048
+        | 4096 | 65536 | 524288 | 1052672 | 2097152 | 3;
+      if (cf & ~known) return sFail(EINVAL);
+      const cacc = cf & 3;
+      if (cacc === 3) return sFail(EINVAL);
+      let readable = (fl & 1) !== 0 || !(fl & 2);
+      let writable = (fl & 2) !== 0;
+      if (cf & 3) {
+        const cr = cacc !== 1, cw = cacc !== 0;
+        if ((fl & 3) && (cr !== readable
+            || cw !== writable))
+          return sFail(EINVAL);
+        readable = cr; writable = cw;
+      }
+      const create = (fl & 4) !== 0 || (cf & 64) !== 0;
+      const excl = (cf & 128) !== 0;
+      const trunc = (fl & 8) !== 0 || (cf & 512) !== 0;
+      const append = (fl & 16) !== 0
+        || (cf & 1024) !== 0;
+      const directory = (cf & 65536) !== 0;
+      const pathOnly = (cf & 2097152) !== 0;
+      if (pathOnly && (create || trunc || append))
+        return sFail(EINVAL);
+      if (trunc && !writable && !pathOnly)
+        return sFail(EINVAL);
+      const mode = (Number(createMode) >>> 0) & 0o7777;
+      const finish = (entry) => {
+        entry.refs = 1;
+        entry.cloexecHint = (cf & 524288) !== 0;
+        const fd = allocFd(0);
+        fds.set(fd, entry);
+        if (entry.cloexecHint) fdCloexec.add(fd);
+        writeU64(outHandle, fd + 1000000);
+        return 0n;
+      };
+      if (pa.path === "/dev/null") {
+        if (directory) return sFail(ENOTDIR);
+        return finish({ kind: "null", pos: 0,
+          readable: !pathOnly && readable,
+          writable: !pathOnly && writable,
+          append, pathOnly, path: "/dev/null",
+          mode: 0o666 });
+      }
+      if (!webMode()) {
+        const full = nodePath(pa.path);
+        if (full === null) return sFail(EACCES);
+        const C = node.fs.constants;
+        let nf = writable
+          ? (readable ? C.O_RDWR : C.O_WRONLY)
+          : C.O_RDONLY;
+        if (create) nf |= C.O_CREAT;
+        if (excl) nf |= C.O_EXCL;
+        if (trunc) nf |= C.O_TRUNC;
+        if (append) nf |= C.O_APPEND;
+        if (directory) nf |= C.O_DIRECTORY;
+        if (cf & 256) nf |= C.O_NOCTTY;
+        if (cf & 2048) nf |= C.O_NONBLOCK;
+        if (cf & 4096) nf |= C.O_DSYNC;
+        if (cf & 524288) nf |= C.O_CLOEXEC;
+        if (cf & 1052672) nf |= C.O_SYNC;
+        if (pathOnly && C.O_PATH) nf |= C.O_PATH;
+        let real;
+        try {
+          real = node.fs.openSync(full, nf,
+            mode || 0o666);
+        } catch (e) { return sFail(posixErrOf(e)); }
+        let isDir = false, size = 0;
+        try {
+          const st = node.fs.fstatSync(real);
+          isDir = st.isDirectory(); size = st.size;
+        } catch (e) { /* fstat face reports */ }
+        return finish({ kind: "node", real, pos: append
+            ? size : 0,
+          readable: !pathOnly && readable,
+          writable: !pathOnly && writable,
+          append, pathOnly, path: full,
+          positional: !pathOnly, isDir });
+      }
+      // Web layer.
+      const norm0 = normPath(pa.path);
+      if (norm0 === null) return sFail(EACCES);
+      const norm = norm0.normalize("NFC");
+      if (norm === "") {
+        if (writable && !pathOnly) return sFail(EISDIR);
+        return finish({ kind: "dir", path: "",
+          pos: 0, readable: !pathOnly,
+          writable: false, append: false, pathOnly,
+          mode: 0o755, implicit: true });
+      }
+      const pe = parentErrno(norm);
+      if (pe) return sFail(pe);
+      const raw = vfsGetRaw(norm);
+      if (excl && create && (raw || implicitDir(norm)))
+        return sFail(EEXIST);
+      const lk = webLookup(pa.path, true);
+      if (lk.errno && lk.errno !== ENOENT)
+        return sFail(lk.errno);
+      if (lk.errno === ENOENT) {
+        if (!create && !pathOnly) return sFail(ENOENT);
+        if (pathOnly) return sFail(ENOENT);
+        // Create (through a dangling link if present:
+        // vfsSet writes the target, creating it).
+        const parent = norm.includes("/")
+          ? norm.slice(0, norm.lastIndexOf("/")) : "";
+        if (parent) {
+          const pg = vfsGet(parent);
+          if (!pg && !implicitDir(parent))
+            return sFail(ENOENT);
+          if (pg && !pg.dir) return sFail(ENOTDIR);
+        }
+        const st = vfsSet(norm, new Uint8Array(0),
+          false, undefined,
+          (mode || 0o666) & ~0o022);
+        if (st) return sFail(st === 4 ? EACCES : EIO);
+        const got2 = vfsGet(norm);
+        return finish({ kind: "web",
+          path: vfsResolve(resolveParent(norm)).path,
+          pos: 0, readable, writable, append,
+          pathOnly: false, snapshot: new Uint8Array(0),
+          size: 0, mode: got2 ? got2.mode : null });
+      }
+      const got = lk.got;
+      if (directory && !got.dir) return sFail(ENOTDIR);
+      if (!pathOnly) {
+        if (got.dir && writable) return sFail(EISDIR);
+        if (!got.dir && readable && !permOk(got, 4))
+          return sFail(EACCES);
+        if (!got.dir && writable && !permOk(got, 2))
+          return sFail(EACCES);
+        if (got.dir && readable && !permOk(got, 4)
+            && !lk.implicit) return sFail(EACCES);
+      }
+      if (trunc && !got.dir) {
+        const st = vfsSet(lk.path, new Uint8Array(0),
+          false);
+        if (st) return sFail(st === 4 ? EACCES : EIO);
+      }
+      if (got.dir)
+        return finish({ kind: "dir", path: lk.path,
+          pos: 0, readable: !pathOnly,
+          writable: false, append: false, pathOnly,
+          mode: got.mode ?? 0o755,
+          implicit: !!lk.implicit,
+          lastModified: got.lastModified ?? null,
+          uid: got.uid ?? null, gid: got.gid ?? null });
+      const fresh = trunc ? vfsGet(lk.path) : got;
+      return finish({ kind: "web", path: lk.path,
+        pos: append ? fresh.bytes.length : 0,
+        readable: !pathOnly && readable,
+        writable: !pathOnly && writable,
+        append, pathOnly,
+        snapshot: fresh.bytes.slice(),
+        size: fresh.bytes.length,
+        mode: fresh.mode ?? null,
+        lastModified: fresh.lastModified ?? null,
+        uid: fresh.uid ?? null,
+        gid: fresh.gid ?? null,
+        inode: fresh.inode ?? null });
+    };
+    const statFace = (follow) =>
+      (pathPtr, pathLen, out) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        if (!memOk(out, 144)) return nFail(EINVAL);
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            const st = follow
+              ? node.fs.statSync(full, { bigint: true })
+              : node.fs.lstatSync(full,
+                  { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, follow);
+        if (lk.errno) return nFail(lk.errno);
+        writeStat(out, webStatShape(lk));
+        return 0;
+      };
+    const entryStatShape = (entry) => {
+      if (entry.kind === "pipe-r"
+          || entry.kind === "pipe-w")
+        return statShape({ ino: entry.pipe.ino,
+          mode: 0o010000 | entry.pipe.mode, size: 0,
+          mtimeMs: entry.pipe.mtimeMs });
+      if (entry.kind === "null")
+        return statShape({ ino: inoOf("/dev/null"),
+          mode: 0o020666, rdev: 0x103, size: 0 });
+      if (entry.kind === "stdio")
+        return statShape({ ino: inoOf("stdio"
+            + entry.fd),
+          mode: 0o020000 | (entry.mode ?? 0o666),
+          rdev: 0x500 + entry.fd, size: 0 });
+      if (entry.kind === "dir")
+        return statShape({ ino: inoOf("/" + entry.path),
+          nlink: 2, mode: 0o040000
+            | (entry.mode ?? 0o755), size: 0,
+          uid: entry.uid ?? 0, gid: entry.gid ?? 0,
+          mtimeMs: entry.lastModified ?? 0 });
+      // web file: live path if present, else snapshot
+      const got = entry.path ? vfsGet(entry.path)
+        : null;
+      if (got && !got.dir)
+        return webStatShape({ got, path: entry.path });
+      return statShape({
+        ino: entry.inode
+          ? inoOf("inode|" + entry.inode)
+          : inoOf("/" + (entry.path || "")),
+        mode: 0o100000 | (entry.mode ?? 0o644),
+        uid: entry.uid ?? 0, gid: entry.gid ?? 0,
+        size: entry.size ?? 0,
+        mtimeMs: entry.lastModified ?? 0 });
+    };
+    return {
+      openOptions,
+      stat: statFace(true),
+      lstat: statFace(false),
+      fstat: (fd, out) => {
+        if (!memOk(out, 144)) return nFail(EINVAL);
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        if (entry.kind === "node") {
+          try {
+            const st = node.fs.fstatSync(entry.real,
+              { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "stdio" && !webMode()) {
+          try {
+            const st = node.fs.fstatSync(entry.fd,
+              { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        writeStat(out, entryStatShape(entry));
+        return 0;
+      },
+      exists: (pathPtr, pathLen) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return 1n;
+        if (pa.path === "/dev/null") return 0n;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return 1n;
+          try {
+            node.fs.statSync(full);
+            return 0n;
+          } catch (e) { return 1n; }
+        }
+        const lk = webLookup(pa.path, true);
+        return lk.errno ? 1n : 0n;
+      },
+      remove: (pathPtr, pathLen) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            const st = node.fs.lstatSync(full);
+            if (st.isDirectory()) return sFail(EISDIR);
+            node.fs.unlinkSync(full);
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const norm0 = normPath(pa.path);
+        if (norm0 === null) return sFail(EACCES);
+        const norm = norm0.normalize("NFC");
+        if (norm === "") return sFail(EISDIR);
+        const pe = parentErrno(norm);
+        if (pe) return sFail(pe);
+        const raw = vfsGetRaw(norm);
+        if (!raw)
+          return sFail(implicitDir(norm)
+            ? EISDIR : ENOENT);
+        if (raw.dir) return sFail(EISDIR);
+        vfsRemove(norm);
+        return 0n;
+      },
+      createDirMode: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            node.fs.mkdirSync(full, { mode: m || 0o777 });
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const norm0 = normPath(pa.path);
+        if (norm0 === null) return sFail(EACCES);
+        const norm = norm0.normalize("NFC");
+        if (norm === "") return sFail(EEXIST);
+        const pe = parentErrno(norm);
+        if (pe) return sFail(pe);
+        if (vfsGetRaw(norm) || implicitDir(norm))
+          return sFail(EEXIST);
+        const parent = norm.includes("/")
+          ? norm.slice(0, norm.lastIndexOf("/")) : "";
+        if (parent) {
+          const pg = vfsGet(parent);
+          if (!pg && !implicitDir(parent))
+            return sFail(ENOENT);
+          if (pg && !pg.dir) return sFail(ENOTDIR);
+        }
+        const st = vfsSet(norm, new Uint8Array(0),
+          true, null, m || 0o777);
+        return st ? sFail(st === 4 ? EACCES : EIO) : 0n;
+      },
+      setTimesMs: (pathPtr, pathLen, accessedMs,
+          modifiedMs) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        const at = Number(accessedMs);
+        const mt = Number(modifiedMs);
+        if (!Number.isFinite(at) || !Number.isFinite(mt)
+            || at < 0 || mt < 0)
+          return sFail(EINVAL);
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            node.fs.utimesSync(full,
+              new Date(at), new Date(mt));
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return sFail(lk.errno);
+        if (lk.devNull) return 0n;
+        if (lk.implicit && lk.path !== "")
+          return sFail(ENOENT);
+        const got = lk.got;
+        // atime is not stored in the web layer
+        // (disclosed); mtime is exact, epoch included.
+        const st = vfsSet(lk.path, got.bytes, got.dir,
+          Math.floor(mt), got.mode ?? undefined);
+        return st ? sFail(st === 4 ? EACCES : EIO) : 0n;
+      },
+      canonicalize: (pathPtr, pathLen, outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        let out;
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try { out = node.fs.realpathSync(full); }
+          catch (e) { return sFail(posixErrOf(e)); }
+        } else if (pa.path === "/dev/null") {
+          out = "/dev/null";
+        } else {
+          const lk = webLookup(pa.path, true);
+          if (lk.errno) return sFail(lk.errno);
+          out = "/" + lk.path;
+        }
+        return descriptor(new TextEncoder().encode(out),
+          outHandle) ? 0n : sFail(EINVAL);
+      },
+      readLink: (pathPtr, pathLen, outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        let target;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try { target = node.fs.readlinkSync(full); }
+          catch (e) { return sFail(posixErrOf(e)); }
+        } else {
+          const norm0 = normPath(pa.path);
+          if (norm0 === null) return sFail(EACCES);
+          const norm = norm0.normalize("NFC");
+          const pe = norm ? parentErrno(norm) : 0;
+          if (pe) return sFail(pe);
+          const raw = norm ? vfsGetRaw(norm) : null;
+          if (!raw) return sFail(ENOENT);
+          if (!raw.symlink) return sFail(EINVAL);
+          target = raw.target;
+        }
+        return descriptor(
+          new TextEncoder().encode(target), outHandle)
+          ? 0n : sFail(EINVAL);
+      },
+      readDirEntries: (pathPtr, pathLen, maxEntries,
+          outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        if (!memOk(outHandle, 8)) return sFail(EINVAL);
+        const cap = Math.max(0,
+          Math.min(Number(maxEntries) || 0, 1000000));
+        let entries;
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            entries = node.fs.readdirSync(full,
+              { withFileTypes: true }).map((d) => ({
+                name: d.name,
+                kind: d.isDirectory() ? 4
+                  : d.isSymbolicLink() ? 10
+                  : d.isFile() ? 8 : 0 }));
+          } catch (e) { return sFail(posixErrOf(e)); }
+        } else {
+          const lk = webLookup(pa.path, true);
+          if (lk.errno) return sFail(lk.errno);
+          if (lk.devNull || !lk.got.dir)
+            return sFail(ENOTDIR);
+          const prefix = lk.path === ""
+            ? "" : lk.path + "/";
+          const seen = new Map();
+          for (const e of vfsList()) {
+            if (prefix && !e.path.startsWith(prefix))
+              continue;
+            const rest = e.path.slice(prefix.length);
+            if (!rest) continue;
+            const name = rest.split("/")[0];
+            const deep = rest.includes("/");
+            if (!seen.has(name))
+              seen.set(name, { name,
+                kind: deep ? 4 : e.symlink ? 10
+                  : e.dir ? 4 : 8 });
+            else if (deep)
+              seen.get(name).kind = 4;
+          }
+          entries = [...seen.values()];
+        }
+        entries = entries.slice(0, cap).map((e) => ({
+          bytes: new TextEncoder().encode(e.name),
+          kind: e.kind }));
+        const id = nextDirSnap++;
+        dirSnaps.set(id, entries);
+        while (dirSnaps.size > 8)
+          dirSnaps.delete(dirSnaps.keys().next().value);
+        writeU64(outHandle, id);
+        return 0n;
+      },
+      dirEntriesLen: (entries) => {
+        const snap = dirSnaps.get(Number(entries));
+        return BigInt(snap ? snap.length : 0);
+      },
+      dirEntriesEntry: (entries, index, outNamePtr,
+          outNameLen, outKind) => {
+        const snap = dirSnaps.get(Number(entries));
+        const i = Number(index);
+        if (!snap || !Number.isInteger(i)
+            || i < 0 || i >= snap.length
+            || !memOk(outNamePtr, 8)
+            || !memOk(outNameLen, 8)
+            || !memOk(outKind, 8))
+          return sFail(EINVAL);
+        const e = snap[i];
+        writeU64(outNamePtr, allocBytes(e.bytes));
+        writeU64(outNameLen, e.bytes.length);
+        writeU64(outKind, e.kind);
+        return 0n;
+      },
+      access: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        const m = Number(mode);
+        if (!Number.isInteger(m) || m < 0 || m > 7)
+          return nFail(EINVAL);
+        if (pa.path === "/dev/null") return 0;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            node.fs.accessSync(full, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return nFail(lk.errno);
+        return permOk(lk.got, m) ? 0 : nFail(EACCES);
+      },
+      chmod: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (pa.path === "/dev/null") return 0;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            node.fs.chmodSync(full, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return nFail(lk.errno);
+        const got = lk.got;
+        const st = vfsSet(lk.path, got.bytes, got.dir,
+          got.lastModified ?? null, m);
+        return st ? nFail(st === 4 ? EACCES : EIO) : 0;
+      },
+      fchmod: (fd, mode) => {
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (entry.kind === "node") {
+          try {
+            node.fs.fchmodSync(entry.real, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "stdio" && !webMode()) {
+          try {
+            node.fs.fchmodSync(entry.fd, m);
+            entry.mode = m;
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "pipe-r"
+            || entry.kind === "pipe-w") {
+          entry.pipe.mode = m;
+          return 0;
+        }
+        if (entry.kind === "web" || entry.kind === "dir") {
+          entry.mode = m;
+          const got = entry.path === ""
+            ? null : vfsGet(entry.path);
+          if (got) {
+            const st = vfsSet(entry.path, got.bytes,
+              got.dir, got.lastModified ?? null, m);
+            if (st)
+              return nFail(st === 4 ? EACCES : EIO);
+          }
+          return 0;
+        }
+        entry.mode = m;
+        return 0;
+      },
+      dupRaw: (fd, outHandle) => {
+        if (!memOk(outHandle, 8)) return sFail(EINVAL);
+        const entry = getEntry(fd);
+        if (!entry) return sFail(EBADF);
+        const nfd = allocFd(0);
+        entry.refs = (entry.refs ?? 1) + 1;
+        fds.set(nfd, entry);
+        writeU64(outHandle, nfd + 1000000);
+        return 0n;
+      },
+      dup2: (oldfd, newfd, flags) => {
+        const o = Number(oldfd), n = Number(newfd);
+        const fl = Number(flags);
+        if (fl !== 0 && fl !== 524288)
+          return nFail(EINVAL);
+        if (!Number.isInteger(o) || !Number.isInteger(n)
+            || o < 0 || n < 0 || n > 1048576)
+          return nFail(EBADF);
+        if (o === n && fl === 0) return n;
+        const entry = getEntry(o);
+        if (!entry) return nFail(EBADF);
+        if (o === n) {
+          if (fl) fdCloexec.add(n);
+          return n;
+        }
+        if (fds.has(n)) entryClose(n);
+        entry.refs = (entry.refs ?? 1) + 1;
+        fds.set(n, entry);
+        closedStdio.delete(n);
+        closedFds.delete(n);
+        if (fl) fdCloexec.add(n);
+        else fdCloexec.delete(n);
+        return n;
+      },
+      fcntl: (fd, cmd, arg) => {
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        const n = Number(fd), c = Number(cmd);
+        const a = Number(arg);
+        if (c === 2) { // F_SETFD
+          if (a !== 0 && a !== 1) return nFail(EINVAL);
+          if (a) fdCloexec.add(n);
+          else fdCloexec.delete(n);
+          return 0;
+        }
+        if (c === 1) // F_GETFD
+          return fdCloexec.has(n) ? 1 : 0;
+        if (c === 0 || c === 1030) { // F_DUPFD[_CLOEXEC]
+          if (!Number.isInteger(a) || a < 0
+              || a > 1048576)
+            return nFail(EINVAL);
+          const nfd = allocFd(a);
+          entry.refs = (entry.refs ?? 1) + 1;
+          fds.set(nfd, entry);
+          if (c === 1030) fdCloexec.add(nfd);
+          return nfd;
+        }
+        if (c === 3) { // F_GETFL
+          let v = entry.writable
+            ? (entry.readable ? 2 : 1) : 0;
+          if (entry.append) v |= 1024;
+          if (entry.nonblock) v |= 2048;
+          if (entry.pathOnly) v |= 2097152;
+          return v;
+        }
+        if (c === 4) { // F_SETFL: append/nonblock only
+          entry.append = (a & 1024) !== 0;
+          entry.nonblock = (a & 2048) !== 0;
+          return 0;
+        }
+        return nFail(EINVAL);
+      },
+      pipe: (out, flags) => {
+        const fl = Number(flags);
+        if (fl !== 0 && fl !== 524288)
+          return nFail(EINVAL);
+        if (!memOk(out, 8)) return nFail(EINVAL);
+        const pipe = { chunks: [], bytes: 0,
+          readers: 1, writers: 1, mode: 0o600,
+          ino: inoOf("pipe" + (nextPipeIno++)),
+          mtimeMs: Date.now() };
+        const rfd = allocFd(0);
+        fds.set(rfd, { kind: "pipe-r", pipe, pos: 0,
+          readable: true, writable: false,
+          append: false, refs: 1 });
+        const wfd = allocFd(0);
+        fds.set(wfd, { kind: "pipe-w", pipe, pos: 0,
+          readable: false, writable: true,
+          append: false, refs: 1 });
+        if (fl) {
+          fdCloexec.add(rfd); fdCloexec.add(wfd);
+        }
+        const dv = new DataView(
+          ctx.instance.exports.memory.buffer);
+        dv.setInt32(Number(out), rfd, true);
+        dv.setInt32(Number(out) + 4, wfd, true);
+        return 0;
+      },
+      ioctl: (fd, request, arg) => {
+        const entry = getEntry(fd);
+        if (!entry) { setErr(EBADF); return -9n; }
+        const req = Number(request);
+        if (req === 0x541b) { // FIONREAD
+          if (!memOk(arg, 4)) {
+            setErr(EINVAL); return -22n;
+          }
+          let avail = 0;
+          if (entry.kind === "pipe-r")
+            avail = entry.pipe.bytes;
+          else if (entry.kind === "web") {
+            const got = vfsGet(entry.path);
+            const size = got && !got.dir
+              ? got.bytes.length : (entry.size ?? 0);
+            avail = Math.max(0, size - entry.pos);
+          } else if (entry.kind === "node") {
+            try {
+              avail = Math.max(0,
+                node.fs.fstatSync(entry.real).size
+                  - entry.pos);
+            } catch (e) { avail = 0; }
+          }
+          new DataView(ctx.instance.exports.memory
+            .buffer).setInt32(Number(arg), avail, true);
+          return 0n;
+        }
+        if (req === 0x5401 || req === 0x5402
+            || req === 0x5403 || req === 0x5404
+            || req === 0x540b || req === 0x5413
+            || req === 0x5414 || req === 0x540e
+            || req === 0x5422) {
+          // Terminal requests: no tty in the web
+          // model, Node exposes no ioctl.  Honest
+          // ENOTTY, never fake termios success.
+          setErr(ENOTTY);
+          return -25n;
+        }
+        setErr(EINVAL);
+        return -22n;
+      },
+      isTerminal: (handle, out) => {
+        if (!memOk(out, 8)) return sFail(EINVAL);
+        let h = Number(handle);
+        if (h >= 1000000) h -= 1000000;
+        else if (h >= 1 && h <= 3) h -= 1;
+        const entry = getEntry(h);
+        if (!entry) return sFail(EBADF);
+        let tty = 0;
+        if (!webMode() && entry.kind === "stdio"
+            && typeof process !== "undefined") {
+          const stream = entry.fd === 0
+            ? process.stdin : entry.fd === 1
+            ? process.stdout : process.stderr;
+          tty = stream && stream.isTTY ? 1 : 0;
+        }
+        writeU64(out, tty);
+        return 0n;
+      },
+    };
+  })();
   const freeFrom = (map) => (h) =>
     map.delete(Number(h)) ? 0 : 2;
   return {
@@ -14570,7 +27061,8 @@ function saDefaultHost(ctx) {
       if (!entry) return -1;
       try {
         const got = entryRead(entry, 4096);
-        return got === null ? -1 : got.length;
+        if (got.err) { ctx.lastErrno = got.errno; return -1; }
+        return got.bytes.length;
       } catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
     },
     fd_write: (fd, buf, len) => {
@@ -14618,7 +27110,8 @@ function saDefaultHost(ctx) {
       if (!ptr) return 0n;
       try {
         const got = entryRead(entry, n);
-        if (got) writeBytes(ptr, got);
+        if (got.bytes && got.bytes.length)
+          writeBytes(ptr, got.bytes);
       } catch (e) { ctx.lastError = String(e && e.message || e); }
       return BigInt(ptr);
     },
@@ -14629,59 +27122,91 @@ function saDefaultHost(ctx) {
       if (entry) {
         try {
           const got = entryRead(entry, Number(cap));
-          if (got === null) return -1n;
-          if (got.length) writeBytes(buf, got);
-          return BigInt(got.length);
+          if (got.err) {
+            ctx.lastErrno = got.errno;
+            return -1n;
+          }
+          if (got.bytes.length)
+            writeBytes(buf, got.bytes);
+          return BigInt(got.bytes.length);
         } catch (e) {
           ctx.lastError = String(e && e.message || e); return -1n;
         }
       }
       if (webMode()) {
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_read on unknown fd " + fd +
           " in web mode (no raw fds; stdin is not seeded)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try {
+        node.fs.fstatSync(Number(fd));
         const scratch = Buffer.alloc(Number(cap));
         const n = node.fs.readSync(Number(fd), scratch, 0, Number(cap), null);
         writeBytes(buf, scratch.slice(0, n));
         return BigInt(n);
-      } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      } catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     sa_fd_write: (fd, buf, len) => {
       if (Number(len) < 0) return -1n;
       const entry = fds.get(Number(fd));
       if (entry) {
         const r = entryWrite(entry, readBytes(buf, len));
+        if (r.err) ctx.lastErrno = r.errno;
         return r.err ? -1n : BigInt(r.n);
       }
       if (webMode()) {
-        if (Number(fd) === 1 || Number(fd) === 2) {
+        if ((Number(fd) === 1 || Number(fd) === 2)
+            && !closedStdio.has(Number(fd))) {
           const text = new TextDecoder("utf-8")
             .decode(readBytes(buf, len));
           if (opts.onStdout) opts.onStdout(text, Number(fd));
           else if (typeof console !== "undefined") console.log(text);
           return BigInt(Number(len));
         }
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_write on unknown fd " + fd +
           " in web mode (no raw fds)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try {
+        node.fs.fstatSync(Number(fd));
         return BigInt(node.fs.writeSync(Number(fd),
           Buffer.from(readBytes(buf, len))));
-      } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      } catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     sa_fd_close: (fd) => {
       if (fds.has(Number(fd)))
         return entryClose(fd) === 0 ? 0n : -1n;
       if (webMode()) {
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_close on unknown fd " + fd +
           " in web mode (no raw fds)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try { node.fs.closeSync(Number(fd)); return 0n; }
-      catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     // sa_fs_* core faces (cluster 25): same shapes as interp
     // (fs_err_code numbering, fallible [status, handle] for
@@ -14700,8 +27225,9 @@ function saDefaultHost(ctx) {
       if (!entry) return 2;
       try {
         const got = entryRead(entry, Number(cap));
-        if (got === null) return 2;
-        if (got.length) writeBytes(buf, got);
+        if (got.err) return got.err;
+        if (got.bytes.length)
+          writeBytes(buf, got.bytes);
         return 0;
       } catch (e) { return fsErr(e); }
     },
@@ -14710,8 +27236,10 @@ function saDefaultHost(ctx) {
       if (!entry) return 2;
       try {
         const got = entryRead(entry, Number(len));
-        if (!got || got.length < Number(len)) return 6;
-        if (got.length) writeBytes(buf, got);
+        if (got.err) return got.err;
+        if (got.bytes.length < Number(len)) return 6;
+        if (got.bytes.length)
+          writeBytes(buf, got.bytes);
         return 0;
       } catch (e) { return fsErr(e); }
     },
@@ -14738,7 +27266,12 @@ function saDefaultHost(ctx) {
         if (!got || got.dir) return 2;
         const next = new Uint8Array(Number(newSize));
         next.set(got.bytes.slice(0, Number(newSize)));
-        return vfsSet(entry.path, next, false);
+        const st = vfsSet(entry.path, next, false);
+        if (!st) {
+          entry.snapshot = next;
+          entry.size = next.length;
+        }
+        return st;
       }
       if (entry.kind === "node") {
         try { node.fs.ftruncateSync(entry.real, Number(newSize)); return 0; }
@@ -15126,6 +27659,46 @@ function saDefaultHost(ctx) {
     sa_fs_metadata_free: (metadata) => {
       readBuffers.delete(Number(metadata)); return [0n, 0];
     },
+    // Komodo FS extern batch (2026-12-28): see
+    // komodoFs segment for the two return conventions.
+    sa_fs_create_dir_mode: komodoFs.createDirMode,
+    sa_fs_set_times_ms: komodoFs.setTimesMs,
+    sa_fs_dir_entries_len: komodoFs.dirEntriesLen,
+    sa_fs_dir_entries_entry: komodoFs.dirEntriesEntry,
+    sa_std_fd_dup_raw: komodoFs.dupRaw,
+    sa_std_fd_is_terminal: komodoFs.isTerminal,
+    sa_std_fs_canonicalize: komodoFs.canonicalize,
+    sa_std_fs_open_options: komodoFs.openOptions,
+    sa_std_fs_read_dir_entries: komodoFs.readDirEntries,
+    sa_std_fs_read_link: komodoFs.readLink,
+    sa_std_fs_remove: komodoFs.remove,
+    sa_std_fs_exists: komodoFs.exists,
+    sa_access: komodoFs.access,
+    sa_chmod: komodoFs.chmod,
+    sa_dup2: komodoFs.dup2,
+    sa_fchmod: komodoFs.fchmod,
+    sa_fcntl: komodoFs.fcntl,
+    sa_fstat: komodoFs.fstat,
+    sa_ioctl: komodoFs.ioctl,
+    sa_lstat: komodoFs.lstat,
+    sa_pipe: komodoFs.pipe,
+    sa_stat: komodoFs.stat,
+    sa_md5: (dataPtr, len, out) => {
+      const n = Number(len);
+      if (!(n >= 0)
+          || Number(dataPtr) + n
+            > ctx.instance.exports.memory
+              .buffer.byteLength
+          || Number(out) + 16
+            > ctx.instance.exports.memory
+              .buffer.byteLength) {
+        ctx.lastErrno = 22;
+        return -22n;
+      }
+      writeBytes(out, saMd5(readBytes(dataPtr, n)));
+      return 0n;
+    },
+    sa_last_errno: () => ctx.lastErrno || 0,
     sa_http_client_new: (useTls, outPtr) => httpNew(outPtr),
     sa_http_client_new_v2: (useTls, caPtr, caLen, outPtr) => httpNew(outPtr),
     sa_http_client_req_new: httpReqNew,
@@ -15387,7 +27960,7 @@ function saDefaultHost(ctx) {
           .getBigUint64(Number(buf), true),
     sa_env_buffer_data: (buf) => !buf ? 0n
       : BigInt(Number(buf) + 16),
-    sa_env_buffer_free: (buf) => 0,
+    sa_env_buffer_free: (buf) => { freeBytes(Number(buf)); return 0; },
     sa_modstate_get_u64: (key) => {
       const cell = modstate.get(BigInt(key).toString());
       if (cell === undefined) return 0n;
@@ -15581,7 +28154,65 @@ function saDefaultHost(ctx) {
     sa_http_server_free: freeFrom(httpServers),
   };
 }
-export async function instantiateSaWasm(bytes, host = {}, grants = [],
+// Source: bytes (legacy), WebAssembly.Module (no
+// Buffer retained, reuse for many instances),
+// Response/Promise<Response> (streaming), ReadableStream,
+// Blob, or string/URL (fetch+streaming); else loud.
+async function saWasmResolveSource(source) {
+  let src = source;
+  while (src && typeof src.then === "function") src = await src;
+  if (typeof src === "string" || src instanceof URL) {
+    if (typeof fetch !== "function")
+      throw new Error("sa-wasm: wasm source URL needs fetch");
+    src = await fetch(src);
+  }
+  return src;
+}
+function saWasmStreamingResponse(src) {
+  const ct = { headers: { "Content-Type": "application/wasm" } };
+  if (typeof Response !== "undefined" && src instanceof Response) {
+    // non-wasm MIME: caller arrayBuffer-fallbacks
+    let mime = "";
+    try { mime = src.headers.get("content-type") || ""; }
+    catch (e) {}
+    return mime.split(";")[0].trim().toLowerCase()
+      === "application/wasm" ? src : null;
+  }
+  if (typeof ReadableStream !== "undefined"
+      && src instanceof ReadableStream)
+    return new Response(src, ct);
+  if (typeof Blob !== "undefined" && src instanceof Blob
+      && src.stream)
+    return new Response(src.stream(), ct);
+  return null;
+}
+function saWasmIsBytes(src) {
+  return src instanceof ArrayBuffer || ArrayBuffer.isView(src);
+}
+async function saWasmSourceBytes(src) {
+  if (saWasmIsBytes(src)) return src;
+  if (src && src.arrayBuffer) return src.arrayBuffer();
+  if (typeof ReadableStream !== "undefined"
+      && src instanceof ReadableStream)
+    return new Response(src).arrayBuffer();
+  return null;
+}
+function saWasmBadSource() {
+  return new Error("sa-wasm: unsupported wasm source " +
+    "(want bytes, WebAssembly.Module, Response, " +
+    "ReadableStream, Blob, or URL)");
+}
+export async function compileSaWasmModule(source) {
+  const src = await saWasmResolveSource(source);
+  if (src instanceof WebAssembly.Module) return src;
+  const resp = saWasmStreamingResponse(src);
+  if (resp && WebAssembly.compileStreaming)
+    return WebAssembly.compileStreaming(resp);
+  const bytes = await saWasmSourceBytes(src);
+  if (bytes) return WebAssembly.compile(bytes);
+  throw saWasmBadSource();
+}
+export async function instantiateSaWasm(source, host = {}, grants = [],
     options = {}) {
   for (const cap of requiredCapabilities) {
     if (!grants.includes(cap))
@@ -15601,15 +28232,24 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
       throw new Error("sa-wasm: sync http server unavailable in " +
         "glue default host (accept cannot block): " + server +
         "; seed options.httpServerRequests or supply host." + server);
-    const needFs = names.some((n) => /^(fd_|sa_fd_|sa_fs_)/.test(n)
-      || n === "mmap" || n === "munmap");
+    const needFs = names.some((n) =>
+      /^(fd_|sa_fd_|sa_fs_|sa_std_fs_|sa_std_fd_)/.test(n)
+      || ["sa_access","sa_chmod","sa_dup2","sa_fchmod",
+          "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+          "sa_pipe","sa_stat","mmap","munmap"]
+          .includes(n));
     const needHttp = names.some((n) => n.startsWith("sa_http_client")
       || n.startsWith("sa_http_websocket") || n === "sa_http_fetch_bytes");
     const needOs = names.some((n) => n.startsWith("npm_") || n === "os_user_info");
     // Web mode: forced, or localStorage fallback; neither = loud.
     const webHost = options.webHost === true || !!options.localStorage;
     const fsName = names.find((n) => n.startsWith("fd_")
-      || n.startsWith("sa_fd_") || n.startsWith("sa_fs_") || n === "mmap");
+      || n.startsWith("sa_fd_") || n.startsWith("sa_fs_")
+      || n.startsWith("sa_std_fs_")
+      || n.startsWith("sa_std_fd_")
+      || ["sa_access","sa_chmod","sa_dup2","sa_fchmod",
+          "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+          "sa_pipe","sa_stat","mmap"].includes(n));
     if ((needFs || needHttp || needOs) && !webHost) {
       try {
         if (needFs) {
@@ -15653,11 +28293,29 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
       }
     };
   }
-  const { instance } = await WebAssembly.instantiate(bytes, imports);
+  const src = await saWasmResolveSource(source);
+  let module, instance;
+  if (src instanceof WebAssembly.Module) {
+    module = src;
+    instance = new WebAssembly.Instance(module, imports);
+  } else {
+    const resp = saWasmStreamingResponse(src);
+    if (resp
+        && typeof WebAssembly.instantiateStreaming === "function") {
+      ({ module, instance } =
+        await WebAssembly.instantiateStreaming(resp, imports));
+    } else {
+      const bytes = await saWasmSourceBytes(src);
+      if (!bytes) throw saWasmBadSource();
+      ({ module, instance } =
+        await WebAssembly.instantiate(bytes, imports));
+    }
+  }
   ctx.instance = instance;
   const decoder = new TextDecoder("utf-8");
   return {
     instance,
+    module,
     readString(ptr, len) {
       const view = new Uint8Array(instance.exports.memory.buffer,
         Number(ptr), Number(len));
@@ -15665,27 +28323,39 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     },
     tagInt, untagInt,
     // Closure layout {code_index, ncaptures, captures...}:
-    // bump-allocate via exported sa_heap_ptr, growing memory
-    // on demand (grow failure throws, never wraps).
+    // free-list allocate via exported sa_wasm_mem_alloc
+    // when present (same pool as sa_mem_free/release),
+    // else bump via sa_heap_ptr (grow failure throws,
+    // never wraps).
     makeClosure(target, captures = []) {
       const idx = typeof target === "string"
         ? closureTargets[target] : target;
       if (!Number.isInteger(idx) || idx < 0)
         throw new Error("sa-wasm: unknown closure target: " + target);
       const size = 16 + 8 * captures.length;
-      const heap = instance.exports.sa_heap_ptr;
-      const ptr = heap.value;
-      const end = ptr + size;
-      const have = instance.exports.memory.buffer.byteLength;
-      if (end > have) {
-        const pages = Math.ceil((end - have) / 65536);
-        let grown;
-        try { grown = instance.exports.memory.grow(pages); }
-        catch (e) { grown = -1; }
-        if (grown === -1)
+      let ptr = 0;
+      const memAlloc = instance.exports.sa_wasm_mem_alloc;
+      if (memAlloc) {
+        try { ptr = Number(memAlloc(BigInt(size), 1n)); }
+        catch (e) {
           throw new Error("sa-wasm: memory grow failed in makeClosure");
+        }
       }
-      heap.value = (end + 7) & ~7;
+      if (!ptr) {
+        const heap = instance.exports.sa_heap_ptr;
+        ptr = heap.value;
+        const end = ptr + size;
+        const have = instance.exports.memory.buffer.byteLength;
+        if (end > have) {
+          const pages = Math.ceil((end - have) / 65536);
+          let grown;
+          try { grown = instance.exports.memory.grow(pages); }
+          catch (e) { grown = -1; }
+          if (grown === -1)
+            throw new Error("sa-wasm: memory grow failed in makeClosure");
+        }
+        heap.value = (end + 7) & ~7;
+      }
       const view = new DataView(instance.exports.memory.buffer);
       view.setBigInt64(ptr, BigInt(idx), true);
       view.setBigInt64(ptr + 8, BigInt(captures.length), true);
@@ -15695,9 +28365,51 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     },
     // Minimal arena checkpoint: save/restore the bump heap
     // pointer.  Caller guarantees no live references into
-    // the rewound region (SA Release stays a no-op).
+    // the rewound region.  Restore first drops free-list /
+    // munmap-pool nodes not entirely below ptr (stale
+    // nodes would alias bump reallocation); nodes entirely
+    // below stay reusable.  Helper-less modules have no
+    // pool, so the plain rewind is exact there.
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
-    arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
+    arenaRestore(ptr) {
+      const f = instance.exports.sa_wasm_mem_arena_restore;
+      if (f) f(BigInt(ptr));
+      instance.exports.sa_heap_ptr.value = ptr;
+    },
+    // Host block allocation from the module free list
+    // (same pool as sa_mem_free / alloc-release / host
+    // descriptor churn): 8-aligned, minimum 16 bytes,
+    // zeroed, size header at ptr-8.  memFree returns the
+    // block; double-free is rejected by the header mark.
+    // Helper-less modules (pure, no extern/alloc) bump
+    // and memFree is a no-op (leak but safe, empty pool).
+    memAlloc(size) {
+      const n = Number(size);
+      if (!Number.isInteger(n) || n < 0)
+        throw new Error("sa-wasm: memAlloc bad size: " + size);
+      const f = instance.exports.sa_wasm_mem_alloc;
+      if (f) return f(BigInt(n), 0n);
+      const heap = instance.exports.sa_heap_ptr;
+      const ptr = heap.value;
+      const end = ptr + Math.max(16, n);
+      const have = instance.exports.memory.buffer.byteLength;
+      if (end > have) {
+        const pages = Math.ceil((end - have) / 65536);
+        let grown;
+        try { grown = instance.exports.memory.grow(pages); }
+        catch (e) { grown = -1; }
+        if (grown === -1)
+          throw new Error("sa-wasm: memory grow failed in memAlloc");
+      }
+      heap.value = (end + 7) & ~7;
+      new Uint8Array(instance.exports.memory.buffer)
+        .fill(0, ptr, end);
+      return BigInt(ptr);
+    },
+    memFree(ptr) {
+      const f = instance.exports.sa_wasm_mem_give;
+      if (f && ptr) f(BigInt(ptr));
+    },
     hostError() { return ctx.lastError; },
     // Cluster 57 (lion 99765 #1): fs errno numbering is
     // the interp compressed sa_fs status table
@@ -15766,6 +28478,75 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsDu(path, options) { if (!ctx.fsDu) throw new Error("sa-wasm: fsDu needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDu(path, options); },
     fsGrep(pattern, options) { if (!ctx.fsGrep) throw new Error("sa-wasm: fsGrep needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGrep(pattern, options); },
     fsDiff(left, right, options) { if (!ctx.fsDiff) throw new Error("sa-wasm: fsDiff needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDiff(left, right, options); },
+    fsPatch(target, patch, options) { if (!ctx.fsPatch) throw new Error("sa-wasm: fsPatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsPatch(target, patch, options); },
+    fsReplace(pattern, replacement, options) { if (!ctx.fsReplace) throw new Error("sa-wasm: fsReplace needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReplace(pattern, replacement, options); },
+    fsHash(target, options) { if (!ctx.fsHash) throw new Error("sa-wasm: fsHash needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsHash(target, options); },
+    fsDuplicates(path, options) { if (!ctx.fsDuplicates) throw new Error("sa-wasm: fsDuplicates needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDuplicates(path, options); },
+    fsTree(path, options) { if (!ctx.fsTree) throw new Error("sa-wasm: fsTree needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTree(path, options); },
+    fsCompare(left, right, options) { if (!ctx.fsCompare) throw new Error("sa-wasm: fsCompare needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCompare(left, right, options); },
+    fsMirror(src, dst, options) { if (!ctx.fsMirror) throw new Error("sa-wasm: fsMirror needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsMirror(src, dst, options); },
+    fsManifest(path, options) { if (!ctx.fsManifest) throw new Error("sa-wasm: fsManifest needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsManifest(path, options); },
+    fsVerifyManifest(path, manifest, options) { if (!ctx.fsVerifyManifest) throw new Error("sa-wasm: fsVerifyManifest needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsVerifyManifest(path, manifest, options); },
+    fsSnapshot(path, options) { if (!ctx.fsSnapshot) throw new Error("sa-wasm: fsSnapshot needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsSnapshot(path, options); },
+    fsRestoreSnapshot(dst, snapshot, options) { if (!ctx.fsRestoreSnapshot) throw new Error("sa-wasm: fsRestoreSnapshot needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRestoreSnapshot(dst, snapshot, options); },
+    fsFind(path, options) { if (!ctx.fsFind) throw new Error("sa-wasm: fsFind needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsFind(path, options); },
+    fsHead(path, options) { if (!ctx.fsHead) throw new Error("sa-wasm: fsHead needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsHead(path, options); },
+    fsTail(path, options) { if (!ctx.fsTail) throw new Error("sa-wasm: fsTail needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTail(path, options); },
+    fsReadJson(path, options) { if (!ctx.fsReadJson) throw new Error("sa-wasm: fsReadJson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadJson(path, options); },
+    fsWriteJson(path, value, options) { if (!ctx.fsWriteJson) throw new Error("sa-wasm: fsWriteJson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteJson(path, value, options); },
+    fsReadLines(path, options) { if (!ctx.fsReadLines) throw new Error("sa-wasm: fsReadLines needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadLines(path, options); },
+    fsWriteLines(path, lines, options) { if (!ctx.fsWriteLines) throw new Error("sa-wasm: fsWriteLines needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteLines(path, lines, options); },
+    fsReadCsv(path, options) { if (!ctx.fsReadCsv) throw new Error("sa-wasm: fsReadCsv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadCsv(path, options); },
+    fsWriteCsv(path, rows, options) { if (!ctx.fsWriteCsv) throw new Error("sa-wasm: fsWriteCsv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteCsv(path, rows, options); },
+    fsReadIni(path, options) { if (!ctx.fsReadIni) throw new Error("sa-wasm: fsReadIni needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadIni(path, options); },
+    fsWriteIni(path, data, options) { if (!ctx.fsWriteIni) throw new Error("sa-wasm: fsWriteIni needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteIni(path, data, options); },
+    fsReadEnv(path, options) { if (!ctx.fsReadEnv) throw new Error("sa-wasm: fsReadEnv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadEnv(path, options); },
+    fsWriteEnv(path, values, options) { if (!ctx.fsWriteEnv) throw new Error("sa-wasm: fsWriteEnv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteEnv(path, values, options); },
+    fsReadNdjson(path, options) { if (!ctx.fsReadNdjson) throw new Error("sa-wasm: fsReadNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadNdjson(path, options); },
+    fsWriteNdjson(path, records, options) { if (!ctx.fsWriteNdjson) throw new Error("sa-wasm: fsWriteNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteNdjson(path, records, options); },
+    fsAppendNdjson(path, records, options) { if (!ctx.fsAppendNdjson) throw new Error("sa-wasm: fsAppendNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAppendNdjson(path, records, options); },
+    fsReadToml(path, options) { if (!ctx.fsReadToml) throw new Error("sa-wasm: fsReadToml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadToml(path, options); },
+    fsWriteToml(path, value, options) { if (!ctx.fsWriteToml) throw new Error("sa-wasm: fsWriteToml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteToml(path, value, options); },
+    fsReadBase64(path, options) { if (!ctx.fsReadBase64) throw new Error("sa-wasm: fsReadBase64 needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadBase64(path, options); },
+    fsWriteBase64(path, text, options) { if (!ctx.fsWriteBase64) throw new Error("sa-wasm: fsWriteBase64 needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteBase64(path, text, options); },
+    fsReadHex(path, options) { if (!ctx.fsReadHex) throw new Error("sa-wasm: fsReadHex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadHex(path, options); },
+    fsWriteHex(path, text, options) { if (!ctx.fsWriteHex) throw new Error("sa-wasm: fsWriteHex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteHex(path, text, options); },
+    fsReadYaml(path, options) { if (!ctx.fsReadYaml) throw new Error("sa-wasm: fsReadYaml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadYaml(path, options); },
+    fsWriteYaml(path, value, options) { if (!ctx.fsWriteYaml) throw new Error("sa-wasm: fsWriteYaml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteYaml(path, value, options); },
+    fsReadXml(path, options) { if (!ctx.fsReadXml) throw new Error("sa-wasm: fsReadXml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadXml(path, options); },
+    fsWriteXml(path, value, options) { if (!ctx.fsWriteXml) throw new Error("sa-wasm: fsWriteXml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteXml(path, value, options); },
+    fsReadProperties(path, options) { if (!ctx.fsReadProperties) throw new Error("sa-wasm: fsReadProperties needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadProperties(path, options); },
+    fsWriteProperties(path, values, options) { if (!ctx.fsWriteProperties) throw new Error("sa-wasm: fsWriteProperties needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteProperties(path, values, options); },
+    fsReadQuery(path, options) { if (!ctx.fsReadQuery) throw new Error("sa-wasm: fsReadQuery needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadQuery(path, options); },
+    fsWriteQuery(path, values, options) { if (!ctx.fsWriteQuery) throw new Error("sa-wasm: fsWriteQuery needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteQuery(path, values, options); },
+    fsReadCookie(path, options) { if (!ctx.fsReadCookie) throw new Error("sa-wasm: fsReadCookie needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadCookie(path, options); },
+    fsWriteCookie(path, data, options) { if (!ctx.fsWriteCookie) throw new Error("sa-wasm: fsWriteCookie needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteCookie(path, data, options); },
+    fsReadHeaders(path, options) { if (!ctx.fsReadHeaders) throw new Error("sa-wasm: fsReadHeaders needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadHeaders(path, options); },
+    fsWriteHeaders(path, data, options) { if (!ctx.fsWriteHeaders) throw new Error("sa-wasm: fsWriteHeaders needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteHeaders(path, data, options); },
+    fsReadIcs(path, options) { if (!ctx.fsReadIcs) throw new Error("sa-wasm: fsReadIcs needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadIcs(path, options); },
+    fsWriteIcs(path, data, options) { if (!ctx.fsWriteIcs) throw new Error("sa-wasm: fsWriteIcs needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteIcs(path, data, options); },
+    fsReadVcard(path, options) { if (!ctx.fsReadVcard) throw new Error("sa-wasm: fsReadVcard needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadVcard(path, options); },
+    fsWriteVcard(path, data, options) { if (!ctx.fsWriteVcard) throw new Error("sa-wasm: fsWriteVcard needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteVcard(path, data, options); },
+    fsReadM3u(path, options) { if (!ctx.fsReadM3u) throw new Error("sa-wasm: fsReadM3u needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadM3u(path, options); },
+    fsWriteM3u(path, data, options) { if (!ctx.fsWriteM3u) throw new Error("sa-wasm: fsWriteM3u needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteM3u(path, data, options); },
+    fsReadSrt(path, options) { if (!ctx.fsReadSrt) throw new Error("sa-wasm: fsReadSrt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadSrt(path, options); },
+    fsWriteSrt(path, data, options) { if (!ctx.fsWriteSrt) throw new Error("sa-wasm: fsWriteSrt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteSrt(path, data, options); },
+    fsReadVtt(path, options) { if (!ctx.fsReadVtt) throw new Error("sa-wasm: fsReadVtt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadVtt(path, options); },
+    fsWriteVtt(path, data, options) { if (!ctx.fsWriteVtt) throw new Error("sa-wasm: fsWriteVtt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteVtt(path, data, options); },
+    fsReadAss(path, options) { if (!ctx.fsReadAss) throw new Error("sa-wasm: fsReadAss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadAss(path, options); },
+    fsWriteAss(path, data, options) { if (!ctx.fsWriteAss) throw new Error("sa-wasm: fsWriteAss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteAss(path, data, options); },
+    fsReadLrc(path, options) { if (!ctx.fsReadLrc) throw new Error("sa-wasm: fsReadLrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadLrc(path, options); },
+    fsWriteLrc(path, data, options) { if (!ctx.fsWriteLrc) throw new Error("sa-wasm: fsWriteLrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteLrc(path, data, options); },
+    fsReadOpml(path, options) { if (!ctx.fsReadOpml) throw new Error("sa-wasm: fsReadOpml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadOpml(path, options); },
+    fsWriteOpml(path, data, options) { if (!ctx.fsWriteOpml) throw new Error("sa-wasm: fsWriteOpml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteOpml(path, data, options); },
+    fsReadRss(path, options) { if (!ctx.fsReadRss) throw new Error("sa-wasm: fsReadRss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadRss(path, options); },
+    fsWriteRss(path, data, options) { if (!ctx.fsWriteRss) throw new Error("sa-wasm: fsWriteRss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteRss(path, data, options); },
+    fsReadAtom(path, options) { if (!ctx.fsReadAtom) throw new Error("sa-wasm: fsReadAtom needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadAtom(path, options); },
+    fsWriteAtom(path, data, options) { if (!ctx.fsWriteAtom) throw new Error("sa-wasm: fsWriteAtom needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteAtom(path, data, options); },
+    fsReadJsonFeed(path, options) { if (!ctx.fsReadJsonFeed) throw new Error("sa-wasm: fsReadJsonFeed needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadJsonFeed(path, options); },
+    fsWriteJsonFeed(path, data, options) { if (!ctx.fsWriteJsonFeed) throw new Error("sa-wasm: fsWriteJsonFeed needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteJsonFeed(path, data, options); },
+    fsReadSitemap(path, options) { if (!ctx.fsReadSitemap) throw new Error("sa-wasm: fsReadSitemap needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadSitemap(path, options); },
+    fsWriteSitemap(path, data, options) { if (!ctx.fsWriteSitemap) throw new Error("sa-wasm: fsWriteSitemap needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteSitemap(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
@@ -15803,6 +28584,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
        else ""))
   end
 
+let emit_glue_files_stage_exn (stage : int) (try_table_form : bool)
+    (m0 : module_) : string * string option =
+  emit_glue_files_prepared try_table_form (prepare stage m0)
+
 let emit_glue_stage_exn (stage : int) (try_table_form : bool)
     (m0 : module_) : string =
   fst (emit_glue_files_stage_exn stage try_table_form m0)
@@ -15817,14 +28602,13 @@ let emit_authfs_chunk_stage_exn (stage : int)
 let emit_glue_stage (stage : int) (m0 : module_) : string =
   emit_glue_stage_exn stage false m0
 
-let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
-    (m0 : module_) : string =
+let emit_wasm_prepared (try_table_form : bool)
+    (prepared : prepared) : string =
   let cf_structured0 = !structured_funcs in
   let cf_dispatch0 = !dispatch_funcs in
   let cf_locals_before0 = !locals_before in
   let cf_locals_after0 = !locals_after in
   let cf_peephole0 = !peephole_rewrites in
-  let prepared = prepare stage m0 in
   let m = prepared.pmodule in
   let defined = defined_of m in
   let externs = collect_externs m defined in
@@ -16311,8 +29095,17 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
      so V8/inspector stacks map wasm-function[N] back
      to SA function names (imports first, then defined
      in index order -- the fragment index space).
-     SA_WASM_NAMES=0 strips it for size. *)
-  if Sys.getenv_opt "SA_WASM_NAMES" <> Some "0" then begin
+     SA_WASM_NAMES=0 / build-wasm --strip-names
+     strips it for size; unknown values fail loud. *)
+  let keep_names =
+    match Sys.getenv_opt "SA_WASM_NAMES" with
+    | None | Some "1" -> true
+    | Some "0" -> false
+    | Some other ->
+        raise (Emit_error
+                 ("SA_WASM_NAMES=" ^ other
+                  ^ " unknown (want 0 or 1)")) in
+  if keep_names then begin
     let payload = Buffer.create 256 in
     name payload "name";
     let sub = Buffer.create 64 in
@@ -16338,6 +29131,22 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
       !const_bytes_before !const_bytes_after
       (!peephole_rewrites - cf_peephole0);
   Buffer.contents out
+
+let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
+    (m0 : module_) : string =
+  emit_wasm_prepared try_table_form (prepare stage m0)
+
+(* Single prepare for both outputs (compile peak/time: the
+   shrink chain used to run twice, once per output, with the
+   first prepared module still in the heap during the second).
+   build-wasm uses this; the separate entries stay for tests. *)
+let emit_wasm_and_glue_files_stage_exn (stage : int)
+    (try_table_form : bool) (m0 : module_)
+    : string * (string * string option) =
+  let prepared = prepare stage m0 in
+  let wasm = emit_wasm_prepared try_table_form prepared in
+  let glue = emit_glue_files_prepared try_table_form prepared in
+  (wasm, glue)
 
 let emit_wasm_stage (stage : int) (m0 : module_) : string =
   emit_wasm_stage_exn stage false m0
