@@ -266,3 +266,36 @@ fdeflate 的确切匹配查找/块切分/固定 Huffman
 产物或可运行的 png+fdeflate 参照向量，再立项
 复刻（过滤默认 Sub 与 fdeflate 同批切换，
 sha256 基线随之整体更换）。
+
+## 7. 全命令面验收（2026-12-31，收尾线 A）
+
+命令分母（--help）：8 子命令 info/list-scenes/render/
+verify/audio/benchmark/autotune/parity + --help/--version。
+parity 与 render --gpu 在默认构建（无 wgpu feature）如实
+exit 2 报需 wgpu 构建，与原版默认构建同形；其余 7 子
+命令全通。选项面实测：render 五 pass、region、shutter、
+多帧、qa-json、motion 全开关、progress、proof（默认/
+显式路径）与 verify 往返（含 split/timeline/shutter/
+多帧/region+motion+qa proof、篡改检出、--max-work）、
+audio 四 profile + 两场景、benchmark/autotune --json、
+--errors json、默认 640x360 render 与默认 audio。
+
+本线修复三处：
+- rayon 垫片 max_num_threads 1→32768（rayon 支持上限，
+  非实际并行度）：原形把 --threads 文档面 1..=4096 压到
+  1，--threads 4 与 RAYON_NUM_THREADS=4 均被拒。执行仍
+  串行，current_num_threads/info/progress/proof 如实 1。
+- dev/ino 零桩拆除：rattle std MetadataExt 有真 stat
+  字段；零值使已有文件全判同文件，重渲染进已有 out
+  目录被拒。fn-local use（identity 内的 MetadataExt）
+  由预扫描提升到模块级（叶名已导入则跳过，as _ 不跳）。
+- byte-string 列扫描跳过字符串/char 内容：plain string
+  内的 b-quote 曾被误记，打印机模糊匹配把 b 印到邻近
+  plain literal 上。探针 82 新增，探针全集 29/29、
+  reject 9/9。
+
+残余登记：--errors json 错误码分类仍 io_error（get_ref
+downcast 桩，§6 已登记，verify_failed/invalid_proof/
+qa_failed 不区分）；build cpu_features=[]（rattle 基线，
+detected 列表正常）；verify note 打印请求线程数而实际
+串行（语料文本，proof/progress 记录 1）。

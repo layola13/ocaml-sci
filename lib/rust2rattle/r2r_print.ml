@@ -1835,10 +1835,13 @@ let rec expr_str ind prec (e : expr) : string =
         (* io::Error downcast surface absent in Rattle std;
            classification falls through to io_error *)
         "None::<&std::io::Error>"
-      else if mname = "dev" || mname = "ino" then
-        (* unix MetadataExt identity: RT-STUB zero *)
-        "0u64"
       else
+      (* dev/ino/mode: rattle std os::unix::fs::MetadataExt
+         has the real stat fields; print the call as-is
+         (the trait import is hoisted by the pre-scan).
+         Zeroing dev/ino made every existing file compare
+         as the same file, so re-rendering into an existing
+         output directory was refused. *)
       let mname =
         match String.index_opt mname '<' with
         | Some k

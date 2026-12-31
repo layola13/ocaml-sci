@@ -488,10 +488,59 @@ let map_use ~filename ~line ~local_mods ?(keep_self_crate = false) text reg =
           "#[derive(Drop)]\nstruct CommandOutput { stdout: Vec<u8> }\n#[derive(Drop)]\nstruct Command { program: String }\nimpl Command { fn new(program: &str) -> Self { Self { program: program.to_string() } } fn args(&mut self, args: [&str; 3]) -> &mut Self { let _ = args; self } fn output(&mut self) -> io::Result<CommandOutput> { panic!(\"RT-STUB: std::process::Command C shim not landed ({})\", self.program) } }"
         else use_text
       in
+      (* A single-leaf import whose leaf an earlier use
+         already brings in (brace list or plain) is a
+         duplicate name in rattle: fn-local uses hoisted
+         after the top-level imports hit this (math.rs
+         macro-local [use glam::Vec4;]).  Skip it; the name
+         is already in scope at module level. *)
+      let leaf_already_imported =
+        if
+          contains_sub use_text "{"
+          || contains_sub use_text " as "
+        then false
+        else begin
+          let t = trim use_text in
+          let t =
+            if
+              String.length t > 0
+              && t.[String.length t - 1] = ';'
+            then String.sub t 0 (String.length t - 1)
+            else t
+          in
+          let leaf =
+            match String.rindex_opt t ':' with
+            | Some k ->
+                trim
+                  (String.sub t (k + 1)
+                     (String.length t - k - 1))
+            | None -> ""
+          in
+          leaf <> ""
+          && List.exists
+               (fun u ->
+                 let m = String.length leaf in
+                 let rec go j =
+                   j + m <= String.length u
+                   && ((String.sub u j m = leaf
+                        && (j = 0
+                            || not (is_ident_char u.[j - 1]))
+                        && (j + m = String.length u
+                            || not
+                                 (is_ident_char
+                                    u.[j + m])))
+                       || go (j + 1))
+                 in
+                 go 0)
+               !(reg.R2r_print.use_lines)
+        end
+      in
       if
         not
           (contains_sub use_text "::{};"
            || contains_sub use_text "::any;")
+        && not (List.mem use_text !(reg.R2r_print.use_lines))
+        && not leaf_already_imported
       then
         reg.R2r_print.use_lines :=
           !(reg.R2r_print.use_lines) @ [ use_text ];
@@ -3838,23 +3887,55 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
          Hashtbl.replace reg.R2r_print.inclusive_range_lines
            (idx + 1) inclusive_count;
        let byte_cols =
-         let orig = orig_lines.(idx) in
-         let rec count pos acc =
-           if pos + 2 > String.length orig then List.rev acc
-           else if
-             (String.sub orig pos 2 = "b\""
-              || (pos + 3 <= String.length orig
-                  && String.sub orig pos 3 = "br\""))
-             && (pos = 0 || not (is_ident_char orig.[pos - 1]))
-             && not
-                  (contains_sub
-                     (String.sub orig 0 pos) "r#\"")
-           then count (pos + 2) (pos :: acc)
-           else count (pos + 1) acc
-         in
-         count 0 []
-       in
-       if byte_cols <> [] then
+        (* Columns of byte-string prefixes on this line.
+           The scan skips string and char literal contents:
+           a b-quote inside a plain string is not a
+           byte-string prefix, and recording it made the
+           printer fuzzy line/col match stamp b onto a
+           nearby plain literal. *)
+        let orig = orig_lines.(idx) in
+        let n = String.length orig in
+        let rec skip_string pos =
+          (* pos is just past the opening quote *)
+          if pos >= n then pos
+          else if orig.[pos] = '\\' then skip_string (pos + 2)
+          else if orig.[pos] = '"' then pos + 1
+          else skip_string (pos + 1)
+        in
+        let rec count pos acc =
+          if pos + 2 > n then List.rev acc
+          else if orig.[pos] = '"' then
+            count (skip_string (pos + 1)) acc
+          else if
+            orig.[pos] = '\''
+            && pos + 2 < n
+            && (orig.[pos + 2] = '\''
+                || (orig.[pos + 1] = '\\'
+                    && pos + 3 < n
+                    && orig.[pos + 3] = '\''))
+          then
+            (* char literal, not a lifetime *)
+            count
+              (pos + if orig.[pos + 1] = '\\' then 4 else 3)
+              acc
+          else if
+            (String.sub orig pos 2 = "b\""
+             || (pos + 3 <= n
+                 && String.sub orig pos 3 = "br\""))
+            && (pos = 0 || not (is_ident_char orig.[pos - 1]))
+            && not
+                 (contains_sub
+                    (String.sub orig 0 pos) "r#\"")
+          then
+            let quote =
+              if orig.[pos + 1] = '"' then pos + 1 else pos + 2
+            in
+            count (skip_string (quote + 1)) (pos :: acc)
+          else count (pos + 1) acc
+        in
+        count 0 []
+      in
+      if byte_cols <> [] then
          Hashtbl.replace reg.R2r_print.byte_str_lines (idx + 1)
            byte_cols;
        (* [let Some(x) = &mut expr else] reference scrutinee *)
@@ -11737,6 +11818,29 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
           map_use ~filename ~line:line_no ~local_mods
             ~keep_self_crate use_text reg;
         i := last + 1
+      end else if
+        depth > 0 && starts_with body "use "
+        && contains_sub t ";"
+        && (let first, _ = ident_at body 4 in
+            (List.mem first known_crates
+             || List.mem first local_mods)
+            && not
+                 (List.mem first [ "crate"; "super"; "self" ]))
+      then begin
+        (* fn-local [use] (e.g. [use std::os::unix::fs::
+           MetadataExt;] inside identity()): the parser drops
+           use statements, so hoist known-crate imports to
+           module level like top-level uses (deduplicated in
+           map_use).  cfg(test) items are stripped before
+           their inner lines are reached, so test imports do
+           not leak.  super/self/crate inner uses keep the
+           old path. *)
+        map_use ~filename ~line:line_no ~local_mods
+          ~keep_self_crate (orig_lines.(!i)) reg;
+        note "%s:%d: fn-local use hoisted to module level"
+          filename line_no;
+        cleaned.(!i) <- "";
+        incr i
       end else if depth = 0 && starts_with body "mod " then begin
         if contains_sub t "{" then begin
           (* inline [mod name { ... }]: extract the block;
