@@ -849,8 +849,8 @@
      handles from the shared 1000000 counter, negative
      error codes (-22 invalid, -5 io, -100 verification,
      -1 peer_cert_json on any nonzero handle), out slots
-     zeroed before validation with a null out reporting
-     -22, verify_self_signed conflicting with insecure
+     zeroed before validation with a null/OOB/negative
+     out reporting -22, verify_self_signed conflicting with insecure
      or any CA at connect time, IPv4-only dial,
      read/write dead-flag semantics (dead transfers
      succeed storing 0, close_notify EOF reads 0, a
@@ -20591,7 +20591,9 @@ function __legacy_udp_member(sh) {
    1000000 counter, negative error codes (-22 invalid,
    -5 io, -100 verification, -1 peer_cert_json on any
    nonzero handle), out slots zeroed before validation
-   with a null out reporting -22 rather than throwing,
+   with a null/OOB/negative out reporting -22 (validated
+   by slot width before any write, registration, dial or
+   consume) rather than throwing,
    config setters unknown-handle -22 (config_free
    always 0), add_ca_file on a config only requiring
    an absolute path while the global form reads the
@@ -20681,13 +20683,13 @@ function __tls_pem_validate(pem) {
 }
 function __tls_supported(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 1);
   return 0;
 }
 function __tls_config_new(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const h = __fs_next++;
   __tls_cfgs.set(h, { name: null, caFiles: [], caPem: [],
@@ -20773,7 +20775,7 @@ function __tls_wire_args(eff) {
 }
 function __tls_connect(hostPtr, hostLen, port, cfgH, out, startFd) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   hostPtr = $t(hostPtr);
   hostLen = $t(hostLen);
@@ -20836,7 +20838,7 @@ function __tls_connect(hostPtr, hostLen, port, cfgH, out, startFd) {
 }
 function __tls_read(h, buf, cap, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const conn = __tls_conns.get($t(h));
   if (!conn) return -22;
@@ -20846,6 +20848,7 @@ function __tls_read(h, buf, cap, out) {
   cap = $t(cap);
   if (cap < 0) return -22;
   if (cap === 0) return 0;
+  if (!__io_dest_ok(buf, cap)) return -22;
   const resp = __net_cmd("tlsread " + conn.id + " " + cap);
   if (resp === "eof") { conn.dead = true; return 0; }
   if (!resp || !resp.startsWith("ok ")) {
@@ -20863,7 +20866,7 @@ function __tls_read(h, buf, cap, out) {
 }
 function __tls_write(h, buf, len, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const conn = __tls_conns.get($t(h));
   if (!conn) return -22;
@@ -20913,13 +20916,13 @@ function __tls_add_ca_file(ptr, len) {
 }
 function __tls_peer_cert_json(h, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   return $t(h) === 0 ? -22 : -1;
 }
 function __tls_status_json(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const h = __fs_next++;
   __tls_probe.set(h,
@@ -21722,7 +21725,7 @@ function __shaped_ja4(info) {
 function __tls_shaped_connect(hostPtr, hostLen, port, profPtr,
                               profLen, out, startFd) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   hostPtr = $t(hostPtr);
   hostLen = $t(hostLen);
@@ -21824,7 +21827,7 @@ function __tls_shaped_probe_new(out, bytes) {
 }
 function __tls_shaped_negotiated_json(h, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const conn = __tls_conns.get($t(h));
   if (!conn) return -22;
@@ -21839,7 +21842,7 @@ function __tls_shaped_negotiated_json(h, out) {
 }
 function __tls_shaped_peer_cert_chain_json(h, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const conn = __tls_conns.get($t(h));
   if (!conn) return -22;
@@ -21848,14 +21851,14 @@ function __tls_shaped_peer_cert_chain_json(h, out) {
 }
 function __tls_shaped_session_blob(h, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   if (!__tls_conns.has($t(h))) return -22;
   return -1;
 }
 function __tls_shaped_hello(h, out, cap, outLen, kind) {
   outLen = $t(outLen);
-  if (outLen === 0) return -22;
+  if (outLen === 0 || !__io_dest_ok(outLen, 8)) return -22;
   const conn = __tls_conns.get($t(h));
   if (!conn || !conn.hello) return -22;
   let text;
@@ -21870,8 +21873,9 @@ function __tls_shaped_hello(h, out, cap, outLen, kind) {
   out = $t(out);
   if (cap < 0) return -22;
   if (cap > 0 && out === 0) return -22;
-  $w(outLen, "u64", text.length);
   const n = Math.min(cap, text.length);
+  if (n > 0 && !__io_dest_ok(out, n)) return -22;
+  $w(outLen, "u64", text.length);
   if (n > 0) __mem.set(Buffer.from(text, "latin1").subarray(0, n), out);
   return cap > 0 && cap < text.length ? 9 : 0;
 }
@@ -21901,8 +21905,9 @@ function __tls_shaped_buffer_free(h) {
    codes (-22 invalid, -5 io/handshake, -1 accept
    when max version excludes TLS 1.3, -100 required
    client certificate missing/unverified), out slots
-   zeroed before validation with a null out reporting
-   -22, create_memory PEM-structural failures -22
+   zeroed before validation with a null/OOB/negative out
+   reporting -22 (validated by slot width before any
+   write, registration or consume), create_memory PEM-structural failures -22
    while the file form reports -5 and defers a
    cert/key mismatch to accept, memory form keeping
    extra chain certificates while the file form
@@ -21937,13 +21942,13 @@ const __tlssrv_sessions = new Map();
 const __tlssrv_probe = new Map();
 function __tlssrv_supported(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 1);
   return 0;
 }
 function __tlssrv_ctx_create(aPtr, aLen, bPtr, bLen, out, files) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   aPtr = $t(aPtr);
   bPtr = $t(bPtr);
@@ -22073,7 +22078,7 @@ function __tlssrv_json_escape(s) {
 }
 function __tlssrv_accept(ctxH, fd, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const ctx = __tlssrv_ctxs.get($t(ctxH));
   if (!ctx) return -22;
@@ -22120,7 +22125,7 @@ function __tlssrv_accept(ctxH, fd, out) {
 }
 function __tlssrv_read(h, buf, cap, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const sess = __tlssrv_sessions.get($t(h));
   if (!sess) return -22;
@@ -22129,6 +22134,7 @@ function __tlssrv_read(h, buf, cap, out) {
   cap = $t(cap);
   if (cap < 0) return -22;
   if (cap === 0 || sess.dead) return -5;
+  if (!__io_dest_ok(buf, cap)) return -22;
   const resp = __net_cmd("tlsread " + sess.id + " " + cap);
   if (!resp || resp === "eof" || !resp.startsWith("ok ")) {
     sess.dead = true;
@@ -22142,7 +22148,7 @@ function __tlssrv_read(h, buf, cap, out) {
 }
 function __tlssrv_write(h, buf, len, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const sess = __tlssrv_sessions.get($t(h));
   if (!sess) return -22;
@@ -22420,7 +22426,7 @@ function __tlssrv_peer_chain(peer) {
 }
 function __tlssrv_negotiated_json(h, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const sess = __tlssrv_sessions.get($t(h));
   if (!sess) return -22;
@@ -22428,7 +22434,7 @@ function __tlssrv_negotiated_json(h, out) {
 }
 function __tlssrv_peer_cert_chain_json(h, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const sess = __tlssrv_sessions.get($t(h));
   if (!sess) return -22;
@@ -22437,7 +22443,7 @@ function __tlssrv_peer_cert_chain_json(h, out) {
 }
 function __tlssrv_session_verify_result(h, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 0);
   if (!__tlssrv_sessions.has($t(h))) return -22;
   $w(out, "u32", 0);
@@ -22445,7 +22451,7 @@ function __tlssrv_session_verify_result(h, out) {
 }
 function __tlssrv_status_json(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   return __tlssrv_probe_new(out, __encoder.encode(
     "{\"module\":\"tls_server\",\"backend\":\"native-ocaml\","
@@ -22474,7 +22480,8 @@ function __tlssrv_buffer_free(h) {
    1000000 counter in tables isolated from the TLS
    server family, negative codes (-22 invalid, -5 io/
    handshake), out slots zeroed before validation with
-   a null out reporting -22, ctx_create files-only
+   a null/OOB/negative out reporting -22 (validated by
+   slot width before any write, registration or consume), ctx_create files-only
    with path lengths capped below 4096 and a cert/key
    mismatch deferred to accept (which then reports -5
    before any IO and does not consume the fd), accept
@@ -22508,13 +22515,13 @@ const __dtls_sessions = new Map();
 const __dtls_probe = new Map();
 function __dtls_supported(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 1);
   return 0;
 }
 function __dtls_ctx_create(certPtr, certLen, keyPtr, keyLen, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   certPtr = $t(certPtr);
   keyPtr = $t(keyPtr);
@@ -22559,7 +22566,7 @@ function __dtls_ctx_free(h) {
 }
 function __dtls_accept(ctxH, fd, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const ctx = __dtls_ctxs.get($t(ctxH));
   if (!ctx) return -22;
@@ -22584,7 +22591,7 @@ function __dtls_accept(ctxH, fd, out) {
 }
 function __dtls_read(h, buf, cap, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const sess = __dtls_sessions.get($t(h));
   if (!sess) return -22;
@@ -22593,6 +22600,7 @@ function __dtls_read(h, buf, cap, out) {
   cap = $t(cap);
   if (cap < 0) return -22;
   if (cap === 0 || sess.dead) return -5;
+  if (!__io_dest_ok(buf, cap)) return -22;
   const resp = __net_cmd("dtlsread " + sess.id + " " + cap);
   if (!resp || !resp.startsWith("ok ")) {
     sess.dead = true;
@@ -22606,7 +22614,7 @@ function __dtls_read(h, buf, cap, out) {
 }
 function __dtls_write(h, buf, len, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const sess = __dtls_sessions.get($t(h));
   if (!sess) return -22;
@@ -22638,7 +22646,7 @@ function __dtls_close(h) {
 }
 function __dtls_status_json(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const h = __fs_next++;
   __dtls_probe.set(h, __encoder.encode(
