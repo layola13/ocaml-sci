@@ -2901,6 +2901,14 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 then 0
                 else List.length elems
               in
+              (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
+               | Some _ ->
+                   Printf.eprintf "register-destr line %d %s %s\n"
+                     (line_of j)
+                     (if is_tuple then "tuple" else "array")
+                     (String.concat ","
+                        (List.map descriptor elems))
+               | None -> ());
               reg.R2r_print.destr_containers :=
                 !(reg.R2r_print.destr_containers)
                 @ [ ( String.concat ","
@@ -2978,45 +2986,50 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
       go j
     in
     let parse_param_list j close =
-      (* fn/closure params: split top commas, pattern is
-         the part before the first top-level [:] *)
-      let inner = String.sub s j (max 0 (close - j)) in
-      let parts = split_top_commas_brace inner in
-      let offset = ref j in
+      (* fn/closure params in place: top-level comma
+         segments, pattern is before the first top-level
+         [:] of each segment *)
+      let rec segment start k depth =
+        if k >= close then [ (start, close) ]
+        else
+          match s.[k] with
+          | '(' | '[' | '{' | '<' ->
+              segment start (k + 1) (depth + 1)
+          | ')' | ']' | '}' | '>' ->
+              segment start (k + 1) (max 0 (depth - 1))
+          | ',' when depth = 0 ->
+              (start, k) :: segment (k + 1) (k + 1) 0
+          | _ -> segment start (k + 1) depth
+      in
       List.iter
-        (fun part ->
-           let start = !offset in
-           offset := start + String.length part + 1;
-           let t = trim part in
-           if t <> "" && t <> "self" && t <> "&self"
-              && t <> "&mut self" && t <> "mut self"
+        (fun (start, stop) ->
+           let t =
+             trim (String.sub s start (stop - start))
+           in
+           if
+             t <> "" && t <> "self" && t <> "&self"
+             && t <> "&mut self" && t <> "mut self"
            then begin
-             (* first top-level colon *)
-             let m = String.length part in
              let rec find k depth =
-               if k >= m then None
+               if k >= stop then stop
                else
-                 match part.[k] with
+                 match s.[k] with
                  | '(' | '[' | '{' | '<' ->
                      find (k + 1) (depth + 1)
                  | ')' | ']' | '}' | '>' ->
                      find (k + 1) (max 0 (depth - 1))
                  | ':' when depth = 0
                             && not
-                                 (k + 1 < m
-                                  && part.[k + 1] = ':') ->
-                     Some k
+                                 (k + 1 < n
+                                  && s.[k + 1] = ':') ->
+                     k
                  | _ -> find (k + 1) depth
              in
-             let pat_end =
-               match find 0 0 with
-               | Some k -> start + k
-               | None -> start + m
-             in
+             let pat_end = find start 0 in
              if skip_ws start < pat_end then
                ignore (parse_pat start)
            end)
-        parts
+        (segment j j 0)
     in
     let prev_non_ws j =
       let rec go k =
@@ -3075,13 +3088,20 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 let close = matching paren in
                 (* declaration without body ([;] before [{])
                    never destructures: do not register *)
-                let rec body_or_semi k =
+                let rec body_or_semi k depth =
                   if k >= n then false
-                  else if s.[k] = '{' then true
-                  else if s.[k] = ';' then false
-                  else body_or_semi (k + 1)
+                  else
+                    match s.[k] with
+                    | '(' | '[' | '<' ->
+                        body_or_semi (k + 1) (depth + 1)
+                    | ')' | ']' | '>' ->
+                        body_or_semi (k + 1)
+                          (max 0 (depth - 1))
+                    | '{' when depth = 0 -> true
+                    | ';' when depth = 0 -> false
+                    | _ -> body_or_semi (k + 1) depth
                 in
-                if body_or_semi (close + 1) then
+                if body_or_semi (close + 1) 0 then
                   parse_param_list (paren + 1) close;
                 scan (close + 1)
           end

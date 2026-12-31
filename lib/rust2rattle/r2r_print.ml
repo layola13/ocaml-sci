@@ -2307,6 +2307,11 @@ and block_str ind (b : block) : string =
                     (fun (dd, _, _) -> dd = d) entries))
           in
           let container_of d =
+            (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
+             | Some _ ->
+                 Printf.eprintf "container-of %s span %d\n" d
+                   destr_span.line
+             | None -> ());
             let fields =
               List.filter (fun (dd, _, _) -> dd = d) entries
             in
@@ -2326,6 +2331,11 @@ and block_str ind (b : block) : string =
                   | Some (_, _, name) -> name
                   | None -> "_")
             in
+            (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
+             | Some _ ->
+                 Printf.eprintf "container-descs %s\n"
+                   (String.concat "," descs)
+             | None -> ());
             match !current_registry with
             | None -> None
             | Some reg ->
@@ -2367,6 +2377,15 @@ and block_str ind (b : block) : string =
                        else best)
                     None !(reg.destr_containers)
                 in
+                (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
+                 | Some _ ->
+                     Printf.eprintf "container-best %s\n"
+                       (match best with
+                        | Some (dist, key, is_tuple, _) ->
+                            Printf.sprintf "%d %s %b" dist key
+                              is_tuple
+                        | None -> "none")
+                 | None -> ());
                 (match best with
                  | Some (dist, key, is_tuple, arity)
                    when dist <= 40 ->
