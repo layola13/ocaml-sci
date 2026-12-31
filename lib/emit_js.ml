@@ -26351,8 +26351,12 @@ function __ws_client_close(h, code, reasonPtr, reasonLen) {
    match (per-class tables reject stale, cross-class
    and forged handles alike; dbhandle1 differential),
    supported
-   storing 1 (null out -22), connect zeroing the out
-   slot first (null out -22), slice failures (negative
+   storing 1 (null/OOB out -22), connect zeroing the out
+   slot first (null/OOB out -22, validated before any
+   write or dial; likewise query/prepare/execute,
+   sqlstate/error_message/server_version and
+   column_name string pairs, result_next before
+   consuming and result_value's three slots), slice failures (negative
    length, null pointer with positive length), an empty
    host or user, a NUL in host/user/database (password
    NULs allowed) and a port outside 1..65535 all -22
@@ -26422,7 +26426,9 @@ function __my_slice(cap, ptr, len) {
 function __my_out_str(bytes, ptr, lenPtr) {
   ptr = $t(ptr);
   lenPtr = $t(lenPtr);
-  if (ptr === 0 || lenPtr === 0) return -22;
+  if (ptr === 0 || lenPtr === 0
+      || !__io_dest_ok(ptr, 8) || !__io_dest_ok(lenPtr, 8))
+    return -22;
   $w(ptr, "ptr", $i(bytes));
   $w(lenPtr, "u64", bytes.length);
   return 0;
@@ -26800,14 +26806,14 @@ function __my_auth_token(plugin, password, salt) {
 }
 function __my_supported(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 1);
   return 0;
 }
 function __my_connect(hostPtr, hostLen, port, userPtr, userLen,
                       pwPtr, pwLen, dbPtr, dbLen, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   port = $t(port);
   const host = __my_slice(4096, hostPtr, hostLen);
@@ -27012,7 +27018,7 @@ function __my_ping(h) {
 }
 function __my_query(h, sqlPtr, sqlLen, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   h = $t(h);
   const c = __my_conns.get(h);
@@ -27035,7 +27041,7 @@ function __my_query(h, sqlPtr, sqlLen, out) {
 }
 function __my_prepare(h, sqlPtr, sqlLen, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   h = $t(h);
   const c = __my_conns.get(h);
@@ -27118,7 +27124,7 @@ function __my_stmt_param_count(h) {
 }
 function __my_stmt_execute(h, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const st = __my_stmts.get($t(h));
   if (!st) return -22;
@@ -27231,6 +27237,7 @@ function __my_result_next(h, out) {
   out = $t(out);
   if (out === 0) return -22;
   if (r.cursor >= r.rows.length) return 0;
+  if (!__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", r.cursor);
   r.cursor++;
   return 1;
@@ -27241,7 +27248,9 @@ function __my_result_value(h, row, col, outPtr, outLen, outNull) {
   outPtr = $t(outPtr);
   outLen = $t(outLen);
   outNull = $t(outNull);
-  if (outPtr === 0 || outLen === 0 || outNull === 0) return -22;
+  if (outPtr === 0 || outLen === 0 || outNull === 0
+      || !__io_dest_ok(outPtr, 8) || !__io_dest_ok(outLen, 8)
+      || !__io_dest_ok(outNull, 4)) return -22;
   row = $t(row);
   col = $t(col);
   if (row < 0 || row >= r.rows.length) return -22;
