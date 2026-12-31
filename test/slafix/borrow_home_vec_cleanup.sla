@@ -1,0 +1,11 @@
+fn main() -> i32 {
+    let guard = Rc::new(42);
+    {
+        let xs: Vec<Rc<i32>> = Vec::new();
+        xs.push(guard.clone());
+        { let alias = &xs; if alias.len() != 1 { return 1; } }
+        let text = format!("{}", 123456789);
+        if guard.strong_count() != 2 || *xs[0] != 42 { return 2; }
+    }
+    if guard.strong_count() == 1 { 42 } else { 3 }
+}

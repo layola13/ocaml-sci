@@ -1,0 +1,14 @@
+struct Holder { guard: Rc<i32>, data: Vec<i32> }
+fn churn() { let s = format!("{}", 123456789); }
+fn main() -> i32 {
+    let guard = Rc::new(42);
+    {
+        let h = Holder { guard: guard.clone(), data: Vec::new() };
+        h.data.push(42);
+        { let borrowed = &h; if borrowed.data[0] != 42 { return 1; } }
+        churn();
+        if guard.strong_count() != 2 { return 2; }
+        if h.data[0] != 42 { return 3; }
+    }
+    if guard.strong_count() == 1 { 42 } else { 4 }
+}

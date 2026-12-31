@@ -1,0 +1,10 @@
+@rattle_compat;
+struct Holder { out: String, guard: i32 }
+impl Holder {
+    fn append(&mut self) { self.out = format!("{}x", self.out); }
+}
+fn main() -> i32 {
+    let mut h = Holder { out: String::new(), guard: 42 };
+    for i in 0..24000 { h.append(); }
+    if h.out.len() == 24000 && h.out.as_bytes()[23999] == 120 && h.guard == 42 { 42 } else { 1 }
+}

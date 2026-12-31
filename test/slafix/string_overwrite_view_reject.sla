@@ -1,0 +1,7 @@
+@rattle_compat;
+fn tail(out: &mut String) { *out = &out[1..]; }
+fn main() -> i32 {
+    let mut out = String::from("abcd");
+    tail(&mut out);
+    42
+}

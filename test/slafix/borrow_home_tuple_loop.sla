@@ -1,0 +1,26 @@
+@rattle_compat;
+struct Holder { guard: Rc<i32>, faces: Vec<Vec<i32>> }
+fn export(parts: &Vec<(&str, &Holder)>) -> String {
+    let mut out = String::new();
+    for (name, h) in parts {
+        for face in &h.faces {
+            for i in face { out = format!("{}{}", out, *i); }
+        }
+        out = format!("{}{}", out, name);
+    }
+    out
+}
+fn main() -> i32 {
+    let guard = Rc::new(42);
+    {
+        let face = Vec::new(); face.push(42);
+        let faces = Vec::new(); faces.push(face);
+        let h = Holder { guard: guard.clone(), faces };
+        let parts = Vec::new(); parts.push(("mesh", &h));
+        let text = export(&parts);
+        if !str_eq(text, "42mesh") { return 1; }
+        if guard.strong_count() != 2 { return 2; }
+        if h.faces[0][0] != 42 { return 3; }
+    }
+    if guard.strong_count() == 1 { 42 } else { 4 }
+}

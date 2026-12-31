@@ -1,0 +1,9 @@
+fn main() -> i32 {
+    let guard = Rc::new(42);
+    {
+        let a = [guard.clone(), guard.clone()];
+        { let view = &a; if *view[0] != 42 { return 1; } }
+        if guard.strong_count() != 3 { return 2; }
+    }
+    if guard.strong_count() == 1 { 42 } else { 3 }
+}

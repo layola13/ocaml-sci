@@ -1,0 +1,7 @@
+@rattle_compat;
+fn append(out: &mut String) { *out = format!("{}x", *out); }
+fn main() -> i32 {
+    let mut out = String::new();
+    for i in 0..24000 { append(&mut out); }
+    if out.len() == 24000 && out.as_bytes()[23999] == 120 { 42 } else { 1 }
+}

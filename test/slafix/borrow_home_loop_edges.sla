@@ -1,0 +1,20 @@
+struct Holder { guard: Rc<i32> }
+fn early(h: &Holder) -> i32 {
+    for i in 0..2 { let view = &h; return *view.guard; }
+    1
+}
+fn main() -> i32 {
+    let guard = Rc::new(42);
+    {
+        let h = Holder { guard: guard.clone() };
+        for i in 0..3 {
+            let view = &h;
+            if i == 0 { continue; }
+            if i == 1 { break; }
+        }
+        let mut i = 0;
+        while i < 2 { let view = &h; i += 1; }
+        if early(&h) != 42 || guard.strong_count() != 2 { return 2; }
+    }
+    if guard.strong_count() == 1 { 42 } else { 3 }
+}
