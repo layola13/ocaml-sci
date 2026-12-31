@@ -2650,10 +2650,26 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
         List.rev (trim (String.sub s start (n - start)) :: acc)
       else
         match s.[i] with
-        | '(' | '[' | '<' | '{' -> go (i + 1) (depth + 1) start acc
+        | '(' | '[' | '{' -> go (i + 1) (depth + 1) start acc
+        | '<' ->
+            (* generic bracket only after an uppercase name
+               or [::] turbofish; [a < b] in a tuple element
+               is a comparison (mesh sides.push) *)
+            let rec back j =
+              if j < 0 then None
+              else if s.[j] = ' ' || s.[j] = '\t' then
+                back (j - 1)
+              else Some s.[j]
+            in
+            (match back (i - 1) with
+             | Some c
+               when (c >= 'A' && c <= 'Z') || c = ':' ->
+                 go (i + 1) (depth + 1) start acc
+             | _ -> go (i + 1) depth start acc)
         | '>' when i > 0 && s.[i - 1] = '-' ->
             go (i + 1) depth start acc
-        | ')' | ']' | '>' | '}' -> go (i + 1) (depth - 1) start acc
+        | ')' | ']' | '>' | '}' ->
+            go (i + 1) (max 0 (depth - 1)) start acc
         | ',' when depth = 0 ->
             go (i + 1) depth (i + 1)
               (trim (String.sub s start (i - start)) :: acc)

@@ -494,12 +494,126 @@ let indent_str n = String.make (n * 4) ' '
    [sum<u64>]): restore the written type.  Const generic
    placeholders restore their const text (batch 6). *)
 let rec demangle_mangled s =
-  let starts p =
-    String.length s >= String.length p
-    && String.sub s 0 (String.length p) = p
+  (* recursive parse of the [ty_mangle] encoding: splitting
+     generic args on [_] mangles [Result<_, &str>] into
+     empty parts because args themselves contain [_]
+     ([__R2rInfer], [ref_str], [vec___R2rInfer]) *)
+  let n = String.length s in
+  let starts_at pos p =
+    pos + String.length p <= n
+    && String.sub s pos (String.length p) = p
   in
-  let rest p =
-    String.sub s (String.length p) (String.length s - String.length p)
+  let arity_of name =
+    match name with
+    | "Result" | "HashMap" | "BTreeMap" | "Cow" -> Some 2
+    | "HashSet" | "BTreeSet" | "Pin" | "Cell" | "Mutex"
+    | "RwLock" | "OnceLock" | "LazyLock" | "PhantomData"
+    | "ManuallyDrop" | "MaybeUninit" | "Range" -> Some 1
+    | _ ->
+        (match !current_registry with
+         | Some reg ->
+             (match Hashtbl.find_opt reg.type_generics name with
+              | Some text ->
+                  let commas =
+                    String.fold_left
+                      (fun acc c -> if c = ',' then acc + 1 else acc)
+                      0 text
+                  in
+                  Some (commas + 1)
+              | None -> None)
+         | None -> None)
+  in
+  let rec parse pos =
+    let prefix p wrap =
+      if starts_at pos p then
+        let inner, next = parse (pos + String.length p) in
+        Some (wrap inner, next)
+      else None
+    in
+    let prefixes =
+      [ ("vec_", fun t -> "Vec<" ^ t ^ ">");
+        ("option_", fun t -> "Option<" ^ t ^ ">");
+        ("box_", fun t -> "Box<" ^ t ^ ">");
+        ("slice_", fun t -> "[" ^ t ^ "]");
+        ("refcell_", fun t -> "RefCell<" ^ t ^ ">");
+        ("rc_", fun t -> "Rc<" ^ t ^ ">");
+        ("arc_", fun t -> "Arc<" ^ t ^ ">");
+        ("weak_", fun t -> "Weak<" ^ t ^ ">");
+        ("mutref_", fun t -> "&mut " ^ t);
+        ("ref_", fun t -> "&" ^ t);
+        ("iter_", fun t -> t);
+        ("future_", fun t -> t);
+        ("task_", fun t -> t) ]
+    in
+    if starts_at pos "ref_ptr" then ("&str", pos + 7)
+    else
+    match
+      List.find_map (fun (p, wrap) -> prefix p wrap) prefixes
+    with
+    | Some hit -> hit
+    | None ->
+        if starts_at pos "__R2rInfer" then ("_", pos + 10)
+        else if starts_at pos "__R2rUsize" then
+          ("usize", pos + 10)
+        else if starts_at pos "__R2rIsize" then
+          ("isize", pos + 10)
+        else if starts_at pos "arr_" then begin
+          let inner, next = parse (pos + 4) in
+          if next < n && s.[next] = '_' then begin
+            let rec digits k =
+              if k < n && s.[k] >= '0' && s.[k] <= '9' then
+                digits (k + 1)
+              else k
+            in
+            let stop = digits (next + 1) in
+            if stop > next + 1 then
+              ( Printf.sprintf "[%s; %s]" inner
+                  (String.sub s (next + 1) (stop - next - 1)),
+                stop )
+            else (inner, next)
+          end else (inner, next)
+        end else begin
+          (* plain name, possibly [Name__arg_arg] *)
+          let rec take k =
+            if
+              k < n
+              && ((s.[k] >= 'a' && s.[k] <= 'z')
+                  || (s.[k] >= 'A' && s.[k] <= 'Z')
+                  || (s.[k] >= '0' && s.[k] <= '9'))
+            then take (k + 1)
+            else k
+          in
+          let stop = take pos in
+          if stop = pos then ("_", min n (pos + 1))
+          else
+            let name = String.sub s pos (stop - pos) in
+            let name =
+              match name with
+              | "ptr" -> "String"
+              | "i1" -> "bool"
+              | "void" -> "()"
+              | "v128" -> "u128"
+              | _ -> name
+            in
+            if starts_at stop "__" then begin
+              let arity = arity_of name in
+              let rec args acc k count =
+                let arg, next = parse k in
+                let acc = arg :: acc in
+                let count = count + 1 in
+                if
+                  next < n && s.[next] = '_'
+                  && (match arity with
+                      | Some a -> count < a
+                      | None -> true)
+                then args acc (next + 1) count
+                else (List.rev acc, next)
+              in
+              let args, next = args [] (stop + 2) 0 in
+              ( name ^ "<" ^ String.concat ", " args ^ ">",
+                next )
+            end else (name, stop)
+        end
   in
   let const_text =
     match !current_registry with
@@ -512,67 +626,18 @@ let rec demangle_mangled s =
   match const_text with
   | Some text -> text
   | None ->
-      if starts "vec_" then "Vec<" ^ demangle_mangled (rest "vec_") ^ ">"
-      else if starts "option_" then
-        "Option<" ^ demangle_mangled (rest "option_") ^ ">"
-      else if starts "box_" then
-        "Box<" ^ demangle_mangled (rest "box_") ^ ">"
-      else if starts "slice_" then
-        "[" ^ demangle_mangled (rest "slice_") ^ "]"
-      else if starts "refcell_" then
-        "RefCell<" ^ demangle_mangled (rest "refcell_") ^ ">"
-      else if starts "rc_" then "Rc<" ^ demangle_mangled (rest "rc_") ^ ">"
-      else if starts "arc_" then
-        "Arc<" ^ demangle_mangled (rest "arc_") ^ ">"
-      else if starts "weak_" then
-        "Weak<" ^ demangle_mangled (rest "weak_") ^ ">"
-      else if starts "mutref_" then
-        "&mut " ^ demangle_mangled (rest "mutref_")
-      else if starts "ref_" then "&" ^ demangle_mangled (rest "ref_")
-      else if starts "arr_" then
-        (* [arr_<elem>_<n>]: length is the trailing number *)
-        let body = rest "arr_" in
-        (match String.rindex_opt body '_' with
-         | Some k ->
-             let len =
-               String.sub body (k + 1) (String.length body - k - 1)
-             in
-             if
-               len <> ""
-               && String.for_all (fun c -> c >= '0' && c <= '9') len
-             then
-               Printf.sprintf "[%s; %s]"
-                 (demangle_mangled (String.sub body 0 k)) len
-             else s
-         | None -> s)
-      else if starts "__SlaTuple__" then
-        let parts = String.split_on_char '_' (rest "__SlaTuple__") in
-        "(" ^ String.concat ", " (List.map demangle_mangled parts) ^ ")"
-      else if s = "__R2rInfer" then "_"
-      else if s = "__R2rUsize" then "usize"
-      else if s = "__R2rIsize" then "isize"
-      else if s = "ptr" then "String"
-      else if s = "i1" then "bool"
-      else if s = "void" then "()"
-      else if s = "v128" then "u128"
+      if
+        String.length s >= 12
+        && String.sub s 0 12 = "__SlaTuple__"
+      then
+        let body = String.sub s 12 (n - 12) in
+        let parts = String.split_on_char '_' body in
+        "("
+        ^ String.concat ", " (List.map demangle_mangled parts)
+        ^ ")"
       else
-        (* generic application [Name__arg_arg] *)
-        let rec find_dd i =
-          if i + 1 >= String.length s then None
-          else if s.[i] = '_' && s.[i + 1] = '_' then Some i
-          else find_dd (i + 1)
-        in
-        (match find_dd 0 with
-         | Some k when k > 0 ->
-             let name = String.sub s 0 k in
-             let args =
-               String.split_on_char '_'
-                 (String.sub s (k + 2) (String.length s - k - 2))
-             in
-             name ^ "<"
-             ^ String.concat ", " (List.map demangle_mangled args)
-             ^ ">"
-         | _ -> s)
+        let text, next = parse 0 in
+        if next >= n then text else s
 
 (* Decode a parser [ty_encode] encoding riding in an assoc
    qualifier ([Vec<p4>::new], [Fbm2Batch<s<__R2rConst1>>::default]):
