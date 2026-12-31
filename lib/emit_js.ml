@@ -308,6 +308,13 @@
      [sa_keyring_available_c]/[sa_keyring_set_c]/
      [sa_keyring_get_c]/[sa_keyring_remove_c] run the stub's
      real libsecret dlopen via python3 ctypes, 8 without it),
+     the dlcodec streaming decoder surface
+     ([sa_dlcodec_open]/[sa_dlcodec_feed]/[sa_dlcodec_finish]/
+     [sa_dlcodec_error]/[sa_dlcodec_close]: brotli/zstd via
+     node zlib buffered decode with binary-searched frame
+     boundary, status codes mirroring dlcodec_stubs.c,
+     LIB_MISSING 3 when node zlib or the codec is absent so
+     the frontend fallback still triggers),
      and the growvec surface
      ([sa_growvec_new]/[sa_growvec_len]/[sa_growvec_reserved]/
      [sa_growvec_capacity]/[sa_growvec_is_empty]/
@@ -12687,6 +12694,176 @@ function __comp_decode(fmt, ptr, len, out) {
   __comp_buffers.set(h, new Uint8Array(dec));
   $w(o, "u64", h);
   return 0;
+}
+/* js217: sa_dlcodec_* streaming brotli/zstd decoder handles
+   (interp dlcodec_stubs.c contract; status 0 OK/NEED_INPUT,
+   1 MORE_OUTPUT, 2 FRAME_END, 3 LIB_MISSING, 4 DECODE_ERROR,
+   5 TRUNCATED, 6 INVALID, 10 BUFFER_TOO_SMALL error text).
+   Node zlib only decodes one-shot, so input is buffered
+   until a whole frame decodes (Z_BUF_ERROR = need input);
+   the frame boundary inside the buffer is the smallest
+   prefix that decodes (brotli by binary search, its sync
+   decoder ignores trailing bytes; zstd by scanning frame
+   magic candidates, since a trailing partial frame makes
+   its sync decoder answer Z_BUF_ERROR), so concatenated
+   frames and trailing bytes stay unconsumed for the caller
+   to re-feed.  Decoded output larger than
+   the caller's cap is held pending and drained by later
+   feeds (in_used 0) before any new input is consumed.
+   Without node zlib (browser) or the codec function, open
+   answers LIB_MISSING 3, the one status where the frontend
+   may fall back to a system decoder.  Out slots and buffers
+   are width/bounds-checked before any write or consume
+   (OOB answers 6, preset untouched); argument validation
+   after that mirrors the interpreter, slots zeroed. */
+const __dlc_handles = new Map();
+let __dlc_next = 1;
+function __dlc_fn(kind) {
+  const zlib = __node_zlib();
+  if (!zlib) return null;
+  const fn = kind === "br" ? zlib.brotliDecompressSync
+    : zlib.zstdDecompressSync;
+  return typeof fn === "function" ? fn : null;
+}
+function __dlc_open(kindPtr, kindLen, out) {
+  kindLen = $t(kindLen);
+  if (!__out_ok(out, 8)) return 6;
+  const kp = $t(kindPtr);
+  if (kindLen > 0 && kindLen <= 16
+      && (kp === 0 || !__io_dest_ok(kp, kindLen))) return 6;
+  const o = $t(__num(out));
+  $w(o, "u64", 0);
+  if (kindLen < 0 || kindLen > 16) return 6;
+  let kind = "";
+  for (let i = 0; i < kindLen; i++)
+    kind += String.fromCharCode(__mem[kp + i]);
+  if (kind !== "br" && kind !== "zstd") return 6;
+  if (!__dlc_fn(kind)) return 3;
+  const h = __dlc_next++;
+  __dlc_handles.set(h, { kind, buf: new Uint8Array(0),
+    out: new Uint8Array(0), boundary: false, any: false,
+    frameDone: false, err: "" });
+  $w(o, "u64", h);
+  return 0;
+}
+function __dlc_drain(c, outPtr, cap, inUsed, usedSlot, lenSlot) {
+  const n = Math.min(cap, c.out.length);
+  if (n > 0) __mem.set(c.out.subarray(0, n), outPtr);
+  c.out = c.out.slice(n);
+  $w(usedSlot, "u64", inUsed);
+  $w(lenSlot, "u64", n);
+  if (c.out.length > 0) return 1;
+  if (c.frameDone) {
+    c.frameDone = false;
+    c.boundary = true;
+    return 2;
+  }
+  return 0;
+}
+function __dlc_feed(handle, inPtr, inLen, outPtr, outCap,
+                    usedSlot, lenSlot) {
+  inLen = $t(inLen); outCap = $t(outCap);
+  if (!__out_ok(usedSlot, 8) || !__out_ok(lenSlot, 8)) return 6;
+  const ip = $t(inPtr), op = $t(outPtr);
+  if (inLen > 0 && inLen <= 67108864
+      && (ip === 0 || !__io_dest_ok(ip, inLen))) return 6;
+  if (outCap > 0 && outCap <= 16777216
+      && (op === 0 || !__io_dest_ok(op, outCap))) return 6;
+  const us = $t(__num(usedSlot)), ls = $t(__num(lenSlot));
+  $w(us, "u64", 0);
+  $w(ls, "u64", 0);
+  if (inLen < 0 || inLen > 67108864
+      || outCap <= 0 || outCap > 16777216 || op === 0
+      || (inLen > 0 && ip === 0)) return 6;
+  const c = __dlc_handles.get($t(handle));
+  if (!c) return 6;
+  if (c.out.length > 0)
+    return __dlc_drain(c, op, outCap, 0, us, ls);
+  if (c.boundary && inLen === 0) return 2;
+  if (inLen === 0) return 0;
+  c.boundary = false;
+  const fn = __dlc_fn(c.kind);
+  if (!fn) return 3;
+  const prev = c.buf.length;
+  const buf = new Uint8Array(prev + inLen);
+  buf.set(c.buf, 0);
+  buf.set(__mem.subarray(ip, ip + inLen), prev);
+  const decodes = (n) => {
+    try { return fn(buf.subarray(0, n)); } catch (e) { return null; }
+  };
+  let dec = null, frameLen = buf.length;
+  if (c.kind === "zstd") {
+    /* First frame end = first magic candidate whose prefix
+       decodes; a truncated prefix never decodes, so false
+       magics inside compressed data are skipped. */
+    for (let i = 1; i + 4 <= buf.length && dec === null; i++) {
+      const magic = buf[i] === 0x28 && buf[i + 1] === 0xb5
+        && buf[i + 2] === 0x2f && buf[i + 3] === 0xfd;
+      const skippable = (buf[i] & 0xf0) === 0x50
+        && buf[i + 1] === 0x2a && buf[i + 2] === 0x4d
+        && buf[i + 3] === 0x18;
+      if (magic || skippable) {
+        dec = decodes(i);
+        if (dec !== null) frameLen = i;
+      }
+    }
+  }
+  if (dec === null) {
+    try { dec = fn(buf); } catch (e) {
+      if (e && e.code === "Z_BUF_ERROR") {
+        c.buf = buf;
+        $w(us, "u64", inLen);
+        return 0;
+      }
+      c.buf = new Uint8Array(0);
+      c.err = String((e && e.message) || e).slice(0, 255);
+      $w(us, "u64", inLen);
+      return 4;
+    }
+    if (c.kind === "br" && buf.length > 1
+        && decodes(buf.length - 1) !== null) {
+      let lo = 1, hi = buf.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (decodes(mid) !== null) hi = mid; else lo = mid + 1;
+      }
+      frameLen = lo;
+      dec = decodes(frameLen);
+    }
+  }
+  c.buf = new Uint8Array(0);
+  c.any = true;
+  c.frameDone = true;
+  c.out = new Uint8Array(dec);
+  return __dlc_drain(c, op, outCap, frameLen - prev, us, ls);
+}
+function __dlc_finish(handle) {
+  const c = __dlc_handles.get($t(handle));
+  if (!c) return 6;
+  return c.any && c.boundary ? 2 : 5;
+}
+function __dlc_error(handle, outPtr, cap, lenSlot) {
+  cap = $t(cap);
+  if (!__out_ok(lenSlot, 8)) return 6;
+  const ls = $t(__num(lenSlot)), op = $t(outPtr);
+  if (cap < 0 || (cap > 0 && op === 0)) {
+    $w(ls, "u64", 0);
+    return 6;
+  }
+  const c = __dlc_handles.get($t(handle));
+  if (!c) {
+    $w(ls, "u64", 0);
+    return 6;
+  }
+  const text = c.err;
+  const n = Math.min(cap, text.length);
+  if (n > 0 && !__io_dest_ok(op, n)) return 6;
+  $w(ls, "u64", text.length);
+  for (let i = 0; i < n; i++) __mem[op + i] = text.charCodeAt(i) & 255;
+  return n < text.length ? 10 : 0;
+}
+function __dlc_close(handle) {
+  return __dlc_handles.delete($t(handle)) ? 0 : 6;
 }
 let __crypto = undefined;
 function __node_crypto() {
@@ -55499,6 +55676,26 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__keyring_remove_c(%s, %s)"
                 (arg 0) (arg 1))
+       | "sa_dlcodec_open" ->
+           assign
+             (Printf.sprintf "__dlc_open(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_dlcodec_feed" ->
+           assign
+             (Printf.sprintf
+                "__dlc_feed(%s, %s, %s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5)
+                (arg 6))
+       | "sa_dlcodec_finish" ->
+           assign
+             (Printf.sprintf "__dlc_finish(%s)" (arg 0))
+       | "sa_dlcodec_error" ->
+           assign
+             (Printf.sprintf "__dlc_error(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_dlcodec_close" ->
+           assign
+             (Printf.sprintf "__dlc_close(%s)" (arg 0))
        | "sa_growvec_new" ->
            assign
              (Printf.sprintf "__growvec_new(%s, %s)" (arg 0) (arg 1))
