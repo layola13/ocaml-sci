@@ -96,6 +96,10 @@ jobs:
           ref_rebind_branch ref_rebind_loop ref_rebind_explicit ref_rebind_owned_control
           ref_rebind_deref_control ref_rebind_enum ref_rebind_rc_cleanup
           ref_rebind_smart_coercion ref_rebind_conflict ref_rebind_alias_conflict
+          guard_loop_break_compat guard_loop_break_native guard_loop_continue_compat guard_loop_continue_native
+          guard_loop_outer_compat guard_loop_outer_native guard_loop_nested_compat guard_loop_nested_native
+          guard_loop_for_compat guard_loop_for_native guard_loop_tryalias_compat guard_loop_tryalias_native
+          guard_loop_shadow_compat guard_loop_shadow_native guard_loop_content_compat guard_loop_content_native
           tail_borrow_rc tail_borrow_arc tail_borrow_box tail_borrow_refcell
           tail_borrow_param_rc tail_borrow_param_arc tail_borrow_param_box
           tail_borrow_ref_handle tail_borrow_computed tail_borrow_cleanup

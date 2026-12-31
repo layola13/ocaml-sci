@@ -563,6 +563,19 @@ type fn_info = {
   kind_id : int;
 }
 
+(* Binding identity is also used for lexical loop-exit guard cleanup. *)
+type loc =
+  | LSlot of int (* scalar slot *)
+  | LChild of int (* 0 = child, 1 = child2 *)
+  | LPair of int * int (* two scalar slots *)
+  | LStruct of (string * int * ty) list
+      (* struct local with scalar fields in slots *)
+  | LPlain (* sync context: a plain local *)
+  | LGuardAlias
+      (* An alias never owns the original guard's unlock. *)
+
+type binding = { bname : string; bvty : vty; bloc : loc }
+
 type ctx = {
   fns : (string, fn_info) Hashtbl.t;
   methods : (string * string, fn_info) Hashtbl.t;
@@ -613,6 +626,9 @@ type ctx = {
      and async bodies. *)
   mutable cur_ret_dyn : (string * bool) option;
   mutable ret_tail_armed : bool;
+  (* Nearest-loop entry bindings: only guards born inside it die on
+     break/continue; pre-existing guards remain locked. *)
+  mutable loop_guard_envs : binding list list;
   mutable chan_payloads : ty list;
   mutable chan_hint : ty option;
   mutable go_chan_used : bool;
@@ -854,21 +870,6 @@ let chan_unpack ctx span elem w0 w1 =
                      ("mem", "forget", [ ident ~span slot ])))) ]
       in
       (pre, ident ~span res)
-
-(* Binding location inside an async state machine. *)
-type loc =
-  | LSlot of int (* scalar slot *)
-  | LChild of int (* 0 = child, 1 = child2 *)
-  | LPair of int * int (* two scalar slots *)
-  | LStruct of (string * int * ty) list
-      (* struct local with scalar fields in slots *)
-  | LPlain (* sync context: a plain local *)
-  | LGuardAlias
-      (* slabob r7e: [let g2 = g] guard alias; the original
-         binding owns the unlock, so an alias (the if-let
-         Ok extraction binder chain) never double-unlocks *)
-
-type binding = { bname : string; bvty : vty; bloc : loc }
 
 let lookup env name = List.find_opt (fun b -> b.bname = name) env
 
@@ -3746,13 +3747,16 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
          enclosing fn's return position. *)
       let saved_ret_dyn = ctx.cur_ret_dyn in
       let saved_armed = ctx.ret_tail_armed in
+      let saved_loop_guards = ctx.loop_guard_envs in
       ctx.cur_ret_dyn <- None;
       ctx.ret_tail_armed <- false;
+      ctx.loop_guard_envs <- [];
       let (_, body', bv) =
         rw_expr ctx mode env' ~allow_await:false body
       in
       ctx.cur_ret_dyn <- saved_ret_dyn;
       ctx.ret_tail_armed <- saved_armed;
+      ctx.loop_guard_envs <- saved_loop_guards;
       ( [],
         expr ~span
           (Closure
@@ -5510,6 +5514,13 @@ and rw_select ctx mode env span arms : stmt list =
              { stmts = try_stmts @ wait_stmts; tail = None } )) ]
   @ dispatch @ tail_guard
 
+and rw_loop_block ctx mode outer_env body_env body =
+  let saved = ctx.loop_guard_envs in
+  ctx.loop_guard_envs <- outer_env :: saved;
+  Fun.protect
+    ~finally:(fun () -> ctx.loop_guard_envs <- saved)
+    (fun () -> rw_block ctx mode body_env body)
+
 and rw_block ctx mode env (b : block) : block =
   match mode with
   | Async _ ->
@@ -6290,7 +6301,7 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
              let (_, cond', _) =
                rw_expr ctx mode env ~allow_await:false cond
              in
-             let body' = rw_block ctx mode env body in
+             let body' = rw_loop_block ctx mode env env body in
              go env (stmt ~span (While (cond', body')) :: acc) rest
          | For (name, lo, hi, body) ->
              let (_, lo', _) =
@@ -6303,7 +6314,7 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                { bname = name; bvty = VScalar i64_ty; bloc = LPlain }
                :: env
              in
-             let body' = rw_block ctx mode env' body in
+             let body' = rw_loop_block ctx mode env env' body in
              go env (stmt ~span (For (name, lo', hi', body')) :: acc) rest
          | For_keys (name, recv, body) ->
              let (_, recv', _) =
@@ -6313,11 +6324,31 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                { bname = name; bvty = VOther i64_ty; bloc = LPlain }
                :: env
              in
-             let body' = rw_block ctx mode env' body in
+             let body' = rw_loop_block ctx mode env env' body in
              go env (stmt ~span (For_keys (name, recv', body')) :: acc)
                rest
-         | Break -> go env (stmt ~span Break :: acc) rest
-         | Continue -> go env (stmt ~span Continue :: acc) rest
+         | (Break | Continue) as edge ->
+             let unlocks =
+               match mode, ctx.loop_guard_envs with
+               | Sync, outer :: _ ->
+                   List.filter_map
+                     (fun b ->
+                        if b.bloc = LPlain
+                           && (match b.bvty with VGuard _ -> true | _ -> false)
+                           && not (List.exists (fun o -> o == b) outer)
+                        then Some
+                          (stmt ~span
+                             (Expr_stmt
+                                (expr ~span
+                                   (Call
+                                      ("sa_sync_mutex_unlock",
+                                       [expr ~span
+                                          (Field (ident ~span b.bname, "handle"))])))))
+                        else None)
+                     env
+               | _ -> []
+             in
+             go env (List.rev_append (unlocks @ [stmt ~span edge]) acc) rest
          | Handle_fails kinds ->
              go env (stmt ~span (Handle_fails kinds) :: acc) rest
          | Using_stmt _ as sd -> go env (stmt ~span sd :: acc) rest
@@ -9332,6 +9363,7 @@ let transform_program (prog : program) : program =
         fn_sigs = Hashtbl.create 16;
         method_sigs = Hashtbl.create 16;
         cur_ret_dyn = None; ret_tail_armed = false;
+        loop_guard_envs = [];
         chan_payloads = [];
         chan_hint = None; go_chan_used = false;
         supervised_used = !supervised_seen }
@@ -9567,6 +9599,8 @@ let transform_program (prog : program) : program =
     let rw_sync_body (f : func_decl) env =
       let saved = ctx.cur_ret_dyn in
       let saved_armed = ctx.ret_tail_armed in
+      let saved_loop_guards = ctx.loop_guard_envs in
+      ctx.loop_guard_envs <- [];
       ctx.cur_ret_dyn <-
         (match (f.ret_ty, f.ret_borrow_origin) with
          | ty, None when is_dyn_struct ty ->
@@ -9579,6 +9613,7 @@ let transform_program (prog : program) : program =
       let body = rw_block ctx Sync env f.body in
       ctx.cur_ret_dyn <- saved;
       ctx.ret_tail_armed <- saved_armed;
+      ctx.loop_guard_envs <- saved_loop_guards;
       body
     in
     let transform_func (f : func_decl) =
