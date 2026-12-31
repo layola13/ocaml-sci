@@ -272,6 +272,8 @@
      key material, unprocessable-hash match=false) and the
      signature surface ([sa_ecdsa_p256_sign] RFC 6979 deterministic
      /[sa_ecdsa_p256_verify]/[sa_ecdsa_p256_verify_prehashed]/
+     [sa_ecdsa_p384_verify]/[sa_ecdsa_p384_verify_prehashed]/
+     [sa_x25519] (pure BigInt ladder, interpreter clamp/u-mask),
      [sa_ecdsa_p256_public_key_from_spki] incl. compressed-point
      decompression, [sa_ecdsa_signature_der_to_raw]/
      [sa_ecdsa_signature_raw_to_der], [sa_ed25519_public_key]/
@@ -13398,6 +13400,111 @@ function __p256_verify(pk, digest, sig) {
   if (v >= __p256_n) v -= __p256_n;
   return v === r;
 }
+/* P-384 verify, same Jacobian formulas as P-256 above,
+   ported from the interpreter (null = invalid public key,
+   true/false = verification outcome). */
+const __p384_p =
+  BigInt("0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff");
+const __p384_b =
+  BigInt("0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef");
+const __p384_n =
+  BigInt("0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
+const __p384_gx =
+  BigInt("0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7");
+const __p384_gy =
+  BigInt("0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f");
+function __f384(a) { return __mmod(a, __p384_p); }
+function __p384_double(pt) {
+  const x = pt[0], y = pt[1], z = pt[2];
+  if (z === 0n || y === 0n) return [1n, 1n, 0n];
+  const delta = __f384(z * z), gamma = __f384(y * y);
+  const beta = __f384(x * gamma);
+  const alpha = __f384(3n * __f384(x - delta) * __f384(x + delta));
+  const x3 = __f384(alpha * alpha - 8n * beta);
+  const z3 = __f384(__f384((y + z) * (y + z)) - gamma - delta);
+  const y3 = __f384(alpha * __f384(4n * beta - x3) - 8n * gamma * gamma);
+  return [x3, y3, z3];
+}
+function __p384_add(a, b) {
+  if (a[2] === 0n) return b;
+  if (b[2] === 0n) return a;
+  const z1z1 = __f384(a[2] * a[2]), z2z2 = __f384(b[2] * b[2]);
+  const u1 = __f384(a[0] * z2z2), u2 = __f384(b[0] * z1z1);
+  const s1 = __f384(a[1] * b[2] * z2z2), s2 = __f384(b[1] * a[2] * z1z1);
+  const h = __f384(u2 - u1);
+  if (h === 0n) return s1 === s2 ? __p384_double(a) : [1n, 1n, 0n];
+  const r = __f384(2n * (s2 - s1)), h2 = __f384(2n * h);
+  const i = __f384(h2 * h2), j = __f384(h * i), v = __f384(u1 * i);
+  const x3 = __f384(r * r - j - 2n * v);
+  const y3 = __f384(r * __f384(v - x3) - 2n * s1 * j);
+  const z3 = __f384(__f384(__f384((a[2] + b[2]) * (a[2] + b[2]))
+    - z1z1 - z2z2) * h);
+  return [x3, y3, z3];
+}
+function __p384_mul(k, pt) {
+  let r = [1n, 1n, 0n];
+  for (let i = 383; i >= 0; i--) {
+    r = __p384_double(r);
+    if (((k >> BigInt(i)) & 1n) === 1n) r = __p384_add(r, pt);
+  }
+  return r;
+}
+function __p384_verify(pk, digest, sig) {
+  const qx = __bi_be(pk.subarray(0, 48)), qy = __bi_be(pk.subarray(48, 96));
+  if (qx >= __p384_p || qy >= __p384_p
+      || __f384(qy * qy)
+         !== __f384(qx * qx * qx - 3n * qx + __p384_b)) return null;
+  const r = __bi_be(sig.subarray(0, 48)), s = __bi_be(sig.subarray(48, 96));
+  if (r === 0n || r >= __p384_n || s === 0n || s >= __p384_n) return false;
+  let e = __bi_be(digest);
+  if (e >= __p384_n) e -= __p384_n;
+  const w = __modpow(s, __p384_n - 2n, __p384_n);
+  const u1 = __mmod(e * w, __p384_n), u2 = __mmod(r * w, __p384_n);
+  const pt = __p384_add(__p384_mul(u1, [__p384_gx, __p384_gy, 1n]),
+                        __p384_mul(u2, [qx, qy, 1n]));
+  if (pt[2] === 0n) return false;
+  const zi = __modpow(pt[2], __p384_p - 2n, __p384_p);
+  let v = __f384(pt[0] * zi * zi);
+  if (v >= __p384_n) v -= __p384_n;
+  return v === r;
+}
+/* X25519 Montgomery ladder over BigInt, mirroring the
+   interpreter: scalar clamped, u top bit masked and reduced
+   mod 2^255-19 once. */
+function __x25519_bytes(scalar, uBytes) {
+  const kb = Uint8Array.from(scalar);
+  kb[0] &= 248;
+  kb[31] = (kb[31] & 127) | 64;
+  const k = __bi_le(kb);
+  const ub = Uint8Array.from(uBytes);
+  ub[31] &= 127;
+  let x1 = __bi_le(ub);
+  if (x1 >= __ed_p) x1 -= __ed_p;
+  let x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n, swap = 0n;
+  for (let t = 254; t >= 0; t--) {
+    const kt = (k >> BigInt(t)) & 1n;
+    swap ^= kt;
+    if (swap === 1n) {
+      let tmp = x2; x2 = x3; x3 = tmp;
+      tmp = z2; z2 = z3; z3 = tmp;
+    }
+    const a = __fe(x2 + z2), aa = __fe(a * a);
+    const b = __fe(x2 - z2), bb = __fe(b * b);
+    const e = __fe(aa - bb);
+    const c = __fe(x3 + z3), d = __fe(x3 - z3);
+    const da = __fe(d * a), cb = __fe(c * b);
+    x3 = __fe((da + cb) * (da + cb));
+    z3 = __fe(x1 * __fe((da - cb) * (da - cb)));
+    x2 = __fe(aa * bb);
+    z2 = __fe(e * __fe(aa + 121665n * e));
+    swap = kt;
+  }
+  if (swap === 1n) {
+    let tmp = x2; x2 = x3; x3 = tmp;
+    tmp = z2; z2 = z3; z3 = tmp;
+  }
+  return __le32(__fe(x2 * __modpow(z2, __ed_p - 2n, __ed_p)));
+}
 function __ecdsa_sign_bytes(crypto, privBytes, msg) {
   const priv = __bi_be(privBytes);
   if (priv === 0n || priv >= __p256_n) return null;
@@ -13548,6 +13655,44 @@ function __ecdsa_p256_verify_prehashed(pk, digest, sig, out) {
       __bytes(sig, 64));
     if (valid === null) return 1;
     if (valid) $w($t(out), "u32", 1);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ecdsa_p384_verify(pk, msg, mlen, sig, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
+  $w($t(out), "u32", 0);
+  mlen = $t(mlen);
+  if ($t(pk) === 0 || $t(sig) === 0 || mlen < 0
+      || (mlen > 0 && $t(msg) === 0)) return 1;
+  const crypto = __sig_crypto("sa_ecdsa_p384_verify");
+  try {
+    const valid = __p384_verify(__bytes(pk, 96),
+      __sha_digest(crypto, "sha384", __bytes(msg, mlen)),
+      __bytes(sig, 96));
+    if (valid === null) return 1;
+    if (valid) $w($t(out), "u32", 1);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __ecdsa_p384_verify_prehashed(pk, digest, sig, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
+  $w($t(out), "u32", 0);
+  if ($t(pk) === 0 || $t(digest) === 0
+      || $t(sig) === 0) return 1;
+  try {
+    const valid = __p384_verify(__bytes(pk, 96), __bytes(digest, 48),
+      __bytes(sig, 96));
+    if (valid === null) return 1;
+    if (valid) $w($t(out), "u32", 1);
+    return 0;
+  } catch (e) { return 1; }
+}
+function __x25519(scalar, u, out) {
+  if ($t(scalar) === 0 || $t(u) === 0 || $t(out) === 0
+      || !__io_dest_ok(out, 32)) return 1;
+  try {
+    __crypto_write(out, __x25519_bytes(__bytes(scalar, 32),
+                                       __bytes(u, 32)));
     return 0;
   } catch (e) { return 1; }
 }
@@ -55224,6 +55369,19 @@ let call_js ctx dst func args =
              (Printf.sprintf
                 "__ecdsa_p256_verify_prehashed(%s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_ecdsa_p384_verify" ->
+           assign
+             (Printf.sprintf "__ecdsa_p384_verify(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_ecdsa_p384_verify_prehashed" ->
+           assign
+             (Printf.sprintf
+                "__ecdsa_p384_verify_prehashed(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_x25519" ->
+           assign
+             (Printf.sprintf "__x25519(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
        | "sa_ecdsa_p256_sign" ->
            assign
              (Printf.sprintf "__ecdsa_p256_sign(%s, %s, %s, %s)"
