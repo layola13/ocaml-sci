@@ -1,0 +1,23 @@
+@rattle_compat;
+struct Item { bytes: Vec<i32>, witness: Rc<i32> }
+enum Holder { Smart(Arc<Item>), Plain(Item) }
+fn read(s: &Holder) -> i32 {
+    let p: &Item = match s { Holder::Smart(p) => p, Holder::Plain(p) => p };
+    p.bytes[0] + p.bytes[p.bytes.len() - 1]
+}
+fn main() -> i32 {
+    let witness = Rc::new(21);
+    for _ in 0..160 {
+        {
+            let p = Arc::new(Item { bytes: vec![21; 131072], witness: witness.clone() });
+            {
+                let h = Holder::Smart(p.clone());
+                if read(&h) != 42 || read(&h) != 42 { return 1; }
+                if Arc::strong_count(&p) != 2 { return 2; }
+            }
+            if Arc::strong_count(&p) != 1 || Rc::strong_count(&witness) != 2 { return 3; }
+        }
+        if Rc::strong_count(&witness) != 1 { return 4; }
+    }
+    42
+}

@@ -96,6 +96,12 @@ jobs:
           ref_rebind_branch ref_rebind_loop ref_rebind_explicit ref_rebind_owned_control
           ref_rebind_deref_control ref_rebind_enum ref_rebind_rc_cleanup
           ref_rebind_smart_coercion ref_rebind_conflict ref_rebind_alias_conflict
+          tail_borrow_rc tail_borrow_arc tail_borrow_box tail_borrow_refcell
+          tail_borrow_param_rc tail_borrow_param_arc tail_borrow_param_box
+          tail_borrow_ref_handle tail_borrow_computed tail_borrow_cleanup
+          tail_borrow_pressure tail_borrow_field tail_borrow_native_scalar
+          tail_borrow_weak_reject tail_borrow_native tail_borrow_native_box
+          tail_borrow_wrong_reject tail_borrow_move_reject
           to_vec_large_packed to_vec_packed_snapshot
           rc_box_payload_transfer rc_refcell_payload_transfer rc_box_payload_moved
           array_map_growing_result array_map_widening_primitive

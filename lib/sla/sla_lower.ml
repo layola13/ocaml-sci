@@ -38784,7 +38784,8 @@ and lower_block_into ctx env (b : block) result =
             emit ctx
               (Printf.sprintf "store %s+8, %s as u64" home len);
             Reg home
-        | (Ref_ty (Box_ty a) | Mut_ref_ty (Box_ty a)),
+        | (Ref_ty (Box_ty a | Refcell_ty a)
+          | Mut_ref_ty (Box_ty a | Refcell_ty a)),
           (Ref_ty b | Mut_ref_ty b)
           when a = b && Sla_error.is_rattle_compat () ->
             (* [&Box<T>] tail against [&T]: the operand names
@@ -38794,15 +38795,32 @@ and lower_block_into ctx env (b : block) result =
               (Printf.sprintf "%s = load %s+0 as ptr" home
                  (operand_text opnd));
             Reg home
-        | (Rc_ty (_, a) | Box_ty a | Refcell_ty a),
+        | (Ref_ty (Rc_ty ((Rc | Arc), a))
+          | Mut_ref_ty (Rc_ty ((Rc | Arc), a))),
+          (Ref_ty b | Mut_ref_ty b)
+          when a = b && Sla_error.is_rattle_compat () ->
+            (* Borrowed handles name the slot, not the allocation
+               base. Load it before skipping the ref-count header. *)
+            let base = fresh_reg ctx in
+            emit ctx
+              (Printf.sprintf "%s = load %s+0 as ptr" base
+                 (operand_text opnd));
+            let home = fresh_reg ctx in
+            emit ctx (Printf.sprintf "%s = ptr_add %s, 16" home base);
+            Reg home
+        | (Rc_ty ((Rc | Arc), a) | Box_ty a | Refcell_ty a),
           (Ref_ty b | Mut_ref_ty b)
           when a = b && Sla_error.is_rattle_compat () ->
             (* slabob bob-feed: [Rc<T>] branch tail against
                [&T] (bob lang.rt unread: Stmt::Assign Rc<Expr>
                arm of an [&Expr] match) derefs to the payload
                home; the scrutinee keeps it alive. *)
-            let (addr, _pointee) = deref_pointer ctx env' t in
-            Reg addr
+            (* [opnd] is already the handle value, even when the
+               source binder was a borrowed slot. Do not address
+               the original binding again or evaluate it twice. *)
+            (match ty with
+             | Rc_ty _ -> Reg (addr_of ctx (operand_text opnd) 16)
+             | _ -> opnd)
         | a, (Ref_ty b | Mut_ref_ty b)
           when a = b && Sla_error.is_rattle_compat () -> (
             (* slabob bob-feed: a value branch tail against

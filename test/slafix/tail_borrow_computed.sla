@@ -1,0 +1,19 @@
+@rattle_compat;
+struct Item { x: i32 }
+struct Holder { rc: Rc<Item> }
+fn pick<'a>(h: &'a Holder, calls: &mut i32) -> &'a Rc<Item> {
+    *calls = *calls + 1;
+    &h.rc
+}
+fn read(h: &Holder, b: &Item, first: bool, calls: &mut i32) -> i32 {
+    let p: &Item = if first { pick(h, calls) } else { b };
+    p.x
+}
+fn main() -> i32 {
+    let h = Holder { rc: Rc::new(Item { x: 21 }) };
+    let b = Item { x: 7 };
+    let mut calls = 0;
+    if read(&h, &b, true, &mut calls) != 21 || calls != 1 { return 1; }
+    if read(&h, &b, false, &mut calls) != 7 || calls != 1 { return 2; }
+    42
+}
