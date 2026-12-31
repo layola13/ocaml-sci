@@ -3090,24 +3090,23 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                    && (line.[q] = '(' || line.[q] = '[')
                  then first
                  else
-                   (match find_sub "|[" with
-                    | Some p -> Some (p - 1)
-                    | None ->
-                   (match find_sub "| [" with
-                    | Some p -> Some (p - 1)
-                    | None ->
-                   (match find_sub ", (" with
-                    | Some p -> Some (p - 1)
-                    | None ->
-                        (match find_sub ", [" with
-                         | Some p -> Some (p - 1)
-                         | None ->
-                             (match find_sub "@ (" with
-                              | Some p -> Some (p + 1)
-                              | None ->
-                                  (match find_sub "@ [" with
-                                   | Some p -> Some (p + 1)
-                                   | None -> None))))))
+                   (* bracket position is the last char of
+                      each needle ([@ [] included: the old
+                      [p + 1] landed inside the pattern and
+                      the container kind was lost) *)
+                   List.fold_left
+                     (fun acc needle ->
+                        match acc with
+                        | Some _ -> acc
+                        | None ->
+                            (match find_sub needle with
+                             | Some p -> Some (p - 1)
+                             | None -> None))
+                     None
+                     [ "|["; "| ["; "|&["; "| &["; "|&("; "| &(";
+                       ", ("; ", ["; ", &("; ", &["; "@ (";
+                       "@ ["; "@("; "@["; "for &["; "for &(";
+                       "let &["; "let &(" ]
              | None -> None)
           with
           | Some p ->
@@ -4056,7 +4055,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 end else
                   List.mem s.[j]
                     [ '='; '('; ','; ':'; '{'; ';'; '!'; '&'; '|';
-                      '+'; '-'; '*'; '/'; '%'; '<'; '>'; '?' ]
+                      '+'; '-'; '*'; '/'; '%'; '<'; '>'; '?'; '[' ]
           in
           if prev_ok then begin
             let rec bracket_close j depth =
@@ -4078,9 +4077,31 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                     (fun e -> trim e <> "")
                     (split_top_commas_brace body)
                 in
+                (* array repeat [[const { E }; N]] expands
+                   to an [Array_lit] of N copies in the AST;
+                   register it as an array of arity N so the
+                   printer does not steal a neighbouring
+                   tuple registration (probe33 cells) *)
+                let repeat_arity =
+                  match String.rindex_opt body ';' with
+                  | Some k ->
+                      let tail =
+                        trim
+                          (String.sub body (k + 1)
+                             (String.length body - k - 1))
+                      in
+                      int_of_string_opt tail
+                  | None -> None
+                in
+                let elems, is_repeat =
+                  match repeat_arity with
+                  | Some cnt -> (List.init cnt (fun _ -> "x"), true)
+                  | None -> (elems, false)
+                in
                 if
                   elems <> []
-                  && not (contains_sub body ";")
+                  && (is_repeat
+                      || not (contains_sub body ";"))
                 then begin
                   let line = line_of i in
                   let queue =

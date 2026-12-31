@@ -1041,6 +1041,11 @@ let rec expr_str ind prec (e : expr) : string =
                                        q)
                               | None -> "-"))))
              | None -> ());
+            (* span of a multi-line literal sits on its
+               opening line while inner registrations sit
+               on their own lines, hence the forward
+               window; exact same-line registration (array
+               repeat included) is searched first *)
             (match
                search
                  (line
