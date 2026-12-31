@@ -1153,6 +1153,8 @@ let rec expr_str ind prec (e : expr) : string =
                          = "__sla_match_scrut")
                   || (String.length name > 10
                       && String.sub name 0 10 = "__sla_pat_")
+                  || (String.length name > 10
+                      && String.sub name 0 10 = "__r2r_refd")
               | _ -> false
             in
             if
@@ -1832,6 +1834,14 @@ and stmt_str ind (s : stmt) : string =
         && text.[String.length text - 1] = ']'
         && text.[0] <> '&' 
       then "&" ^ text
+      else text
+    in
+    let text =
+      if
+        String.length name > 17
+        && String.sub name 0 17 = "__sla_match_scrut"
+        && String.length text > 1 && text.[0] = '*'
+      then String.sub text 1 (String.length text - 1)
       else text
     in
     let destr_ref =

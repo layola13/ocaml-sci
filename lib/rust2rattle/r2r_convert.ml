@@ -1714,7 +1714,10 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
             end
           in
           bounds ();
-          if !has_drop then s
+          if
+            !has_drop
+            || (pos >= 1 && s.[pos - 1] = '&')
+          then s
           else
             go
               (String.sub s 0 !p ^ " + Drop"
