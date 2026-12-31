@@ -8725,11 +8725,9 @@ and ref_value_addr ctx env (place : expr) : string * ty =
                   ("store " ^ (slot) ^ "+0, " ^ (ptr) ^ " as ptr");
                 emit ctx
                   ("store " ^ (slot) ^ "+8, " ^ (len) ^ " as u64");
-                ctx.pending_writebacks <-
-                  (fun () ->
-                     let (p2, l2) = slice_pair_load ctx slot in
-                     Hashtbl.replace ctx.pair_writeback reg (p2, l2))
-                  :: ctx.pending_writebacks;
+                (* A local reference may outlive the next call drain.
+                   Keep its pair home authoritative for later stores. *)
+                Hashtbl.replace ctx.str_pair_homes reg slot;
                 (slot, ty)
             | Prim t ->
                 let slot = fresh_reg ctx in
@@ -9732,15 +9730,19 @@ and release_owned_locals ctx env ~except =
                if not (Hashtbl.mem ctx.str_moved reg)
                   && not (Hashtbl.mem released_regs reg)
                   && (Hashtbl.find_opt ctx.str_slots reg = Some true
-                      || Hashtbl.mem ctx.str_heap_slots reg)
+                      || Hashtbl.mem ctx.str_heap_slots reg
+                       || Hashtbl.mem ctx.str_pair_homes reg)
                then begin
                  Hashtbl.replace released_regs reg ();
                  if
-                   Hashtbl.mem ctx.str_heap_slots reg
+                   (Hashtbl.mem ctx.str_heap_slots reg
+                    || Hashtbl.mem ctx.str_pair_homes reg)
                    && not (List.mem name adopted_names)
                  then begin
                    ctx.need_mem_free_extern <- true;
-                   emit ctx ("call @sa_mem_free(" ^ (reg) ^ ")")
+                   (match Hashtbl.find_opt ctx.str_pair_homes reg with
+                     | Some home -> release_at ctx home (Prim Sa_types.Ptr)
+                     | None -> emit ctx ("call @sa_mem_free(" ^ reg ^ ")"))
                  end;
                  emit ctx ("!" ^ (reg))
                end
@@ -10227,7 +10229,11 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
                      name)
             | Prim Sa_types.Ptr ->
                 check_not_moved ctx e.espan name reg;
-                (Imm reg, ty)
+                (match Hashtbl.find_opt ctx.str_pair_homes reg with
+                 | Some _ ->
+                     let (p, _l) = string_operand ctx env e in
+                     (Reg p, ty)
+                 | None -> (Imm reg, ty))
             | Struct_ty _ | Enum_ty _ ->
                 (* unit 20: a whole-binding aggregate read after
                    a deep literal fill moved the binding (or a
@@ -13488,11 +13494,7 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                   ("store " ^ (slot) ^ "+0, " ^ (ptr) ^ " as ptr");
                 emit ctx
                   ("store " ^ (slot) ^ "+8, " ^ (len) ^ " as u64");
-                ctx.pending_writebacks <-
-                  (fun () ->
-                     let (p2, l2) = slice_pair_load ctx slot in
-                     Hashtbl.replace ctx.pair_writeback reg (p2, l2))
-                  :: ctx.pending_writebacks;
+                Hashtbl.replace ctx.str_pair_homes reg slot;
                 slot
             | Prim t ->
                 let slot = fresh_reg ctx in
@@ -16869,7 +16871,9 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
            them), and borrow parameters are not transfers. *)
         (match arg.edesc with
          | Ident name ->
-             mark_string_moved ctx name text
+             let source = match List.assoc_opt name env with
+                | Some (reg, _, _) -> reg | None -> text in
+             mark_string_moved ctx name source
                "by the vec push into the container (push moves \
                 an owned String element)"
          | _ -> ());
@@ -22916,7 +22920,9 @@ and lower_arg ?(packed = ref false) ?(stable_return = false) ctx env (p : param)
               [self] parameter borrows the pair ([name] in
               bob cli.rt words! twice); only a by-value
               String parameter transfers ownership. *)
-           mark_string_moved ctx name t
+           let source = match List.assoc_opt name env with
+              | Some (reg, _, _) -> reg | None -> t in
+           mark_string_moved ctx name source
              ("by the by-value argument for parameter '" ^ (p.pname) ^ "'")
        | _ -> ());
       [ borrow_text t; l ]
@@ -30739,6 +30745,7 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
                  in
                  match Hashtbl.find_opt ctx.str_pair_homes reg with
                  | Some home -> home
+                 | None when Hashtbl.mem ctx.ref_slots reg -> reg
                  | None ->
                      (* A plain string binding keeps its length
                         in [str_lens]; materialise a pair slot
@@ -37847,6 +37854,10 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
   end
 
 and lower_logical ctx env (e : expr) op a b =
+  (* A String reference first taken on the RHS must have a home
+     even when short-circuiting skips that RHS. *)
+  let carried = collect_carried env { stmts = []; tail = Some b } in
+  let env = pin_carried_strings ctx (pin_env env carried) carried in
   let result = fresh_reg ctx in
   emit ctx ((result) ^ " = 0 as i32");
   let (oa, ta) = lower_expr ctx env ~expected:(Some (Prim Sa_types.I1)) a in
@@ -40094,6 +40105,13 @@ and collect_carried env (b : block) : string list =
         walk_block (n :: locals) b; locals
   and walk_expr locals (e : expr) =
     match e.edesc with
+    | Ref ({ edesc = Ident n; _ } as place)
+      when (match List.assoc_opt n env with
+            | Some (_, Prim Sa_types.Ptr, _) -> true
+            | _ -> false) ->
+        if not (List.mem n locals) && List.mem_assoc n env
+           && not (List.mem n !acc) then acc := n :: !acc;
+        walk_expr locals place
     | Ref_mut ({ edesc = Ident n; _ } as place) ->
         if not (List.mem n locals) && List.mem_assoc n env
            && not (List.mem n !acc) then acc := n :: !acc;
@@ -40171,6 +40189,8 @@ and pin_carried_strings ctx env carried =
        match List.assoc_opt name env with
        | Some (reg, Prim Sa_types.Ptr, _)
          when String.length reg = 0 || reg.[0] <> '&' -> (
+           if Hashtbl.mem ctx.str_pair_homes reg
+              || Hashtbl.mem ctx.ref_slots reg then () else
            match str_len_opt ctx reg with
            | Some len_text when Hashtbl.mem ctx.str_len_slots len_text ->
                ()
@@ -40958,6 +40978,10 @@ and lower_scoped_stmts ?cleanup ctx env (b : block) =
    nested blocks restore, so inner bindings do not leak
    origins onto same-named outer places. *)
 and lower_stmts_gen ?(tail = None) ?cleanup ctx env stmts keep_views =
+  (* Homes for outer String references must dominate the block's
+     exits, including paths that skip the first reference call. *)
+  let carried = collect_carried env { stmts; tail } in
+  let env = pin_carried_strings ctx env carried in
   (* unit 21 S3a: local borrows are scoped to this block and
      the block's written-through map is live while it lowers *)
   let saved_borrows = ctx.active_borrows in
@@ -41825,7 +41849,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
               it (the Vec/GrowVec exemption is Vec-only). *)
            (match value.edesc with
             | Ident src ->
-                mark_string_moved ctx src text
+                let source = match List.assoc_opt src env with
+                   | Some (reg, _, _) -> reg | None -> text in
+                mark_string_moved ctx src source
                   ("by the let-binding of '" ^ (name) ^ "'")
             | _ -> ());
            (* S4c: bind through a named slot register.  A
@@ -42804,6 +42830,14 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           coll_copy_into ctx s.sspan old_reg src ty;
                           (env, false))
                  | Prim Sa_types.Ptr ->
+                     if Hashtbl.mem ctx.str_pair_homes old_reg then begin
+                       replace_string_at ctx env
+                         (Hashtbl.find ctx.str_pair_homes old_reg) value;
+                       Hashtbl.remove ctx.str_moved old_reg;
+                       Hashtbl.remove ctx.str_literal old_reg;
+                       Hashtbl.remove ctx.str_maxlen old_reg;
+                       (env, false)
+                     end else
                      let (text, len) = string_operand ctx env value in
                      if pinned then begin
                        (* Loop/branch-carried string (S4c): write
@@ -44832,6 +44866,7 @@ let lower_func_body ctx (f : func_decl) =
   Hashtbl.clear ctx.ref_slots;
   Hashtbl.clear ctx.borrow_regs;
   Hashtbl.clear ctx.pair_writeback;
+  Hashtbl.clear ctx.str_pair_homes;
   Hashtbl.clear ctx.slice_binding_homes;
   ctx.pending_writebacks <- [];
   ctx.pending_miss <- [];
@@ -45520,6 +45555,7 @@ let lower_test ctx (t : test_decl) =
   Hashtbl.clear ctx.ref_slots;
   Hashtbl.clear ctx.borrow_regs;
   Hashtbl.clear ctx.pair_writeback;
+  Hashtbl.clear ctx.str_pair_homes;
   ctx.pending_writebacks <- [];
   ctx.pending_miss <- [];
   ctx.active_borrows <- [];

@@ -7,6 +7,22 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "string_pair_parameter_scope": (42, None),
+    "string_pair_parameter_scope_compat": (42, None),
+    "string_pair_rebind": (42, None),
+    "string_pair_rebind_compat": (42, None),
+    "string_pair_move_reject": (None, "UseAfterMove"),
+    "string_pair_move_reject_compat": (None, "UseAfterMove"),
+    "string_local_pair_alias": (42, None),
+    "string_pair_branch": (42, None),
+    "string_pair_alias_loop": (42, None),
+    "string_pair_truncate_alias": (42, None),
+    "string_pair_block_pressure": (42, None),
+    "string_pair_borrow_conflict": (None, "BorrowConflict"),
+    "string_local_pair_alias_compat": (42, None),
+    "string_pair_branch_compat": (42, None),
+    "string_pair_block_pressure_compat": (42, None),
+    "string_pair_borrow_conflict_compat": (42, None),
     "fang_contract_ghost": (42, None),
     "borrowed_arc_box_field": (42, None),
     "slice_branch_rebind": (42, None),
@@ -219,6 +235,10 @@ CASES = {
 }
 
 
+EXPECTED_WARNINGS = {
+    "string_pair_borrow_conflict_compat": "downgrade: borrow liveness is not modelled",
+}
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compiler", type=pathlib.Path,
@@ -248,6 +268,10 @@ def main():
                       and run.stderr == "")
                 evidence = (f"native exit={run.returncode}, expected={expected}, "
                             f"stdout={run.stdout!r}, stderr={run.stderr!r}")
+            if name in EXPECTED_WARNINGS:
+                warning = EXPECTED_WARNINGS[name]
+                ok = ok and warning in result.stderr and "warning:" in result.stderr
+                evidence += f", warning={warning!r}"
             print(f"{'PASS' if ok else 'FAIL'} {name}: {evidence}", flush=True)
             if not ok:
                 failed += 1

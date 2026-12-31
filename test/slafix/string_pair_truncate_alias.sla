@@ -1,0 +1,18 @@
+@rattle_compat;
+fn shorten(out: &mut String) {
+    out.truncate(2);
+    if out.len() != 2 { return; }
+    out.push_str("é");
+}
+fn main() -> i32 {
+    let mut out = String::from("abcdef");
+    let alias = &mut out;
+    shorten(alias);
+    if out.len() != 4 || !str_eq(out, "abé") { return 1; }
+    alias.truncate(99);
+    if alias.len() != 4 { return 2; }
+    alias.clear();
+    if out.len() != 0 { return 3; }
+    alias.push_str("end");
+    if out.len() == 3 && str_eq(out, "end") { 42 } else { 4 }
+}

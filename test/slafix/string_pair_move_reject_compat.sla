@@ -1,0 +1,9 @@
+@rattle_compat;
+fn length(out: &String) -> u64 { out.len() }
+fn take(out: String) -> i32 { if out.len() == 4 { 42 } else { 1 } }
+fn main() -> i32 {
+    let mut out = String::from("head");
+    if length(&out) != 4 { return 1; }
+    let n = take(out);
+    if out.len() == 4 { n } else { 2 }
+}

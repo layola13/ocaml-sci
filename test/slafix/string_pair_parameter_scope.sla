@@ -1,0 +1,16 @@
+fn length(out: &String) -> u64 { out.len() }
+fn first(src: String) -> i32 {
+    if length(&src) == 3 { 42 } else { 1 }
+}
+fn second(src: String) -> i32 {
+    if src.len() == 5 { 42 } else { 2 }
+}
+fn third(src: &String) -> i32 {
+    if src.len() == 7 { 42 } else { 3 }
+}
+fn main() -> i32 {
+    if first(String::from("one")) != 42 { return 1; }
+    if second(String::from("three")) != 42 { return 2; }
+    let src = String::from("seven!!");
+    third(&src)
+}

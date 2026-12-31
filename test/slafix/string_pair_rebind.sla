@@ -1,0 +1,9 @@
+fn length(out: &String) -> u64 { out.len() }
+fn main() -> i32 {
+    let mut out = String::from("head");
+    if length(&out) != 4 { return 1; }
+    out = String::from("new");
+    if length(&out) != 3 || !str_eq(out, "new") { return 2; }
+    for i in 0..100 { out = format!("{}x", out); }
+    if length(&out) == 103 && out.as_bytes()[102] == 120 { 42 } else { 3 }
+}
