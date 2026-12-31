@@ -3605,19 +3605,46 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                      contains_sub pat "&("
                      || contains_sub pat "&["
                    then
-                     (* [&(a, b)] Copy binders *)
+                     (* [&(a, b)] Copy binders: only binders
+                        inside the [&] container, not siblings
+                        ([for (&[x, y, z], density) in ..]) *)
                      let all = ref [] in
-                     let rec scan_all pos =
+                     let rec scan_all pos depth =
                        if pos < String.length pat then begin
-                         let name, stop = ident_at pat pos in
-                         if
-                           name <> "" && name <> "mut"
-                           && name.[0] >= 'a' && name.[0] <= 'z'
-                         then all := name :: !all;
-                         scan_all (max (pos + 1) stop)
+                         match pat.[pos] with
+                         | '(' | '[' | '{' ->
+                             scan_all (pos + 1) (depth + 1)
+                         | ')' | ']' | '}' ->
+                             if depth <= 1 then ()
+                             else
+                               scan_all (pos + 1)
+                                 (depth - 1)
+                         | _ ->
+                             let name, stop =
+                               ident_at pat pos
+                             in
+                             if
+                               name <> "" && name <> "mut"
+                               && name.[0] >= 'a'
+                               && name.[0] <= 'z'
+                             then all := name :: !all;
+                             scan_all
+                               (max (pos + 1) stop) depth
                        end
                      in
-                     scan_all 0;
+                     let rec find_ref pos =
+                       if pos + 1 >= String.length pat then
+                         ()
+                       else if
+                         pat.[pos] = '&'
+                         && (pat.[pos + 1] = '('
+                             || pat.[pos + 1] = '[')
+                       then begin
+                         scan_all (pos + 2) 1;
+                         find_ref (pos + 2)
+                       end else find_ref (pos + 1)
+                     in
+                     find_ref 0;
                      !all
                    else !names
                  in
