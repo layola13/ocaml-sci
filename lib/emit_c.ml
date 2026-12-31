@@ -16399,6 +16399,45 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_cookie_set_expiry" ], false)
       | "sa_cookie_set_http_only" when n >= 2 ->
           Some ([ "sa_cx_cookie_set_flag" ], false)
+      (* segment190 (user release 2026-12-31 18:30):
+         merged small families sa_cookie_set_max_age/
+         sa_cookie_set_partitioned/sa_cookie_set_path/
+         sa_cookie_set_same_site/sa_cookie_set_secure/
+         sa_cookie_value/sa_fs_chown/
+         sa_fs_dir_buffer_data/sa_fs_dir_buffer_free/
+         sa_fs_dir_buffer_len (10 names, residual
+         order after sa_cookie_set_http_only), the
+         segment164-189 residual shape (core bodies
+         with no extern_core registration,
+         fam_uncovered=1 each off-corpus); 8
+         single-helper value arms + 2 two-helper
+         arms (dir_buffer_free/len bodies nest
+         sa_cx_fs_i63 inside sa_fmt_free/sa_fmt_len,
+         segment117 read_buffer shape), no empty-ref,
+         no conditional ref (parameter forms are
+         u64_p/ptr_p/int_p casts only, no float_p),
+         no status arm, arity guards mirror
+         emit_core *)
+      | "sa_cookie_set_max_age" when n >= 2 ->
+          Some ([ "sa_cx_cookie_set_expiry" ], false)
+      | "sa_cookie_set_partitioned" when n >= 2 ->
+          Some ([ "sa_cx_cookie_set_flag" ], false)
+      | "sa_cookie_set_path" when n >= 3 ->
+          Some ([ "sa_cx_cookie_set_path" ], false)
+      | "sa_cookie_set_same_site" when n >= 2 ->
+          Some ([ "sa_cx_cookie_set_same_site" ], false)
+      | "sa_cookie_set_secure" when n >= 2 ->
+          Some ([ "sa_cx_cookie_set_flag" ], false)
+      | "sa_cookie_value" when n >= 3 ->
+          Some ([ "sa_cx_cookie_read_string" ], false)
+      | "sa_fs_chown" when n >= 6 ->
+          Some ([ "sa_cx_fs_chown" ], false)
+      | "sa_fs_dir_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_fs_buffer_data" ], false)
+      | "sa_fs_dir_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_fs_i63"; "sa_fmt_free" ], false)
+      | "sa_fs_dir_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_fs_i63"; "sa_fmt_len" ], false)
       | _ -> None
     in
     match arm with
