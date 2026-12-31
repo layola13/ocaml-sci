@@ -104,6 +104,9 @@ jobs:
           string_pair_borrow_conflict string_pair_borrow_conflict_compat
           string_pair_rebind string_pair_rebind_compat string_pair_move_reject string_pair_move_reject_compat
           string_pair_parameter_scope string_pair_parameter_scope_compat
+          process_exit_status_compat process_exit_alias_compat process_exit_zero_compat
+          process_exit_negative_compat process_exit_wide_compat process_exit_flow_compat
+          process_exit_drop_compat process_exit_native_gate
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

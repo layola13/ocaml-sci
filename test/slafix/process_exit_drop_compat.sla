@@ -1,0 +1,4 @@
+@rattle_compat;
+struct D {}
+impl Drop for D { fn drop(&mut self) { println!("unexpected drop"); } }
+fn main() -> i32 { let d = D {}; std::process::exit(42); 1 }

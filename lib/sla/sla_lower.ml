@@ -38794,7 +38794,7 @@ and never_expr ctx seen (e : expr) =
   match e.edesc with
   | Call
       ( ("panic" | "out_of_range" | "unreachable" | "todo"
-        | "unimplemented"),
+        | "unimplemented" | "sys_exit"),
         _ ) -> true
   | Call (name, _) -> fn_never_returns ctx seen name
   | If_expr (_, t, Some el) ->
@@ -38980,7 +38980,7 @@ and stmt_diverges_seen ctx env seen (s : stmt) =
            && block_diverges_seen ctx env seen el
        | Call
            ( ("panic" | "out_of_range" | "unreachable" | "todo"
-             | "unimplemented"),
+             | "unimplemented" | "sys_exit"),
              _ ) -> true
        | Call (name, _) -> fn_never_returns ctx seen name
        | Match_expr (scrut, arms) -> match_diverges ctx env scrut arms

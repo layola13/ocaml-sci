@@ -1,0 +1,3 @@
+@rattle_compat;
+fn stop(code: i32) -> i32 { process::exit(code); }
+fn main() -> i32 { stop(42) }

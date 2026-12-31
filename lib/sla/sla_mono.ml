@@ -7074,10 +7074,8 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
                  List.map
                    (rewrite_expr ctx subst env ~expected:None)
                    args ))
-      | ("std::process" | "process"), "exit", _ ->
-          Sla_error.warn e.espan
-            "std::process::exit is downgraded to a panic in \
-             the slabob subset (the exit code is not preserved)";
+      | ("std::process" | "process"), "exit", _
+        when Sla_error.is_rattle_compat () ->
           mk
             (Call
                ( "__sla_process_exit",

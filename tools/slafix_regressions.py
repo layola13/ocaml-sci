@@ -7,6 +7,14 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "process_exit_status_compat": (42, None),
+    "process_exit_alias_compat": (42, None),
+    "process_exit_zero_compat": (0, None),
+    "process_exit_negative_compat": (255, None),
+    "process_exit_wide_compat": (44, None),
+    "process_exit_flow_compat": (42, None),
+    "process_exit_drop_compat": (42, None),
+    "process_exit_native_gate": (None, 'qualified trait call'),
     "string_pair_parameter_scope": (42, None),
     "string_pair_parameter_scope_compat": (42, None),
     "string_pair_rebind": (42, None),
@@ -242,6 +250,17 @@ EXPECTED_WARNINGS = {
     "string_pair_borrow_conflict_compat": "downgrade: borrow liveness is not modelled",
 }
 
+FORBIDDEN_WARNINGS = {
+    "process_exit_status_compat": "exit code is not preserved",
+    "process_exit_alias_compat": "exit code is not preserved",
+    "process_exit_zero_compat": "exit code is not preserved",
+    "process_exit_negative_compat": "exit code is not preserved",
+    "process_exit_wide_compat": "exit code is not preserved",
+    "process_exit_flow_compat": "exit code is not preserved",
+    "process_exit_drop_compat": "exit code is not preserved",
+    "process_exit_native_gate": "exit code is not preserved",
+}
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compiler", type=pathlib.Path,
@@ -275,6 +294,8 @@ def main():
                 warning = EXPECTED_WARNINGS[name]
                 ok = ok and warning in result.stderr and "warning:" in result.stderr
                 evidence += f", warning={warning!r}"
+            if name in FORBIDDEN_WARNINGS:
+                ok = ok and FORBIDDEN_WARNINGS[name] not in result.stderr
             print(f"{'PASS' if ok else 'FAIL'} {name}: {evidence}", flush=True)
             if not ok:
                 failed += 1

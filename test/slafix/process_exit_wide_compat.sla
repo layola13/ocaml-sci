@@ -1,0 +1,2 @@
+@rattle_compat;
+fn main() -> i32 { std::process::exit(300); 1 }

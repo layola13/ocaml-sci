@@ -4032,9 +4032,6 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             VScalar (Prim Sa_types.Void) )
       | _ -> err span "thread::sleep takes one argument")
   | (("std::process" | "process"), "exit") when Sla_error.is_rattle_compat () -> (
-      Sla_error.warn span
-        "std::process::exit is downgraded to a panic in the \
-         slabob subset (the exit code is not preserved)";
       match args with
       | [ a ] ->
           let (pre, a', _) = rw a in
@@ -7573,7 +7570,7 @@ let program_uses_io (prog : program) =
             | "std::thread" | "thread" | "std::time::Instant"
             | "time::Instant" | "Instant" | "std::time::Duration"
             | "time::Duration" | "Duration" | "std::process"
-            | "std::env" | "env" | "std::str" | "str"
+            | "process" | "std::env" | "env" | "std::str" | "str"
             | "std::os::linux" | "os::linux" | "linux"
             | "std::os" | "os" ),
             _,
@@ -8929,7 +8926,7 @@ fn __sla_thread_sleep(d: __SlaDuration) {
     sa_time_sleep_ms(d.ns / 1000000);
 }
 fn __sla_process_exit(code: i32) {
-    panic!("process::exit");
+    sys_exit(code);
 }
 fn __sla_env_args() -> Vec<String> {
     let out: Vec<String> = Vec::new();
@@ -10160,6 +10157,9 @@ let transform_program (prog : program) : program =
               (* slabob r8c-b: env::args argv surface and the
                  fstat syscall wrapper, both existing SA
                  externs. *)
+              mk_extern "sys_exit"
+                [ mk_param "code" (Prim Sa_types.I32) ]
+                (Prim Sa_types.Void);
               mk_extern "sys_argc" [] i64_ty;
               mk_extern "sys_argv"
                 [ mk_param "i" i64_ty ] Raw_ptr;
