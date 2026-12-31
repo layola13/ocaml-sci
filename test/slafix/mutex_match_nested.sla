@@ -1,0 +1,14 @@
+@rattle_compat;
+fn row(was: Option<Result<(&Mutex<Vec<i32>>, i32), i32>>) -> i32 {
+    match was {
+        Some(Ok((t, n))) => { let g = t.lock(); if *g.at(0) != n { return 1; } },
+        _ => return 17,
+    }
+    42
+}
+fn main() -> i32 {
+    let v: Vec<i32> = vec![40];
+    let t: Mutex<Vec<i32>> = Mutex::new(v);
+    if row(Some(Err(3))) != 17 { return 2; }
+    row(Some(Ok((&t, 40))))
+}

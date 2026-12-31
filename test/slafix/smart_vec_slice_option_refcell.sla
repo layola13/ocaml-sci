@@ -1,0 +1,22 @@
+@rattle_compat;
+enum Value { Num(i32), List(RefCell<Vec<Value>>), None }
+fn size(v: Option<&Value>) -> i32 {
+    match v {
+        Some(Value::List(xs)) => {
+            let s: &[Value] = __slice_view(xs);
+            match s {
+                [Value::Num(w), Value::Num(h)] => *w + *h,
+                [] => 0,
+                _ => 1,
+            }
+        },
+        _ => 2,
+    }
+}
+fn main() -> i32 {
+    let v = Value::List(RefCell::new(vec![Value::Num(16), Value::Num(26)]));
+    if size(Some(&v)) != 42 { return 3; }
+    let empty = Value::List(RefCell::new(Vec::new()));
+    if size(Some(&empty)) != 0 || size(None) != 2 { return 4; }
+    42
+}

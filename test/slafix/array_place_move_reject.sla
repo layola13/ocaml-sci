@@ -1,0 +1,9 @@
+@rattle_compat;
+struct Grid { cells: [[i32; 2]; 2], p: Rc<i32> }
+fn take(g: Grid) -> i32 { *g.p }
+fn main() -> i32 {
+    let mut g = Grid { cells: [[0; 2]; 2], p: Rc::new(42) };
+    let n = take(g);
+    g.cells[1][0] = n;
+    42
+}

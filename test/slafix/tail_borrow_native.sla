@@ -1,0 +1,11 @@
+struct Item { x: i32 }
+fn read(a: &Rc<Item>, b: &Item, first: bool) -> i32 {
+    let p: &Item = if first { a } else { b };
+    p.x
+}
+fn main() -> i32 {
+    let a = Rc::new(Item { x: 21 });
+    let b = Item { x: 7 };
+    if read(&a, &b, true) != 21 || read(&a, &b, false) != 7 { return 1; }
+    42
+}

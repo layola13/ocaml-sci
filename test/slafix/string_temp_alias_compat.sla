@@ -1,0 +1,14 @@
+@rattle_compat;
+fn make() -> String { format!("{}", "value") }
+fn read(s: &String) -> bool { s.len() == 5 && str_eq(s.as_str(), "value") }
+fn main() -> i32 {
+    let r = &make();
+    if !read(r) || !read(r) { return 1; }
+    let s = make();
+    {
+        let s = &make();
+        if !read(s) { return 2; }
+    }
+    if !read(&s) { return 3; }
+    42
+}

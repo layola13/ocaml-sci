@@ -1,0 +1,14 @@
+@rattle_compat;
+fn gone<T: Drop>(x: T) { let _ = x; }
+fn main() -> i32 {
+    let p = Rc::new(3i32);
+    {
+        let mut a: Vec<(i32, Arc<Box<Rc<i32>>>)> = Vec::new();
+        a.push((7, Arc::new(Box::new(p.clone()))));
+        gone(std::mem::replace(&mut a.at_mut(0).1,
+            Arc::new(Box::new(Rc::new(42i32)))));
+        if p.strong_count() != 1 { return 1; }
+        if ***a.at(0).1 != 42 { return 2; }
+    }
+    42
+}

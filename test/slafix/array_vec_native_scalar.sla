@@ -1,0 +1,5 @@
+fn main() -> i32 {
+    let a: [i32; 2] = if true { [3i32, 4i32] } else { [5i32, 6i32] };
+    if a[0] + a[1] != 7 { return 1; }
+    42
+}

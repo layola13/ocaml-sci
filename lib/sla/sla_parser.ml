@@ -4181,16 +4181,63 @@ and desugar_ext_match sp scrut arms fallback =
                       sspan = sp } ])
              bs)
     | XOr alts ->
-        (* bindings come from the first alt that binds; the
-           other alts must bind the same names (Rust rule,
-           not checked here) *)
-        (match
-           List.find_opt
-             (fun alt -> bind_stmts_of alt value <> [])
-             alts
-         with
-         | Some alt -> bind_stmts_of alt value
-         | None -> [])
+        (* The successful alternative, not the first written one,
+           determines each payload binder. Keep the arm body shared:
+           select only the binding expressions, before its guard. *)
+        let rec names_of = function
+          | XBind "_" | XLit _ | XRange _ -> []
+          | XBind n -> [ n ]
+          | XBind_at (n, p) -> n :: names_of p
+          | XTuple ps | XArray ps -> List.concat_map names_of ps
+          | XArray_rest (pre, binder, post) ->
+              List.concat_map names_of (pre @ post)
+              @ (match binder with Some n when n <> "_" -> [ n ] | _ -> [])
+          | XSome p | XOk p | XErr p -> names_of p
+          | XEnum p -> List.filter ((<>) "_") (pat_binders p)
+          | XVariant (_, ps) -> List.concat_map names_of ps
+          | XOr (p :: _) -> names_of p
+          | XOr [] -> []
+        in
+        let names p = List.sort_uniq String.compare (names_of p) in
+        let binders = match alts with p :: _ -> names p | [] -> [] in
+        List.iter
+          (fun p ->
+             if names p <> binders then
+               Sla_error.error sp
+                 "or-pattern alternatives must bind the same names")
+          alts;
+        List.map
+          (fun name ->
+             let rec select = function
+               | [] -> panic_expr "or-pattern binding extracted on a non-matching arm"
+               | XEnum pat :: rest ->
+                   (* Keep the enum match surface so borrowed payload
+                      homes and their source lifetime survive selection.
+                      Nested matches also allow repeated variants. *)
+                   { edesc = Match_expr (value,
+                       [ { pat; guard = None;
+                           body = { stmts = []; tail = Some (ident name) } };
+                         { pat = { pdesc = PWildcard; pspan = sp };
+                           guard = None;
+                           body = { stmts = []; tail = Some (select rest) } } ]);
+                     espan = sp }
+               | alt :: rest ->
+                   let body =
+                     { stmts = bind_stmts_of alt value;
+                       tail = Some (ident name) }
+                   in
+                   (match cond_of alt value with
+                    | None -> { edesc = If_expr (bool_lit true, body,
+                        Some { stmts = []; tail = Some
+                          (panic_expr "unreachable or-pattern binding") }); espan = sp }
+                    | Some cond ->
+                        { edesc = If_expr
+                            (cond, body,
+                             Some { stmts = []; tail = Some (select rest) });
+                          espan = sp })
+             in
+             { sdesc = Let (name, None, select alts); sspan = sp })
+          binders
   and ctor_bind ctor inner value =
     let vname = fresh "pat_bind" in
     let pat =

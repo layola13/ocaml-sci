@@ -1,0 +1,11 @@
+@rattle_compat;
+fn maybe_stop(code: i32) -> i32 {
+    if code != 0 { std::process::exit(code); }
+    42
+}
+fn main() -> i32 {
+    if maybe_stop(0) != 42 { return 1; }
+    let mut code = 0;
+    if code == 0 { code = 42; { std::process::exit(code); } }
+    2
+}

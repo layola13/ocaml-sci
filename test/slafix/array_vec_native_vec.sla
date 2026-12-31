@@ -1,0 +1,5 @@
+fn main() -> i32 {
+    let a = if true { vec![3i32, 4] } else { vec![5i32, 6] };
+    if a.len() != 2 || a[1] != 4 { return 1; }
+    42
+}

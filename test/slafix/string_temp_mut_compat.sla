@@ -1,0 +1,7 @@
+@rattle_compat;
+fn make() -> String { format!("{}", "value") }
+fn edit(s: &mut String) -> bool { s.push('!'); str_eq(s.as_str(), "value!") && s.len() == 6 }
+fn main() -> i32 {
+    if !edit(&mut make()) { return 1; }
+    42
+}

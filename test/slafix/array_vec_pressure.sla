@@ -1,0 +1,11 @@
+@rattle_compat;
+fn main() -> i32 {
+    // More than 64 MiB of row payloads over the run, with the heap unchanged.
+    for i in 0..600 {
+        let (a, b) = if i % 2 == 0 { (vec![3i32; 8192], vec![6i32; 8192]) }
+                    else { (vec![4i32; 8192], vec![7i32; 8192]) };
+        let d = (i % 2) as i32;
+        if a.len() != 8192 || b.len() != 8192 || a[8191] != 3 + d || b[8191] != 6 + d { return 1; }
+    }
+    42
+}

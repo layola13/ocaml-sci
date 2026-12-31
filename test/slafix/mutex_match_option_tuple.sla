@@ -1,0 +1,21 @@
+@rattle_compat;
+type Rows = Vec<Vec<f32>>;
+fn row(was: Option<(&Mutex<Rows>, &Rows)>, y: usize) -> i32 {
+    let old = match was {
+        Some((t, more)) => {
+            if more.len() != 1 { return 1; }
+            std::mem::take(t.lock().at_mut(y))
+        },
+        None => Vec::new(),
+    };
+    if old.len() != 2 || old[0] != 1.0f32 || old[1] != 2.0f32 { return 2; }
+    42
+}
+fn main() -> i32 {
+    let rows: Rows = vec![vec![1.0f32, 2.0f32]];
+    let t = Mutex::new(rows);
+    let more: Rows = vec![vec![0.0f32]];
+    if row(Some((&t, &more)), 0) != 42 { return 3; }
+    { let g = t.lock(); if g.at(0).len() != 0 { return 4; } }
+    42
+}

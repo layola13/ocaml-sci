@@ -1,0 +1,5 @@
+@rattle_compat;
+struct Item{x:i32}
+fn gone<T:Drop>(x:T){let _=x;}
+fn read(a:&Rc<Item>,b:&Item,first:bool)->i32{let p:&Item=if first{a}else{b};p.x}
+fn main()->i32{let a=Rc::new(Item{x:21});let b=Item{x:7};gone(a);read(&a,&b,true)}

@@ -1,0 +1,16 @@
+enum Expr { Call(i32, i32, i32), Bin(i32, i32, i32, i32), None }
+fn pos(e: &Expr) -> i32 {
+    match e {
+        Expr::Call(_, at, _) | Expr::Bin(_, _, _, at) => at,
+        _ => 0,
+    }
+}
+fn main() -> i32 {
+    let a = Expr::Call(0, 42, 2);
+    let b = Expr::Bin(0, 1, 2, 42);
+    let c = Expr::None;
+    if pos(&a) != 42 { return 1; }
+    if pos(&b) != 42 { return 2; }
+    if pos(&c) != 0 { return 3; }
+    42
+}

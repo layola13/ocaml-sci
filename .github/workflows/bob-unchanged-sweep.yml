@@ -1,0 +1,64 @@
+name: bob-unchanged-sweep
+on:
+  push:
+    branches: ["xiaomao-sla-*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bob-unchanged-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: layola13/slabob
+          ref: 689603988d84789473f795b675bbe93106859ee0
+          path: bob-upstream
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ocaml ocaml-dune gcc libc6-dev
+      - run: dune build bin/main.exe
+      - name: Cold-build unchanged bob
+        run: ./_build/default/bin/main.exe build "$PWD/bob-upstream/src/main.rt" --cold -o "$PWD/bob-sla"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bob-sla-binary
+          path: bob-sla
+  acceptance:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: tests, shard: 0, shards: 4 }
+          - { mode: tests, shard: 1, shards: 4 }
+          - { mode: tests, shard: 2, shards: 4 }
+          - { mode: tests, shard: 3, shards: 4 }
+          - { mode: corpus, shard: 0, shards: 1 }
+          - { mode: artifacts, shard: 0, shards: 1 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: layola13/slabob
+          ref: 689603988d84789473f795b675bbe93106859ee0
+          path: bob-upstream
+      - uses: actions/download-artifact@v4
+        with:
+          name: bob-sla-binary
+      - run: chmod +x bob-sla
+      - name: Original tests, corpus and decoded artifacts
+        run: >-
+          python3 tools/bob_unchanged_sweep.py --bob-root bob-upstream --binary bob-sla
+          --output bob-results --mode ${{ matrix.mode }}
+          --shard ${{ matrix.shard }} --shards ${{ matrix.shards }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bob-${{ matrix.mode }}-${{ matrix.shard }}
+          path: bob-results

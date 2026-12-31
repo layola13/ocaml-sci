@@ -1,0 +1,5 @@
+@rattle_compat;
+enum Expr { A(i32), B(i32), None }
+fn main() -> i32 {
+    match Expr::B(42) { Expr::A(x) | Expr::B(y) => x, _ => 0 }
+}

@@ -1,0 +1,10 @@
+@rattle_compat;
+fn main() -> i32 {
+    let a: [Vec<i32>; 2] = if true {
+        [vec![3i32, 4], vec![6i32, 7]]
+    } else {
+        [vec![1i32], vec![2i32]]
+    };
+    if a[0].len() != 2 || a[1].len() != 2 || a[0][1] != 4 || a[1][0] != 6 { return 1; }
+    42
+}

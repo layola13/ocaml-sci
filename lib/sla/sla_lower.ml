@@ -1327,7 +1327,19 @@ let check_borrow_escape (f : func_decl) =
   in
   let rec taint env (e : expr) =
     match e.edesc with
-    | Ref p | Ref_mut p | Borrow p -> root_taint env p
+    | Ref p | Ref_mut p ->
+        (match root_ident p with
+         | Some _ -> root_taint env p
+         | None ->
+             (* Taking the address of a computed value creates a local
+                temporary even when the value has no named owned root.
+                Literal borrows (including the static empty slice) keep
+                their existing rules. *)
+             (match p.edesc with
+              | Call _ | Assoc_call _ | Method_call _
+              | If_expr _ | Match_expr _ | Unsafe_expr _ -> Some 999
+              | _ -> None))
+    | Borrow p -> root_taint env p
     | Ident n -> (
         match lookup env n with Some (2, d) -> Some d | _ -> None)
     | Field _ | Index _ -> (
@@ -4798,8 +4810,7 @@ and match_scrut_is_borrowed ctx env (scrut : expr) =
                | Ident name when Hashtbl.mem ctx.ref_params name -> true
                | _ -> match_scrut_is_borrowed ctx env inner)
           | Ident name ->
-              (String.starts_with ~prefix:"__sla_pat_" name
-               && Hashtbl.mem ctx.ref_params name)
+              Hashtbl.mem ctx.ref_params name
               || (match List.assoc_opt name env with
                   | Some (reg, _, _) -> Hashtbl.mem ctx.ref_slots reg
                       || reg = "__sla_static_borrow"
@@ -5771,6 +5782,7 @@ and static_ty ctx env (e : expr) : ty option =
             | _ -> None)
        | Some (Rc_ty (kind, elem)) ->
            (match mname with
+            | "as_ref" when Sla_error.is_rattle_compat () -> Some (Ref_ty elem)
             | "clone" -> Some (Rc_ty (kind, elem))
             | "strong_count" | "weak_count" -> Some (Prim Sa_types.I32)
             | "downgrade" when kind <> Weak -> Some (Rc_ty (Weak, elem))
@@ -8673,6 +8685,7 @@ and ref_value_addr ctx env (place : expr) : string * ty =
       (operand_text opnd, ty)
   | Ident name ->
       let (reg, ty, _pinned) = lookup_env place.espan env name in
+      check_not_moved ctx place.espan name reg;
       (* A [&] parameter's reg already is the address a [&]
          value needs (see [ref_place_addr]); do not wrap it
          in a second slot (unit 21 S3a fix2). *)
@@ -8805,6 +8818,21 @@ and ref_value_addr ctx env (place : expr) : string * ty =
            ctx.pending_temp_roots <-
              (home, ty) :: ctx.pending_temp_roots;
            (home, ty)
+       | Prim Sa_types.Ptr ->
+           (* String temporaries keep their pointer/length pair, just as
+              named String places do. Reuse the already-lowered buffer
+              and its cleanup; do not evaluate the expression twice. *)
+           let ptr = operand_text opnd in
+           let len =
+             match str_len_opt ctx ptr with
+             | Some len -> len
+             | None -> err place.espan "borrowed String temporary lost its length"
+           in
+           let slot = fresh_reg ctx in
+           emit ctx (slot ^ " = stack_alloc 16");
+           emit ctx ("store " ^ slot ^ "+0, " ^ ptr ^ " as ptr");
+           emit ctx ("store " ^ slot ^ "+8, " ^ len ^ " as u64");
+           (slot, ty)
        | Prim t ->
            let slot = fresh_reg ctx in
            emit ctx (slot ^ " = stack_alloc 8");
@@ -11187,6 +11215,13 @@ and array_copy ctx span dst src elem n =
       done
   | Ref_ty (Prim Sa_types.Ptr) -> copy_bytes ctx dst src (n * 16)
   | Ref_ty _ -> copy_bytes ctx dst src (n * 8)
+  | Vec_ty _ ->
+      (* Compat homogeneous tuples use array layout. Copy every Vec
+         descriptor and fix up its buffer just like an aggregate field;
+         accepting the element type alone leaves the branch result empty. *)
+      check_array_elem_ty span elem;
+      copy_bytes ctx dst src (n * array_elem_stride ctx span elem);
+      deep_fixup ctx span dst src (Array_ty (elem, n))
   | Struct_ty _ | Enum_ty _ | Array_ty _ ->
       let stride = array_elem_stride ctx span elem in
       for i = 0 to n - 1 do
@@ -11944,7 +11979,7 @@ and array_elem_home ctx env (e : expr) : string * ty =
 and array_elem_ptr ctx env (e : expr) : string * ty =
   match e.edesc with
   | Index (target, idx) ->
-      let (home, elem, n) = lower_array_value ctx env target in
+      let (home, elem, n) = lower_array_place_value ctx env target in
       (match elem with
        | Struct_ty _ | Enum_ty _ | Array_ty _ -> ()
        | _ -> err e.espan "internal: array element ptr of a non-aggregate element");
@@ -12532,14 +12567,15 @@ and slice_pair ctx env (e : expr) : string * string * ty =
        | Ref_ty (Array_ty (elem, n)) | Mut_ref_ty (Array_ty (elem, n)) ->
            check_slice_elem ctx e.espan elem;
            (reg, string_of_int n, elem)
-       | (Box_ty (Vec_ty elem) | Refcell_ty (Vec_ty elem))
+       | (Box_ty (Vec_ty elem) | Refcell_ty (Vec_ty elem)
+         | Rc_ty (_, Vec_ty elem))
          when Sla_error.is_rattle_compat () ->
            check_slice_elem ctx e.espan elem;
-           vec_slice_pair ctx reg elem
-       | Rc_ty (_, Vec_ty elem) when Sla_error.is_rattle_compat () ->
-           check_slice_elem ctx e.espan elem;
-           let home = fresh_reg ctx in
-           emit ctx (home ^ " = ptr_add " ^ reg ^ ", 16");
+           (* A borrowed pattern binder may name the handle slot,
+              not the heap block. Use the same auto-dereferenced Vec
+              home as indexing/len; Rc additionally skips its header. *)
+           let (home, _elem) = lower_vec_value ctx env
+             { e with edesc = Deref e } in
            vec_slice_pair ctx home elem
        | _ ->
            err e.espan
@@ -13313,6 +13349,7 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
       operand_text opnd
   | Ident name ->
       let (reg, ty, _pinned) = lookup_env inner.espan env name in
+      check_not_moved ctx inner.espan name reg;
       if ty <> p.pty then
         (match (ty, p.pty) with
          | _, _ when arr_ty_compat ctx ty p.pty -> reg
@@ -13577,6 +13614,14 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                 [Vec<Box<dyn Fn>>]) resolves to the slot
                 holding the box base, so load it. *)
              match inner.edesc with
+             | Deref { edesc = Ident name; _ }
+               when (match List.assoc_opt name env with
+                     | Some (reg, _, _) -> Hashtbl.mem ctx.ref_slots reg
+                     | None -> false) ->
+                 let r = fresh_reg ctx in
+                 emit ctx
+                   (Printf.sprintf "%s = load %s+0 as ptr" r addr);
+                 r
              | Deref { edesc = Deref { edesc = Ident _; _ }; _ } ->
                  let r = fresh_reg ctx in
                  emit ctx
@@ -13584,7 +13629,18 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                  r
              | _ -> addr)
          | Rc_ty (_, elem), _ when elem = p.pty ->
-             addr_of ctx addr 16
+             let base =
+               match inner.edesc with
+               | Deref { edesc = Ident name; _ }
+                 when (match List.assoc_opt name env with
+                       | Some (reg, _, _) -> Hashtbl.mem ctx.ref_slots reg
+                       | None -> false) ->
+                   let r = fresh_reg ctx in
+                   emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r addr);
+                   r
+               | _ -> addr
+             in
+             addr_of ctx base 16
          | _, _
            when Sla_error.is_rattle_compat ()
                 && (let rec strip = function
@@ -16291,8 +16347,9 @@ and lower_vec_value ctx env ?expected (e : expr) : string * ty =
            (* slabob r9r: [box_vec[i]] auto-derefs like
               [*box_vec] -- the Vec home is the payload home
               inside the block. *)
-           let (addr, _pointee) = deref_pointer ctx env e in
-           (addr, elem)
+           let (home, _) = lower_vec_value ctx env
+             { edesc = Deref e; espan = e.espan } in
+           (home, elem)
        | Some (_, ty, _) ->
            err e.espan
              ("'" ^ (name) ^ "' has type " ^ ((ty_name ty)) ^ ", not a Vec")
@@ -22207,6 +22264,56 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
             fields in sla unit 7"
            (ty_name bty))
 
+(* Borrow-valued call arguments need their written mutability.  The
+   general static type intentionally normalises [&mut] to [&] for legacy
+   aggregate/tuple inference; do not change those storage rules here. *)
+and call_borrow_ty ctx env (e : expr) =
+  let block_ty env (b : block) =
+    let env =
+      List.fold_left
+        (fun env (s : stmt) ->
+           match s.sdesc with
+           | Let (n, ann, v) | Let_const (n, ann, v) ->
+               let ty = match ann with
+                 | Some _ -> ann | None -> call_borrow_ty ctx env v
+               in
+               (match ty with
+                | Some t -> (n, ("", t, true)) :: env
+                | None -> env)
+           | _ -> env)
+        env b.stmts
+    in
+    Option.bind b.tail (call_borrow_ty ctx env)
+  in
+  let merge a b =
+    match a, b with
+    | Some (Mut_ref_ty x), Some (Mut_ref_ty y) when x = y -> a
+    | Some (Ref_ty x | Mut_ref_ty x), Some (Ref_ty y | Mut_ref_ty y)
+      when x = y -> Some (Ref_ty x)
+    | Some x, Some y when x = y -> a
+    | _ -> None
+  in
+  match e.edesc with
+  | Ref_mut place -> Option.map (fun t -> Mut_ref_ty t) (static_ty ctx env place)
+  | Ref place -> Option.map (fun t -> Ref_ty t) (static_ty ctx env place)
+  | Unsafe_expr b -> block_ty env b
+  | If_expr ({ edesc = Bool_lit true; _ }, b, None) -> block_ty env b
+  | If_expr (_, t, Some f) ->
+      if block_diverges ctx env t then block_ty env f
+      else if block_diverges ctx env f then block_ty env t
+      else merge (block_ty env t) (block_ty env f)
+  | Match_expr (scrut, arms) ->
+      let sty = static_ty ctx env scrut in
+      let tys = List.filter_map
+        (fun (arm : match_arm) ->
+           let env' = match_arm_static_env ctx env sty arm in
+           if block_diverges ctx env' arm.body then None
+           else Some (block_ty env' arm.body))
+        arms
+      in
+      (match tys with [] -> None | t :: rest -> List.fold_left merge t rest)
+  | _ -> static_ty ctx env e
+
 (* Lower one call argument against its parameter type.  A
    string argument travels as a (ptr, len) pair of SA
    arguments; everything else is a single argument. *)
@@ -22412,6 +22519,27 @@ and lower_arg ?(packed = ref false) ?(stable_return = false) ctx env (p : param)
         [ ref_place_addr ctx env p inner ]
     | Ident name when Hashtbl.mem ctx.ref_params name ->
         [ ref_place_addr ctx env p arg ]
+    | _ when (match call_borrow_ty ctx env arg with
+              | Some (Ref_ty t | Mut_ref_ty t) -> t = p.pty
+              | _ -> false) ->
+        (* A computed borrow already carries the caller's home address.
+           Materialising it as a Vec/aggregate value copies the owner and
+           loses writes through conditional/block/match trait receivers.
+           Keep its reference type through branch lowering: native &mut
+           branch rejection and compat downgrade warnings still apply. *)
+        let borrowed_ty = Option.get (call_borrow_ty ctx env arg) in
+        (match borrowed_ty with
+         | Ref_ty _ when p.pmut ->
+             err arg.espan "cannot pass a readonly borrow to an &mut parameter"
+         | _ -> ());
+        let (home, ty) =
+          lower_expr ctx env ~expected:(Some borrowed_ty) arg
+        in
+        if ty <> borrowed_ty then
+          err arg.espan
+            ("argument for '" ^ p.pname ^ "' has type " ^ ty_name ty
+             ^ ", expected " ^ ty_name borrowed_ty);
+        [ operand_text home ]
     | _ when Sla_error.is_rattle_compat () ->
         (* slabob r8a: Rust auto-ref of a temporary against
            a [&T] parameter ([opened(OpenOptions::new()
@@ -23163,7 +23291,14 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
            mark_place_moved ctx env arg.espan name
              "by the drop-only by-value call")
         local;
-      release_at ctx (operand_text opnd) ty;
+      (* Smart-pointer expressions return the handle word, not the
+         address of a slot holding it (including mem::replace/take).
+         Releasing it as a home reads the payload/count as a pointer. *)
+      (match ty with
+       | Rc_ty (kind, elem) -> rc_drop_base ctx kind (operand_text opnd) elem
+       | Box_ty elem | Refcell_ty elem ->
+           release_box_base ctx (operand_text opnd) elem
+       | _ -> release_at ctx (operand_text opnd) ty);
       drain_pending ctx;
       (Imm "0", Prim Sa_types.Void)
   | None ->
@@ -38668,7 +38803,8 @@ and lower_block_into ctx env (b : block) result =
             emit ctx
               (Printf.sprintf "store %s+8, %s as u64" home len);
             Reg home
-        | (Ref_ty (Box_ty a) | Mut_ref_ty (Box_ty a)),
+        | (Ref_ty (Box_ty a | Refcell_ty a)
+          | Mut_ref_ty (Box_ty a | Refcell_ty a)),
           (Ref_ty b | Mut_ref_ty b)
           when a = b && Sla_error.is_rattle_compat () ->
             (* [&Box<T>] tail against [&T]: the operand names
@@ -38678,15 +38814,32 @@ and lower_block_into ctx env (b : block) result =
               (Printf.sprintf "%s = load %s+0 as ptr" home
                  (operand_text opnd));
             Reg home
-        | (Rc_ty (_, a) | Box_ty a | Refcell_ty a),
+        | (Ref_ty (Rc_ty ((Rc | Arc), a))
+          | Mut_ref_ty (Rc_ty ((Rc | Arc), a))),
+          (Ref_ty b | Mut_ref_ty b)
+          when a = b && Sla_error.is_rattle_compat () ->
+            (* Borrowed handles name the slot, not the allocation
+               base. Load it before skipping the ref-count header. *)
+            let base = fresh_reg ctx in
+            emit ctx
+              (Printf.sprintf "%s = load %s+0 as ptr" base
+                 (operand_text opnd));
+            let home = fresh_reg ctx in
+            emit ctx (Printf.sprintf "%s = ptr_add %s, 16" home base);
+            Reg home
+        | (Rc_ty ((Rc | Arc), a) | Box_ty a | Refcell_ty a),
           (Ref_ty b | Mut_ref_ty b)
           when a = b && Sla_error.is_rattle_compat () ->
             (* slabob bob-feed: [Rc<T>] branch tail against
                [&T] (bob lang.rt unread: Stmt::Assign Rc<Expr>
                arm of an [&Expr] match) derefs to the payload
                home; the scrutinee keeps it alive. *)
-            let (addr, _pointee) = deref_pointer ctx env' t in
-            Reg addr
+            (* [opnd] is already the handle value, even when the
+               source binder was a borrowed slot. Do not address
+               the original binding again or evaluate it twice. *)
+            (match ty with
+             | Rc_ty _ -> Reg (addr_of ctx (operand_text opnd) 16)
+             | _ -> opnd)
         | a, (Ref_ty b | Mut_ref_ty b)
           when a = b && Sla_error.is_rattle_compat () -> (
             (* slabob bob-feed: a value branch tail against
@@ -38813,7 +38966,7 @@ and never_expr ctx seen (e : expr) =
   match e.edesc with
   | Call
       ( ("panic" | "out_of_range" | "unreachable" | "todo"
-        | "unimplemented"),
+        | "unimplemented" | "sys_exit"),
         _ ) -> true
   | Call (name, _) -> fn_never_returns ctx seen name
   | If_expr (_, t, Some el) ->
@@ -38999,7 +39152,7 @@ and stmt_diverges_seen ctx env seen (s : stmt) =
            && block_diverges_seen ctx env seen el
        | Call
            ( ("panic" | "out_of_range" | "unreachable" | "todo"
-             | "unimplemented"),
+             | "unimplemented" | "sys_exit"),
              _ ) -> true
        | Call (name, _) -> fn_never_returns ctx seen name
        | Match_expr (scrut, arms) -> match_diverges ctx env scrut arms
@@ -39501,8 +39654,11 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
   let place_arms = ref [] in
   let ref_params_pre_match = Hashtbl.copy ctx.ref_params in
   let scrut_borrowed = match_scrut_is_borrowed ctx env scrut in
-  if scrut_borrowed then
-    ctx.match_borrow_depth <- ctx.match_borrow_depth + 1;
+  (* Payload ownership belongs to this scrutinee, not an enclosing
+     match. An owned result matched inside a borrowed arm must still
+     transfer its handles and keep its owned result home. *)
+  let saved_match_borrow_depth = ctx.match_borrow_depth in
+  ctx.match_borrow_depth <- (if scrut_borrowed then 1 else 0);
   List.iter
     (fun (arm : match_arm) ->
        place_restore ctx place_pre_match;
@@ -39615,8 +39771,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
          emit_terminator ctx ("jmp " ^ (l_end));
        emit_label ctx l_next)
     arms;
-  if scrut_borrowed then
-    ctx.match_borrow_depth <- ctx.match_borrow_depth - 1;
+  ctx.match_borrow_depth <- saved_match_borrow_depth;
   restore_table ctx.ref_params ref_params_pre_match;
   place_merge ctx place_pre_match !place_arms;
   (* Exhaustiveness makes the fallthrough unreachable; panic
@@ -40312,6 +40467,25 @@ and elem_field_addr ctx ptr elem off =
       addr_of ctx base off
   | _ -> addr_of ctx ptr off
 
+(* Resolve nested array targets as places, not aggregate value reads:
+   an indexed array read may copy into a read-zero temporary. *)
+and lower_array_place_value ctx env (e : expr) : string * ty * int =
+  match e.edesc with
+  | Field _ | Index _ | Deref _ ->
+      let (home, ty, miss) = resolve_place ctx env e in
+      (match miss with
+       | None -> ()
+       | Some l_miss ->
+           let l_end = fresh_label ctx "ARRAY_PLACE_END" in
+           emit_terminator ctx ("jmp " ^ l_end);
+           emit_label ctx l_miss;
+           emit_terminator ctx "panic(87)";
+           emit_label ctx l_end);
+      (match ty with
+       | Array_ty (elem, n) -> (home, elem, n)
+       | _ -> err e.espan "internal: array place has a non-array type")
+  | _ -> lower_array_value ctx env e
+
 and resolve_place ctx env (e : expr) : string * ty * string option =
   (* A place rooted at a top-level const (unit 17 array
      consts included) is not writable: consts are immutable,
@@ -40386,7 +40560,7 @@ and resolve_place ctx env (e : expr) : string * ty * string option =
                              [index_addr] with its miss label, not
                              the read-flavoured [array_elem_home]. *)
                           let (home, elem, n) =
-                            lower_array_value ctx env target
+                            lower_array_place_value ctx env target
                           in
                           let (ptr, l_miss) =
                             index_addr ctx env e home elem n idx
@@ -40523,7 +40697,7 @@ and resolve_place ctx env (e : expr) : string * ty * string option =
            in
            (ptr, elem, Some l_miss)
        | _ ->
-           let (home, elem, n) = lower_array_value ctx env target in
+           let (home, elem, n) = lower_array_place_value ctx env target in
            let (ptr, l_miss) = index_addr ctx env e home elem n idx in
            (ptr, elem, Some l_miss))
   | Deref inner ->
@@ -42311,6 +42485,33 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                        name)
             | Some _ -> ());
            let (old_reg, ty, pinned) = lookup_env s.sspan env name in
+           let rec rebound_ty value =
+             match value.edesc with
+             | Ident src when Hashtbl.mem ctx.ref_params src ->
+                 Option.map (fun (_, t, _) -> Ref_ty t) (List.assoc_opt src env)
+             | If_expr (_, t, Some f) ->
+                 let a = Option.bind t.tail rebound_ty in
+                 let b = Option.bind f.tail rebound_ty in
+                 if a = b then a else None
+             | _ -> static_ty ctx env value
+           in
+           let rebind_borrow =
+             compound = None && Hashtbl.mem ctx.borrow_regs old_reg
+             && Hashtbl.mem ctx.ref_params name
+             && (match ty with
+                 | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _
+                 | Map_ty _ | Set_ty _ -> true
+                 | _ -> false)
+             && (match rebound_ty value with
+                 | Some (Ref_ty t | Mut_ref_ty t) when t = ty -> true
+                 | Some (Ref_ty (Box_ty t | Refcell_ty t))
+                   when Sla_error.is_rattle_compat () && t = ty -> true
+                 | Some t when t = ty ->
+                     (match value.edesc with
+                      | Ident src -> Hashtbl.mem ctx.ref_params src
+                      | _ -> false)
+                 | _ -> false)
+           in
            (match ty with
             | Closure_ty _ ->
                 err s.sspan
@@ -42322,6 +42523,39 @@ and lower_stmt ctx env (s : stmt) : env * bool =
             | _ -> ());
            let assign_result =
            (match Hashtbl.find_opt ctx.ref_slots old_reg with
+            | _ when rebind_borrow ->
+                (* A local aggregate reference has its own borrow
+                   register. Assigning another reference changes that
+                   pointer, not the bytes of its former pointee. *)
+                (match value.edesc with
+                 | Ident src when src <> name ->
+                     (match borrow_group_of ctx src with
+                      | Some group ->
+                          let origin = resolve_borrow_place ctx src in
+                          let src_mut =
+                            match List.find_opt
+                              (fun (n, _, _, _) -> n = src) ctx.active_borrows with
+                            | Some (_, _, _, m) -> m | None -> false
+                          in
+                          ctx.active_borrows <-
+                            List.filter (fun (n, _, _, _) -> n <> name) ctx.active_borrows;
+                          check_new_local_borrow ctx s.sspan name origin (Some group) src_mut;
+                          ctx.active_borrows <-
+                            (name, origin, group, src_mut) :: ctx.active_borrows
+                      | None -> ())
+                 | _ -> ());
+                let (opnd, vty) =
+                  lower_expr ctx env ~expected:(Some (Ref_ty ty)) value
+                in
+                let src = match vty with
+                  | Ref_ty (Box_ty t | Refcell_ty t) when t = ty ->
+                      let base = fresh_reg ctx in
+                      emit ctx (base ^ " = load " ^ operand_text opnd ^ "+0 as ptr");
+                      base
+                  | _ -> operand_text opnd
+                in
+                emit ctx (old_reg ^ " = ptr_add " ^ src ^ ", 0");
+                (env, false)
             | Some _slot_ty ->
                 (* Assignment to a [&] parameter writes through
                    the caller's slot (unit 21 slice S2), so the
@@ -43146,7 +43380,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                    aggregate), replacing its previous entries. *)
                 register_place_view_origins ctx env name ty value;
                 if
-                  not
+                  not rebind_borrow && not
                     (is_str_view_ty ctx s.sspan ty
                      && is_string_like ctx env value)
                 then

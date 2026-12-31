@@ -1,0 +1,12 @@
+@rattle_compat;
+struct Grid { cells: [[i32; 2]; 3] }
+fn main() -> i32 {
+    let mut g = Grid { cells: [[0; 2]; 3] };
+    let mut c = 0;
+    while c < 6 { g.cells[c / 2][c % 2] = c + 10; c += 1; }
+    for i in 0..3 { for j in 0..2 { if g.cells[i][j] != i * 2 + j + 10 { return 1; } } }
+    let mut a = [[[0; 2]; 2]; 2];
+    a[1][0][1] = 42;
+    if a[1][0][1] != 42 || a[0][0][1] != 0 { return 2; }
+    42
+}

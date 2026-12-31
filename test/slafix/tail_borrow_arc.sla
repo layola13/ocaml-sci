@@ -1,0 +1,13 @@
+@rattle_compat;
+enum E { Num(i32) }
+enum Holder { Smart(Arc<E>), Plain(E) }
+fn read(s: &Holder) -> i32 {
+    let e: &E = match s { Holder::Smart(e) => e, Holder::Plain(e) => e };
+    match e { E::Num(n) => n }
+}
+fn main() -> i32 {
+    let a = Holder::Smart(Arc::new(E::Num(21)));
+    let b = Holder::Plain(E::Num(7));
+    for _ in 0..100 { if read(&a) != 21 || read(&b) != 7 { return 1; } }
+    42
+}

@@ -1,0 +1,8 @@
+fn consume(v: String) -> i32 { v.len() as i32 }
+fn length(v: &String) -> i32 { v.len() as i32 }
+fn main() -> i32 {
+    let a = String::from("head"); let b = String::from("tail");
+    { let alias = &a; if length(alias) != 4 { return 1; } }
+    let n = consume(a);
+    length(if n == 4 { &a } else { &b })
+}

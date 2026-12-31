@@ -1,0 +1,23 @@
+@rattle_compat;
+fn row(was: Option<(&Mutex<Vec<Rc<i32>>>, i32)>) -> i32 {
+    match was {
+        Some((t, n)) => { let g = t.lock(); if **g.at(0) != n { return 1; } },
+        None => return 2,
+    }
+    42
+}
+fn main() -> i32 {
+    let probe = Rc::new(40);
+    for _ in 0..300 {
+        {
+            let mut v: Vec<Rc<i32>> = Vec::new();
+            v.push(probe.clone());
+            let t = Mutex::new(v);
+            if row(Some((&t, 40))) != 42 { return 3; }
+            let out = t.into_inner();
+            if out.len() != 1 || *out[0] != 40 { return 5; }
+        }
+        if Rc::strong_count(&probe) != 1 { return 4; }
+    }
+    42
+}

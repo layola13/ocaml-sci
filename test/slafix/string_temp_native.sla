@@ -1,0 +1,7 @@
+fn make() -> String { format!("{}", "value") }
+fn read(s: &String) -> bool { s.len() == 5 && str_eq(*s, "value") }
+fn main() -> i32 {
+    let s = make();
+    if !read(&s) { return 1; }
+    42
+}

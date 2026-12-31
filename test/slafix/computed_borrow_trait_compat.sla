@@ -1,0 +1,18 @@
+@rattle_compat;
+trait Put<T> { fn put(&mut self, x: T); }
+impl<T> Put<T> for Vec<T> { fn put(&mut self, x: T) { self.push(x); } }
+fn choose(which: bool, calls: &mut i32) -> bool { *calls += 1; which }
+fn test(which: bool) -> i32 {
+    let mut a: Vec<i32> = Vec::new();
+    let mut b: Vec<i32> = Vec::new();
+    let mut calls = 0;
+    if choose(which, &mut calls) { &mut a } else { &mut b }.put(42);
+    if calls != 1 { return 1; }
+    if which {
+        if a.len() != 1 || b.len() != 0 || a[0] != 42 { return 2; }
+    } else {
+        if b.len() != 1 || a.len() != 0 || b[0] != 42 { return 3; }
+    }
+    42
+}
+fn main() -> i32 { if test(true) != 42 { return 1; } test(false) }

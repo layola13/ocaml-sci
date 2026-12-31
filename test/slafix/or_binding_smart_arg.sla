@@ -1,0 +1,31 @@
+@rattle_compat;
+enum Expr { Num(i32), Call(i32) }
+enum Stmt { Boxed(Box<Expr>), Shared(Rc<Expr>), Atomic(Arc<Expr>), Cell(RefCell<Expr>), None }
+fn eval(e: &Expr) -> i32 {
+    match e { Expr::Num(n) => *n, Expr::Call(n) => *n + 1 }
+}
+fn run(s: &Stmt) -> i32 {
+    match s {
+        Stmt::Boxed(e) => eval(e),
+        Stmt::Shared(e) => eval(e),
+        Stmt::Atomic(e) => eval(e),
+        Stmt::Cell(e) => eval(e),
+        _ => 0,
+    }
+}
+fn main() -> i32 {
+    let p = Rc::new(Expr::Call(41));
+    let a = Arc::new(Expr::Call(41));
+    for _ in 0..300 {
+        {
+            let b = Stmt::Boxed(Box::new(Expr::Call(41)));
+            let r = Stmt::Shared(p.clone());
+            let t = Stmt::Atomic(a.clone());
+            let c = Stmt::Cell(RefCell::new(Expr::Call(41)));
+            if run(&b) != 42 || run(&r) != 42 || run(&t) != 42 || run(&c) != 42 { return 1; }
+            if p.strong_count() != 2 || a.strong_count() != 2 { return 2; }
+        }
+        if p.strong_count() != 1 || a.strong_count() != 1 { return 3; }
+    }
+    42
+}

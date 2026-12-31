@@ -1,0 +1,2 @@
+struct H{x:i32}
+fn main()->i32{let mut a=H{x:3};let mut b=H{x:42};let q=&b;let mut m=&a;m=q;b.x=4;m.x}

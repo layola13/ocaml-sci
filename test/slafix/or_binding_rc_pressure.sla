@@ -1,0 +1,18 @@
+@rattle_compat;
+enum Value { A(Rc<i32>), B(Rc<i32>), None }
+fn read(v: &Value) -> i32 {
+    match v { Value::A(r) | Value::B(r) => *r, _ => 0 }
+}
+fn main() -> i32 {
+    let p = Rc::new(42);
+    for _ in 0..300 {
+        {
+            let a = Value::A(p.clone());
+            let b = Value::B(p.clone());
+            if read(&a) != 42 || read(&b) != 42 { return 1; }
+            if p.strong_count() != 3 { return 2; }
+        }
+        if p.strong_count() != 1 { return 3; }
+    }
+    42
+}

@@ -1,0 +1,18 @@
+@rattle_compat;
+enum Value { Num(i32), List(Box<Vec<Value>>), None }
+fn size(v: Result<&Value, i32>) -> i32 {
+    match v {
+        Ok(Value::List(xs)) => match xs.as_slice() {
+            [Value::Num(w), Value::Num(h)] => *w + *h,
+            _ => 1,
+        },
+        Err(e) => e,
+        _ => 2,
+    }
+}
+fn main() -> i32 {
+    let v = Value::List(Box::new(vec![Value::Num(16), Value::Num(26)]));
+    if size(Ok(&v)) != 42 || size(Err(7)) != 7 { return 3; }
+    if size(Ok(&Value::None)) != 2 { return 4; }
+    42
+}

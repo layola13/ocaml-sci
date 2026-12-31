@@ -1,0 +1,26 @@
+@rattle_compat;
+struct Point { x: f64, y: f64, z: f64 }
+fn one(d: Point) -> Vec<Point> { vec![d] }
+fn main() -> i32 {
+    let n = 2usize;
+    let each = |v: Option<&Point>, d: Point| -> Option<Vec<Point>> {
+        let xs: Vec<Point> = match v {
+            None => one(d),
+            Some(x) => one(Point { x: x.x, y: x.y, z: x.z }),
+        };
+        if xs.len() == 1 { Some(vec![*xs.at(0); n]) }
+        else if xs.len() == n { Some(xs) }
+        else { None }
+    };
+    let o: Option<&Point> = None;
+    let (a, b) = match (
+        each(o, Point { x: 3.0, y: 4.0, z: 5.0 }),
+        each(o, Point { x: 6.0, y: 7.0, z: 8.0 })
+    ) {
+        (Some(a), Some(b)) => (a, b),
+        _ => return 5,
+    };
+    if a.len() != 2 || b.len() != 2 { return 1; }
+    if a[0].x != 3.0 || a[1].z != 5.0 || b[0].x != 6.0 || b[1].y != 7.0 { return 2; }
+    42
+}

@@ -1,0 +1,6 @@
+@rattle_compat;
+enum Value { Str(Box<String>), Sym(Box<String>), None }
+fn word(v: Value) -> &str {
+    match v { Value::Str(s) | Value::Sym(s) => s.as_str(), _ => "" }
+}
+fn main() -> i32 { 42 }

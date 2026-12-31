@@ -1,0 +1,9 @@
+struct Item { n: i32 }
+impl Item { fn put(&mut self, n: i32) { self.n = n; } }
+struct Grid { cells: [Item; 2] }
+fn main() -> i32 {
+    let mut g = Grid { cells: [Item { n: 0 }; 2] };
+    g.cells[1].put(42);
+    if g.cells[1].n != 42 || g.cells[0].n != 0 { return 1; }
+    42
+}

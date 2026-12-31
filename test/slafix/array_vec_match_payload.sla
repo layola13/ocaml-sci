@@ -1,0 +1,10 @@
+@rattle_compat;
+fn main() -> i32 {
+    let (a, b) = match (Some(vec![3i32, 4]), Some(vec![6i32, 7])) {
+        (Some(a), Some(b)) => (a, b),
+        _ => return 5,
+    };
+    if a.len() != 2 || b.len() != 2 { return 1; }
+    if a[0] != 3 || a[1] != 4 || b[0] != 6 || b[1] != 7 { return 2; }
+    42
+}

@@ -1,0 +1,1 @@
+fn main()->i32{let a=21;let b=7;let p:&i32=if true{&a}else{&b};if *p!=21{return 1;}42}

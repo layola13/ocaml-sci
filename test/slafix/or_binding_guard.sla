@@ -1,0 +1,19 @@
+@rattle_compat;
+enum Expr { A(i32), B(i32), None }
+fn guard(calls: &mut i32, n: i32) -> bool { *calls += 1; n == 42 }
+fn read(e: &Expr, calls: &mut i32) -> i32 {
+    match e {
+        Expr::A(n) | Expr::B(n) if guard(calls, *n) => *n,
+        Expr::A(n) => *n + 1,
+        Expr::B(n) => *n + 2,
+        _ => 0,
+    }
+}
+fn main() -> i32 {
+    let mut calls = 0;
+    if read(&Expr::B(42), &mut calls) != 42 || calls != 1 { return 1; }
+    if read(&Expr::B(3), &mut calls) != 5 || calls != 2 { return 2; }
+    if read(&Expr::A(3), &mut calls) != 4 || calls != 3 { return 3; }
+    if read(&Expr::None, &mut calls) != 0 || calls != 3 { return 4; }
+    42
+}

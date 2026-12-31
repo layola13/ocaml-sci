@@ -1,0 +1,4 @@
+@rattle_compat;
+struct H{x:i32}
+fn use_refs(a:&H,b:&H,k:i32)->i32{let mut m=a;if k>0{m=b;}m.x}
+fn main()->i32{let a=H{x:3};let b=H{x:42};if use_refs(&a,&b,0)!=3 || use_refs(&a,&b,1)!=42{return 1;}if a.x!=3{return 2;}42}

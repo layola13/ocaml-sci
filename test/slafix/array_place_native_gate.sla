@@ -1,0 +1,2 @@
+struct Grid { cells: [[i32; 2]; 3] }
+fn main() -> i32 { 42 }

@@ -1,0 +1,21 @@
+@rattle_compat;
+struct Payload { p: Rc<i32>, v: Vec<f32> }
+fn gone<T: Drop>(x: T) { let _ = x; }
+fn main() -> i32 {
+    let p = Rc::new(42i32);
+    // 80 pairs of 512 KiB Vec buffers; no heap-size override.
+    for i in 0..80 {
+        {
+            let mut a = Arc::new(Box::new(Payload {
+                p: p.clone(), v: vec![1.0f32; 65536],
+            }));
+            gone(std::mem::replace(&mut a, Arc::new(Box::new(Payload {
+                p: p.clone(), v: vec![2.0f32; 65536],
+            }))));
+            if p.strong_count() != 2 { return 1; }
+            if a.v.len() != 65536 || a.v[65535] != 2.0f32 { return 2; }
+        }
+        if p.strong_count() != 1 { return 3; }
+    }
+    42
+}

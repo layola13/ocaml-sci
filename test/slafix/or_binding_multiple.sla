@@ -1,0 +1,12 @@
+@rattle_compat;
+enum Expr { A(i32, i32), B(i32, i32), None }
+fn source(calls: &mut i32) -> Expr { *calls += 1; Expr::B(26, 16) }
+fn main() -> i32 {
+    let mut calls = 0;
+    let n = match source(&mut calls) {
+        Expr::A(x, y) | Expr::B(y, x) => *x + *y,
+        _ => 0,
+    };
+    if n != 42 || calls != 1 { return 1; }
+    42
+}

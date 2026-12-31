@@ -1,0 +1,4 @@
+@rattle_compat;
+struct Item{x:i32}struct Holder{a:Arc<Item>,b:Box<Item>}
+fn read(h:&Holder,b:&Item,first:bool)->i32{let p:&Item=if first{h.a}else{b};let q:&Item=if first{h.b}else{b};p.x+q.x}
+fn main()->i32{let h=Holder{a:Arc::new(Item{x:21}),b:Box::new(Item{x:21})};let b=Item{x:7};if read(&h,&b,true)!=42||read(&h,&b,false)!=14{return 1;}42}

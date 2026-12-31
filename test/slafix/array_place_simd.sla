@@ -1,0 +1,14 @@
+@rattle_compat;
+struct Grid { cells: [[f32x8; 2]; 3] }
+fn main() -> i32 {
+    let mut g = Grid { cells: [[f32x8::splat(0.0); 2]; 3] };
+    for c in 0..6 {
+        let a = f32x8::from_array([1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32]);
+        g.cells[c / 2][c % 2] = if c % 2 == 0 { a } else { -a };
+    }
+    for i in 0..3 {
+        let a = g.cells[i][0].to_array(); let b = g.cells[i][1].to_array();
+        if a[0] != 1.0 || a[7] != 8.0 || b[0] != -1.0 || b[7] != -8.0 { return 1; }
+    }
+    42
+}

@@ -1,0 +1,7 @@
+fn gone<T: Drop>(x: T) { let _ = x; }
+fn main() -> i32 {
+    let mut a = Rc::new(3i32);
+    gone(std::mem::replace(&mut a, Rc::new(42i32)));
+    if *a != 42 { return 1; }
+    42
+}

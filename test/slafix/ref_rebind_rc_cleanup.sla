@@ -1,0 +1,4 @@
+@rattle_compat;
+struct H{p:Rc<i32>}
+fn use_refs(a:&H,b:&H)->i32{let mut m=a;let old=m;m=b;if *m.p!=42 || *old.p!=3{return 1;}0}
+fn main()->i32{let p=Rc::new(3i32);let q=Rc::new(42i32);for i in 0..300{{let a=H{p:p.clone()};let b=H{p:q.clone()};if use_refs(&a,&b)!=0{return 1;}if p.strong_count()!=2 || q.strong_count()!=2{return 2;}}if p.strong_count()!=1 || q.strong_count()!=1{return 3;}}42}

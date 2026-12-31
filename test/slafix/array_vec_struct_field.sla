@@ -1,0 +1,11 @@
+@rattle_compat;
+struct Rows { data: [Vec<i32>; 2] }
+fn main() -> i32 {
+    let a = Rows { data: if true {
+        [vec![3i32], vec![4i32]]
+    } else {
+        [vec![5i32], vec![6i32]]
+    } };
+    if a.data[0][0] != 3 || a.data[1][0] != 4 { return 1; }
+    42
+}

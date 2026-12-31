@@ -1,0 +1,11 @@
+@rattle_compat;
+trait Put<T> { fn put(&mut self, x: T); }
+impl<T> Put<T> for Vec<T> { fn put(&mut self, x: T) { self.push(x); } }
+fn main() -> i32 {
+    let mut a: Vec<i32> = Vec::new();
+    ({ let alias = &mut a; alias }).put(42);
+    if a.len() != 1 || a[0] != 42 { return 1; }
+    { let a: Vec<i32> = Vec::new(); a.push(7); if a[0] != 7 { return 2; } }
+    ({ let text = String::from("scratch"); if text.len() != 7 { return 3; } &mut a }).put(7);
+    if a.len() == 2 && a[0] == 42 && a[1] == 7 { 42 } else { 4 }
+}

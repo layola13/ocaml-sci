@@ -1,0 +1,5 @@
+fn main() -> i32 {
+    let a: [Vec<i32>; 2] = if true { [vec![3i32], vec![4i32]] }
+                          else { [vec![5i32], vec![6i32]] };
+    42
+}

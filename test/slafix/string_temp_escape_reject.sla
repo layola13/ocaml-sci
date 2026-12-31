@@ -1,0 +1,4 @@
+@rattle_compat;
+fn make() -> String { format!("{}", "value") }
+fn bad() -> &String { &make() }
+fn main() -> i32 { bad().len() as i32 }

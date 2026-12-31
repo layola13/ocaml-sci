@@ -1,0 +1,7 @@
+fn row(was: Option<(&Mutex<i32>, i32)>) -> i32 {
+    match was { Some((t, _)) => t.into_inner(), None => 0 }
+}
+fn main() -> i32 {
+    let t: Mutex<i32> = Mutex::new(40);
+    row(Some((&t, 0)))
+}

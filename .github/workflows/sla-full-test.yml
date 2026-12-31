@@ -75,8 +75,33 @@ jobs:
           deep_drop_param_overwrite deep_drop_box_assign deep_drop_refcell_return
           vec_tail_drop_rc vec_tail_nested_drop vec_tail_heap_churn
           mutex_vec_take_drop mutex_rows_take_churn
+          mutex_match_option_tuple mutex_match_result mutex_match_error_payload
+          mutex_match_enum mutex_match_generic_enum mutex_match_native mutex_match_native_tuple
+          mutex_match_native_gate mutex_match_consume_reject mutex_match_native_consume_reject
+          mutex_match_lock_scope mutex_match_rows_pressure mutex_match_rc_cleanup
+          mutex_match_nested mutex_match_shadow_return mutex_match_struct_variant
+          array_vec_match_payload array_vec_branch array_vec_match_local array_vec_explicit
+          array_vec_struct_field array_vec_result_shadow array_vec_closure_pair
+          array_vec_borrow_cleanup array_vec_pressure array_vec_native_gate
+          array_vec_native_scalar array_vec_native_vec
           vec_try_reserve_success vec_try_reserve_overflow vec_try_reserve_pressure
           drop_only_rc drop_only_use_after_move drop_only_copy_boundary drop_only_heap_pressure
+          drop_handle_rc_replace drop_handle_arc_replace drop_handle_box_replace
+          drop_handle_refcell_replace drop_handle_rc_fresh drop_handle_arc_box_fresh
+          drop_handle_box_fresh drop_handle_refcell_fresh drop_handle_rc_take drop_handle_box_take
+          drop_handle_bound_old drop_handle_computed_place drop_handle_pressure
+          drop_handle_native drop_handle_native_replace drop_handle_move_reject
+          ref_rebind_struct_compat ref_rebind_struct_native
+          ref_rebind_container_compat ref_rebind_container_native ref_rebind_alias
+          ref_rebind_branch ref_rebind_loop ref_rebind_explicit ref_rebind_owned_control
+          ref_rebind_deref_control ref_rebind_enum ref_rebind_rc_cleanup
+          ref_rebind_smart_coercion ref_rebind_conflict ref_rebind_alias_conflict
+          tail_borrow_rc tail_borrow_arc tail_borrow_box tail_borrow_refcell
+          tail_borrow_param_rc tail_borrow_param_arc tail_borrow_param_box
+          tail_borrow_ref_handle tail_borrow_computed tail_borrow_cleanup
+          tail_borrow_pressure tail_borrow_field tail_borrow_native_scalar
+          tail_borrow_weak_reject tail_borrow_native tail_borrow_native_box
+          tail_borrow_wrong_reject tail_borrow_move_reject
           to_vec_large_packed to_vec_packed_snapshot
           rc_box_payload_transfer rc_refcell_payload_transfer rc_box_payload_moved
           array_map_growing_result array_map_widening_primitive
@@ -104,6 +129,35 @@ jobs:
           string_pair_borrow_conflict string_pair_borrow_conflict_compat
           string_pair_rebind string_pair_rebind_compat string_pair_move_reject string_pair_move_reject_compat
           string_pair_parameter_scope string_pair_parameter_scope_compat
+          string_temp_trait_compat string_temp_function_compat string_temp_branch_compat
+          string_temp_alias_compat string_temp_once_compat string_temp_pressure_compat
+          string_temp_mut_compat string_temp_native_gate string_temp_move_reject string_temp_escape_reject
+          string_temp_ref_impl_compat string_temp_native string_temp_literal_return
+          string_temp_local_escape_reject string_temp_store_escape_reject
+          process_exit_status_compat process_exit_alias_compat process_exit_zero_compat
+          process_exit_negative_compat process_exit_wide_compat process_exit_flow_compat
+          process_exit_drop_compat process_exit_native_gate
+          computed_borrow_trait_compat computed_borrow_pair_compat computed_borrow_block_compat
+          computed_borrow_match_compat computed_borrow_function_compat computed_borrow_readonly
+          computed_borrow_pressure_compat computed_borrow_struct_compat
+          computed_borrow_native_gate computed_borrow_readonly_reject computed_borrow_mixed_reject
+          computed_borrow_move_reject computed_borrow_move_reject_compat
+          computed_borrow_direct_move_reject computed_borrow_home_move_reject
+          smart_vec_slice_option_box smart_vec_slice_option_rc smart_vec_slice_result_box
+          smart_vec_slice_result_rc smart_vec_slice_option_refcell smart_vec_slice_direct
+          smart_vec_slice_nested smart_vec_slice_pressure
+          smart_vec_slice_native_gate smart_vec_slice_move_reject
+          or_binding_variant or_binding_variant_compat or_binding_guard or_binding_nested
+          or_binding_overlap or_binding_borrowed_string or_binding_owned_escape_reject
+          or_binding_names_reject or_binding_rc_pressure or_binding_multiple
+          or_binding_direct_borrowed_rc
+          or_binding_owned_inside_borrow
+          or_binding_smart_arg
+          or_binding_smart_vec_index
+          array_place_nested array_place_simd array_place_borrow array_place_struct
+          array_place_pressure array_place_outer_oob array_place_inner_oob
+          array_place_read_zero array_place_native_gate
+          array_place_native array_place_move_reject array_place_const_reject
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

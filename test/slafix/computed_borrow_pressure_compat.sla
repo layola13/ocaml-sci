@@ -1,0 +1,20 @@
+@rattle_compat;
+trait Put<T> { fn put(&mut self, x: T); }
+impl<T> Put<T> for Vec<T> { fn put(&mut self, x: T) { self.push(x); } }
+fn main() -> i32 {
+    let guard = Rc::new(42);
+    let mut round = 0;
+    while round < 300 {
+        {
+            let mut a: Vec<Rc<i32>> = Vec::new();
+            let mut b: Vec<Rc<i32>> = Vec::new();
+            if round % 2 == 0 { &mut a } else { &mut b }.put(guard.clone());
+            if guard.strong_count() != 2 || a.len() + b.len() != 1 { return 1; }
+            if a.len() == 1 { if *a[0] != 42 { return 2; } }
+            if b.len() == 1 { if *b[0] != 42 { return 3; } }
+        }
+        if guard.strong_count() != 1 { return 4; }
+        round += 1;
+    }
+    42
+}

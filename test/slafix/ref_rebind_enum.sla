@@ -1,0 +1,4 @@
+@rattle_compat;
+enum H{V(i32)}
+fn use_refs(a:&H,b:&H)->i32{let mut m=a;m=b;match m{H::V(n)=>*n}}
+fn main()->i32{let a=H::V(3);let b=H::V(42);if use_refs(&a,&b)!=42{return 1;}match a{H::V(n)=>if n!=3{return 2;}}42}
