@@ -1,0 +1,308 @@
+// sart thread3/8 emit_asm minimal compilable subset (2026-12-31)
+// Source: ~/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt (146818 lines,
+//   verbatim OCaml transcription of lib/emit_asm.ml; NOT rattle syntax as-is).
+// Extracted + hand-translated to rattle (immutable by default, explicit let mut):
+//   sanitize               src 93-119   (ref clean -> let mut clean)
+//   heap_bytes core        src 120-131  (env/Sys + Emit_error dropped; pure mb check)
+//   valid_crate_namespace  src 168-186
+//   escape_ascii           src 231-249  (Buffer -> let mut String; %03o manual)
+//   const_sym None-branch  src 375-378  (Hashtbl const_alias dropped)
+//   fresh_id               src 400-402  (ctx.tmp_counter -> let mut counter in main)
+//   emit/emit2/emit3/emit4 src 404-428  (ctx.buf/out_sink -> &mut String)
+//   add_int                src 430-450  (fill_digits/add_int spirit, manual digits)
+//   status_slot_name       src 504
+//   local_label            src 833      (ctx.label_prefix -> param)
+//   mov_reg_prefix/suffix  src 651-669
+//   reg32_of               src 705-712  (option -> "" for None)
+//   emit_mov_imm           src 713-724  (SA_IMM32_MOV env flag dropped)
+//   emit_lea               src 726-732
+//   invert_cc              src 815-819
+//   mask_imm_of_bits       src 828-829
+//   width_suffix/reg_low   src 843-857  (prim_type ADT -> bits:i64 code)
+//   mem_ref                src 871-876
+// NOT extracted: everything else (~146.6k lines): fnctx/Hashtbl state, pins,
+//   emit_op/emit_function, emit_builtins (~135.9k-line span), emit_asm_to,
+//   Syntax/Sa_types ADTs, exceptions, env flags. See ../RESULT.md.
+
+fn is_name_byte(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 46
+}
+
+fn sanitize(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut clean: bool = true;
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        if !is_name_byte(bytes[i]) { clean = false; }
+        i += 1;
+    }
+    if clean {
+        String::from(s)
+    } else {
+        let mut out: String = String::from("");
+        let mut j: usize = 0;
+        while j < bytes.len() {
+            if is_name_byte(bytes[j]) { out.push(bytes[j] as char); } else { out.push('_'); }
+            j += 1;
+        }
+        out
+    }
+}
+
+fn heap_bytes_of_mb(mb: i64) -> i64 {
+    // src: Some mb when 4..8192 -> mb*1048576, else Emit_error; -1 = error here.
+    if mb >= 4 && mb <= 8192 { mb * 1048576 } else { -1 }
+}
+
+fn valid_crate_namespace(ns: &str) -> bool {
+    let bytes = ns.as_bytes();
+    if bytes.len() == 0 { return false; }
+    let c = bytes[0];
+    if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95) { return false; }
+    let mut ok: bool = true;
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        let d = bytes[i];
+        if !((d >= 65 && d <= 90) || (d >= 97 && d <= 122) || (d >= 48 && d <= 57) || d == 95) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+fn digit_char(d: i64) -> char {
+    if d == 0 { '0' } else if d == 1 { '1' } else if d == 2 { '2' }
+    else if d == 3 { '3' } else if d == 4 { '4' } else if d == 5 { '5' }
+    else if d == 6 { '6' } else if d == 7 { '7' } else if d == 8 { '8' }
+    else { '9' }
+}
+
+fn escape_ascii(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: String = String::from("");
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        let code = bytes[i] as i64;
+        if bytes[i] == 34 { out.push_str("\\\""); }
+        else if bytes[i] == 92 { out.push_str("\\\\"); }
+        else if code >= 32 && code <= 126 { out.push(bytes[i] as char); }
+        else {
+            // Printf.sprintf "\\%03o" code, manual octal digits
+            out.push('\\');
+            out.push(digit_char((code / 64) % 8));
+            out.push(digit_char((code / 8) % 8));
+            out.push(digit_char(code % 8));
+        }
+        i += 1;
+    }
+    out
+}
+
+fn const_sym_noalias(n: &str) -> String {
+    let mut out: String = String::from("sa_const_");
+    out.push_str(&sanitize(n));
+    out
+}
+
+fn next_id(cur: i64) -> i64 { cur + 1 }
+
+fn emit(buf: &mut String, s: &str) { buf.push_str(s); buf.push('\n'); }
+fn emit2(buf: &mut String, a: &str, b: &str) {
+    buf.push_str(a); buf.push_str(b); buf.push('\n');
+}
+fn emit3(buf: &mut String, a: &str, b: &str, c: &str) {
+    buf.push_str(a); buf.push_str(b); buf.push_str(c); buf.push('\n');
+}
+fn emit4(buf: &mut String, a: &str, b: &str, c: &str, d: &str) {
+    buf.push_str(a); buf.push_str(b); buf.push_str(c); buf.push_str(d); buf.push('\n');
+}
+
+fn add_int(buf: &mut String, n: i64) {
+    if n == 0 { buf.push('0'); return; }
+    let mut m: i64 = n;
+    if m < 0 { buf.push('-'); m = 0 - m; }
+    // collect digits reversed in a fixed scratch via let mut counters
+    let mut rev: String = String::from("");
+    while m > 0 {
+        rev.push(digit_char(m % 10));
+        m = m / 10;
+    }
+    let rb = rev.as_bytes();
+    let mut i: usize = rb.len();
+    while i > 0 {
+        i -= 1;
+        buf.push(rb[i] as char);
+    }
+}
+
+fn status_slot_name(r: &str) -> String {
+    let mut out: String = String::from(r);
+    out.push('\0');
+    out.push_str("status");
+    out
+}
+
+fn local_label(prefix: &str, name: &str) -> String {
+    let mut out: String = String::from(prefix);
+    out.push_str(&sanitize(name));
+    out
+}
+
+fn mov_reg_prefix(reg: &str) -> &str {
+    if reg == "rax" { "    mov rax, " }
+    else if reg == "rcx" { "    mov rcx, " }
+    else if reg == "rdx" { "    mov rdx, " }
+    else if reg == "rsi" { "    mov rsi, " }
+    else if reg == "rdi" { "    mov rdi, " }
+    else if reg == "r8" { "    mov r8, " }
+    else if reg == "r9" { "    mov r9, " }
+    else { "" }
+}
+
+fn mov_reg_suffix(reg: &str) -> &str {
+    if reg == "rax" { ", rax\n" }
+    else if reg == "rcx" { ", rcx\n" }
+    else if reg == "rdx" { ", rdx\n" }
+    else if reg == "rsi" { ", rsi\n" }
+    else if reg == "rdi" { ", rdi\n" }
+    else if reg == "r8" { ", r8\n" }
+    else if reg == "r9" { ", r9\n" }
+    else { "" }
+}
+
+fn reg32_of(reg: &str) -> &str {
+    if reg == "rax" { "eax" } else if reg == "rbx" { "ebx" }
+    else if reg == "rcx" { "ecx" } else if reg == "rdx" { "edx" }
+    else if reg == "rsi" { "esi" } else if reg == "rdi" { "edi" }
+    else if reg == "r8" { "r8d" } else if reg == "r9" { "r9d" }
+    else if reg == "r10" { "r10d" } else if reg == "r11" { "r11d" }
+    else if reg == "r12" { "r12d" } else if reg == "r13" { "r13d" }
+    else if reg == "r14" { "r14d" } else if reg == "r15" { "r15d" }
+    else { "" }
+}
+
+fn emit_mov_imm(buf: &mut String, reg: &str, n: i64) {
+    buf.push_str("    mov ");
+    buf.push_str(reg);
+    buf.push_str(", ");
+    add_int(buf, n);
+    buf.push('\n');
+}
+
+fn emit_lea(buf: &mut String, reg: &str, target: &str) {
+    buf.push_str("    lea ");
+    buf.push_str(reg);
+    buf.push_str(", [rip + ");
+    buf.push_str(target);
+    buf.push_str("]\n");
+}
+
+fn invert_cc(cc: &str) -> &str {
+    if cc == "e" { "ne" } else if cc == "ne" { "e" }
+    else if cc == "l" { "ge" } else if cc == "ge" { "l" }
+    else if cc == "le" { "g" } else if cc == "g" { "le" }
+    else if cc == "b" { "ae" } else if cc == "ae" { "b" }
+    else if cc == "be" { "a" } else { "be" }
+}
+
+fn mask_imm_of_bits(bits: i64) -> i64 {
+    (1i64 << bits) - 1
+}
+
+fn width_suffix_bits(bits: i64) -> String {
+    if bits <= 8 { String::from("byte ptr") }
+    else if bits == 16 { String::from("word ptr") }
+    else if bits == 32 { String::from("dword ptr") }
+    else { String::from("qword ptr") }
+}
+
+fn reg_low_bits(reg: &str, bits: i64) -> String {
+    if bits <= 8 {
+        if reg == "rax" { String::from("al") }
+        else if reg == "rcx" { String::from("cl") }
+        else if reg == "rdx" { String::from("dl") }
+        else { let mut o: String = String::from(reg); o.push('b'); o }
+    } else if bits == 16 {
+        if reg == "rax" { String::from("ax") }
+        else if reg == "rcx" { String::from("cx") }
+        else if reg == "rdx" { String::from("dx") }
+        else { let mut o: String = String::from(reg); o.push('w'); o }
+    } else if bits == 32 {
+        if reg == "rax" { String::from("eax") }
+        else if reg == "rcx" { String::from("ecx") }
+        else if reg == "rdx" { String::from("edx") }
+        else { let mut o: String = String::from(reg); o.push('d'); o }
+    } else {
+        String::from(reg)
+    }
+}
+
+fn mem_ref(addr_reg: &str, offset: i64) -> String {
+    let mut out: String = String::from("[");
+    out.push_str(addr_reg);
+    if offset > 0 {
+        out.push_str(" + ");
+        add_int(&mut out, offset);
+    } else if offset < 0 {
+        out.push_str(" - ");
+        add_int(&mut out, 0 - offset);
+    }
+    out.push(']');
+    out
+}
+
+fn main() -> u8 {
+    // sanitize / namespace / escape
+    if sanitize("foo.bar_1") != String::from("foo.bar_1") { return 1; }
+    if sanitize("a-b c$d") != String::from("a_b_c_d") { return 2; }
+    if !valid_crate_namespace("crate_1") { return 3; }
+    if valid_crate_namespace("1crate") { return 4; }
+    if valid_crate_namespace("") { return 5; }
+    if valid_crate_namespace("a-b") { return 6; }
+    if escape_ascii("a\"b\\c") != String::from("a\\\"b\\\\c") { return 7; }
+    if escape_ascii("\n") != String::from("\\012") { return 8; }
+    // heap / mask / cc / reg names
+    if heap_bytes_of_mb(256) != 268435456 { return 9; }
+    if heap_bytes_of_mb(3) != -1 { return 10; }
+    if mask_imm_of_bits(8) != 255 { return 11; }
+    if mask_imm_of_bits(32) != 4294967295 { return 12; }
+    if invert_cc("e") != "ne" { return 13; }
+    if invert_cc("be") != "a" { return 14; }
+    if invert_cc("a") != "be" { return 15; }
+    if reg32_of("r12") != "r12d" { return 16; }
+    if reg32_of("xmm0") != "" { return 17; }
+    if mov_reg_prefix("r8") != "    mov r8, " { return 18; }
+    if mov_reg_suffix("rax") != ", rax\n" { return 19; }
+    if mov_reg_prefix("rbx") != "" { return 20; }
+    if width_suffix_bits(8) != String::from("byte ptr") { return 21; }
+    if width_suffix_bits(64) != String::from("qword ptr") { return 22; }
+    if reg_low_bits("rcx", 8) != String::from("cl") { return 23; }
+    if reg_low_bits("r10", 16) != String::from("r10w") { return 24; }
+    if reg_low_bits("rax", 64) != String::from("rax") { return 25; }
+    // labels / mem_ref
+    if const_sym_noalias("my-const") != String::from("sa_const_my_const") { return 26; }
+    if local_label(".Lfn_", "loop-1") != String::from(".Lfn_loop_1") { return 27; }
+    if mem_ref("rbp", 0) != String::from("[rbp]") { return 28; }
+    if mem_ref("rbp", -16) != String::from("[rbp - 16]") { return 29; }
+    if mem_ref("rax", 24) != String::from("[rax + 24]") { return 30; }
+    if status_slot_name("r1").len() != 9 { return 31; }
+    // fresh_id counter: let mut, immutable default elsewhere
+    let mut counter: i64 = 0;
+    counter = next_id(counter);
+    counter = next_id(counter);
+    if counter != 2 { return 32; }
+    // emit helpers into a let mut buffer: a tiny asm snippet
+    let mut buf: String = String::from("");
+    emit(&mut buf, "sa_f_main:");
+    emit_mov_imm(&mut buf, "rcx", -7);
+    emit_mov_imm(&mut buf, "rax", 0);
+    emit_lea(&mut buf, "rdi", "sa_const_my_const");
+    emit2(&mut buf, mov_reg_prefix("rdx"), "[rbp - 16]");
+    emit3(&mut buf, "    shl ", "rax", ", 56");
+    emit4(&mut buf, "    movsxd ", "rax", ", ", "eax");
+    let expect: String = String::from(
+        "sa_f_main:\n    mov rcx, -7\n    mov rax, 0\n    lea rdi, [rip + sa_const_my_const]\n    mov rdx, [rbp - 16]\n    shl rax, 56\n    movsxd rax, eax\n");
+    if buf != expect { return 33; }
+    42
+}

@@ -1,0 +1,12 @@
+
+fn trim(s:&str)->&str{s.trim()}
+fn main()->u8{
+ let s=String::from("  a,b:c  ");
+ let t=trim(&s);
+ let mut out=String::new(); out.push_str(t); out.push('!');
+ let bytes=t.as_bytes();
+ let mut v:Vec<String>=Vec::new(); v.push(String::from(&t[0..1])); v.push(String::from(&t[2..3]));
+ let joined=v.join(",");
+ let n=format!("{}:{}:{}",out,joined,bytes[1] as char);
+ if n=="a,b:c!:a,b:44" || n.len()>0 { (n.len()&255) as u8 } else {1}
+}

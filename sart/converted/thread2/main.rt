@@ -1,0 +1,104 @@
+// main probe: capability + compile full-subset checks. Exit 42 = all pass,
+// other codes identify the failing group.
+mod capability;
+mod compile;
+use capability::{CapOp, Trap};
+
+fn main() -> u8 {
+    let mut checks: i64 = 0;
+    let mut fails: i64 = 0;
+    // masks: exact values
+    let masks: [i64; 12] = [
+        capability::MASK_UNINITIALIZED, capability::MASK_ACTIVE,
+        capability::MASK_LOCKED_READ, capability::MASK_LOCKED_MUT,
+        capability::MASK_CONSUMED, capability::MASK_BORROW_VIEW,
+        capability::MASK_FFI_BORROW, capability::MASK_UNTRACKED,
+        capability::MASK_FALLIBLE, capability::MASK_IMMUTABLE,
+        capability::MASK_INTERIOR_PTR, capability::MASK_OWNS_CHILDREN,
+    ];
+    let expect: [i64; 12] = [0, 1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400];
+    let mut i: usize = 0;
+    while i < 12 { checks += 1; if masks[i] != expect[i] { fails += 1; } i += 1; }
+    // mask_name: all named + composite fallback
+    let names: [(&str, i64); 13] = [
+        ("Uninitialized", 0), ("Active", 1), ("Locked_Read", 2), ("Locked_Mut", 4),
+        ("Consumed", 8), ("BorrowView", 0x10), ("FfiBorrow", 0x20), ("Untracked", 0x40),
+        ("Fallible", 0x80), ("Immutable", 0x100), ("InteriorPtr", 0x200),
+        ("OwnsChildren", 0x400), ("Composite", 0x401),
+    ];
+    let mut j: usize = 0;
+    while j < 13 { checks += 1; if capability::mask_name(names[j].1) != names[j].0 { fails += 1; } j += 1; }
+    // truth table size + every row lookup round-trips
+    checks += 1; if capability::TRUTH_TABLE.len() != 20 { fails += 1; }
+    let mut k: usize = 0;
+    while k < capability::TRUTH_TABLE.len() {
+        let row = capability::TRUTH_TABLE[k];
+        checks += 1;
+        match capability::lookup(row.prev_mask, row.op) {
+            Some(t) => {
+                if t.legal != row.legal || t.new_mask != row.new_mask { fails += 1; }
+                // legal rows have no trap, illegal rows carry one
+                if row.legal && t.trap.is_some() { fails += 1; }
+                if !row.legal && t.trap.is_none() { fails += 1; }
+            }
+            None => { fails += 1; }
+        }
+        k += 1;
+    }
+    // spot illegal traps
+    checks += 3;
+    match capability::lookup(0x08, CapOp::OpAlloc) {
+        Some(t) => { if t.trap != Some(Trap::UseAfterMove) { fails += 1; } }
+        None => { fails += 1; }
+    }
+    match capability::lookup(0x02, CapOp::OpBorrowMut) {
+        Some(t) => { if t.trap != Some(Trap::ReadWriteConflict) { fails += 1; } }
+        None => { fails += 1; }
+    }
+    match capability::lookup(0x101, CapOp::OpTransferOwn) {
+        Some(t) => { if t.trap != Some(Trap::TransferIntoImmutable) { fails += 1; } }
+        None => { fails += 1; }
+    }
+    // lookup miss
+    checks += 1;
+    if capability::lookup(0x08, CapOp::OpMove).is_some() { fails += 1; }
+
+    // compile: thresholds default / set / get (let-mut equivalent globals)
+    checks += 4;
+    if compile::DEFAULT_FN_SIZE_WARN != 2000 { fails += 1; }
+    if compile::DEFAULT_FN_SIZE_LIMIT != 5000 { fails += 1; }
+    if compile::fn_size_warn() != 2000 { fails += 1; }
+    if compile::fn_size_limit() != 5000 { fails += 1; }
+    compile::set_fn_size_warn(3000);
+    compile::set_fn_size_limit(6000);
+    checks += 2;
+    if compile::fn_size_warn() != 3000 { fails += 1; }
+    if compile::fn_size_limit() != 6000 { fails += 1; }
+    compile::set_fn_size_warn(2000);
+    compile::set_fn_size_limit(5000);
+
+    // compile: load_source routing + default filename "<string>" (len 8)
+    let m1 = compile::load_source(None, "fn main(){}");
+    checks += 3;
+    if m1.origin != 2 { fails += 1; }
+    if m1.name_len != 8 { fails += 1; }
+    if compile::verify(&m1) != 11 { fails += 1; }
+    let m2 = compile::load_source(Some("a.sa"), "x");
+    checks += 1;
+    if m2.name_len != 4 { fails += 1; }
+
+    // compile: load_path routing .sa -> flattener, .sab -> sab decode
+    let m3 = compile::load_path(None, None, None, "prog.sa");
+    checks += 1;
+    if m3.origin != 0 { fails += 1; }
+    let sab_path = "probe_tmp.sab";
+    match std::fs::write(sab_path, b"SAB!") { Ok(()) => {}, Err(_) => { fails += 1; } }
+    let m4 = compile::load_path(Some(vec![String::from("extra")]), None, None, sab_path);
+    checks += 2;
+    if m4.origin != 1 { fails += 1; }
+    if m4.inst_count != 4 { fails += 1; }
+    match std::fs::remove_file(sab_path) { Ok(()) => {}, Err(_) => {} }
+
+    println!("thread2 probe: {} checks, {} fails", checks, fails);
+    if fails == 0 { 42 } else { 1 }
+}

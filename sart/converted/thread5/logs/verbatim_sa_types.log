@@ -1,0 +1,13 @@
+error: expected an item
+ --> logs/verbatim_sa_types.rt:7:1
+  |
+7 | (* Primitive types, capability prefixes, function kinds and atomic
+  | ^
+
+error: expected a type
+   --> logs/verbatim_sa_types.rt:134:3
+    |
+134 |   | Normal | Ffi_wrapper | External | Exported | Test_func | Gpu
+    |   ^
+
+found 2 errors

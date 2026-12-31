@@ -1,0 +1,432 @@
+{
+ "emit_js": {
+  "lines": 23,
+  "bytes": 1750,
+  "top_let": 1,
+  "top_type": 0,
+  "top_exception": 1,
+  "top_open": [],
+  "counts": {
+   "ref": 0,
+   ":=": 0,
+   "incr/decr": 0,
+   "Hashtbl.": 0,
+   "Buffer.": 0,
+   "Bytes.": 0,
+   "Array.": 0,
+   "List.": 0,
+   "String.": 0,
+   "Printf.": 0,
+   "Sys.": 0,
+   "Unix.": 0,
+   "Filename.": 0,
+   "Int64.": 0,
+   "Char.": 0,
+   "raise": 1,
+   "try": 0,
+   "match": 0,
+   "function": 0,
+   "fun": 0,
+   "module": 0,
+   "let rec": 0,
+   "and (mutual)": 0,
+   "<- field assign": 0,
+   "Obj.": 0,
+   "ignore": 0,
+   "begin/end": 0,
+   "while": 0,
+   "for": 0,
+   "option Some/None": 0,
+   "result Ok/Error": 0,
+   "labelled ~arg": 1,
+   "optional ?arg": 0,
+   "polymorphic variant `": 0,
+   "record {..}": 0,
+   "string concat ^": 0,
+   "Sa_types.": 0,
+   "Syntax.": 0,
+   "Cap_contract.": 0,
+   "Dce.": 0,
+   "Gc.": 0
+  },
+  "modules_top15": [
+   [
+    "MIGRATION",
+    1
+   ]
+  ],
+  "largest_spans": [
+   [
+    1,
+    23,
+    "emit_js"
+   ],
+   [
+    1,
+    22,
+    "Emit_error"
+   ]
+  ],
+  "long_lines_gt300": 0,
+  "long_line_bytes": 0
+ },
+ "emit_c": {
+  "lines": 71098,
+  "bytes": 2856737,
+  "top_let": 221,
+  "top_type": 20,
+  "top_exception": 1,
+  "top_open": [
+   "open Sa_types",
+   "open Syntax"
+  ],
+  "counts": {
+   "ref": 291,
+   ":=": 258,
+   "incr/decr": 221,
+   "Hashtbl.": 229,
+   "Buffer.": 176,
+   "Bytes.": 10,
+   "Array.": 57,
+   "List.": 783,
+   "String.": 248,
+   "Printf.": 1407,
+   "Sys.": 34,
+   "Unix.": 36,
+   "Filename.": 22,
+   "Int64.": 22,
+   "Char.": 19,
+   "raise": 18,
+   "try": 23,
+   "match": 349,
+   "function": 127,
+   "fun": 438,
+   "module": 10,
+   "let rec": 72,
+   "and (mutual)": 0,
+   "<- field assign": 13,
+   "Obj.": 0,
+   "ignore": 6,
+   "begin/end": 267,
+   "while": 425,
+   "for": 960,
+   "option Some/None": 2143,
+   "result Ok/Error": 2,
+   "labelled ~arg": 482,
+   "optional ?arg": 0,
+   "polymorphic variant `": 48,
+   "record {..}": 0,
+   "string concat ^": 286,
+   "Sa_types.": 0,
+   "Syntax.": 0,
+   "Cap_contract.": 0,
+   "Dce.": 0,
+   "Gc.": 3
+  },
+  "modules_top15": [
+   [
+    "Printf",
+    1407
+   ],
+   [
+    "List",
+    783
+   ],
+   [
+    "String",
+    248
+   ],
+   [
+    "Hashtbl",
+    229
+   ],
+   [
+    "Buffer",
+    176
+   ],
+   [
+    "Array",
+    57
+   ],
+   [
+    "Unix",
+    36
+   ],
+   [
+    "Sys",
+    34
+   ],
+   [
+    "Int64",
+    22
+   ],
+   [
+    "Filename",
+    22
+   ],
+   [
+    "Util",
+    20
+   ],
+   [
+    "Char",
+    19
+   ],
+   [
+    "Bytes",
+    10
+   ],
+   [
+    "Option",
+    9
+   ],
+   [
+    "C99",
+    5
+   ]
+  ],
+  "largest_spans": [
+   [
+    54558,
+    8922,
+    "emit_c_full_blocks_pieces"
+   ],
+   [
+    1962,
+    6960,
+    "guard_chunk_families"
+   ],
+   [
+    1283,
+    352,
+    "core_externs"
+   ],
+   [
+    754,
+    64688,
+    "blocklist_analyze_families"
+   ],
+   [
+    716,
+    63534,
+    "shrink_analyze"
+   ],
+   [
+    423,
+    4001,
+    "shared_decl"
+   ],
+   [
+    417,
+    70502,
+    "stream131_emit_dir_staged"
+   ],
+   [
+    360,
+    69578,
+    "stream131_matching_lists"
+   ],
+   [
+    354,
+    67250,
+    "shadow126_extract_header"
+   ],
+   [
+    296,
+    65480,
+    "collision_measure"
+   ],
+   [
+    247,
+    65776,
+    "blocklist_dual_families"
+   ],
+   [
+    235,
+    2507,
+    "net_externs"
+   ]
+  ],
+  "long_lines_gt300": 65,
+  "long_line_bytes": 28279
+ },
+ "emit_wasm": {
+  "lines": 29199,
+  "bytes": 1092558,
+  "top_let": 62,
+  "top_type": 3,
+  "top_exception": 1,
+  "top_open": [
+   "open Syntax"
+  ],
+  "counts": {
+   "ref": 89,
+   ":=": 109,
+   "incr/decr": 48,
+   "Hashtbl.": 268,
+   "Buffer.": 371,
+   "Bytes.": 0,
+   "Array.": 231,
+   "List.": 335,
+   "String.": 136,
+   "Printf.": 14,
+   "Sys.": 12,
+   "Unix.": 0,
+   "Filename.": 0,
+   "Int64.": 115,
+   "Char.": 26,
+   "raise": 162,
+   "try": 141,
+   "match": 280,
+   "function": 119,
+   "fun": 232,
+   "module": 33,
+   "let rec": 36,
+   "and (mutual)": 0,
+   "<- field assign": 26,
+   "Obj.": 0,
+   "ignore": 23,
+   "begin/end": 130,
+   "while": 81,
+   "for": 529,
+   "option Some/None": 586,
+   "result Ok/Error": 359,
+   "labelled ~arg": 12,
+   "optional ?arg": 6,
+   "polymorphic variant `": 43,
+   "record {..}": 1,
+   "string concat ^": 470,
+   "Sa_types.": 192,
+   "Syntax.": 4,
+   "Cap_contract.": 12,
+   "Dce.": 6,
+   "Gc.": 0
+  },
+  "modules_top15": [
+   [
+    "Buffer",
+    371
+   ],
+   [
+    "List",
+    335
+   ],
+   [
+    "Hashtbl",
+    268
+   ],
+   [
+    "Array",
+    231
+   ],
+   [
+    "Sa_types",
+    192
+   ],
+   [
+    "String",
+    136
+   ],
+   [
+    "Number",
+    126
+   ],
+   [
+    "Int64",
+    115
+   ],
+   [
+    "Object",
+    100
+   ],
+   [
+    "Math",
+    81
+   ],
+   [
+    "JSON",
+    55
+   ],
+   [
+    "Char",
+    26
+   ],
+   [
+    "Date",
+    19
+   ],
+   [
+    "C",
+    15
+   ],
+   [
+    "Printf",
+    14
+   ]
+  ],
+  "largest_spans": [
+   [
+    20328,
+    8290,
+    "emit_glue_files_prepared"
+   ],
+   [
+    3268,
+    3265,
+    "thread_runtime_src"
+   ],
+   [
+    1780,
+    896,
+    "emit_func_gen"
+   ],
+   [
+    625,
+    7665,
+    "glue_filter_default_host"
+   ],
+   [
+    530,
+    28636,
+    "emit_wasm_prepared"
+   ],
+   [
+    511,
+    385,
+    "peephole_body"
+   ],
+   [
+    433,
+    2676,
+    "emit_func"
+   ],
+   [
+    346,
+    6814,
+    "shrink_dedup"
+   ],
+   [
+    300,
+    7160,
+    "shrink_inline"
+   ],
+   [
+    150,
+    6624,
+    "inject_thread_runtime"
+   ],
+   [
+    89,
+    7460,
+    "shrink_dead_assigns"
+   ],
+   [
+    67,
+    7598,
+    "prepare"
+   ]
+  ],
+  "long_lines_gt300": 0,
+  "long_line_bytes": 0
+ }
+}

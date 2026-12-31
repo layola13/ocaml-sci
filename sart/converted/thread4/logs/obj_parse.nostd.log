@@ -1,0 +1,49 @@
+error: expected an item
+ --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread4/obj_parse.rt:1:1
+  |
+1 | (* ============================================================
+  | ^
+
+error: expected a type
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread4/obj_parse.rt:37:12
+   |
+37 | type reg = { rname : string; rwidth : int (* bits; 128 = xmm *);
+   |            ^
+
+error: expected a type
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread4/obj_parse.rt:40:12
+   |
+40 | type mem = {
+   |            ^
+
+error: expected a type
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread4/obj_parse.rt:50:3
+   |
+50 |   | Reg of reg
+   |   ^
+
+error: expected a type
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread4/obj_parse.rt:82:17
+   |
+82 | type fallback = { fb_line : int; fb_text : string; fb_why : string }
+   |                 ^
+
+error: expected `[`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread4/obj_parse.rt:617:23
+    |
+617 | (* Strip a trailing # comment (not inside quotes). *)
+    |                       ^^^^^^^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread4/obj_parse.rt:1276:18
+     |
+1276 |    No separate # / quote prescan: a # or quote in the mnemonic
+     |                  ^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread4/obj_parse.rt:1340:38
+     |
+1340 |    parse_operand_slice unchanged.  # / quote still Bail during
+     |                                      ^
+
+found 8 errors

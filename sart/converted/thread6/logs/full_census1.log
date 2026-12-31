@@ -1,0 +1,601 @@
+error: expected an item
+ --> interp_census.rt:1:1
+  |
+1 | (* sart transcription (thread 6/8) -- rattle + .rti structure.
+  | ^
+
+error: expected `:`
+  --> interp_census.rt:23:12
+   |
+23 |    globals are immutable blocks created at startup.  A sparse
+   |            ^^^
+
+error: expected a string
+  --> interp_census.rt:30:62
+   |
+30 |    sys_argv, and the sa_fmt_* buffer trio.  Any other extern raises
+   |                                                              ^^^^^^
+
+error: expected a type
+  --> interp_census.rt:43:3
+   |
+43 |   | VInt of int64
+   |   ^
+
+error: expected a type
+  --> interp_census.rt:58:19
+   |
+58 | type mp_builder = {
+   |                   ^
+
+error: expected a type
+  --> interp_census.rt:64:17
+   |
+64 | type http_req = {
+   |                 ^
+
+error: expected a type
+  --> interp_census.rt:74:18
+   |
+74 | type http_resp = {
+   |                  ^
+
+error: expected a type
+  --> interp_census.rt:80:20
+   |
+80 | type http_reader = {
+   |                    ^
+
+error: expected a type
+  --> interp_census.rt:85:24
+   |
+85 | type http_server_obj = {
+   |                        ^
+
+error: expected a type
+  --> interp_census.rt:93:18
+   |
+93 | type http_sreq = {
+   |                  ^
+
+error: expected a type
+   --> interp_census.rt:106:19
+    |
+106 | type http_sresp = {
+    |                   ^
+
+error: expected a type
+   --> interp_census.rt:119:16
+    |
+119 | type fs_meta = {
+    |                ^
+
+error: expected a type
+   --> interp_census.rt:142:17
+    |
+142 | type net_addr = {
+    |                 ^
+
+error: expected a type
+   --> interp_census.rt:151:22
+    |
+151 | type net_addr_list = {
+    |                      ^
+
+error: expected a type
+   --> interp_census.rt:156:16
+    |
+156 | type proc_st = {
+    |                ^
+
+error: expected a type
+   --> interp_census.rt:169:15
+    |
+169 | type pty_st = {
+    |               ^
+
+error: expected `:`
+   --> interp_census.rt:221:18
+    |
+221 |    static syscall-only code), so keyring is interp-real / ASM-probe. *)
+    |                  ^
+
+error: expected a type
+   --> interp_census.rt:242:13
+    |
+242 | type jval = {
+    |             ^
+
+error: expected a type
+   --> interp_census.rt:252:16
+    |
+252 | type jwriter = {
+    |                ^
+
+error: expected a type
+   --> interp_census.rt:270:15
+    |
+270 | type cookie = {
+    |               ^
+
+error: expected a type
+   --> interp_census.rt:286:18
+    |
+286 | type jar_entry = { je_cookie : cookie; je_seq : int }
+    |                  ^
+
+error: expected a type
+   --> interp_census.rt:288:19
+    |
+288 | type cookie_jar = {
+    |                   ^
+
+error: expected a type
+   --> interp_census.rt:299:13
+    |
+299 | type tval = {
+    |             ^
+
+error: expected a type
+   --> interp_census.rt:312:17
+    |
+312 | type toml_doc = { td_root : tval; td_ser : string ref }
+    |                 ^
+
+error: expected a type
+   --> interp_census.rt:315:3
+    |
+315 |   | Rx_empty
+    |   ^
+
+error: expected a type
+   --> interp_census.rt:329:3
+    |
+329 |   | Ri_char of char
+    |   ^
+
+error: expected a type
+   --> interp_census.rt:348:22
+    |
+348 | type rx_match_data = {
+    |                      ^
+
+error: expected a type
+   --> interp_census.rt:353:21
+    |
+353 | type rx_list_data = {
+    |                     ^
+
+error: expected a type
+   --> interp_census.rt:358:22
+    |
+358 | type rx_split_data = {
+    |                      ^
+
+error: expected a type
+   --> interp_census.rt:364:20
+    |
+364 | type json_stream = {
+    |                    ^
+
+error: expected a type
+   --> interp_census.rt:371:21
+    |
+371 | type ws_transport = {
+    |                     ^
+
+error: expected a type
+   --> interp_census.rt:379:16
+    |
+379 | type tls_cfg = {
+    |                ^
+
+error: expected a type
+   --> interp_census.rt:391:16
+    |
+391 | type pg_conn = {
+    |                ^
+
+error: expected a type
+   --> interp_census.rt:404:16
+    |
+404 | type pg_stmt = {
+    |                ^
+
+error: expected a type
+   --> interp_census.rt:415:16
+    |
+415 | type my_conn = {
+    |                ^
+
+error: expected a type
+   --> interp_census.rt:428:3
+    |
+428 |   | My_bind_null
+    |   ^
+
+error: expected a type
+   --> interp_census.rt:440:18
+    |
+440 | type my_result = {
+    |                  ^
+
+error: expected a type
+   --> interp_census.rt:452:19
+    |
+452 | type ssh_client = {
+    |                   ^
+
+error: expected a type
+   --> interp_census.rt:457:15
+    |
+457 | type interp = {
+    |               ^
+
+error: expected `:`
+   --> interp_census.rt:748:32
+    |
+748 |   (* materialize @const blocks *)
+    |                                ^
+
+error: expected a string
+   --> interp_census.rt:938:15
+    |
+938 |    u64 extern slots (sa_modstate, sa_thr_tls) come back as
+    |               ^^^^^
+
+error: expected a name
+    --> interp_census.rt:1320:63
+     |
+1320 |       (* zero-extend from the *source* width (lhs tracked type) *)
+     |                                                               ^
+
+error: expected a name
+    --> interp_census.rt:2408:28
+     |
+2408 |           let leap = y mod 4 = 0 && (y mod 100 <> 0 || y mod 400 = 0) in
+     |                            ^
+
+error: expected `;`
+    --> interp_census.rt:2836:26
+     |
+2836 | type toml_walk = Walk_ok of tval | Walk_not_found | Walk_invalid
+     |                          ^^
+
+error: expected a type
+    --> interp_census.rt:3229:17
+     |
+3229 | type y_cursor = {
+     |                 ^
+
+error: expected a type
+    --> interp_census.rt:3674:15
+     |
+3674 | type y_line = { yl_no : int; yl_raw : string; yl_col0 : int }
+     |               ^
+
+error: expected an item
+    --> interp_census.rt:3698:62
+     |
+3698 |     (* splitScalar yields a trailing empty piece for a final newline *)
+     |                                                              ^^^^^^^
+
+error: expected `;`
+    --> interp_census.rt:3805:23
+     |
+3805 | type y_part = Y_entry of string * tval | Y_merge of tval
+     |                       ^^
+
+error: expected a type
+    --> interp_census.rt:3850:15
+     |
+3850 | type y_view = {
+     |               ^
+
+error: expected a type
+    --> interp_census.rt:3858:17
+     |
+3858 | type y_parser = {
+     |                 ^
+
+error: expected a type
+    --> interp_census.rt:5176:17
+     |
+5176 | type der_elem = { de_tag : int; de_content : string; de_full : string }
+     |                 ^
+
+error: expected `[`
+    --> interp_census.rt:5277:65
+     |
+5277 | (* RSA public key (n, e) magnitude bytes from SPKI or bare PKCS#1,
+     |                                                                 ^
+
+error: expected a name
+    --> interp_census.rt:5359:23
+     |
+5359 |     let off = bit mod 30 in
+     |                       ^^
+
+error: expected `{`
+    --> interp_census.rt:5398:17
+     |
+5398 | (* (a * b) mod n, all same limb length as n (a, b < n). *)
+     |                 ^
+
+error: expected a name
+    --> interp_census.rt:5434:23
+     |
+5434 |     let off = bit mod 30 in
+     |                       ^^
+
+error: expected `{`
+    --> interp_census.rt:5440:18
+     |
+5440 | (* base^exp mod n. exp big-endian bytes, base < n. *)
+     |                  ^
+
+error: expected a name
+    --> interp_census.rt:5554:34
+     |
+5554 |     if a.(bit / 30) lsr (bit mod 30) land 1 = 1 then
+     |                                  ^^
+
+error: expected a name
+    --> interp_census.rt:5558:62
+     |
+5558 |       quot.(bit / 30) <- quot.(bit / 30) lor (1 lsl (bit mod 30))
+     |                                                              ^^
+
+error: expected `{`
+    --> interp_census.rt:5693:66
+     |
+5693 |           (* d = (1 + k*lambda) / 65537 with k*lambda = -1 (mod e) *)
+     |                                                                  ^
+
+error: expected a name
+    --> interp_census.rt:6048:60
+     |
+6048 |     if Int64.logand (Int64.shift_right_logical limb (i mod 32)) 1L = 1L
+     |                                                            ^^
+
+error: expected a name
+    --> interp_census.rt:6063:39
+     |
+6063 |     if nibble land (1 lsl (3 - (i mod 4))) <> 0 then
+     |                                       ^
+
+error: expected a name
+    --> interp_census.rt:6160:66
+     |
+6160 |     if Int64.logand (Int64.shift_right_logical b.(i / 32) (i mod 32)) 1L = 1L
+     |                                                                  ^^
+
+error: expected a name
+    --> interp_census.rt:6169:68
+     |
+6169 |     if Int64.logand (Int64.shift_right_logical exp.(i / 32) (i mod 32)) 1L = 1L
+     |                                                                    ^^
+
+error: expected a name
+    --> interp_census.rt:6243:71
+     |
+6243 |     if Int64.logand (Int64.shift_right_logical scalar.(i / 32) (i mod 32)) 1L
+     |                                                                       ^^
+
+error: expected `;`
+    --> interp_census.rt:7039:32
+     |
+7039 |    as sci v2 does not use this wrapper. *)
+     |                                ^^^^^^^
+
+error: expected an item
+    --> interp_census.rt:7106:10
+     |
+7106 |    final separator's empty tail is dropped. *)
+     |          ^^^^^^^^^
+
+error: expected a name
+    --> interp_census.rt:7775:29
+     |
+7775 |     acc := (0x1161 + (s mod 588) / 28) :: !acc;
+     |                             ^^^
+
+error: expected a name
+    --> interp_census.rt:7776:14
+     |
+7776 |     if s mod 28 <> 0 then acc := (0x11A7 + s mod 28) :: !acc
+     |              ^^
+
+error: expected `[`
+    --> interp_census.rt:7908:12
+     |
+7908 | (* issue7 #7: canonicalize root check.  When SA_FS_ROOT is set
+     |            ^
+
+error: expected a name
+    --> interp_census.rt:8088:44
+     |
+8088 |     let rem = (String.length data + 1) mod 64 in
+     |                                            ^^
+
+error: expected a name
+    --> interp_census.rt:8145:44
+     |
+8145 |     let rem = (String.length data + 1) mod 64 in
+     |                                            ^^
+
+error: expected a name
+    --> interp_census.rt:8175:112
+     |
+8175 |         else if i < 32 then (Int32.logor (Int32.logand !d !b) (Int32.logand (Int32.lognot !d) !c), (5*i+1) mod 16)
+     |                                                                                                                ^^
+
+error: expected a name
+    --> interp_census.rt:8201:44
+     |
+8201 |     let rem = (String.length data + 1) mod 64 in
+     |                                            ^^
+
+error: expected a name
+    --> interp_census.rt:8287:44
+     |
+8287 |     let rem = (String.length data + 1) mod 128 in
+     |                                            ^^^
+
+error: expected `{`
+    --> interp_census.rt:8373:17
+     |
+8373 |     if i mod nk = 0 then begin
+     |                 ^
+
+error: expected `{`
+    --> interp_census.rt:8380:36
+     |
+8380 |     end else if nk > 6 && i mod nk = 4 then
+     |                                    ^
+
+error: expected a name
+    --> interp_census.rt:8402:49
+     |
+8402 |         s.((4 * c) + r) <- t.((4 * ((c + r) mod 4)) + r)
+     |                                                 ^
+
+error: expected a name
+    --> interp_census.rt:8592:71
+     |
+8592 |     if Int64.logand (Int64.shift_right_logical scalar.(i / 32) (i mod 32)) 1L
+     |                                                                       ^^
+
+error: expected a name
+    --> interp_census.rt:8647:25
+     |
+8647 |     if (byte lsr (i mod 8)) land 1 = 1 then
+     |                         ^
+
+error: expected a name
+    --> interp_census.rt:8806:12
+     |
+8806 |   if n mod 4 = 1 then None
+     |            ^
+
+error: expected a name
+    --> interp_census.rt:8971:49
+     |
+8971 |     let kt = (Char.code k_le.[t / 8] lsr (t mod 8)) land 1 in
+     |                                                 ^
+
+error: expected a name
+    --> interp_census.rt:9132:42
+     |
+9132 |           if (scalar.(i / 30) lsr (i mod 30)) land 1 = 1
+     |                                          ^^
+
+error: expected a type
+    --> interp_census.rt:9202:17
+     |
+9202 | type tls_cert = {
+     |                 ^
+
+error: expected `[`
+    --> interp_census.rt:9443:13
+     |
+9443 | (* RSA PKCS#1 v1.5 / PSS verify over digest; spki DER in, bool out *)
+     |             ^
+
+error: expected a type
+    --> interp_census.rt:9776:17
+     |
+9776 | type tls_conn = {
+     |                 ^
+
+error: expected a name
+    --> interp_census.rt:9861:66
+     |
+9861 |   (* strip zero padding, last nonzero byte is inner content type *)
+     |                                                                  ^
+
+error: expected a type
+    --> interp_census.rt:9926:23
+     |
+9926 | type tls_client_cfg = {
+     |                       ^
+
+error: expected an item
+    --> interp_census.rt:9953:11
+     |
+9953 |   let pub = x25519 priv ("\x09" ^ String.make 31 '\000') in
+     |           ^
+
+error: expected an item
+     --> interp_census.rt:10022:46
+      |
+10022 |               Some (u16 0x001d ^ u16 32 ^ pub)
+      |                                              ^
+
+error: expected an item
+     --> interp_census.rt:10168:7
+      |
+10168 |       else if group = 0x11ec then begin
+      |       ^^^^
+
+error: expected a name
+     --> interp_census.rt:10410:44
+      |
+10410 |               if 2 + slen > el || slen mod 2 <> 0 then tls_fail (-5);
+      |                                            ^
+
+error: expected a name
+     --> interp_census.rt:10651:32
+      |
+10651 |         (* handshake inner type: session tickets etc, ignore *)
+      |                                ^
+
+error: expected a name
+     --> interp_census.rt:11233:31
+      |
+11233 |            Char.chr (if i mod 2 = 0 then g land 0xFF else g lsr 8)))
+      |                               ^
+
+error: expected a type
+     --> interp_census.rt:11868:18
+      |
+11868 | type proc_opts = {
+      |                  ^
+
+error: expected a type
+     --> interp_census.rt:12509:15
+      |
+12509 | type ck_url = { cu_scheme : string; cu_host : string; cu_path : string }
+      |               ^
+
+error: expected a name
+     --> interp_census.rt:13737:22
+      |
+13737 |       else if cn mod 4 = 1 then false
+      |                      ^
+
+error: expected a string
+     --> interp_census.rt:13934:56
+      |
+13934 |                     (* slot was freed through an extern; start fresh *)
+      |                                                        ^
+
+error: expected a name
+     --> interp_census.rt:13955:67
+      |
+13955 |               (* fallible result viewed as {status, value} struct *)
+      |                                                                   ^
+
+error: expected a name
+     --> interp_census.rt:14143:42
+      |
+14143 |          let fv = eval_value it frame fn in
+      |                                          ^^
+
+error: expected a name
+     --> interp_census.rt:14834:70
+      |
+14834 |                      (Char.code pkt.[1 + bitpos / 8] lsr (bitpos mod 8))
+      |                                                                      ^
+
+found 121 errors

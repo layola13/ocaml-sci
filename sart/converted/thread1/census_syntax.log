@@ -1,0 +1,71 @@
++ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle build core=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/core.rti os=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/os.rti,core access=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/access.rti,core,os global=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/global.rti,core heap=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/heap.rti,core,access,os alloc=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/alloc.rti,core,global std=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/std.rti,core,access,alloc,global,heap,os app=/home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt,core,std --crate-name app --output bin/census_syntax --unproved --library-crates core,alloc,os,access,heap,global,std
+
+error: expected a type
+ --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:7:14
+  |
+7 | type param = { pname : string; pty : Sa_types.prim_type; pcap : Sa_types.cap; pnominal : string option }
+  |              ^
+
+error: expected a type
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:43:17
+   |
+43 | type func_sig = {
+   |                 ^
+
+error: expected a string
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:65:35
+   |
+65 | (* bodiless declarations: @extern (bare) and colon-less @export
+   |                                   ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:120:3
+    |
+120 |   | Reg of string
+    |   ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:130:3
+    |
+130 |   | Alloc | Stack_alloc | Load | Store | Atomic_load | Atomic_store
+    |   ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:178:3
+    |
+178 |   | Op_add | Op_sub | Op_mul | Op_sdiv | Op_udiv | Op_srem | Op_urem
+    |   ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:268:3
+    |
+268 |   | Alloc of { dst : string; size : value; stack : bool; arena : bool; nozero : bool }
+    |   ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:364:21
+    |
+364 | type upstream_loc = { ufile : string; uline : int; ucol : int }
+    |                     ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:366:20
+    |
+366 | type instruction = {
+    |                    ^
+
+error: expected `;`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:376:24
+    |
+376 | type const_kind = Utf8 | Hex | Repeat | VTable | Struct_
+    |                        ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/syntax.rt:390:16
+    |
+390 | type module_ = { sigs : func_sig list; consts : const_decl list; insts : instruction array }
+    |                ^
+
+found 11 errors
+
+rc= 1

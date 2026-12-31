@@ -1,0 +1,28 @@
+// sart thread8 test-harness shape probe: report/check/check_eq/check_int
+// common to test_sci/test_sla/test_wasm heads. OCaml passed/failed/skipped
+// refs -> explicit let mut counters threaded via &mut (no globals in probe).
+fn report(passed:&mut i64,failed:&mut i64,name:&str,ok:bool,detail:&str){
+    if ok{*passed+=1;println!("ok   {}",name);}
+    else{*failed+=1;println!("FAIL {}  ({})",name,detail);}
+}
+fn check(passed:&mut i64,failed:&mut i64,name:&str,cond:bool){
+    report(passed,failed,name,cond,"condition false");
+}
+fn check_eq(passed:&mut i64,failed:&mut i64,name:&str,expected:&str,actual:&str){
+    let d:String=format!("expected [{}] got [{}]",expected,actual);
+    report(passed,failed,name,expected==actual,&d);
+}
+fn check_int(passed:&mut i64,failed:&mut i64,name:&str,expected:i64,actual:i64){
+    let d:String=format!("expected {} got {}",expected,actual);
+    report(passed,failed,name,expected==actual,&d);
+}
+fn main()->u8{
+    let mut passed:i64=0;
+    let mut failed:i64=0;
+    check(&mut passed,&mut failed,"bool-shape",1<2);
+    check_eq(&mut passed,&mut failed,"str-shape","a","a");
+    check_int(&mut passed,&mut failed,"int-shape",42,42);
+    check(&mut passed,&mut failed,"deliberate-fail-shape",false);
+    println!("passed={} failed={}",passed,failed);
+    if passed==3&&failed==1{0}else{1}
+}

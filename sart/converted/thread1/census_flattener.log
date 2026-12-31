@@ -1,0 +1,131 @@
++ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle build core=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/core.rti os=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/os.rti,core access=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/access.rti,core,os global=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/global.rti,core heap=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/heap.rti,core,access,os alloc=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/alloc.rti,core,global std=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/std.rti,core,access,alloc,global,heap,os app=/home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt,core,std --crate-name app --output bin/census_flattener --unproved --library-crates core,alloc,os,access,heap,global,std
+
+error: expected an item
+ --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:7:1
+  |
+7 | (* Flattener: SA text -> flat IR.
+  | ^
+
+error: expected `[`
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:16:10
+   |
+16 |      4. #def constant dictionary (integer expressions over + - *,
+   |          ^^^
+
+error: expected a type
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:28:13
+   |
+28 | type line = { text : string; file : string; lineno : int }
+   |             ^
+
+error: this keyword isn't supported yet
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:30:6
+   |
+30 | type macro = {
+   |      ^^^^^
+
+error: expected a type
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:40:12
+   |
+40 | type ctx = {
+   |            ^
+
+error: expected an item
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:122:4
+    |
+122 |    segment after a trailing newline (possibly empty), with CRLF
+    |    ^^^^^^^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:467:17
+    |
+467 | type line_buf = { mutable arr : line array; mutable len : int }
+    |                 ^
+
+error: expected an item
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:590:11
+    |
+590 |    unsafe table probe instead of two nested predicate calls per
+    |           ^^^^^
+
+error: expected `[`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:801:22
+    |
+801 | (* ---------------- #def dictionary ---------------- *)
+    |                      ^^^
+
+error: expected `[`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:962:10
+    |
+962 |   (* no #def anywhere (the ococ common case): return the list
+    |          ^^^
+
+error: expected `[`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:973:9
+    |
+973 |        #def lines pay for the trim copy, and register_def receives
+    |         ^^^
+
+error: expected `[`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:986:36
+    |
+986 | (* (first-char, length) gate over #def names: a token whose
+    |                                    ^^^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:1014:24
+     |
+1014 |   (* compile perf: no #defs (the common ococ unit) returns the line
+     |                        ^^^^
+
+error: expected `]`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:1119:34
+     |
+1119 |    by [hex:] const literals: [hex:\\x01\\x00]. *)
+     |                                  ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:1430:16
+     |
+1430 |         let fn =
+     |                ^
+
+error: expected a string
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:1571:51
+     |
+1571 |      them as Exported_decl, bodiless like @extern but references
+     |                                                   ^^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:1642:6
+     |
+1642 |      (or alone for a void function: [@f() fails io:]) *)
+     |      ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:2049:35
+     |
+2049 |             last token is the type, second-last is as/to. *)
+     |                                   ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:2132:41
+     |
+2132 |                 (* unary-looking use of a binary op name: treat as assign-like op with zero *)
+     |                                         ^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:2405:7
+     |
+2405 |    a #def name (gate hit) also falls back, since fold_defs would
+     |       ^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread1/flattener.rt:2604:22
+     |
+2604 | (* Primitive type by slice dispatch: the common [as u64] /
+     |                      ^^^^^
+
+found 21 errors
+
+rc= 1

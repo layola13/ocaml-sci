@@ -1,0 +1,155 @@
+// sart thread6/8 interp -- minimal rattle subset probe.
+// Source: sart-wt/sart/thread6/interp.rt (OCaml verbatim, 34219 lines)
+// Extracted: type tvalue (42-48), null_ptr, mask_for_bits,
+// sign_extend, to_int64, to_float, is_null (829-880 approx),
+// and the integer/float core of eval_op (1224-...) with
+// target_ty/lhs_ty collapsed to (width_bits, unsigned_lhs).
+// Adaptations: OCaml int -> i64, float -> f64, string -> String,
+// recursive VFallible payload -> Box<Tvalue>, Panic_exn(100,div0)
+// -> None return (no exceptions in rattle), Option.get b -> b param.
+
+#[derive(Drop)]
+enum Tvalue {
+    VInt(i64),
+    VFloat(f64),
+    VPtr(i64, i64),
+    VFn(String),
+    VFallible(i64, Box<Tvalue>),
+    VVoid,
+}
+
+fn mask_for_bits(bits: i64, v: i64) -> i64 {
+    if bits >= 64 { v }
+    else if bits <= 0 { 0 }
+    else { v & ((1i64 << bits) - 1) }
+}
+
+fn sign_extend(bits: i64, v: i64) -> i64 {
+    if bits >= 64 || bits <= 0 { v }
+    else {
+        let shift: i64 = 64 - bits;
+        (v << shift) >> shift
+    }
+}
+
+fn to_int64(v: &Tvalue) -> i64 {
+    match v {
+        Tvalue::VInt(n) => *n,
+        Tvalue::VFloat(f) => f.to_bits() as i64,
+        // encode (block, offset): block 0 is null, real blocks non-zero
+        Tvalue::VPtr(b, o) => *o + (*b << 40),
+        Tvalue::VFn(_) => 0,
+        Tvalue::VFallible(_, inner) => to_int64(inner),
+        Tvalue::VVoid => 0,
+    }
+}
+
+fn to_float(v: &Tvalue) -> f64 {
+    match v {
+        Tvalue::VFloat(f) => *f,
+        // VInt reaching a float operand is a boxed f64 bit pattern
+        Tvalue::VInt(n) => f64::from_bits(*n as u64),
+        _ => f64::from_bits(to_int64(v) as u64),
+    }
+}
+
+fn is_null(v: &Tvalue) -> bool {
+    match v {
+        Tvalue::VInt(n) => *n == 0,
+        Tvalue::VPtr(0, _) => true,
+        Tvalue::VPtr(_, _) => false,
+        // -0.0 bit pattern is not null (ASM slot cmp)
+        Tvalue::VFloat(f) => f.to_bits() == 0,
+        Tvalue::VVoid => true,
+        Tvalue::VFn(_) => false,
+        Tvalue::VFallible(_, inner) => is_null(inner),
+    }
+}
+
+// eval_op core: op codes 0=add 1=sub 2=mul 3=sdiv 4=udiv 5=srem
+// 6=urem 7=neg 8=and 9=or 10=xor 11=shl 12=lshr 13=ashr 14=not
+// 15=eq 16=ne 17=slt 18=ult 19=fadd 20=fmul 21=fneg 22=trunc/sext
+// Returns None where OCaml raises Panic_exn (100, "division by zero").
+fn eval_op(op: i64, a: &Tvalue, b: &Tvalue, width_bits: i64, unsigned_lhs: bool) -> Option<Tvalue> {
+    let iv_a: i64 = to_int64(a);
+    let iv_b: i64 = to_int64(b);
+    let trunc = |v: i64| mask_for_bits(width_bits, v);
+    match op {
+        0 => match a {
+            Tvalue::VPtr(blk, off) => Some(Tvalue::VPtr(*blk, *off + iv_b)),
+            _ => Some(Tvalue::VInt(trunc(iv_a.wrapping_add(iv_b)))),
+        },
+        1 => match a {
+            Tvalue::VPtr(blk, off) => Some(Tvalue::VPtr(*blk, *off - iv_b)),
+            _ => Some(Tvalue::VInt(trunc(iv_a.wrapping_sub(iv_b)))),
+        },
+        2 => Some(Tvalue::VInt(trunc(iv_a.wrapping_mul(iv_b)))),
+        3 => if iv_b == 0 { None } else { Some(Tvalue::VInt(trunc(iv_a / iv_b))) },
+        4 => if iv_b == 0 { None } else { Some(Tvalue::VInt(trunc(((iv_a as u64) / (iv_b as u64)) as i64))) },
+        5 => if iv_b == 0 { None } else { Some(Tvalue::VInt(trunc(iv_a % iv_b))) },
+        6 => if iv_b == 0 { None } else { Some(Tvalue::VInt(trunc(((iv_a as u64) % (iv_b as u64)) as i64))) },
+        7 => Some(Tvalue::VInt(trunc(iv_a.wrapping_neg()))),
+        8 => Some(Tvalue::VInt(trunc(iv_a & iv_b))),
+        9 => Some(Tvalue::VInt(trunc(iv_a | iv_b))),
+        10 => Some(Tvalue::VInt(trunc(iv_a ^ iv_b))),
+        11 => Some(Tvalue::VInt(trunc(iv_a << (iv_b & 63)))),
+        12 => Some(Tvalue::VInt(((mask_for_bits(width_bits, iv_a) as u64) >> (iv_b & 63)) as i64)),
+        13 => if unsigned_lhs {
+            Some(Tvalue::VInt(((mask_for_bits(width_bits, iv_a) as u64) >> (iv_b & 63)) as i64))
+        } else {
+            Some(Tvalue::VInt(trunc(iv_a >> (iv_b & 63))))
+        },
+        14 => Some(Tvalue::VInt(trunc(!iv_a))),
+        15 => Some(Tvalue::VInt(if iv_a == iv_b { 1 } else { 0 })),
+        16 => Some(Tvalue::VInt(if iv_a != iv_b { 1 } else { 0 })),
+        17 => Some(Tvalue::VInt(if iv_a < iv_b { 1 } else { 0 })),
+        18 => Some(Tvalue::VInt(if (iv_a as u64) < (iv_b as u64) { 1 } else { 0 })),
+        19 => Some(Tvalue::VFloat(to_float(a) + to_float(b))),
+        20 => Some(Tvalue::VFloat(to_float(a) * to_float(b))),
+        21 => Some(Tvalue::VFloat(-to_float(a))),
+        22 => Some(Tvalue::VInt(sign_extend(width_bits, mask_for_bits(width_bits, iv_a)))),
+        _ => None,
+    }
+}
+
+fn check(cond: bool, acc: &mut i64) {
+    if cond { *acc += 1; }
+}
+
+fn main() -> u8 {
+    let mut ok: i64 = 0;
+    let null_ptr = Tvalue::VPtr(0, 0);
+    check(is_null(&null_ptr), &mut ok);
+    check(!is_null(&Tvalue::VPtr(3, 0)), &mut ok);
+    check(is_null(&Tvalue::VInt(0)), &mut ok);
+    check(!is_null(&Tvalue::VFloat(-0.0)), &mut ok);
+    check(is_null(&Tvalue::VVoid), &mut ok);
+    check(!is_null(&Tvalue::VFn(String::from("f"))), &mut ok);
+    check(to_int64(&Tvalue::VPtr(2, 16)) == 16 + (2i64 << 40), &mut ok);
+    check(to_int64(&Tvalue::VFallible(7, Box::new(Tvalue::VInt(41)))) == 41, &mut ok);
+    check(mask_for_bits(8, 0x1ff) == 0xff, &mut ok);
+    check(sign_extend(8, 0x80) == -128, &mut ok);
+    check(to_float(&Tvalue::VInt(0x3ff0000000000000i64)) == 1.0, &mut ok);
+    // eval_op: add truncates to width, ptr add keeps block, div0 -> None
+    match eval_op(0, &Tvalue::VInt(200), &Tvalue::VInt(100), 8, false) {
+        Some(Tvalue::VInt(n)) => check(n == 44, &mut ok),
+        _ => {}
+    }
+    match eval_op(0, &Tvalue::VPtr(5, 8), &Tvalue::VInt(24), 64, false) {
+        Some(Tvalue::VPtr(blk, off)) => check(blk == 5 && off == 32, &mut ok),
+        _ => {}
+    }
+    match eval_op(3, &Tvalue::VInt(1), &Tvalue::VInt(0), 64, false) {
+        None => check(true, &mut ok),
+        _ => {}
+    }
+    match eval_op(19, &Tvalue::VFloat(1.5), &Tvalue::VFloat(2.25), 64, false) {
+        Some(Tvalue::VFloat(f)) => check(f == 3.75, &mut ok),
+        _ => {}
+    }
+    match eval_op(22, &Tvalue::VInt(0x80), &Tvalue::VVoid, 8, false) {
+        Some(Tvalue::VInt(n)) => check(n == -128, &mut ok),
+        _ => {}
+    }
+    if ok == 16 { 42 } else { ok as u8 }
+}

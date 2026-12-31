@@ -1,0 +1,55 @@
+error: expected an item
+ --> chunk.rt:1:19
+  |
+1 |                   | Error code -> VInt (Int64.of_int code)
+  |                   ^
+
+error: expected `;`
+    --> chunk.rt:1128:59
+     |
+1128 |           (* sci truncates index/named to u32 before use *)
+     |                                                           ^
+
+error: expected a name
+    --> chunk.rt:1684:51
+     |
+1684 |                                 lor (1 lsl (i mod 8)))))
+     |                                                   ^
+
+error: expected a name
+    --> chunk.rt:2476:62
+     |
+2476 |                         lxor Char.code buf.[hdr - 4 + (i mod 4)]))
+     |                                                              ^
+
+error: expected a name
+    --> chunk.rt:3209:62
+     |
+3209 |         if to_int64 (need 0) = 0L || blen64 < 0L || blen mod 6 <> 0
+     |                                                              ^
+
+error: expected a name
+    --> chunk.rt:3287:28
+     |
+3287 |                || flen mod 6 <> 0 || fs + 9 + flen > ilen
+     |                            ^
+
+error: expected a name
+    --> chunk.rt:3525:58
+     |
+3525 |                               lxor Char.code mask.[i mod 4]))
+     |                                                          ^
+
+error: expected a name
+    --> chunk.rt:3560:57
+     |
+3560 |                              lxor Char.code mask.[i mod 4]))
+     |                                                         ^
+
+error: expected a name
+    --> chunk.rt:3664:58
+     |
+3664 |                               lxor Char.code mask.[i mod 4]))
+     |                                                          ^
+
+found 9 errors

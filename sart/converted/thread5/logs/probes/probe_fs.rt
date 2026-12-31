@@ -1,0 +1,2 @@
+
+fn main()->u8{match std::fs::read_to_string("src/probe_fs.rt"){Ok(s)=>(s.len()&255) as u8,Err(_)=>1}}

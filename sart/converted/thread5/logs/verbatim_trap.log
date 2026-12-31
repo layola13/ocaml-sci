@@ -1,0 +1,19 @@
+error: expected an item
+ --> logs/verbatim_trap.rt:7:1
+  |
+7 | (* Trap taxonomy: names and numeric codes are copied 1:1 from
+  | ^
+
+error: expected a type
+  --> logs/verbatim_trap.rt:12:3
+   |
+12 |   | Forbidden_syntax
+   |   ^
+
+error: expected a type
+   --> logs/verbatim_trap.rt:333:15
+    |
+333 | type report = {
+    |               ^
+
+found 3 errors

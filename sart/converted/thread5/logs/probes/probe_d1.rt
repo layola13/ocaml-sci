@@ -1,0 +1,5 @@
+
+#[derive(Drop)]
+struct S{pub a:i64,pub b:Option<String>}
+
+fn main()->u8{let s=S{a:42,b:Some(String::from("x"))};(s.a&255) as u8}

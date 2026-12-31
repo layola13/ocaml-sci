@@ -1,0 +1,2 @@
+
+fn main()->u8{match std::fs::read_to_string("/home/hatch/workspace/bear-ocaml/sart-compile-20261231/thread5/src/probe_fs.rt"){Ok(s)=>(s.len()&255) as u8,Err(_)=>1}}

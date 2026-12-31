@@ -1,0 +1,90 @@
+
+pub mod layout {
+    use crate::sa_types::{self, PrimType};
+    use crate::trap;
+    use crate::util;
+
+    pub fn align_of(target_bits: i64, t: PrimType) -> i64 { match t {
+        PrimType::I1 | PrimType::I8 | PrimType::U8 => 1,
+        PrimType::I16 | PrimType::U16 => 2,
+        PrimType::I32 | PrimType::U32 | PrimType::F32 => 4,
+        PrimType::I64 | PrimType::U64 | PrimType::F64 | PrimType::Blob_handle => 8,
+        PrimType::Ptr => if target_bits == 32 { 4 } else { 8 },
+        PrimType::V128 => 16,
+        PrimType::Void => 1 } }
+
+    pub fn size_of(t: PrimType) -> i64 { sa_types::prim_type_bytes(t) }
+    pub fn align_up(n: i64, a: i64) -> i64 { ((n + a - 1) / a) * a }
+
+    // Returns (fields with offsets, total size, struct alignment);
+    // each field entry is (name, offset, size, align).
+    // OCaml ref offset/max_align -> explicit let mut (default immutable else).
+    pub fn layout(target_bits: i64, fields: &Vec<(String, PrimType)>)
+        -> (Vec<(String, i64, i64, i64)>, i64, i64) {
+        let mut offset: i64 = 0;
+        let mut max_align: i64 = 1;
+        let mut laid: Vec<(String, i64, i64, i64)> = Vec::new();
+        let mut i: usize = 0;
+        while i < fields.len() {
+            let ty = fields[i].1;
+            let al = align_of(target_bits, ty);
+            if al > max_align { max_align = al; }
+            offset = align_up(offset, al);
+            let off = offset;
+            offset = off + size_of(ty);
+            laid.push((fields[i].0.clone(), off, size_of(ty), al));
+            i += 1; }
+        let total = align_up(offset, max_align);
+        (laid, total, max_align) }
+
+    // OCaml raises Trap_exn; rattle port returns Err(Report) so callers
+    // can test it (raise_report still available in trap module).
+    pub fn parse_fields(s: &str) -> Result<Vec<(String, PrimType)>, trap::Report> {
+        let s = s.trim();
+        let mut out: Vec<(String, PrimType)> = Vec::new();
+        if s.is_empty() { return Ok(out); }
+        let parts = util::split_on_char(b',', s);
+        let mut i: usize = 0;
+        while i < parts.len() {
+            let part = parts[i].trim();
+            let (nm0, ty_opt) = util::split_once_outside_quotes(part, b':');
+            match ty_opt {
+                Some(ty0) => {
+                    let nm = nm0.trim();
+                    let ty = ty0.trim();
+                    match sa_types::parse_nominal_type(ty) {
+                        Ok((t, _nominal)) => out.push((String::from(nm), t)),
+                        Err(_) => return Err(trap::make(
+                            trap::Trap::Unsupported_type,
+                            &format!("unknown layout field type '{}'", ty))) }
+                }
+                None => return Err(trap::make(
+                    trap::Trap::Unsupported_type,
+                    &format!("layout field must be name:type, got '{}'", part))) }
+            i += 1; }
+        Ok(out) }
+
+    pub fn render_text(name: &str, target_bits: i64,
+                       fields: &Vec<(String, PrimType)>) -> String {
+        let (laid, total, _align) = layout(target_bits, fields);
+        let mut b = String::new(); // OCaml Buffer -> let mut String
+        b.push_str(&format!("#def {}_SIZE = {}\n", name, total));
+        let mut i: usize = 0;
+        while i < laid.len() {
+            b.push_str(&format!("#def {}_{} = +{}\n", name, laid[i].0, laid[i].1));
+            i += 1; }
+        b }
+
+    pub fn render_json(name: &str, target_bits: i64,
+                       fields: &Vec<(String, PrimType)>) -> String {
+        let (laid, total, align) = layout(target_bits, fields);
+        let mut parts: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < laid.len() {
+            parts.push(format!(
+                "{{\"name\":\"{}\",\"offset\":{},\"size\":{},\"align\":{}}}",
+                trap::json_escape(&laid[i].0), laid[i].1, laid[i].2, laid[i].3));
+            i += 1; }
+        format!("{{\"name\":\"{}\",\"size\":{},\"align\":{},\"target_bits\":{},\"fields\":[{}]}}",
+            trap::json_escape(name), total, align, target_bits, parts.join(", ")) }
+}

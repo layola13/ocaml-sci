@@ -1,0 +1,113 @@
+
+// Probe: exit 42 = all checks pass; else exit = failure count.
+fn main() -> u8 {
+    let mut fails: i64 = 0;
+    let mut idx: i64 = 0;
+    let mut check = |ok: bool| { idx += 1; if !ok { fails += 1; println!("FAIL check {}", idx); } };
+
+    // sa_types
+    check(sa_types::prim_type_tag(sa_types::PrimType::Ptr) == 12);
+    check(sa_types::prim_type_of_tag(14) == Some(sa_types::PrimType::V128));
+    check(sa_types::prim_type_of_tag(99) == None);
+    check(sa_types::prim_type_name(sa_types::PrimType::Blob_handle) == "blob_handle");
+    check(sa_types::parse_prim_type(" string ") == Some(sa_types::PrimType::Ptr));
+    check(sa_types::parse_prim_type("bool") == Some(sa_types::PrimType::I1));
+    check(sa_types::prim_type_bytes(sa_types::PrimType::Void) == 1);
+    check(sa_types::prim_type_bytes(sa_types::PrimType::V128) == 16);
+    check(sa_types::is_scalar(sa_types::PrimType::F64) && !sa_types::is_scalar(sa_types::PrimType::Ptr));
+    check(sa_types::is_integer(sa_types::PrimType::U8) && sa_types::is_float(sa_types::PrimType::F32));
+    match sa_types::parse_nominal_type("Fd(i32)") {
+        Ok((t, Some(nm))) => check(t == sa_types::PrimType::I32 && nm == "Fd"),
+        _ => check(false) }
+    match sa_types::parse_nominal_type("9x(i32)") { Err(_) => {}, Ok(_) => check(false) }
+    let (cap, rest) = sa_types::parse_cap_prefix("& ptr");
+    check(cap == sa_types::Cap::Borrow && rest == "ptr" && sa_types::cap_text(cap) == "&");
+    check(sa_types::func_kind_prefix(sa_types::FuncKind::External) == "@extern ");
+    check(sa_types::parse_ordering("seq_cst") == Some(sa_types::AtomicOrdering::Seq_cst));
+    check(sa_types::parse_rmw_op("smax") == Some(sa_types::AtomicRmwOp::Rmw_max));
+
+    // util
+    let mut xs: Vec<i64> = Vec::new(); xs.push(1); xs.push(2); xs.push(3);
+    let ys = util::map(&|x: &i64| *x + 10, &xs);
+    check(ys.len() == 3 && ys[2] == 13);
+    let zs = util::filter(&|x: &i64| *x > 1, &xs);
+    check(zs.len() == 2 && zs[0] == 2);
+    let ws = util::mapi(&|i: i64, x: &i64| i + *x, &xs);
+    check(ws[2] == 5);
+    check(util::starts_with("hello", "he") && util::ends_with("hello", "lo"));
+    let p = util::split_on_char(b',', "a,,c");
+    check(p.len() == 3 && p[1] == "" && p[2] == "c");
+    check(util::split_on_char(b',', "").len() == 1);
+    let w = util::split_ws("  a\tb  c ");
+    check(w.len() == 3 && w[1] == "b");
+    check(util::first_word("  word rest") == "word" && util::first_word("   ") == "");
+    check(util::contains("abcdef", "cd") && !util::contains("abcdef", "ce"));
+    let (before, after) = util::split_once_outside_quotes("a:\"x:y\":z", b':');
+    check(before == "a" && after == Some(String::from("\"x:y\":z")));
+    let tl = util::split_top_level("f(a,b),c", b',');
+    check(tl.len() == 2 && tl[0] == "f(a,b)");
+    let tt = util::split_top_level_trimmed(" a , f(b, c) ", b',');
+    check(tt.len() == 2 && tt[0] == "a" && tt[1] == "f(b, c)");
+    check(util::sub_trimmed("xx  hi  yy", 2, 8) == "hi");
+    check(util::strip_comment("code // note") == "code ");
+    check(util::strip_comment_trim("  code // note ") == "code");
+    check(util::strip_comment_trim("  \"a//b\" // note") == "\"a//b\"");
+    check(util::trim_fast(" hi ") == "hi" && util::trim(" hi ") == "hi");
+    check(util::drop(1, &xs)[0] == 2 && util::take(2, &xs).len() == 2);
+    check(util::is_ident("_a1") && !util::is_ident("1a") && util::is_ident_range("x abc y", 2, 5));
+    check(util::max_source_bytes() > 0);
+    let cc = util::concat_map(&|x: &i64| { let mut v: Vec<i64> = Vec::new(); v.push(*x); v.push(*x); v }, &xs);
+    check(cc.len() == 6 && cc[5] == 3);
+    check(util::append(&xs, &ys).len() == 6);
+    let mut xss: Vec<Vec<i64>> = Vec::new(); xss.push(xs.clone()); xss.push(ys.clone());
+    check(util::concat(&xss).len() == 6);
+
+    // trap
+    check(trap::all().len() == 63);
+    check(trap::name(trap::Trap::Arena_oom) == "ArenaOOM" && trap::code(trap::Trap::Arena_oom) == 1017);
+    check(trap::code(trap::Trap::Transfer_into_immutable) == 1062);
+    check(trap::code(trap::Trap::Fn_size_limit_exceeded) == 1063);
+    check(trap::of_name("MemoryLeak") == Some(trap::Trap::Memory_leak));
+    check(trap::of_name("Nope") == None);
+    check(util::contains(&trap::explain(trap::Trap::Memory_leak), "MemoryLeak (SA-1012):"));
+    check(util::contains(&trap::explain(trap::Trap::Db_blob_arena_oom), "errorcode.md"));
+    check(trap::json_escape("a\"b\n") == "a\\\"b\\n");
+    let mut r = trap::make(trap::Trap::Arena_oom, "boom");
+    r.source_line = 7; r.register = Some(String::from("r1"));
+    check(util::contains(&trap::trap_json(&r), "\"code\":1017"));
+    check(util::contains(&trap::trap_json(&r), "\"register\":\"r1\""));
+    check(util::contains(&trap::trap_human(&r), "error[ArenaOOM-1017]: <line 7>: boom [r1]"));
+
+    // capability
+    check(capability::mask_name(capability::MASK_IMMUTABLE) == "Immutable");
+    check(capability::mask_name(0x101) == "Composite");
+    match capability::lookup(0x101, capability::CapOp::Op_transfer_own) {
+        Some(t) => check(!t.legal && t.trap == Some(trap::Trap::Transfer_into_immutable)),
+        None => check(false) }
+    match capability::lookup(0x01, capability::CapOp::Op_borrow_mut) {
+        Some(t) => check(t.legal && t.new_mask == 0x04),
+        None => check(false) }
+    check(capability::truth_table().len() == 20);
+
+    // layout
+    let fields = match layout::parse_fields("a:i8, b:i64, c:i32") {
+        Ok(f) => f, Err(_) => Vec::new() };
+    check(fields.len() == 3);
+    let (laid, total, align) = layout::layout(64, &fields);
+    check(laid[0].1 == 0 && laid[1].1 == 8 && laid[2].1 == 16 && total == 24 && align == 8);
+    let f32 = match layout::parse_fields("p:ptr, x:i8") { Ok(f) => f, Err(_) => Vec::new() };
+    let (laid32, total32, align32) = layout::layout(32, &f32);
+    // source quirk preserved: size_of ignores target_bits (ptr=8B even on 32-bit), only align drops to 4
+    check(laid32[1].1 == 8 && total32 == 12 && align32 == 4);
+    check(util::contains(&layout::render_text("S", 64, &fields), "#def S_b = +8"));
+    check(util::contains(&layout::render_json("S", 64, &fields), "\"size\":24"));
+    match layout::parse_fields("a:nope") {
+        Err(rep) => check(rep.trap == trap::Trap::Unsupported_type),
+        Ok(_) => check(false) }
+    match layout::parse_fields("justname") {
+        Err(rep) => check(util::contains(&rep.message, "name:type")),
+        Ok(_) => check(false) }
+    check(layout::align_of(64, sa_types::PrimType::V128) == 16);
+
+    if fails == 0 { 42 } else { (fails & 255) as u8 }
+}

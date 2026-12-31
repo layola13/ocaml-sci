@@ -1,0 +1,3 @@
+
+fn f()->(Vec<String>,i64,i64){let mut v:Vec<String>=Vec::new();v.push(String::from("a"));(v,16,8)}
+fn main()->u8{let (v,t,a)=f();((t+a+v.len() as i64)&255) as u8}

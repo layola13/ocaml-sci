@@ -1,0 +1,7 @@
+error: nothing named `String` is in scope
+  --> probe.rt:15:9
+   |
+15 |     VFn(String),
+   |         ^^^^^^
+
+found 1 error

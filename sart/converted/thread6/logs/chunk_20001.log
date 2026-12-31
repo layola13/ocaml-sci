@@ -1,0 +1,25 @@
+error: expected an item
+ --> chunk.rt:1:10
+  |
+1 |          64KiB and grows on touch via check_bounds.  Reserves past
+  |          ^^^^^
+
+error: expected `)`
+   --> chunk.rt:647:25
+    |
+647 |          space (termios 36B / winsize 8B / int), int-arg requests
+    |                         ^^^
+
+error: expected a name
+    --> chunk.rt:2833:71
+     |
+2833 |            Char.chr (Char.code payload.[i] lxor Char.code mask.[i mod 4])) in
+     |                                                                       ^
+
+error: expected a name
+    --> chunk.rt:2886:87
+     |
+2886 |                     (Char.chr (Char.code payload.[i] lxor Char.code mask_bytes.[i mod 4]))
+     |                                                                                       ^
+
+found 4 errors

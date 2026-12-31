@@ -1,0 +1,19 @@
+error: expected an item
+ --> chunk.rt:1:25
+  |
+1 |                         (VInt (Int64.of_int (String.length text)));
+  |                         ^
+
+error: expected a name
+   --> chunk.rt:211:52
+    |
+211 |                         lxor Char.code mask.[i mod 4]))
+    |                                                    ^
+
+error: expected a name
+   --> chunk.rt:521:21
+    |
+521 |              let fn = bytes_of_ptr it (need 3) flen in
+    |                     ^
+
+found 3 errors

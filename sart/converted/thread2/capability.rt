@@ -1,0 +1,111 @@
+// capability.rt -- full rattle transcription of sart thread2 capability.rt
+// (OCaml capability.ml, 80 lines). Default immutable: all bindings are
+// const/immutable; no mut needed (source has ref=0 mutable=0 :=0).
+// CapabilityMask bits and canonical transition truth table; mask is u16
+// in source contract, carried as i64 here (values unchanged).
+// Trap: only the 6 variants capability references are declared here;
+// the full Trap type belongs to another thread's module.
+
+pub const MASK_UNINITIALIZED: i64 = 0x0000;
+pub const MASK_ACTIVE: i64 = 0x0001;
+pub const MASK_LOCKED_READ: i64 = 0x0002;
+pub const MASK_LOCKED_MUT: i64 = 0x0004;
+pub const MASK_CONSUMED: i64 = 0x0008;
+pub const MASK_BORROW_VIEW: i64 = 0x0010;
+pub const MASK_FFI_BORROW: i64 = 0x0020;
+pub const MASK_UNTRACKED: i64 = 0x0040;
+pub const MASK_FALLIBLE: i64 = 0x0080;
+pub const MASK_IMMUTABLE: i64 = 0x0100;
+pub const MASK_INTERIOR_PTR: i64 = 0x0200;
+pub const MASK_OWNS_CHILDREN: i64 = 0x0400;
+
+pub fn mask_name(m: i64) -> &'static str {
+    match m {
+        0x0000 => "Uninitialized",
+        0x0001 => "Active",
+        0x0002 => "Locked_Read",
+        0x0004 => "Locked_Mut",
+        0x0008 => "Consumed",
+        0x0010 => "BorrowView",
+        0x0020 => "FfiBorrow",
+        0x0040 => "Untracked",
+        0x0080 => "Fallible",
+        0x0100 => "Immutable",
+        0x0200 => "InteriorPtr",
+        0x0400 => "OwnsChildren",
+        _ => "Composite",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CapOp {
+    OpAlloc,
+    OpBorrowRead,
+    OpBorrowMut,
+    OpBorrowReadAgain,
+    OpMove,
+    OpReleaseBorrow,
+    OpReleaseOwn,
+    OpFfiRawCast,
+    OpFfiAssumeSafe,
+    OpFfiAssumeBorrow,
+    OpTransferOwn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Trap {
+    ReadWriteConflict,
+    BorrowConflict,
+    DoubleMutableBorrow,
+    UseAfterMove,
+    TransferIntoBorrow,
+    TransferIntoImmutable,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Transition {
+    pub prev_mask: i64,
+    pub op: CapOp,
+    pub legal: bool,
+    pub new_mask: i64,
+    pub trap: Option<Trap>,
+}
+
+const fn tr(prev_mask: i64, op: CapOp, legal: bool, new_mask: i64, trap: Option<Trap>) -> Transition {
+    Transition { prev_mask, op, legal, new_mask, trap }
+}
+
+pub const TRUTH_TABLE: [Transition; 20] = [
+    tr(0x00, CapOp::OpAlloc, true, 0x01, None),
+    tr(0x01, CapOp::OpBorrowRead, true, 0x02, None),
+    tr(0x01, CapOp::OpBorrowMut, true, 0x04, None),
+    tr(0x02, CapOp::OpBorrowReadAgain, true, 0x02, None),
+    tr(0x02, CapOp::OpBorrowMut, false, 0x00, Some(Trap::ReadWriteConflict)),
+    tr(0x04, CapOp::OpBorrowRead, false, 0x00, Some(Trap::BorrowConflict)),
+    tr(0x04, CapOp::OpBorrowMut, false, 0x00, Some(Trap::DoubleMutableBorrow)),
+    tr(0x04, CapOp::OpMove, false, 0x00, Some(Trap::BorrowConflict)),
+    tr(0x01, CapOp::OpMove, true, 0x08, None),
+    tr(0x08, CapOp::OpAlloc, false, 0x00, Some(Trap::UseAfterMove)),
+    tr(0x11, CapOp::OpReleaseBorrow, true, 0x01, None),
+    tr(0x01, CapOp::OpReleaseOwn, true, 0x08, None),
+    tr(0x40, CapOp::OpFfiRawCast, true, 0x40, None),
+    tr(0x40, CapOp::OpFfiAssumeSafe, true, 0x01, None),
+    tr(0x40, CapOp::OpFfiAssumeBorrow, true, 0x33, None),
+    tr(0x100, CapOp::OpAlloc, true, 0x100, None),
+    tr(0x200, CapOp::OpMove, true, 0x200, None),
+    tr(0x01, CapOp::OpTransferOwn, true, 0x08, None),
+    tr(0x10, CapOp::OpTransferOwn, false, 0x00, Some(Trap::TransferIntoBorrow)),
+    tr(0x101, CapOp::OpTransferOwn, false, 0x00, Some(Trap::TransferIntoImmutable)),
+];
+
+pub fn lookup(prev: i64, op: CapOp) -> Option<Transition> {
+    let mut i: usize = 0;
+    while i < TRUTH_TABLE.len() {
+        let t = TRUTH_TABLE[i];
+        if t.prev_mask == prev && t.op == op {
+            return Some(t);
+        }
+        i += 1;
+    }
+    None
+}

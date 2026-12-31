@@ -1,0 +1,601 @@
+error: expected an item
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:18:1
+   |
+18 | (* x86-64 GNU assembler emitter ([sa build-asm] equivalent).
+   | ^
+
+error: expected a name
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:27:27
+   |
+27 |    - the heap is a static 256 MiB .bss arena (SA_HEAP_BYTES, the
+   |                           ^^^
+
+error: expected a string
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:36:65
+   |
+36 |      sys_print, sys_exit, sys_argc, sys_argv); any other extern gets
+   |                                                                 ^^^^
+
+error: expected `;`
+  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:89:24
+   |
+89 | type emit_mode = Whole | Object | Runtime
+   |                        ^
+
+error: expected a string
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:142:16
+    |
+142 |    (an [@extern] prototype for a function another crate
+    |                ^
+
+error: expected a name
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:244:17
+    |
+244 |    inferred type, definition / value-use / Br-cond counts and the
+    |                 ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:283:3
+    |
+283 |   | Text of Buffer.t
+    |   ^
+
+error: expected a type
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:311:14
+    |
+311 | type fnctx = {
+    |              ^
+
+error: expected `:`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:369:30
+    |
+369 |    Every non-vtable const is emitted under a content-hash symbol
+    |                              ^^^^^^^
+
+error: expected `:`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:372:49
+    |
+372 |    any function is emitted; maps the const name to that symbol. *)
+    |                                                 ^^
+
+error: expected a name
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:433:50
+    |
+433 |     Bytes.set b (pos - 1) (Char.chr (48 - (m mod 10)));
+    |                                                  ^^
+
+error: expected `;`
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:618:55
+    |
+618 |    its authoritative slot on first read, then use the pin.  The
+    |                                                       ^^^
+
+error: expected a name
+   --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:649:65
+    |
+649 | (* fused mov prefix/suffix for the finite reg set load/store use:
+    |                                                                 ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1166:64
+     |
+1166 |                  Sign-extending the low k bits is wrong: 3 mod 4
+     |                                                                ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1186:51
+     |
+1186 |                 (* rcx is sign mask here; use rdx for the wide mask *)
+     |                                                   ^^^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1205:60
+     |
+1205 |                  INT64_MIN % -1 = 0, but bare idiv raises #DE there.
+     |                                                            ^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1568:45
+     |
+1568 |       let pad = if ctx.dynamic && extra mod 2 = 1 then 8 else 0 in
+     |                                             ^
+
+error: expected a string
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1610:33
+     |
+1610 |      exemption: a nested extern template may clobber a
+     |                                 ^^^^^^^^
+
+error: expected a string
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1652:4
+     |
+1652 |    call while emission flushed nothing: at the next label
+     |    ^^^^
+
+error: expected `(`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1763:28
+     |
+1763 |    / loop / small-fn counts) so the retained fraction is
+     |                            ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1881:14
+     |
+1881 |       addv fn; List.iter (fun a -> addv a.aval) args
+     |              ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1902:30
+     |
+1902 | (* Approximate next-use scan for lazy pin reload: within a short
+     |                              ^^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:1937:13
+     |
+1937 |        rv fn; List.iter (fun a -> rv a.aval) args
+     |             ^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:2641:53
+     |
+2641 |        definition and copy.  Turns s2 = add s, i; s#m2r = s2 into
+     |                                                     ^^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:2650:45
+     |
+2650 |        in between: substitute src at the use, drop the copy.
+     |                                             ^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:2651:50
+     |
+2651 |        Turns s = s#m2r; .. = add s, i into add s#m2r, i.
+     |                                                  ^^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:2840:54
+     |
+2840 |                is this assign reaches exactly one use, src is not
+     |                                                      ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:2903:18
+     |
+2903 |    one-use temps that each spill to a frame slot.  Candidates:
+     |                  ^^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:2908:41
+     |
+2908 |    semantics and prescan type inference still sees each
+     |                                         ^^^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3010:55
+     |
+3010 |                    if end_ <= di then begin (* use at the defining instruction reads before the write *)
+     |                                                       ^^^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3193:17
+     |
+3193 |    a variable x#m2r, but every frontend load of the slot is
+     |                 ^^^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3244:27
+     |
+3244 |           (* store copy x#m2r = src: later src reads may use
+     |                           ^^^
+
+error: expected `[`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3599:17
+     |
+3599 |      i2 = add i#m2r, 1 / i#m2r = i2 chains coalesce renames
+     |                 ^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3708:41
+     |
+3708 |   (* Definition counts, value-use counts, Br-cond use counts,
+     |                                         ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3719:53
+     |
+3719 |   (* Pin loop-weight (komodo startup): a use inside a loop runs
+     |                                                     ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3722:31
+     |
+3722 |      jump]; depth 1 use bonus +7 (weight x8), depth 2+ +31
+     |                               ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3789:38
+     |
+3789 |   (* cold6: fused count+type prescan reuses the def probe's
+     |                                      ^^^^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3793:13
+     |
+3793 |   let use r =
+     |             ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3798:38
+     |
+3798 |   let usev = function Reg r -> use r | _ -> () in
+     |                                      ^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3831:57
+     |
+3831 |   (* only inline-expanded callers carry type hints; the record is
+     |                                                         ^^^^^^
+
+error: expected `:`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3837:39
+     |
+3837 |   (* Per-function callee/const caches (compile perf): prescan type
+     |                                       ^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3931:52
+     |
+3931 |          let di = bump_def_info dst in use base; di.ty <- ty
+     |                                                    ^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3934:25
+     |
+3934 |          use base; usev value;
+     |                         ^^^^^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3938:12
+     |
+3938 |          di.ty <- (if const_label_opt src <> None then Ptr
+     |            ^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3963:55
+     |
+3963 |          let di = bump_def_info dst in use base; usev off; di.ty <- Ptr
+     |                                                       ^^^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3966:12
+     |
+3966 |          di.ty <-
+     |            ^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3974:51
+     |
+3974 |          let di = bump_def_info dst in use src; di.ty <- Ptr
+     |                                                   ^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3981:25
+     |
+3981 |          use base; usev expected; usev new_value;
+     |                         ^^^^^^^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:3999:17
+     |
+3999 |          usev fn; List.iter (fun a -> usev a.aval) args
+     |                 ^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4001:25
+     |
+4001 |          use base; usev value
+     |                         ^^^^^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4004:22
+     |
+4004 |          mark_target null_label;
+     |                      ^^^^^^^^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4007:6
+     |
+4007 |      | Return (Some v) -> usev v
+     |      ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4012:6
+     |
+4012 |      | Memcpy { dst; src; n; _ } | Memmove { dst; src; n; _ } ->
+     |      ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4016:6
+     |
+4016 |      | Br { cond; then_label; else_label } ->
+     |      ^
+
+error: expected another token
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4021:55
+     |
+4021 |      | Assert_pred { reg; bound; _ } -> use reg; usev bound
+     |                                                       ^^^^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4056:20
+     |
+4056 |                type.  A u8 load shifted left holds 9 bits; tagging
+     |                    ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4164:62
+     |
+4164 |          (text-order first occurrence < call < last value use;
+     |                                                              ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4271:13
+     |
+4271 |          rax/rcx/rdi/rsi/r8), so the fifth pin is not leaf-only:
+     |             ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4602:27
+     |
+4602 |   if List.length pins mod 2 = 1 then emit ctx "    push rax";
+     |                           ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4620:102
+     |
+4620 |          emit_imm_sfx ctx "    mov rax, [rbp + " (16 + 8 * (List.length pins + (List.length pins mod 2)) + (i - 6) * 8) "]";
+     |                                                                                                      ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4627:6
+     |
+4627 |      when it is the register's sole Br: fusion leaves the slot
+     |      ^^^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4753:53
+     |
+4753 |      to a ptr with exactly one later Load/Store use in the same
+     |                                                     ^^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:4914:41
+     |
+4914 |        (defs=uses=occurrences, no br use) because no temp slot
+     |                                         ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:5114:29
+     |
+5114 |          (no type annotation) / br t -> L_TICKOK, L_TICK /
+     |                             ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:5184:37
+     |
+5184 |               global def/use counts do not apply; the name must
+     |                                     ^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:5201:40
+     |
+5201 |            (* one later indexed use of ptr in the same straight
+     |                                        ^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:5204:59
+     |
+5204 |               word-copy fusion can swallow the later use *)
+     |                                                           ^
+
+error: expected a string
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:5998:23
+     |
+5998 |               @extern ocaml_modify_st).  An undeclared slow is the
+     |                       ^^^^^^^^^^^^^^^
+
+error: expected `(`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:6059:25
+     |
+6059 |             the fn home -- pin register or frame slot -- instead
+     |                         ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:6073:35
+     |
+6073 |               load_op ctx "rax" fn;
+     |                                   ^
+
+error: expected a name
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:6296:27
+     |
+6296 |   if List.length pins mod 2 = 1 then emit ctx "    pop rcx";
+     |                           ^
+
+error: expected a string
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:6299:19
+     |
+6299 | (* Builtin extern names as one raw string (space/newline separated,
+     |                   ^^^^^
+
+error: expected a type
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:6865:18
+     |
+6865 | type slice_set = { ss_buckets : string list array; ss_mask : int }
+     |                  ^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:7067:57
+     |
+7067 |   (* record header to flight: rdi=ws esi=type edx=epoch rcx=seq r8=fraglen *)
+     |                                                         ^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:7105:51
+     |
+7105 |   (* handshake header: rdi=ws esi=type edx=msgseq rcx=bodylen r8=dest *)
+     |                                                   ^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:7465:57
+     |
+7465 |   (* encrypt epoch1 record: rdi=sess esi=type rdx=plain rcx=len r8=out
+     |                                                         ^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:7516:39
+     |
+7516 |   (* aad rsp+80: epoch||seq type fefd plainlen *)
+     |                                       ^^^^^^^^
+
+error: expected `;`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:7559:57
+     |
+7559 |   (* decrypt epoch1 fragment: rdi=sess esi=type rdx=seq rcx=frag r8=fraglen
+     |                                                         ^^^
+
+error: expected an item
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:9242:12
+     |
+9242 |   (* final flight at w_final: CCS + Finished record *)
+     |            ^^^^^^
+
+error: expected an item
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:9294:17
+     |
+9294 |   (* save final flight in session *)
+     |                 ^^^^^^
+
+error: expected a string
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:9677:63
+     |
+9677 |      (find_sig is first-by-name regardless of body: an extern main
+     |                                                               ^^^^
+
+error: expected an item
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:9832:58
+     |
+9832 |      (contents joined with newlines, e appends the final one) and
+     |                                                          ^^^
+
+error: expected `:`
+    --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:9833:53
+     |
+9833 |      output is byte-identical; keep new static runs merged. *)
+     |                                                     ^^^^^^
+
+error: expected `:`
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:10759:56
+      |
+10759 |        invariant before any SA code runs (static links only) *)
+      |                                                        ^^^^
+
+error: expected an item
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:11291:41
+      |
+11291 |        cold path; the overlapping final block at len-32 only ever
+      |                                         ^^^^^
+
+error: expected a name
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:18498:56
+      |
+18498 |        Strict shape validation -- data alignment 8 mod 16, arena
+      |                                                        ^^
+
+error: expected `;`
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:19371:54
+      |
+19371 |          Ptr requests need buf != 0 (36B struct space); int-arg
+      |                                                      ^
+
+error: expected `:`
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:21717:21
+      |
+21717 |        (static table, append-only), new cell is 0, full (64) -> 0.
+      |                     ^
+
+error: expected `;`
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:25313:50
+      |
+25313 |      request boundary).  Single-threaded use only: the lock is
+      |                                                  ^
+
+error: expected a name
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:40522:21
+      |
+40522 |          user/static/scratch bytes, the body is builder-private
+      |                     ^
+
+error: expected an item
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:43503:41
+      |
+43503 |        qwords with an overlapping final qword at nlen-8, so no byte
+      |                                         ^^^^^
+
+error: expected `;`
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:43598:28
+      |
+43598 |        per literal use and discard the handle, leaking descriptor
+      |                            ^^^^^^^
+
+error: expected `;`
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:47971:45
+      |
+47971 |           | 0 -> (* type check: a1 = S_IFMT constant *)
+      |                                             ^^^^^^^^
+
+error: expected `[`
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:49323:16
+      |
+49323 |     (* issue7 #7 root check: when SA_FS_ROOT is set (colon-separated
+      |                ^
+
+error: expected a name
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:79648:61
+      |
+79648 |     (* .Lsa_net_unix_bind_listen: rdi=sabuf rsi=len rdx=type(1|2) -> rax=blk|0 rdx=err *)
+      |                                                             ^
+
+error: expected a name
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:79709:61
+      |
+79709 |     (* .Lsa_net_unix_connect_fd: rdi=sabuf rsi=len rdx=type -> rax=blk|0 rdx=err *)
+      |                                                             ^^
+
+error: expected a name
+     --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:99524:24
+      |
+99524 |     (* serialize h mod 2^128 + pad *)
+      |                        ^
+
+error: expected an item
+      --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:106553:23
+       |
+106553 |     (* EC: derive pub from private scalar (interp ignores embedded pub).
+       |                       ^^^^
+
+error: expected `{`
+      --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:129463:58
+       |
+129463 |     (* .Lq_rhs(rdi=out, rsi=x): out = x^3 - 3x + b (mod p) *)
+       |                                                          ^
+
+error: expected an item
+      --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread3/emit_asm.rt:129486:32
+       |
+129486 |     (* .Lq_verify_core(rdi=pub XY 96B BE, rsi=digest 48B, rdx=raw r||s 96B)
+       |                                ^^
+
+found 108 errors

@@ -1,0 +1,112 @@
+// compile.rt -- full rattle transcription of sart thread2 compile.rt
+// (OCaml compile.ml, 37 lines). Default immutable; the two OCaml
+// `Referee.fn_size_* := n` assignments become Mutex-guarded globals
+// (rattle has no static mut), i.e. the explicit-mutability equivalent.
+// Dependencies Util/Flattener/Sab/Referee/Syntax are NOT in this subset:
+// they are stubbed below, clearly marked, preserving compile.ml's own
+// routing/threshold logic exactly. Stub Module carries origin tags so
+// the probe can verify routing; real modules replace the stubs.
+
+#[derive(Clone, Debug, Drop)]
+pub struct Module {
+    pub origin: i64, // stub tag: 0=flattener file, 1=sab decode, 2=flattener string
+    pub inst_count: i64,
+    pub name_len: i64,
+}
+
+pub mod util {
+    pub fn ends_with(s: &str, suffix: &str) -> bool {
+        s.ends_with(suffix)
+    }
+    // Util.read_channel_capped stub: capped read of whole file.
+    pub fn read_file_capped(path: &str) -> Vec<u8> {
+        match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(_) => panic!("cannot read file"),
+        }
+    }
+}
+
+pub mod sab {
+    use super::Module;
+    // STUB: real Sab.decode parses SAB binary into Syntax.module_.
+    pub fn decode(bytes: &[u8]) -> Module {
+        Module { origin: 1, inst_count: bytes.len() as i64, name_len: 0 }
+    }
+}
+
+pub mod flattener {
+    use super::Module;
+    // STUB: real Flattener.parse_file / parse_string.
+    pub fn parse_file(extra_paths: &[String], contents: Option<&str>, root_lines: Option<i64>, path: &str) -> Module {
+        let _ = (extra_paths.len(), contents, root_lines);
+        Module { origin: 0, inst_count: 0, name_len: path.len() as i64 }
+    }
+    pub fn parse_string(filename: &str, source: &str) -> Module {
+        Module { origin: 2, inst_count: source.len() as i64, name_len: filename.len() as i64 }
+    }
+}
+
+pub mod referee {
+    use super::Module;
+    pub const DEFAULT_FN_SIZE_WARN: i64 = 2000;
+    pub const DEFAULT_FN_SIZE_LIMIT: i64 = 5000;
+    // OCaml: let fn_size_warn = ref default_fn_size_warn (mutable global)
+    pub static FN_SIZE_WARN: std::sync::Mutex<i64> = std::sync::Mutex::new(DEFAULT_FN_SIZE_WARN);
+    pub static FN_SIZE_LIMIT: std::sync::Mutex<i64> = std::sync::Mutex::new(DEFAULT_FN_SIZE_LIMIT);
+    // STUB: real Referee.verify (referee.rt, 2193 lines) returns total count.
+    pub fn verify(m: &Module) -> i64 {
+        m.inst_count
+    }
+}
+
+pub fn load_path(extra_paths: Option<Vec<String>>, contents: Option<&str>, root_lines: Option<i64>, path: &str) -> Module {
+    let extra_paths: Vec<String> = match extra_paths {
+        Some(p) => p,
+        None => Vec::new(),
+    };
+    if util::ends_with(path, ".sab") {
+        let bytes = util::read_file_capped(path);
+        sab::decode(&bytes)
+    } else {
+        flattener::parse_file(&extra_paths, contents, root_lines, path)
+    }
+}
+
+pub fn load_source(filename: Option<&str>, source: &str) -> Module {
+    let filename: &str = match filename {
+        Some(f) => f,
+        None => "<string>",
+    };
+    flattener::parse_string(filename, source)
+}
+
+pub fn verify(m: &Module) -> i64 {
+    referee::verify(m)
+}
+
+pub const DEFAULT_FN_SIZE_WARN: i64 = referee::DEFAULT_FN_SIZE_WARN;
+pub const DEFAULT_FN_SIZE_LIMIT: i64 = referee::DEFAULT_FN_SIZE_LIMIT;
+
+pub fn fn_size_warn() -> i64 {
+    *referee::FN_SIZE_WARN.lock()
+}
+
+pub fn fn_size_limit() -> i64 {
+    *referee::FN_SIZE_LIMIT.lock()
+}
+
+// Thresholds must be positive: 0 does not disable the guard.
+pub fn set_fn_size_warn(n: i64) {
+    if n <= 0 {
+        panic!("fn-size warn threshold must be positive");
+    }
+    *referee::FN_SIZE_WARN.lock() = n;
+}
+
+pub fn set_fn_size_limit(n: i64) {
+    if n <= 0 {
+        panic!("fn-size error threshold must be positive");
+    }
+    *referee::FN_SIZE_LIMIT.lock() = n;
+}

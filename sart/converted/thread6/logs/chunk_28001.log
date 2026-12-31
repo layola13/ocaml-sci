@@ -1,0 +1,49 @@
+error: expected an item
+ --> chunk.rt:1:14
+  |
+1 |              let count = ref 0 in
+  |              ^^^
+
+error: expected `[`
+   --> chunk.rt:932:29
+    |
+932 |          SPKI public + PKCS#8 private.  Lens are zeroed first and
+    |                             ^
+
+error: expected a name
+   --> chunk.rt:939:51
+    |
+939 |         if bits < 1024 || bits > 4096 || bits mod 2 <> 0 then VInt 1L
+    |                                                   ^
+
+error: expected a name
+    --> chunk.rt:2134:49
+     |
+2134 |                      lxor Char.code mask.[i mod 4]))
+     |                                                 ^
+
+error: expected a name
+    --> chunk.rt:2218:52
+     |
+2218 |                         lxor Char.code mask.[i mod 4]))
+     |                                                    ^
+
+error: expected a name
+    --> chunk.rt:3043:52
+     |
+3043 |                         lxor Char.code mask.[i mod 4]))
+     |                                                    ^
+
+error: expected a name
+    --> chunk.rt:3150:52
+     |
+3150 |                         lxor Char.code mask.[i mod 4]))
+     |                                                    ^
+
+error: expected a name
+    --> chunk.rt:3196:51
+     |
+3196 |                        lxor Char.code mask.[i mod 4]))
+     |                                                   ^
+
+found 8 errors

@@ -1,0 +1,13 @@
+error: expected an item
+ --> logs/verbatim_layout.rt:7:1
+  |
+7 | (* Struct layout calculator ([sa layout], sci design section 3.6b).
+  | ^
+
+error: expected `;`
+  --> logs/verbatim_layout.rt:12:20
+   |
+12 |    the struct size is rounded up to its maximum alignment. *)
+   |                    ^^
+
+found 2 errors

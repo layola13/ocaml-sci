@@ -1,0 +1,3 @@
+
+fn map2<A:Clone,B,F:Fn(&A)->B>(f:&F,xs:&Vec<A>)->Vec<B>{let mut o:Vec<B>=Vec::new();let mut i=0usize;while i<xs.len(){o.push(f(&xs[i]));i+=1;}o}
+fn main()->u8{let mut v:Vec<String>=Vec::new();v.push(String::from("ab"));let w=map2(&|s:&String| s.len() as i64,&v);(w[0]&255) as u8}

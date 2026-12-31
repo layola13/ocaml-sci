@@ -1,0 +1,2 @@
+
+fn main()->u8{match std::env::var("SA_MAX_SOURCE_BYTES"){Ok(s)=> (s.len()&255) as u8,Err(_)=>42}}
