@@ -807,6 +807,161 @@ let prescan ~filename src =
     let _ = depth in
     ()
   in
+  (* ---- macro surface (batch 3) ----
+
+     Macros the SLA parser does not know, or desugars losing
+     the message (assert!/panic! with format args), are
+     renamed to [__r2r_<name>] placeholder calls; the printer
+     restores [<name>!(...)] verbatim for Rattle, which
+     implements all of them natively (probed).  Arguments
+     parse as ordinary call arguments. *)
+  let placeholder_macros =
+    [ "write"; "writeln"; "assert"; "assert_eq"; "assert_ne";
+      "debug_assert"; "debug_assert_eq"; "debug_assert_ne";
+      "panic"; "todo"; "unimplemented"; "unreachable";
+      "format_args" ]
+  in
+  (* macro_rules names defined in this file: calls to them
+     expand in the parser and must not be renamed *)
+  let local_macros =
+    Array.fold_left
+      (fun acc line ->
+         let t = trim line in
+         if starts_with t "macro_rules!" then
+           let name, _ = ident_at t 12 in
+           if name = "" then acc else name :: acc
+         else acc)
+      [] lines
+  in
+  let uses_any_macro =
+    Array.exists
+      (fun line -> contains_sub line " any!(" || contains_sub line "=any!(" || contains_sub line "(any!(")
+      lines
+    && not (List.mem "any" local_macros)
+  in
+  (* env!/option_env! folding: no build.rs in the acceptance
+     chain.  CARGO_PKG_* from symplect3d Cargo.toml (0.5.0);
+     SYMPLECT3D_GIT_* were build.rs-injected, so option_env!
+     reads None (registered downgrade).  Unknown names are
+     a loud error. *)
+  let env_value name =
+    match name with
+    | "CARGO_PKG_VERSION" -> Some "0.5.0"
+    | "CARGO_PKG_NAME" -> Some "symplect3d"
+    | "SYMPLECT3D_GIT_COMMIT" | "SYMPLECT3D_GIT_DIRTY" -> None
+    | _ -> raise Not_found
+  in
+  (* Transform one kept line: placeholder macro renames,
+     env!/option_env! folds, include_str!/include_bytes!
+     loud rejection.  Scans the blanked code line (strings/
+     comments cannot match) and edits [cleaned] at the same
+     columns, right to left so columns stay valid. *)
+  let transform_macros ~line_no idx =
+    let code_line = lines.(idx) in
+    let len = String.length code_line in
+    let edits = ref [] in
+    let rec scan pos =
+      if pos < len then begin
+        if is_ident_char code_line.[pos]
+           && (pos = 0 || not (is_ident_char code_line.[pos - 1]))
+        then begin
+          let name, stop = ident_at code_line pos in
+          if stop < len && code_line.[stop] = '!' then begin
+            let after =
+              if stop + 1 < len then code_line.[stop + 1] else ' '
+            in
+            if pos >= 2 && code_line.[pos - 1] = ':' then
+              (* path macro std::write!(...): leave for the
+                 parser's loud unknown-macro error *)
+              scan stop
+            else if name = "include_str" || name = "include_bytes" then
+              error line_no
+                "%s! is not supported: file contents are not inlined by rust2rattle (excluded-feature data must stay excluded)"
+                name
+            else if name = "env" || name = "option_env" then begin
+              (* env!("NAME") in the original line *)
+              let orig = orig_lines.(idx) in
+              let rec close j depth =
+                if j >= String.length orig then None
+                else if orig.[j] = '(' then close (j + 1) (depth + 1)
+                else if orig.[j] = ')' then
+                  if depth = 1 then Some j
+                  else close (j + 1) (depth - 1)
+                else close (j + 1) depth
+              in
+              match close (stop + 1) 0 with
+              | Some j ->
+                  let inner =
+                    trim
+                      (String.sub orig (stop + 2) (j - stop - 2))
+                  in
+                  let var =
+                    if
+                      String.length inner >= 2
+                      && inner.[0] = '"'
+                      && inner.[String.length inner - 1] = '"'
+                    then
+                      String.sub inner 1 (String.length inner - 2)
+                    else
+                      error line_no
+                        "%s!(%s): only a string-literal variable name is supported"
+                        name inner
+                  in
+                  let replacement =
+                    match
+                      (try Some (env_value var)
+                       with Not_found -> None)
+                    with
+                    | None ->
+                        error line_no
+                          "%s!(%S): unknown environment variable (modelled: CARGO_PKG_VERSION/CARGO_PKG_NAME/SYMPLECT3D_GIT_COMMIT/SYMPLECT3D_GIT_DIRTY)"
+                          name var
+                    | Some (Some v) ->
+                        if name = "env" then
+                          Printf.sprintf "%S" v
+                        else Printf.sprintf "Some(%S)" v
+                    | Some None ->
+                        if name = "env" then
+                          error line_no
+                            "env!(%S): not set in the acceptance build (no build.rs); use option_env! form in source"
+                            var
+                        else "__r2r_none_str()"
+                  in
+                  note "%s:%d: %s!(%S) folded to %s (no build.rs in acceptance chain)"
+                    filename line_no name var replacement;
+                  edits := (pos, j + 1, replacement) :: !edits;
+                  scan (j + 1)
+              | None ->
+                  error line_no "unterminated %s!(...) on one line" name
+            end else if
+              List.mem name placeholder_macros
+              && not (List.mem name local_macros)
+            then begin
+              if after = '(' then begin
+                edits :=
+                  (pos, stop + 1, "__r2r_" ^ name) :: !edits;
+                scan (stop + 1)
+              end else if after = '{' || after = '[' then
+                error line_no
+                  "%s! with brace/bracket delimiters is not supported (parenthesized form only)"
+                  name
+              else scan stop
+            end else scan stop
+          end else scan stop
+        end else scan (pos + 1)
+      end
+    in
+    scan 0;
+    (* apply right to left *)
+    List.iter
+      (fun (a, b, text) ->
+         let s = cleaned.(idx) in
+         cleaned.(idx) <-
+           String.sub s 0 a ^ text
+           ^ String.sub s b (String.length s - b))
+      !edits
+  in
+  let thread_local_names = ref [] in
   let i = ref 0 in
   while !i < n do
     let line_no = !i + 1 in
@@ -910,12 +1065,66 @@ let prescan ~filename src =
     end else if t = "" then begin
       (* blank/comment/doc line: pending attrs survive *)
       incr i
+    end else if starts_with t "thread_local!" then begin
+      (* thread_local! { static X: T = const { ... }; }:
+         Rattle implements it natively; extract verbatim and
+         hoist to module level (fn-local statics keep their
+         name; a duplicate name in one file is loud). *)
+      attach_pending ~line_no t;
+      let start_depth = depth in
+      let j = ref !i in
+      let seen_brace = ref false in
+      while
+        !j < n
+        && not (!seen_brace && depth_at.(!j) <= start_depth)
+      do
+        if count_char lines.(!j) '{' > 0 then seen_brace := true;
+        incr j
+      done;
+      let text =
+        String.concat "\n"
+          (List.map
+             (fun k -> orig_lines.(k))
+             (let rec range a b =
+                if a >= b then [] else a :: range (a + 1) b
+              in
+              range !i !j))
+      in
+      (* duplicate static name check *)
+      let rec check_names pos =
+        if pos + 7 <= String.length text then
+          if String.sub text pos 7 = "static " then begin
+            let name, stop = ident_at text (pos + 7) in
+            if List.mem name !thread_local_names then
+              error line_no
+                "duplicate thread_local static %s in one file (hoisting would collide)"
+                name;
+            thread_local_names := name :: !thread_local_names;
+            check_names stop
+          end else check_names (pos + 1)
+      in
+      check_names 0;
+      reg.R2r_print.macro_items :=
+        !(reg.R2r_print.macro_items) @ [ trim text ];
+      for k = !i to !j - 1 do
+        cleaned.(k) <- ""
+      done;
+      note "%s:%d: thread_local! block extracted verbatim, hoisted to module level (%d lines)"
+        filename line_no (!j - !i);
+      i := !j
     end else begin
       attach_pending ~line_no t;
+      transform_macros ~line_no !i;
       rewrite_vis_const ~line_no ~depth !i;
       let vis, body = strip_vis t in
       if depth = 0 && starts_with body "use " then begin
-        map_use ~filename ~line:line_no ~local_mods orig_lines.(!i) reg;
+        let used_name, _ = ident_at body 4 in
+        if List.mem used_name local_macros then begin
+          note "%s:%d: use of file-local macro %s stripped (calls expand in the parser; cross-file uses get the injected definition)"
+            filename line_no used_name;
+          cleaned.(!i) <- ""
+        end else
+          map_use ~filename ~line:line_no ~local_mods orig_lines.(!i) reg;
         incr i
       end else if depth = 0 && starts_with body "mod " then begin
         if contains_sub t "{" then
@@ -1051,8 +1260,16 @@ let prescan ~filename src =
   done;
   if !pending_derive <> [] || !pending_attrs <> [] then
     error n "attribute(s) at end of file with no following item";
-  { cleaned = String.concat "\n" (Array.to_list cleaned);
-    registry = reg }
+  let cleaned = String.concat "\n" (Array.to_list cleaned) in
+  let cleaned =
+    if uses_any_macro then begin
+      note "%s: any! used but not defined in this file; injected the symplect3d math::any definition (x86_64 form: mask.any()) for parser expansion"
+        filename;
+      "macro_rules! any { ($mask:expr) => {{ let mask = $mask; mask.any() }}; } "
+      ^ cleaned
+    end else cleaned
+  in
+  { cleaned; registry = reg }
 
 let convert ~filename src =
   let { cleaned; registry } = prescan ~filename src in

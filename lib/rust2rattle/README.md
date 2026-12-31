@@ -1,4 +1,4 @@
-# rust2rattle（首批骨架 + 批2 cfg/属性/可见性，2026-12-31）
+# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面，2026-12-31）
 
 Rust 源码 → Rattle `.rt` 源码转换器。设计见
 `docs/rust2rattle-design.md`（OCaml 实现，复用 `lib/sla`
@@ -45,6 +45,26 @@ dune build lib/rust2rattle/rust2rattle.exe
    `pub(crate)`/`pub(super)`/`pub(in path)` 对 fn/类型/
    const/type/trait/字段/use/mod 登记原样重发，不拓宽
    为 `pub`；`const fn` 同理登记重发。
+   **宏面（批3）**：parser 不知或脱糖丢消息的宏
+   （write!/writeln!/assert!/assert_eq!/assert_ne!/
+   debug_assert!/debug_assert_eq!/debug_assert_ne!/panic!/
+   todo!/unimplemented!/unreachable!/format_args!）预扫描
+   改名为 `__r2r_<name>` 占位调用，打印器原样恢复
+   `<name>!(...)`（Rattle 全原生支持，实测）；format!/
+   print!/println!/eprint!/eprintln! 走 parser 已知面
+   （捕获式格式串 `{axis}` 保真，命名参 `x = 1` 形
+   parser 响亮拒、语料无此形）；vec! 脱糖块打印为裸块
+   （重复形 `vec![e; n]` 脱糖为逐个 push，e 重复求值，
+   Copy/None 形无差）；matches!/concat! parser 脱糖/
+   折叠；macro_rules! 定义与调用 parser 展开（any!/
+   check!/json_from_display!），跨文件 any! 注入
+   math::any 的 x86_64 定义（mask.any()）供展开，
+   `pub(crate) use any;` 重导出剥离登记；thread_local!
+   块原文提取提升到模块层（同名重复响亮拒）；
+   env!/option_env! 按无 build.rs 口径折叠
+   （CARGO_PKG_VERSION=0.5.0、GIT_* 的 option_env=None，
+   未知变量响亮拒）；include_str!/include_bytes! 响亮拒
+   （不内联文件，排除 feature 数据不进转换）。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -87,12 +107,14 @@ derive 登记 + type alias + const。批2：20 cfg 求值/属性
 重发/pub(crate)/const fn、21 cfg 项/字段/let/块/尾表达式
 剥离；负探针 `reject20-23`（未知 cfg/feature/属性/repr
 参数）+ pub(super)/pub(in) 仅转换校验走
-`probes/run_reject_probes.sh`。
+`probes/run_reject_probes.sh`。批3：22 宏面全形、
+23 thread_local/env/any 注入；负探针 reject24-25
+（include_str/未知 env）。
 
 ## 已知差距（symplect3d 首墙普查，2026-12-31）
 
 顶层 `src/*.rs` 51 文件逐个转换：首批 1 个整文件通过
-（camera.rs），批2 后 5/51、含子目录 9/70（新增 device/
+（camera.rs），批2 后 5/51、含子目录 9/70，批3 后 5/51、10/70（新增 device/
 lib/material/refraction/scenes/mod + soft_tissue 三件）。
 首批首墙分类（每文件只记第一堵；批2 已清 cfg/属性/可见性
 三类，余墙见各批）：

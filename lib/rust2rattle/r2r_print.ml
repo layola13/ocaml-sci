@@ -54,6 +54,9 @@ type registry = {
      type erases usize->u64 and isize->i64, so the pre-scan
      registers cast sites by line and the printer restores
      the written cast target (counted per line) *)
+  (* verbatim macro items hoisted to module level
+     (thread_local! blocks), in source order *)
+  macro_items : string list ref;
   usize_cast_lines : (int, int) Hashtbl.t;
   isize_cast_lines : (int, int) Hashtbl.t;
 }
@@ -70,6 +73,7 @@ let make_registry () =
     fn_const = Hashtbl.create 16;
     pub_fields = Hashtbl.create 16;
     notes = ref [];
+    macro_items = ref [];
     usize_cast_lines = Hashtbl.create 16;
     isize_cast_lines = Hashtbl.create 16 }
 
@@ -81,6 +85,9 @@ let variant_struct : (string * string, bool) Hashtbl.t =
   Hashtbl.create 32
 
 let current_registry : registry option ref = ref None
+
+(* type names declared by the program being printed *)
+let declared_types : (string, unit) Hashtbl.t = Hashtbl.create 32
 
 (* ---- types ---- *)
 
@@ -100,7 +107,14 @@ let rec ty_str span = function
   | Prim p -> prim_name p
   | Raw_ptr -> "*mut u8"
   | Array_ty (elem, n) -> Printf.sprintf "[%s; %d]" (ty_str span elem) n
-  | Struct_ty name | Enum_ty name | Ty_var name -> name
+  | Struct_ty name | Enum_ty name | Ty_var name ->
+      (* the AST keeps only the last path segment of a type;
+         [fmt::Arguments] (format_args! parameter type) has
+         no prelude name in Rattle, restore its full path
+         unless the program declares its own [Arguments] *)
+      if name = "Arguments" && not (Hashtbl.mem declared_types name)
+      then "std::fmt::Arguments"
+      else name
   | Vec_ty elem -> Printf.sprintf "Vec<%s>" (ty_str span elem)
   | Slice_ty elem -> Printf.sprintf "[%s]" (ty_str span elem)
   | Ref_ty elem -> "&" ^ ty_str span elem
@@ -200,17 +214,25 @@ let rec expr_str ind prec (e : expr) : string =
   | String_lit s -> escape_string s
   | Bool_lit b -> if b then "true" else "false"
   | Ident name -> name
+  | Call ("__r2r_none_str", []) -> "None::<&str>"
   | Call (name, args) ->
       (* the parser lowers bang macros to plain calls; restore
-         the [!] for the known std macro surface *)
-      let bang =
+         the [!] for the known std macro surface.  Macros the
+         parser does not know (write!/assert_eq!/...) are
+         renamed by the pre-scan to [__r2r_<name>] placeholder
+         calls and restored here verbatim. *)
+      let name, bang =
         if
+          String.length name > 6
+          && String.sub name 0 6 = "__r2r_"
+        then (String.sub name 6 (String.length name - 6), "!")
+        else if
           List.mem name
             [ "println"; "print"; "eprintln"; "eprint"; "format";
               "vec"; "assert"; "assert_eq"; "assert_ne"; "panic";
               "write"; "writeln"; "todo"; "unimplemented" ]
-        then "!"
-        else ""
+        then (name, "!")
+        else (name, "")
       in
       Printf.sprintf "%s%s(%s)" name bang
         (String.concat ", " (List.map (expr_str ind 0) args))
@@ -222,6 +244,11 @@ let rec expr_str ind prec (e : expr) : string =
   | Unary (Neg, a) -> wrap 10 ("-" ^ expr_str ind 10 a)
   | Unary (Not, a) -> wrap 10 ("!" ^ expr_str ind 10 a)
   | Unary (Bit_not, a) -> wrap 10 ("!" ^ expr_str ind 10 a)
+  | If_expr ({ edesc = Bool_lit true; _ }, then_b, None) ->
+      (* parser desugar shape (vec![...]): [if true { ... }]
+         without else is unit-typed in Rattle; emit the
+         block alone *)
+      block_str ind then_b
   | If_expr (cond, then_b, else_b) ->
       let s =
         Printf.sprintf "if %s %s" (expr_str ind 0 cond)
@@ -761,6 +788,15 @@ let decl_str reg (d : decl) : string option =
 
 let print_program reg (prog : program) : string =
   current_registry := Some reg;
+  Hashtbl.clear declared_types;
+  List.iter
+    (fun d ->
+       match d with
+       | Struct s -> Hashtbl.replace declared_types s.sname ()
+       | Enum e -> Hashtbl.replace declared_types e.ename ()
+       | Type_alias a -> Hashtbl.replace declared_types a.aname ()
+       | _ -> ())
+    prog.decls;
   Hashtbl.clear variant_struct;
   List.iter
     (fun d ->
@@ -785,6 +821,7 @@ let print_program reg (prog : program) : string =
     [ header ]
     @ (if mods = [] then [] else [ String.concat "\n" mods ])
     @ (if uses = [] then [] else [ String.concat "\n" uses ])
+    @ !(reg.macro_items)
     @ decls
   in
   String.concat "\n\n" parts ^ "\n"
