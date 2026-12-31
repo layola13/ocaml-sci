@@ -5165,6 +5165,14 @@ function __fs_err(e) {
   }
 }
 function __fs_path(ptr, len) { return __decoder.decode(__bytes(ptr, len)); }
+function __fs_slot_ok(ptr, n) {
+  return $t(ptr) !== 0 && __io_dest_ok(ptr, n);
+}
+function __fs_dir_args_ok(ptr, len, maxe) {
+  len = $t(len);
+  return len >= 0 && $t(maxe) >= 0 &&
+    (len === 0 || __io_dest_ok(ptr, len));
+}
 function __fs_file_open(ptr, len, flags) {
   const fs = __fs_need();
   flags = $t(flags);
@@ -5583,10 +5591,12 @@ function __fs_dir_json_bytes(ptr, len, maxe) {
   return out;
 }
 function __fs_read_dir_json(ptr, len, maxe) {
+  if (!__fs_dir_args_ok(ptr, len, maxe)) return [1, 0];
   try { return [0, __fmt_new(__fs_dir_json_bytes(ptr, len, maxe))]; }
   catch (e) { return [__fs_err(e), 0]; }
 }
 function __fs_read_dir_entries(ptr, len, maxe) {
+  if (!__fs_dir_args_ok(ptr, len, maxe)) return [1, 0];
   try {
     const d = __fs_dir_names(ptr, len, $t(maxe));
     const entries = d.names.map(function (n) {
@@ -5603,6 +5613,8 @@ function __fs_dir_entries_len(h) {
   return es ? es.length : 0;
 }
 function __fs_dir_entries_entry(eh, idx, nameSlot, lenSlot, kindSlot) {
+  if (!__fs_slot_ok(nameSlot, 8) || !__fs_slot_ok(lenSlot, 8) ||
+      !__fs_slot_ok(kindSlot, 4)) return 1;
   const es = __fs_entries.get($t(eh));
   if (!es) return 2;
   idx = $t(idx);
@@ -5623,6 +5635,7 @@ function __fs_dir_entries_bulk(h, out, cap) {
   const es = __fs_entries.get($t(h));
   if (!es) return 0;
   const n = Math.min(cap, es.length);
+  if (n > 0 && !__io_dest_ok(out, n * 8)) return 0;
   for (let i = 0; i < n; i++) {
     const e = es[i];
     const str = $m(16);
@@ -5646,13 +5659,16 @@ function __fs_dir_entry_field(h, field) {
   return e.ino;
 }
 function __std_fs_read_dir_json(ptr, len, maxe, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
+  if (!__fs_dir_args_ok(ptr, len, maxe)) return 1;
   try {
     $w(out, "u64", __fmt_new(__fs_dir_json_bytes(ptr, len, maxe)));
     return 0;
   } catch (e) { return __fs_err(e); }
 }
 function __std_fs_read_dir_entries(ptr, len, maxe, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const r = __fs_read_dir_entries(ptr, len, maxe);
   if (r[0] !== 0) return r[0];
@@ -5660,6 +5676,7 @@ function __std_fs_read_dir_entries(ptr, len, maxe, out) {
   return 0;
 }
 function __std_fs_dir_entries_get(eh, idx, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
   const es = __fs_entries.get($t(eh));
   if (!es) return 2;
   idx = $t(idx);
