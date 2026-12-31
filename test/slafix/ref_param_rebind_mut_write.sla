@@ -1,0 +1,4 @@
+@rattle_compat;
+struct S{n:i32}
+#[inline(never)] fn write(mut a:&mut S,b:&mut S){a=b;a.n=42;}
+fn main()->i32{let mut a=S{n:21};let mut b=S{n:7};write(&mut a,&mut b);if a.n!=21{return 1;}if b.n!=42{return 2;}42}

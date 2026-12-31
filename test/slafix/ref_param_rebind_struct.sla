@@ -1,0 +1,4 @@
+@rattle_compat;
+struct S{n:i32}
+#[inline(never)] fn choose(mut a:&S,b:&S)->i32{let alias=a;a=b;if alias.n!=21{return 1;}a.n}
+fn main()->i32{let a=S{n:21};let b=S{n:42};if choose(&a,&b)!=42{return 2;}if a.n!=21{return 3;}if b.n!=42{return 4;}42}

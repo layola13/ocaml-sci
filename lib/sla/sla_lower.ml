@@ -45348,7 +45348,14 @@ let lower_func_body ctx (f : func_decl) =
                   parameter for return-escape purposes. *)
                if is_str_view_ty ctx f.fspan p.pty then
                  Hashtbl.replace ctx.str_durable p.pname true;
-               if p.pborrow || p.pref then (p.pname, (p.pname, p.pty, true))
+               if p.pref && Sla_error.is_rattle_compat () then begin
+                 (* Rebinding this reference changes a local pointer,
+                    not the caller's aggregate bytes. *)
+                 let r = fresh_reg ctx in
+                 emit ctx (Printf.sprintf "%s = ptr_add %s, 0" r p.pname);
+                 Hashtbl.replace ctx.borrow_regs r ();
+                 (p.pname, (r, p.pty, true))
+               end else if p.pborrow || p.pref then (p.pname, (p.pname, p.pty, true))
                else begin
                  let home =
                    aggregate_alloc ctx (aggregate_size ctx f.fspan p.pty)
