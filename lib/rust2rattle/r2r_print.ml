@@ -55,6 +55,7 @@ type registry = {
   (* pub field names per struct: struct -> field -> visibility
      text ([pub] / [pub(crate)] / ...) *)
   pub_fields : (string, (string, string) Hashtbl.t) Hashtbl.t;
+  field_type_override : (string, string) Hashtbl.t;
   (* warnings to report (derive stripped etc.), file:line text *)
   notes : string list ref;
   (* lines containing [as usize] / [as isize]: the AST prim
@@ -229,6 +230,7 @@ let make_registry () =
     line_attrs = Hashtbl.create 16;
     fn_const = Hashtbl.create 16;
     pub_fields = Hashtbl.create 16;
+    field_type_override = Hashtbl.create 8;
     notes = ref [];
     macro_items = ref [];
     fn_proto = Hashtbl.create 16;
@@ -416,7 +418,8 @@ and ty_str span = function
       Printf.sprintf "(%s)"
         (String.concat ", " (List.map (ty_str span) args))
   | Generic_ty (name, args) ->
-      Printf.sprintf "%s<%s>" name
+      Printf.sprintf "%s<%s>"
+        (if name = "__R2rVecDeque" then "VecDeque" else name)
         (String.concat ", " (List.map (ty_str span) args))
   | Map_ty (Hash, _) -> "std::collections::HashMap<String, i32>"
   | Map_ty (Btree, _) -> "std::collections::BTreeMap<String, i32>"
@@ -2116,6 +2119,25 @@ and stmt_str ind (s : stmt) : string =
         pad ^ "let mut " ^ restore_ident name
         ^ let_ty_str s name ty
         ^ " = " ^ init_str name init ^ ";"
+  | Let_const (name, ty, init)
+    when (match ty with
+          | Some (Struct_ty "__R2rUsize")
+          | Some (Struct_ty "__R2rIsize")
+          | Some (Generic_ty ("__R2rUsize", _))
+          | Some (Generic_ty ("__R2rIsize", _)) ->
+              true
+          | _ -> false)
+         && String.length name > 1
+         && String.for_all
+              (fun c ->
+                 (c >= 'A' && c <= 'Z') || c = '_'
+                 || (c >= '0' && c <= '9'))
+              name ->
+      (* local [const BATCH: usize = 64]: array-repeat
+         lengths need a const item, not a let *)
+      pad ^ "const " ^ restore_ident name
+      ^ let_ty_str s name ty ^ " = " ^ init_str name init
+      ^ ";"
   | Let_const (name, ty, init) ->
       (* AST Let_const = Rust immutable [let] *)
       if init.edesc = Call ("__sla_uninit", []) then
@@ -3401,7 +3423,12 @@ let decl_str reg (d : decl) : string option =
                     | Some vis -> vis ^ " "
                     | None -> "")
                    (restore_ident fname)
-                   (ty_str s.sspan fty))
+                   (match
+                      Hashtbl.find_opt
+                        reg.field_type_override fname
+                    with
+                    | Some text -> text
+                    | None -> ty_str s.sspan fty))
               s.sfields
           in
           Some

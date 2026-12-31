@@ -4241,6 +4241,60 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
       end
     in
     scan_usize 0;
+    (* [VecDeque<T>] type: the parser maps it to [Vec];
+       placeholder keeps the written type (assembly) *)
+    let rec scan_vecdeque i =
+      if i < n then begin
+        if
+          is_ident_char s.[i]
+          && (i = 0 || not (is_ident_char s.[i - 1]))
+        then begin
+          let word, stop = ident_at s i in
+          if
+            word = "VecDeque"
+            && stop < n && s.[stop] = '<'
+          then begin
+            (* struct field [path: VecDeque<Node>]: register
+               the written type for the printer *)
+            let rec back j =
+              if j >= 0 && (s.[j] = ' ' || s.[j] = '\t')
+              then back (j - 1)
+              else j
+            in
+            let colon = back (i - 1) in
+            if colon >= 0 && s.[colon] = ':' then begin
+              let name_end = back (colon - 1) in
+              let rec name_start k =
+                if k >= 0 && is_ident_char s.[k] then
+                  name_start (k - 1)
+                else k + 1
+              in
+              let ns = name_start name_end in
+              if ns <= name_end then begin
+                let fname =
+                  String.sub s ns (name_end - ns + 1)
+                in
+                let rec close_angle j depth =
+                  if j >= n then j
+                  else if s.[j] = '<' then
+                    close_angle (j + 1) (depth + 1)
+                  else if s.[j] = '>' then
+                    if depth = 1 then j + 1
+                    else close_angle (j + 1) (depth - 1)
+                  else close_angle (j + 1) depth
+                in
+                let stop2 = close_angle stop 0 in
+                Hashtbl.replace
+                  reg.R2r_print.field_type_override fname
+                  (String.sub cleaned i (stop2 - i))
+              end
+            end
+          end;
+          scan_vecdeque stop
+        end else scan_vecdeque (i + 1)
+      end
+    in
+    scan_vecdeque 0;
     let infer_patterns = [ ("<_>", 1); ("<_,", 1); (", _>", 2) ] in
     List.iter
       (fun (needle, off) ->
