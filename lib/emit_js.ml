@@ -27278,7 +27278,12 @@ function __my_result_value(h, row, col, outPtr, outLen, outNull) {
    cell_bool/rows_affected), mirroring the interpreter's
    PostgreSQL wire v3 client: conn/stmt handles from the
    shared __next_handle counter (100000), allocated only
-   on success; connect null out 1 with the slot untouched,
+   on success; connect null/OOB out 1 with the slot untouched
+   (likewise prepare, txn_status, last_sqlstate,
+   stmt_param_count, result rows/cols, col_type_oid,
+   cell_is_null/len/typed, rows_affected and the
+   copy-out out/out_len, validated by slot width
+   before any write or dial),
    the slot zeroed next, ssl_mode nonzero 8 before slice
    validation, bad slices (negative length, null pointer
    with positive length), an empty host/user/database, a
@@ -27508,10 +27513,11 @@ function __pg_copy_out(text, out, cap, outLen) {
   out = $t(out);
   cap = $t(cap);
   outLen = $t(outLen);
+  if (outLen !== 0 && !__io_dest_ok(outLen, 8)) return 1;
   if (outLen !== 0) $w(outLen, "u64", text.length);
   if (text.length > cap) return 9;
   if (text.length === 0) return 0;
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, text.length)) return 1;
   __mem.set(text, out);
   return 0;
 }
@@ -27667,7 +27673,7 @@ function __pg_connect(hostPtr, hostLen, port, userPtr, userLen,
                       pwPtr, pwLen, dbPtr, dbLen, timeoutMs,
                       sslMode, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   port = $t(port);
   if ($t(sslMode) !== 0) return 8;
@@ -27777,7 +27783,7 @@ function __pg_txn_status(h, out) {
   const c = __pg_conns.get($t(h));
   if (!c) return 2;
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 4)) return 1;
   $w(out, "u32",
     c.txn === 73 ? 0 : c.txn === 84 ? 1 : c.txn === 69 ? 2 : 3);
   return 0;
@@ -27787,7 +27793,7 @@ function __pg_last_sqlstate(h, out) {
   if (!c) return 2;
   if (!c.err) return 3;
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 5)) return 1;
   const s = c.err.code.length === 5 ? c.err.code : "00000";
   __mem.set(__encoder.encode(s), out);
   return 0;
@@ -27859,7 +27865,7 @@ function __pg_copy_in_end(h, fail, ptr, len) {
 }
 function __pg_prepare(h, sqlPtr, sqlLen, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   h = $t(h);
   const c = __pg_conns.get(h);
@@ -27923,7 +27929,7 @@ function __pg_stmt_param_count(stmt, out) {
   const st = __pg_stmts.get($t(stmt));
   if (!st) return 2;
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", st.binds.length);
   return 0;
 }
@@ -28019,7 +28025,7 @@ function __pg_result_num(h, which, out) {
   const c = __pg_result_conn(h);
   if (!c) return 3;
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", which === 0 ? c.rows.length : c.fields.length);
   return 0;
 }
@@ -28036,7 +28042,7 @@ function __pg_col_type_oid(h, col, out) {
   col = $t(col);
   if (col < 0 || col >= c.fields.length) return 1;
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 4)) return 1;
   $w(out, "u32", c.fields[col][1]);
   return 0;
 }
@@ -28052,7 +28058,7 @@ function __pg_cell_is_null_len(h, row, col, isNull, out) {
   const cell = __pg_cell(c, $t(row), $t(col));
   if (cell === undefined) return 1;
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, isNull ? 4 : 8)) return 1;
   if (isNull) $w(out, "u32", cell === null ? 1 : 0);
   else $w(out, "u64", cell === null ? 0 : cell.length);
   return 0;
@@ -28110,7 +28116,7 @@ function __pg_cell_typed(h, row, col, which, out) {
   if (cell === undefined) return 1;
   if (cell === null) return 3;
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, which === 2 ? 4 : 8)) return 1;
   const t = __latin1(cell).trim();
   if (which === 0) {
     const v = __pg_parse_i64(t);
@@ -28139,6 +28145,7 @@ function __pg_rows_affected(h, out) {
   if (i === n || (i > 0 && tag[i - 1] !== " ")) return 3;
   let v = BigInt(tag.substring(i));
   if (v > 18446744073709551615n) v = 18446744073709551615n;
+  if (!__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", v);
   return 0;
 }
