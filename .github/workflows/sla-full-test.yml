@@ -91,6 +91,11 @@ jobs:
           drop_handle_box_fresh drop_handle_refcell_fresh drop_handle_rc_take drop_handle_box_take
           drop_handle_bound_old drop_handle_computed_place drop_handle_pressure
           drop_handle_native drop_handle_native_replace drop_handle_move_reject
+          ref_rebind_struct_compat ref_rebind_struct_native
+          ref_rebind_container_compat ref_rebind_container_native ref_rebind_alias
+          ref_rebind_branch ref_rebind_loop ref_rebind_explicit ref_rebind_owned_control
+          ref_rebind_deref_control ref_rebind_enum ref_rebind_rc_cleanup
+          ref_rebind_smart_coercion ref_rebind_conflict ref_rebind_alias_conflict
           to_vec_large_packed to_vec_packed_snapshot
           rc_box_payload_transfer rc_refcell_payload_transfer rc_box_payload_moved
           array_map_growing_result array_map_widening_primitive

@@ -7,6 +7,21 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "ref_rebind_struct_compat": (42, None),
+    "ref_rebind_struct_native": (42, None),
+    "ref_rebind_container_compat": (42, None),
+    "ref_rebind_container_native": (42, None),
+    "ref_rebind_alias": (42, None),
+    "ref_rebind_branch": (42, None),
+    "ref_rebind_loop": (42, None),
+    "ref_rebind_explicit": (42, None),
+    "ref_rebind_owned_control": (42, None),
+    "ref_rebind_deref_control": (42, None),
+    "ref_rebind_enum": (42, None),
+    "ref_rebind_rc_cleanup": (42, None),
+    "ref_rebind_smart_coercion": (42, None),
+    "ref_rebind_conflict": (None, "BorrowConflict"),
+    "ref_rebind_alias_conflict": (None, "BorrowConflict"),
     "drop_handle_rc_replace": (42, None),
     "drop_handle_arc_replace": (42, None),
     "drop_handle_box_replace": (42, None),

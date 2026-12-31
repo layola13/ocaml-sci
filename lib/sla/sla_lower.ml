@@ -5787,6 +5787,7 @@ and static_ty ctx env (e : expr) : ty option =
             | _ -> None)
        | Some (Rc_ty (kind, elem)) ->
            (match mname with
+            | "as_ref" when Sla_error.is_rattle_compat () -> Some (Ref_ty elem)
             | "clone" -> Some (Rc_ty (kind, elem))
             | "strong_count" | "weak_count" -> Some (Prim Sa_types.I32)
             | "downgrade" when kind <> Weak -> Some (Rc_ty (Weak, elem))
@@ -42447,6 +42448,33 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                        name)
             | Some _ -> ());
            let (old_reg, ty, pinned) = lookup_env s.sspan env name in
+           let rec rebound_ty value =
+             match value.edesc with
+             | Ident src when Hashtbl.mem ctx.ref_params src ->
+                 Option.map (fun (_, t, _) -> Ref_ty t) (List.assoc_opt src env)
+             | If_expr (_, t, Some f) ->
+                 let a = Option.bind t.tail rebound_ty in
+                 let b = Option.bind f.tail rebound_ty in
+                 if a = b then a else None
+             | _ -> static_ty ctx env value
+           in
+           let rebind_borrow =
+             compound = None && Hashtbl.mem ctx.borrow_regs old_reg
+             && Hashtbl.mem ctx.ref_params name
+             && (match ty with
+                 | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _
+                 | Map_ty _ | Set_ty _ -> true
+                 | _ -> false)
+             && (match rebound_ty value with
+                 | Some (Ref_ty t | Mut_ref_ty t) when t = ty -> true
+                 | Some (Ref_ty (Box_ty t | Refcell_ty t))
+                   when Sla_error.is_rattle_compat () && t = ty -> true
+                 | Some t when t = ty ->
+                     (match value.edesc with
+                      | Ident src -> Hashtbl.mem ctx.ref_params src
+                      | _ -> false)
+                 | _ -> false)
+           in
            (match ty with
             | Closure_ty _ ->
                 err s.sspan
@@ -42458,6 +42486,39 @@ and lower_stmt ctx env (s : stmt) : env * bool =
             | _ -> ());
            let assign_result =
            (match Hashtbl.find_opt ctx.ref_slots old_reg with
+            | _ when rebind_borrow ->
+                (* A local aggregate reference has its own borrow
+                   register. Assigning another reference changes that
+                   pointer, not the bytes of its former pointee. *)
+                (match value.edesc with
+                 | Ident src when src <> name ->
+                     (match borrow_group_of ctx src with
+                      | Some group ->
+                          let origin = resolve_borrow_place ctx src in
+                          let src_mut =
+                            match List.find_opt
+                              (fun (n, _, _, _) -> n = src) ctx.active_borrows with
+                            | Some (_, _, _, m) -> m | None -> false
+                          in
+                          ctx.active_borrows <-
+                            List.filter (fun (n, _, _, _) -> n <> name) ctx.active_borrows;
+                          check_new_local_borrow ctx s.sspan name origin (Some group) src_mut;
+                          ctx.active_borrows <-
+                            (name, origin, group, src_mut) :: ctx.active_borrows
+                      | None -> ())
+                 | _ -> ());
+                let (opnd, vty) =
+                  lower_expr ctx env ~expected:(Some (Ref_ty ty)) value
+                in
+                let src = match vty with
+                  | Ref_ty (Box_ty t | Refcell_ty t) when t = ty ->
+                      let base = fresh_reg ctx in
+                      emit ctx (base ^ " = load " ^ operand_text opnd ^ "+0 as ptr");
+                      base
+                  | _ -> operand_text opnd
+                in
+                emit ctx (old_reg ^ " = ptr_add " ^ src ^ ", 0");
+                (env, false)
             | Some _slot_ty ->
                 (* Assignment to a [&] parameter writes through
                    the caller's slot (unit 21 slice S2), so the
@@ -43282,7 +43343,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                    aggregate), replacing its previous entries. *)
                 register_place_view_origins ctx env name ty value;
                 if
-                  not
+                  not rebind_borrow && not
                     (is_str_view_ty ctx s.sspan ty
                      && is_string_like ctx env value)
                 then

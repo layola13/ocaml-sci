@@ -1,0 +1,4 @@
+
+struct H{x:i32}
+fn use_refs(a:&H,b:&H)->i32{let mut m=a;m=b;m.x}
+fn main()->i32{let a=H{x:3};let b=H{x:42};let parts=vec![&a];if use_refs(parts[0],&b)!=42{return 1;}if a.x!=3 || b.x!=42 || parts[0].x!=3{return 2;}42}

@@ -1,0 +1,3 @@
+@rattle_compat;
+struct H{x:i32}
+fn main()->i32{let mut a=H{x:3};let b=H{x:42};let m=&mut a;*m=b;if a.x!=42{return 1;}42}
