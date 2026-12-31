@@ -16206,6 +16206,50 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_cr_hash" ], false)
       | "ui_username" when n >= 4 ->
           Some ([ "sa_cx_ui_username" ], false)
+      (* segment185 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_url_parse/os_user_info/
+         pthread_spawn_detached/ee_emit/
+         ee_max_listeners/ee_new/ee_on/
+         fd_close/fd_open/fd_read (10 names), the
+         segment164-184 residual shape (core bodies
+         with no extern_core registration,
+         fam_uncovered=1 each off-corpus); 6
+         single-helper value arms, 4 empty-ref arms
+         (ee_max_listeners constant "10" body, fd
+         trio interpreter constants 0/3/3 ignoring
+         every argument, no helper call), no status
+         arm, arity guards mirror emit_core;
+         ee_emit body is float_p 3, so the arm also
+         refs sa_f64 exactly when parameter 3 is
+         not F64/F32 (segment181 hypot/log2 shape:
+         measured -86B and broken C without it,
+         spec arm omitted this ref) *)
+      | "sa_std_url_parse" when n >= 12 ->
+          Some ([ "sa_cx_url_parse" ], false)
+      | "os_user_info" when n >= 0 ->
+          Some ([ "sa_cx_os_user_info" ], false)
+      | "pthread_spawn_detached" when n >= 2 ->
+          Some ([ "sa_cx_tk_pthread_detached" ], false)
+      | "ee_emit" when n >= 4 ->
+          Some
+            ( ((match (List.nth s.params 3).pty with
+                | F64 | F32 -> []
+                | _ -> [ "sa_f64" ])
+               @ [ "sa_cx_js_ee_emit" ]),
+              false )
+      | "ee_max_listeners" when n >= 0 ->
+          Some ([], false)
+      | "ee_new" when n >= 0 ->
+          Some ([ "sa_cx_js_ee_new" ], false)
+      | "ee_on" when n >= 4 ->
+          Some ([ "sa_cx_js_ee_on" ], false)
+      | "fd_close" when n >= 0 ->
+          Some ([], false)
+      | "fd_open" when n >= 0 ->
+          Some ([], false)
+      | "fd_read" when n >= 0 ->
+          Some ([], false)
       | _ -> None
     in
     match arm with
