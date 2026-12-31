@@ -14814,9 +14814,18 @@ function __task_sleep_ns(v) {
    otherwise it stores the queued function, u64 1 and
    the f64 argument; value_release removes the handle
    from the string/listener/callback tables and always
-   returns 0.  A null out slot where the interpreter
-   would store through it throws, like its
-   store-to-non-pointer error. */
+   returns 0.  Out slots on this surface are validated
+   by width before any write or consume (js201):
+   thread_local_supported -22 (its null code),
+   as/into_pthread_t and raw_pthread_join 2 (join does
+   not consume the result), coop take_result 1 (its
+   always code), callback_poll 0 with the queue entry
+   kept when any of its three 8-byte slots is null or
+   out of bounds (empty queue still 0, slots untouched).
+   ui_username likewise answers 1 for a null/OOB out_len
+   slot or an OOB destination buffer before writing
+   out_len; its cap-below-length 1 (length stored) and
+   null-buffer skip are kept. */
 const __modstate = new Map();
 const __tl_cells = new Map();
 const __thread_results = new Map();
@@ -14830,10 +14839,18 @@ function __store_out(out, ty, v) {
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   $w(out, ty, v);
 }
+/* js201: out-slot width validation (non-null + in bounds)
+   for the thread/coop/callback/ui-username surface, whose
+   OOB/negative out slots threw uncaught RangeError from
+   $w; callers answer their family error before any write
+   or consume. */
+function __out_ok(out, len) {
+  out = $t(__num(out));
+  return out !== 0 && __io_dest_ok(out, len);
+}
 function __thread_local_supported(out) {
-  out = $t(out);
-  if (out === 0) return -22;
-  $w(out, "u32", 1);
+  if (!__out_ok(out, 4)) return -22;
+  $w($t(__num(out)), "u32", 1);
   return 0;
 }
 function __thread_local_slot(key) {
@@ -14852,6 +14869,7 @@ function __thread_current_id() {
 }
 function __thread_pthread_t(h, out) {
   h = $t(h);
+  if (!__out_ok(out, 8)) return 2;
   __store_out(out, "u64", h);
   return h === 0 ? 2 : 0;
 }
@@ -14874,6 +14892,7 @@ function __pthread_spawn_detached(entry, arg) {
 }
 function __thread_raw_join(raw, out, hasOut) {
   raw = $t(raw);
+  if (hasOut && !__out_ok(out, 4)) return 2;
   if (hasOut) __store_out(out, "u32", 0);
   if (raw === 0) return 2;
   if (!__thread_results.has(raw)) return 2;
@@ -14883,6 +14902,7 @@ function __thread_raw_join(raw, out, hasOut) {
   return 0;
 }
 function __coop_take_result(out) {
+  if (!__out_ok(out, 4)) return 1;
   __store_out(out, "i32", 0);
   return 1;
 }
@@ -14954,6 +14974,8 @@ function __js_make_callback(entry) {
 }
 function __js_callback_poll(outFn, outFlag, outArg) {
   if (__cb_queue.length === 0) return 0;
+  if (!__out_ok(outFn, 8) || !__out_ok(outFlag, 8)
+      || !__out_ok(outArg, 8)) return 0;
   const pair = __cb_queue.shift();
   __store_out(outFn, "ptr", pair[0]);
   __store_out(outFlag, "u64", 1);
@@ -15086,6 +15108,9 @@ function __ui_username(self, buf, cap, outLen) {
   const uname = __str_handles.has($t(self))
     ? __str_handles.get($t(self)) : "user";
   const bytes = __encoder.encode(uname);
+  if (!__out_ok(outLen, 8)) return 1;
+  if ($t(cap) >= bytes.length && $t(buf) > 0
+      && !__io_dest_ok(buf, bytes.length)) return 1;
   __store_out(outLen, "u64", bytes.length);
   if ($t(cap) < bytes.length) return 1;
   if ($t(buf) > 0) __mem.set(bytes, $t(buf));
