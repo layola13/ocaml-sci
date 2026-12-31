@@ -16477,6 +16477,43 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_fs_dir_entry_field" ], false)
       | "sa_fs_dir_entry_name_len" when n >= 1 ->
           Some ([ "sa_cx_fs_dir_entry_field" ], false)
+      (* segment192 (user release 2026-12-31 18:30):
+         merged small families
+         sa_fs_dir_entry_name_ptr/sa_fs_fchown/
+         sa_fs_file_close/sa_fs_file_create/
+         sa_fs_file_flush/sa_fs_file_open/
+         sa_fs_file_read/sa_fs_file_read_exact/
+         sa_fs_file_seek/sa_fs_file_sync
+         (10 names, residual order after
+         sa_fs_dir_entry_name_len), the segment164-191
+         residual shape (core bodies with no
+         extern_core registration, fam_uncovered=1
+         each off-corpus); 9 single-helper value
+         arms (9 helpers) + 1 empty-ref arm
+         (sa_fs_file_flush, constant "0" body, no
+         helper call), no conditional ref
+         (parameter forms are int_p/ptr_p casts
+         only, no float_p), no status arm, arity
+         guards mirror emit_core *)
+      | "sa_fs_dir_entry_name_ptr" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_entry_name_ptr" ], false)
+      | "sa_fs_fchown" when n >= 5 ->
+          Some ([ "sa_cx_fs_fchown" ], false)
+      | "sa_fs_file_close" when n >= 1 ->
+          Some ([ "sa_cx_fs_file_close" ], false)
+      | "sa_fs_file_create" when n >= 2 ->
+          Some ([ "sa_cx_fs_file_create" ], false)
+      | "sa_fs_file_flush" when n >= 1 -> Some ([], false)
+      | "sa_fs_file_open" when n >= 3 ->
+          Some ([ "sa_cx_fs_file_open" ], false)
+      | "sa_fs_file_read" when n >= 3 ->
+          Some ([ "sa_cx_fs_file_read" ], false)
+      | "sa_fs_file_read_exact" when n >= 3 ->
+          Some ([ "sa_cx_fs_file_read_exact" ], false)
+      | "sa_fs_file_seek" when n >= 3 ->
+          Some ([ "sa_cx_fs_file_seek" ], false)
+      | "sa_fs_file_sync" when n >= 1 ->
+          Some ([ "sa_cx_fs_file_sync" ], false)
       | _ -> None
     in
     match arm with
