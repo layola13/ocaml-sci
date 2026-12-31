@@ -3357,6 +3357,31 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
          Hashtbl.replace reg.R2r_print.move_closure_lines
            (idx + 1) (move_count + nested)
        end;
+       (* let-else tuple pattern with a sole named binder
+          ([let (Some(height), Some(_)) = .. else]): the
+          destr temp is the binder array [[height]] *)
+       (if
+          contains_sub line "let (" && contains_sub line "Some("
+          && contains_sub line "else"
+        then begin
+          let names = ref [] in
+          let rec scan pos =
+            if pos + 5 < String.length line then begin
+              if String.sub line pos 5 = "Some(" then begin
+                let name, stop = ident_at line (pos + 5) in
+                if name <> "" && name <> "_" then
+                  names := name :: !names;
+                scan (max (pos + 1) stop)
+              end else scan (pos + 1)
+            end
+          in
+          scan 0;
+          match !names with
+          | [ name ] ->
+              Hashtbl.replace
+                reg.R2r_print.array_destr_binders name ()
+          | _ -> ()
+        end);
        (* [for c in s.chars()] binder is [u32] in the AST *)
        (if contains_sub line ".chars()" then begin
           let rec find_for pos =

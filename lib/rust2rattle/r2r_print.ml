@@ -170,6 +170,7 @@ type registry = {
   mut_pattern_binders : (string, unit) Hashtbl.t;
   for_value_ref_binders : (int, string list) Hashtbl.t;
   char_binders : (string, unit) Hashtbl.t;
+  array_destr_binders : (string, unit) Hashtbl.t;
   mutable dyn_fn_usize_f32 : bool;
   destr_arity : (int, int list) Hashtbl.t;
   letelse_ref_lines : (int, string) Hashtbl.t;
@@ -292,6 +293,7 @@ let make_registry () =
     mut_pattern_binders = Hashtbl.create 16;
     for_value_ref_binders = Hashtbl.create 16;
     char_binders = Hashtbl.create 16;
+    array_destr_binders = Hashtbl.create 16;
     dyn_fn_usize_f32 = false;
     destr_arity = Hashtbl.create 16;
     letelse_ref_lines = Hashtbl.create 16;
@@ -335,6 +337,40 @@ let variant_fields : (string * string, string list) Hashtbl.t =
   Hashtbl.create 32
 
 let current_registry : registry option ref = ref None
+
+(* nearest unconsumed for-iter verbatim text at or before
+   [line] (parser desugar spans can drift to the next for) *)
+let take_for_iter_text reg line pred =
+  let exact =
+    match Hashtbl.find_opt reg.for_iter_text line with
+    | Some queue -> (
+        match !queue with
+        | text :: rest when pred text ->
+            queue := rest;
+            Some text
+        | _ -> None)
+    | None -> None
+  in
+  match exact with
+  | Some _ -> exact
+  | None ->
+  let best =
+    Hashtbl.fold
+      (fun l queue best ->
+         match !queue with
+         | text :: _
+           when l < line && l >= line - 20 && pred text ->
+             (match best with
+              | Some (bl, _, _) when bl >= l -> best
+              | _ -> Some (l, queue, text))
+         | _ -> best)
+      reg.for_iter_text None
+  in
+  match best with
+  | Some (_, queue, text) ->
+      queue := List.tl !queue;
+      Some text
+  | None -> None
 
 (* batch 8B: bare [union] binder/use is renamed
    [__r2r_union] for the parser; restore it everywhere a
@@ -1169,15 +1205,6 @@ let rec expr_str ind prec (e : expr) : string =
                  Some is_tuple
              | _ -> None)
       in
-      (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
-       | Some _ ->
-           Printf.eprintf "lit-kind line %d arity %d -> %s\n"
-             e.espan.line (List.length elems)
-             (match lit_kind with
-              | Some true -> "tuple"
-              | Some false -> "array"
-              | None -> "none")
-       | None -> ());
       let is_tuple =
         match lit_kind with
         | Some is_tuple -> is_tuple
@@ -1231,29 +1258,6 @@ let rec expr_str ind prec (e : expr) : string =
                    | None -> search rest)
             in
             let line = e.espan.line in
-            (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
-             | Some _ ->
-                 Printf.eprintf
-                   "tuple-lit line %d col %d arity %d queues %s\n" line
-                   e.espan.col arity
-                   (String.concat " "
-                      (List.init 9 (fun k ->
-                           let l = line + k in
-                           string_of_int l ^ ":"
-                           ^ (match
-                                Hashtbl.find_opt
-                                  reg.tuple_lit_lines l
-                              with
-                              | Some { contents = q } ->
-                                  String.concat ","
-                                    (List.map
-                                       (fun (t, a, c) ->
-                                          (if t then "t" else "a")
-                                          ^ string_of_int a ^ "@"
-                                          ^ string_of_int c)
-                                       q)
-                              | None -> "-"))))
-             | None -> ());
             (* span of a multi-line literal sits on its
                opening line while inner registrations sit
                on their own lines, hence the forward
@@ -1380,16 +1384,6 @@ let rec expr_str ind prec (e : expr) : string =
                      && String.sub idx_name 0 10 = "__for_idx_"
                  | _ -> false)
            then begin
-             (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
-              | Some _ ->
-                  Printf.eprintf
-                    "index-subst line %d target %s subst %s\n"
-                    e.espan.line target_text
-                    (String.concat ","
-                       (List.map
-                          (fun (k, v) -> k ^ "=" ^ v)
-                          !for_subst))
-              | None -> ());
              List.assoc ("\000" ^ target_text) !for_subst
            end
            else begin
@@ -1844,7 +1838,8 @@ let rec expr_str ind prec (e : expr) : string =
          [<] as generic arguments in Rattle *)
       if ty_name = "i128" then
         wrap 3
-          (Printf.sprintf "i128::from(%s as i64)"
+          (Printf.sprintf
+             "{ let __r2r_v = %s as i64; i128::from((__r2r_v >> 32) as i32) * 4294967296 + i128::from((__r2r_v & 4294967295) as u32) }"
              (expr_str ind 10 a))
       else
         wrap 3
@@ -2334,7 +2329,11 @@ and stmt_str ind (s : stmt) : string =
                  | None -> best)
               None !(reg.binder_container_kinds)
           in
-          (match best with
+          (match
+             if Hashtbl.mem reg.array_destr_binders name
+             then Some (0, false)
+             else best
+           with
            | Some (dist, is_tuple) when dist <= 400 ->
                let m = String.length body in
                if
@@ -2807,11 +2806,6 @@ and block_str ind (b : block) : string =
                     (fun (dd, _, _) -> dd = d) entries))
           in
           let container_of d =
-            (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
-             | Some _ ->
-                 Printf.eprintf "container-of %s span %d\n" d
-                   destr_span.line
-             | None -> ());
             let fields =
               List.filter (fun (dd, _, _) -> dd = d) entries
             in
@@ -2831,11 +2825,6 @@ and block_str ind (b : block) : string =
                   | Some (_, _, name) -> name
                   | None -> "_")
             in
-            (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
-             | Some _ ->
-                 Printf.eprintf "container-descs %s\n"
-                   (String.concat "," descs)
-             | None -> ());
             match !current_registry with
             | None -> None
             | Some reg ->
@@ -2880,15 +2869,6 @@ and block_str ind (b : block) : string =
                        else best)
                     None !(reg.destr_containers)
                 in
-                (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
-                 | Some _ ->
-                     Printf.eprintf "container-best %s\n"
-                       (match best with
-                        | Some (dist, key, is_tuple, _, _, _) ->
-                            Printf.sprintf "%d %s %b" dist key
-                              is_tuple
-                        | None -> "none")
-                 | None -> ());
                 (match best with
                  | Some
                      (dist, key, is_tuple, arity, is_ref, mask)
@@ -3230,32 +3210,16 @@ and block_str ind (b : block) : string =
                match other, !current_registry with
                | Some _, _ -> None
                | None, Some reg ->
-                   (match
-                      Hashtbl.find_opt reg.for_iter_text
-                        (match stmts with
-                         | { sspan; _ } :: _ -> sspan.line
-                         | [] -> 0)
-                    with
-                    | Some ({ contents = text :: rest } as queue)
-                      when (let contains needle =
-                              let rec go pos =
-                                pos + String.length needle
-                                <= String.length text
-                                && (String.sub text pos
-                                      (String.length needle)
-                                    = needle
-                                    || go (pos + 1))
-                              in
-                              go 0
-                            in
-                            contains ".iter_mut()"
-                            || contains ".enumerate()"
-                            || contains ".zip("
-                            || contains ".chunks"
-                            || contains ".windows(") ->
-                        queue := rest;
-                        Some text
-                    | _ -> None)
+                   take_for_iter_text reg
+                     (match stmts with
+                      | { sspan; _ } :: _ -> sspan.line
+                      | [] -> 0)
+                     (fun text ->
+                        contains_sub text ".iter_mut()"
+                        || contains_sub text ".enumerate()"
+                        || contains_sub text ".zip("
+                        || contains_sub text ".chunks"
+                        || contains_sub text ".windows(")
                | None, None -> None
              in
              let iter_text, subst =
@@ -3281,18 +3245,11 @@ and block_str ind (b : block) : string =
                    let verbatim =
                      match !current_registry with
                      | Some reg ->
-                         (match
-                            Hashtbl.find_opt reg.for_iter_text
-                              (match stmts with
-                               | { sspan; _ } :: _ -> sspan.line
-                               | [] -> 0)
-                          with
-                          | Some
-                              ({ contents = text :: rest } as
-                               queue) ->
-                              queue := rest;
-                              Some text
-                          | _ -> None)
+                         take_for_iter_text reg
+                           (match stmts with
+                            | { sspan; _ } :: _ -> sspan.line
+                            | [] -> 0)
+                           (fun _ -> true)
                      | None -> None
                    in
                    ( (match verbatim with
@@ -3773,7 +3730,8 @@ let decl_str reg (d : decl) : string option =
                      go 0)
                   !(reg.use_lines))
          || List.mem s.sname
-              [ "__R2rUsize"; "__R2rIsize"; "__R2rInfer" ] ->
+              [ "__R2rUsize"; "__R2rIsize"; "__R2rInfer";
+                "i128"; "u128" ] ->
       (* pre-scan placeholder declaration for an impl-Trait
          type, a const generic argument or a
          usize/isize/[_] type position; the written type
