@@ -17374,6 +17374,7 @@ function __proc_spawn_core(argvB, cwdB, hasCwd, mode, opts) {
   return { rc: 0, h: h, st: st };
 }
 function __proc_spawn(argv, alen, cwdPtr, cwdLen, hasCwd, mode, out, runWait) {
+  if (!__out_ok(out, 8)) return 1;
   __store_out(out, "u64", 0);
   let argvB, cwdB = null;
   try {
@@ -17410,6 +17411,8 @@ function __proc_stream_alloc(st, which, orig) {
 }
 function __proc_spawn_stream(argv, alen, cwdPtr, cwdLen, hasCwd, mode,
                              outP, outI, outO, outE) {
+  if (!__out_ok(outP, 8) || (mode === 2 && !__out_ok(outI, 8))
+      || !__out_ok(outO, 8) || !__out_ok(outE, 8)) return 1;
   let cwdB = null;
   if (hasCwd) cwdB = __proc_parse_cwd(cwdPtr, cwdLen);
   __store_out(outP, "u64", 0);
@@ -17446,6 +17449,8 @@ function __proc_read_all(st, which) {
 }
 function __proc_exec_capture(argv, alen, cwdPtr, cwdLen, hasCwd,
                              outCode, outO, outE) {
+  if (!__out_ok(outCode, 4) || !__out_ok(outO, 8)
+      || !__out_ok(outE, 8)) return 1;
   let cwdB = null;
   if (hasCwd) cwdB = __proc_parse_cwd(cwdPtr, cwdLen);
   __store_out(outCode, "i32", 0);
@@ -17489,6 +17494,10 @@ function __proc_command_ext(kind, variant, ...a) {
     : variant === 2 ? 15
     : variant === 3 || variant === 4 ? 14 : 11;
   if (kind !== "exec") {
+    if (!__out_ok(a[outBase], 8)
+        || (kind === "stream"
+            && (!__out_ok(a[outBase + 1], 8)
+                || !__out_ok(a[outBase + 2], 8)))) return 1;
     __store_out(a[outBase], "u64", 0);
     if (kind === "stream") {
       __store_out(a[outBase + 1], "u64", 0);
@@ -17566,6 +17575,7 @@ function __proc_stream_dead(e) {
 function __proc_stream_read(e, ptr, cap, out, stdForm) {
   cap = $t(cap);
   if (cap < 0) return 6;
+  if (stdForm && !__out_ok(out, 8)) return 6;
   if (cap > 0 && !__proc_stream_dead(e)) {
     const resp = __proc_cmd(e.proc,
       "read " + e.which + " " + Math.min(cap, 65536));
@@ -17615,6 +17625,7 @@ function __proc_stream_read_exact(e, ptr, len) {
 function __proc_stream_write(e, ptr, len, out, stdForm) {
   len = $t(len);
   if (len < 0) return 6;
+  if (stdForm && len === 0 && !__out_ok(out, 8)) return 6;
   if (len === 0) {
     if (stdForm) {
       if ($t(out) === 0) return 6;
@@ -17648,6 +17659,7 @@ function __proc_do_wait(st) {
   return st.status;
 }
 function __proc_wait_common(st, rawMode, out) {
+  if (!__out_ok(out, 4)) return 6;
   const raw = __proc_do_wait(st);
   if (raw < 0) return 6;
   try {
@@ -17661,6 +17673,7 @@ function __proc_wait(h, out, rawMode) {
   return __proc_wait_common(st, rawMode, out);
 }
 function __proc_try_wait_common(st, rawMode, ready, out) {
+  if (!__out_ok(ready, 4) || !__out_ok(out, 4)) return 6;
   let isReady, raw;
   if (st.status >= 0) { isReady = true; raw = st.status; }
   else {
@@ -17737,6 +17750,7 @@ function __proc_group_signal(h, signum, killGroup) {
   return 0;
 }
 function __proc_child_id(h, out) {
+  if (!__out_ok(out, 4)) return 1;
   __store_out(out, "u32", 0);
   const st = __procs.get($t(h));
   if (!st) return 2;
@@ -17744,6 +17758,7 @@ function __proc_child_id(h, out) {
   return 0;
 }
 function __proc_pidfd(h, out, into) {
+  if (!__out_ok(out, 8)) return 1;
   __store_out(out, "u64", 0);
   h = $t(h);
   const st = __procs.get(h);
@@ -17778,8 +17793,12 @@ function __proc_read_pipe(h, which, buf, cap, out) {
   if (!st) return 2;
   if (st.mode < 1) return 2;
   cap = $t(cap);
-  if (cap <= 0) {
-    try { __store_out(out, "u64", 0); } catch (e) { return 6; }
+  if (cap < 0) return 6;
+  if (!__out_ok(out, 8)) return 6;
+  if (cap > 0 && $t(buf) !== 0
+      && !__io_dest_ok(buf, Math.min(cap, 65536))) return 6;
+  if (cap === 0) {
+    __store_out(out, "u64", 0);
     return 0;
   }
   if (st.origClosed && st.origClosed[which]) return 6;
