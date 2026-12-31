@@ -16142,6 +16142,38 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_cr_random" ], false)
       | "sa_crypto_timing_safe_equal" when n >= 5 ->
           Some ([ "sa_cx_cr_timing_equal" ], false)
+      (* segment183 (user release 2026-12-31 18:30):
+         merged small families sa_hexdec/sa_mfind/
+         sa_test_*/buf_length/sa_esc_html/
+         sa_hkdf_sha256/sa_host_is_bun
+         (10 names), the segment164-182 residual
+         shape (core bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 8 single-helper value,
+         sa_test_fallible_i32_value (body p 0) and
+         sa_host_is_bun (constant "0" body) empty-ref
+         arms, no status arm, arity guards mirror
+         emit_core *)
+      | "sa_hexdec" when n >= 3 ->
+          Some ([ "sa_cx_hexdec" ], false)
+      | "sa_hexdec_simd" when n >= 3 ->
+          Some ([ "sa_cx_hexdec" ], false)
+      | "sa_mfind_u8" when n >= 4 ->
+          Some ([ "sa_cx_mfind_u8" ], false)
+      | "sa_mfind_u32" when n >= 3 ->
+          Some ([ "sa_cx_mfind_u32" ], false)
+      | "sa_test_debug_i64" when n >= 3 ->
+          Some ([ "sa_cx_js_test_debug" ], false)
+      | "sa_test_fallible_i32_value" when n >= 1 ->
+          Some ([], false)
+      | "buf_length" when n >= 1 ->
+          Some ([ "sa_cx_cr_buf_length" ], false)
+      | "sa_esc_html" when n >= 3 ->
+          Some ([ "sa_cx_esc_html" ], false)
+      | "sa_hkdf_sha256" when n >= 8 ->
+          Some ([ "sa_cx_cr_hkdf" ], false)
+      | "sa_host_is_bun" when n >= 0 ->
+          Some ([], false)
       | _ -> None
     in
     match arm with
