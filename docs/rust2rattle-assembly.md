@@ -205,3 +205,64 @@ interface/codegen-interface/bodies/export/object 全通
 - rayon 串行语义；png stored DEFLATE。
 - Rattle 运行时同宽 unsigned->signed cast 后 shift
   为逻辑移位，转换器以符号贡献修正恢复算术移位。
+
+## 7. hash 稳定性 + PNG 像素自检 + png 字节等价评估（2026-12-31，收尾线 C）
+
+基线 rust2rattle @ 826be49，自有组装目录重跑
+`assemble.sh`（rattle `--unproved` + 预编译 std，
+产物 1,636,800B，sha256
+`5880c3c9c3febf479d9a848972e83572ec0ab31b5530b29a0d8c88f26da4df46`），
+同参两轮 `render --scene <scene> --width 64 --height 36
+--threads 1`，两场景均 exit 0：
+
+- geo_hash 两轮不变且与 §6 一致：sunset
+  `1e8ebb1c70963b02`、snow_shore `98f24a3cbbe1c627`；
+  四个 PNG（两场景 beauty/clay）两轮逐字节相同，
+  sha256 与 §6 登记值逐一相等（sunset beauty
+  `b068e844…a39`、clay `81018978…ecd`；snow beauty
+  `9ec7f05c…132`、clay `110ffde5…8e8`），每文件
+  7,016B。结论：同参重跑 hash/PNG 字节稳定
+  （串行口径，threads=1；多线程文件不依赖线程数
+  为原版声明，垫片串行未另测）。
+
+PNG 像素级自检（python 独立解析，run1 四文件）：
+签名/IHDR（64×36、depth 8、color 2 RGB、非隔行）/
+单 IDAT 6,959B/IEND，逐 chunk CRC 全对；zlib 头
+`7801`、DEFLATE 首块 BFINAL=1/BTYPE=0（stored，
+与垫片登记一致），解压 raw 6,948B = 36×(1+64×3)，
+Adler-32 随 zlib 解压校验通过；36 行过滤字节全 4
+（Paeth，垫片默认）。解过滤后像素：四图均
+2,304/2,304 非黑、黑像素 0；不同颜色数 sunset
+beauty 1,444 / clay 76、snow beauty 1,216 / clay 53；
+通道均值 sunset beauty (221.6,197.2,183.8)、snow
+beauty (168.5,173.5,180.8)，clay 两图 R=G=B
+（均值 124.8 / 137.0，灰度形如预期）。两场景
+beauty 像素 2,304/2,304 全不同（通道平均绝对差
+64.4），clay 2,238/2,304 不同（97.1%，差 16.8）；
+同场景 beauty vs clay 全像素不同。结论：PNG 合法、
+非全黑、两场景确为不同画面、clay 为灰度。
+
+png 字节等价评估（结论：暂不做，口径待裁）：
+原版 Cargo.lock 锁 png 0.17.16（依赖 fdeflate
+0.3.7 + flate2 1.1.11/miniz_oxide 0.8.9）；语料
+三调用点均不设 compression/filter（仅 hdr 设
+Paeth），故原版形 = png 默认 Compression::Fast
+（0.17.8 起走 fdeflate）+ 默认 FilterType::Sub +
+NonAdaptive（垫片注释写的「adaptive default」
+不准，实际 Sub/NonAdaptive）。垫片现形 = Paeth
+默认 + stored，两处分歧：过滤选择（改默认一行
+的事，但单独改只会换一组 sha256、仍非字节等价）
+与 DEFLATE 本体。字节 1:1 需在 .rt 垫片内复刻
+fdeflate 的确切匹配查找/块切分/固定 Huffman
+发码与 stored 回退判定（估 800–1,500 行 .rt +
+差分向量），且本地无原版二进制、无 rustc，
+复刻完也无参照可验字节等价——这是硬阻塞，
+不是单纯工作量。收益仅体积：本节 raw 6,948B
+经 python zlib 估算（非 fdeflate 字节形）beauty
+约 3.4–3.9KB、clay 约 1.9KB IDAT，即现 7,016B
+文件可小约 2–4 倍；像素/geo_hash 不受影响。
+裁定建议：像素等价口径下维持 stored 并登记
+如上；若验收改判 PNG 字节 1:1，先取得原版
+产物或可运行的 png+fdeflate 参照向量，再立项
+复刻（过滤默认 Sub 与 fdeflate 同批切换，
+sha256 基线随之整体更换）。
