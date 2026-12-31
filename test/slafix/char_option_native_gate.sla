@@ -1,0 +1,1 @@
+fn main() -> i32 { let c = char::from_u32(65); 42 }

@@ -1,0 +1,48 @@
+trait Tag { fn tag(self) -> i32; }
+impl Tag for char { fn tag(self) -> i32 { 1 } }
+impl Tag for u32 { fn tag(self) -> i32 { 2 } }
+struct Pair { ch: Option<char>, num: Option<u32> }
+struct Letter { n: i32 }
+struct Number { n: i32 }
+impl Letter { fn value(&self) -> Option<char> { Some('A') } }
+impl Number { fn value(&self) -> Option<u32> { Some(65u32) } }
+fn try_letter(c: Option<char>) -> Option<char> { let c = c?; Some(c) }
+fn letter() -> Option<char> { Some('é') }
+fn num() -> Option<u32> { Some(65u32) }
+fn scalar() -> char { '中' }
+fn check(c: Option<char>, n: Option<u32>) -> i32 {
+    if c.unwrap_or('_').tag() != 1 { return 1; }
+    if n.unwrap_or('_').tag() != 2 { return 2; }
+    42
+}
+fn main() -> i32 {
+    let o = Some('é');
+    let alias = o;
+    if alias.unwrap_or('_').tag() != 1 { return 1; }
+    { let o = Some(65u32); if o.unwrap_or('_').tag() != 2 { return 2; } }
+    if o.unwrap().tag() != 1 { return 3; }
+    let letter = 'A';
+    let r = Some(&letter);
+    if r.copied().unwrap().tag() != 1 { return 4; }
+    if o.clone().unwrap_or_else(|| '_').tag() != 1 { return 5; }
+    if (if true { Some('A') } else { None }).unwrap_or('_').tag() != 1 { return 6; }
+    let p = Pair { ch: Some('A'), num: Some(65u32) };
+    if p.ch.unwrap().tag() != 1 || p.num.unwrap().tag() != 2 { return 7; }
+    if check(letter(), num()) != 42 { return 8; }
+    if letter().unwrap().tag() != 1 || scalar().tag() != 1 { return 9; }
+    if !str_eq(format!("{}", letter().unwrap()), "é") { return 10; }
+    if Some(Some('A')).unwrap().unwrap().tag() != 1 { return 11; }
+    let empty: Option<char> = None;
+    if empty.unwrap_or('中').tag() != 1 { return 12; }
+    let scalar: char = 65;
+    if scalar.tag() != 1 { return 13; }
+    let numeric: Option<u32> = Some('A');
+    if numeric.unwrap_or('_').tag() != 2 { return 14; }
+    let numeric2: u32 = 'A';
+    if numeric2.tag() != 2 { return 15; }
+    let l = Letter { n: 1 };
+    let n = Number { n: 2 };
+    if l.value().unwrap().tag() != 1 || n.value().unwrap().tag() != 2 { return 16; }
+    if try_letter(Some('A')).unwrap().tag() != 1 { return 17; }
+    42
+}

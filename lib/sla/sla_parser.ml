@@ -1858,6 +1858,25 @@ type ext_pat =
      extracted payloads. *)
   | XVariant of pattern * ext_pat list
 
+(* Preserve the written char payload before parse_ty erases char to U32.
+   Only reference/Option wrappers are transparent here, never Vec<u32>. *)
+let written_char_depth st =
+  let rec scan pos =
+    let k = st.toks.(min pos (Array.length st.toks - 1)).Sla_lexer.kind in
+    match k with
+    | Sla_lexer.Ident "char" -> Some 0
+    | Sla_lexer.Symbol Sla_lexer.Ampersand
+    | Sla_lexer.Keyword "mut" -> scan (pos + 1)
+    | Sla_lexer.Ident lt when is_lifetime_name lt -> scan (pos + 1)
+    | Sla_lexer.Ident "Option" ->
+        (match st.toks.(min (pos + 1) (Array.length st.toks - 1)).Sla_lexer.kind with
+         | Sla_lexer.Symbol Sla_lexer.Less_than ->
+             Option.map ((+) 1) (scan (pos + 2))
+         | _ -> None)
+    | _ -> None
+  in
+  scan st.pos
+
 let rec parse_expr st =
   (* slabob r9e: a delimited subexpression (parens, call
      arguments, index, ...) owns its own trailing [as]; the
@@ -5937,7 +5956,10 @@ and parse_let st =
   | _ ->
       let name = expect_name st "a variable name" in
       let ann =
-        if accept_sym st Sla_lexer.Colon then Some (parse_ty st) else None
+        if accept_sym st Sla_lexer.Colon then begin
+          register_char_binding sp (written_char_depth st);
+          Some (parse_ty st)
+        end else None
       in
       if accept_sym st Sla_lexer.Semicolon then begin
         (* slabob R5-C: uninitialized [let x;] / [let mut x: T;]
@@ -6800,29 +6822,11 @@ let parse_param_list st =
                         true
                     | _ -> false
                   in
-                  let pchar =
-                    let peek off =
-                      st.toks.(
-                        min (st.pos + off)
-                          (Array.length st.toks - 1))
-                        .Sla_lexer.kind
-                    in
-                    match (peek 0, peek 1, peek 2, peek 3) with
-                    | Sla_lexer.Ident "char", _, _, _ -> true
-                    | ( Sla_lexer.Symbol Sla_lexer.Ampersand,
-                        Sla_lexer.Ident "char", _, _ ) -> true
-                    | ( Sla_lexer.Symbol Sla_lexer.Ampersand,
-                        Sla_lexer.Keyword "mut",
-                        Sla_lexer.Ident "char", _ ) -> true
-                    | ( Sla_lexer.Symbol Sla_lexer.Ampersand,
-                        Sla_lexer.Ident lt,
-                        Sla_lexer.Ident "char", _ )
-                      when is_lifetime_name lt -> true
-                    | _ -> false
-                  in
-                  if pchar && st.cur_fn_name <> "" then
-                    Hashtbl.replace char_param_names
-                      (st.cur_fn_name, pname) ();
+                  (match written_char_depth st with
+                   | Some depth when st.cur_fn_name <> "" ->
+                       Hashtbl.replace char_param_names
+                         (st.cur_fn_name, pname) depth
+                   | _ -> ());
                   let pty = parse_ty ~sugar_ok:false st in
                   let (pty, pref, pmut) =
                     match pty with
@@ -6991,7 +6995,10 @@ let parse_func ?(fcaps = None) ?(ffails = None) ?(is_pub = false) ?(fno_mangle =
   in
   st.slice_origin <- None;
   let ret_ty =
-    if accept_sym st Sla_lexer.Arrow then parse_ty st else Prim Sa_types.Void
+    if accept_sym st Sla_lexer.Arrow then begin
+      register_char_return sp (written_char_depth st);
+      parse_ty st
+    end else Prim Sa_types.Void
   in
   let ret_borrow_origin = st.slice_origin in
   st.slice_origin <- None;
@@ -7107,11 +7114,10 @@ let parse_aggregate_decl st is_union =
         | Sla_lexer.Symbol Sla_lexer.R_paren -> advance st
         | _ ->
             ignore (accept_kw st "pub");
-            (match kind st with
-             | Sla_lexer.Ident "char" ->
-                 Hashtbl.replace char_field_names
-                   (sname, string_of_int !idx) ()
-             | _ -> ());
+            (match written_char_depth st with
+             | Some depth -> Hashtbl.replace char_field_names
+                 (sname, string_of_int !idx) depth
+             | None -> ());
             let fty = parse_ty st in
             fields := (string_of_int !idx, fty) :: !fields;
             incr idx;
@@ -7162,10 +7168,9 @@ let parse_aggregate_decl st is_union =
         ignore (accept_kw st "pub");
         let fname = expect_ident st "a field name" in
         expect_sym st Sla_lexer.Colon "':' after field name";
-        (match kind st with
-         | Sla_lexer.Ident "char" ->
-             Hashtbl.replace char_field_names (sname, fname) ()
-         | _ -> ());
+        (match written_char_depth st with
+         | Some depth -> Hashtbl.replace char_field_names (sname, fname) depth
+         | None -> ());
         let fty = parse_ty st in
         fields := (fname, fty) :: !fields;
         ignore (accept_sym st Sla_lexer.Comma);
@@ -7460,7 +7465,10 @@ let parse_method ?(trait_ctx = false) ?(proto_ok = false) st =
   expect_sym st Sla_lexer.R_paren "')'";
   st.slice_origin <- None;
   let ret_ty =
-    if accept_sym st Sla_lexer.Arrow then parse_ty st else Prim Sa_types.Void
+    if accept_sym st Sla_lexer.Arrow then begin
+      register_char_return sp (written_char_depth st);
+      parse_ty st
+    end else Prim Sa_types.Void
   in
   let ret_borrow_origin = st.slice_origin in
   st.slice_origin <- None;

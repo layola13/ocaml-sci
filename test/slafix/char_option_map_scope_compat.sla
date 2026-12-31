@@ -1,0 +1,14 @@
+@rattle_compat;
+trait Tag { fn tag(self) -> i32; }
+impl Tag for char { fn tag(self) -> i32 { 1 } }
+impl Tag for u32 { fn tag(self) -> i32 { 2 } }
+fn main() -> i32 {
+    let c = 65u32;
+    if Some('A').map(|c| c.tag() as i32).unwrap_or(0) != 1 { return 1; }
+    if c.tag() != 2 { return 2; }
+    { let c = 'A';
+    if Some(65u32).map(|c| c.tag() as i32).unwrap_or(0) != 2 { return 3; }
+    if c.tag() != 1 { return 4; } }
+    if !str_eq(Some('é').map(|c| format!("{}", c)).unwrap(), "é") { return 5; }
+    42
+}

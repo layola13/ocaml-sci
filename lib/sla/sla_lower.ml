@@ -358,7 +358,7 @@ type ctx = {
   mutable need_f32_fmt : bool;
   mutable need_i128_fmt : bool;
   mutable need_f64_fmt : bool;
-  char_vars : (string, unit) Hashtbl.t;
+  char_vars : (string, int) Hashtbl.t;
   (* slabob P0-E: [sa_math_*] externs the float method
      surface needs, by symbol name *)
   mutable need_math : string list;
@@ -6188,7 +6188,7 @@ and static_ty ctx env (e : expr) : ty option =
            match args with
            | [ a ] -> static_ty ctx env a
            | _ -> None)
-       | "u32", "from_u32" ->
+       | ("u32" | "char"), "from_u32" ->
            Some (Enum_ty (opt_enum_name (Prim Sa_types.U32)))
        | "f64", "from_bits" -> Some (Prim Sa_types.F64)
        | "f32", "from_bits" -> Some (Prim Sa_types.F32)
@@ -24084,6 +24084,18 @@ and lower_closure_call ctx env (e : expr)
    [Some] edge with the payload bound to the parameter. *)
 and lower_option_method ctx env (e : expr) recv tname payload mname args
     : operand * ty =
+  let saved_chars = Hashtbl.copy ctx.char_vars in
+  let payload_char = match char_expr_depth ctx env recv with
+    | Some d when d > 0 -> Some (d - 1)
+    | _ -> None
+  in
+  let bind_option_payload ctx denv span home payload off pname =
+    (match payload_char with
+     | Some d -> Hashtbl.replace ctx.char_vars pname d
+     | None -> Hashtbl.remove ctx.char_vars pname);
+    bind_payload_field ctx denv span home payload off pname
+  in
+  let result =
   let (home, _ty) = aggregate_home ctx env recv in
   (* BX: the consuming Option methods (unwrap family, map,
      and_then) move an owned-payload Option place (BV/BW
@@ -24326,7 +24338,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            emit_label ctx l_some;
            copy_bytes ctx pair (addr_of ctx home payload_off) 16;
            emit_terminator ctx ("jmp " ^ (l_end));
-           emit_label ctx l_none;
+           restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
            emit_terminator ctx "panic(17)";
            emit_label ctx l_end;
            let p = fresh_reg ctx in
@@ -24347,7 +24360,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            lower_block_into ctx env' (payload_tail "__sla_opt_payload")
              result;
            emit_terminator ctx ("jmp " ^ (l_end));
-           emit_label ctx l_none;
+           restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
            emit_terminator ctx "panic(17)";
            emit_label ctx l_end;
            (match (payload, recv.edesc) with
@@ -24366,7 +24380,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            emit_label ctx l_some;
            copy_bytes ctx pair (addr_of ctx home payload_off) 16;
            emit_terminator ctx ("jmp " ^ (l_end));
-           emit_label ctx l_none;
+           restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
            let (text, len_text) =
              match payload with
              | Slice_ty _ ->
@@ -24415,7 +24430,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
                 release_box_base ctx dreg inner
             | _ -> ());
            emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
-           emit_label ctx l_none;
+           restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
            lower_block_into ctx env_d (payload_tail "__sla_opt_default")
              result;
            emit_terminator ctx ("jmp " ^ (l_end));
@@ -24441,7 +24457,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            emit_label ctx l_some;
            copy_bytes ctx pair (addr_of ctx home payload_off) 16;
            emit_terminator ctx ("jmp " ^ (l_end));
-           emit_label ctx l_none;
+           restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
            emit ctx ("store " ^ (pair) ^ "+0, 0 as ptr");
            emit ctx ("store " ^ (pair) ^ "+8, 0 as u64");
            emit_terminator ctx ("jmp " ^ (l_end));
@@ -24494,7 +24511,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            lower_block_into ctx env' (payload_tail "__sla_opt_payload")
              result;
            emit_terminator ctx ("jmp " ^ (l_end));
-           emit_label ctx l_none;
+           restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
            emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
            result_operand result
@@ -24578,7 +24596,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            emit ctx
              ("store " ^ (result_home) ^ "+0, " ^ Int64.to_string (rdisc) ^ " as i64");
            emit_terminator ctx ("jmp " ^ (l_end));
-           emit_label ctx l_none;
+           restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
            emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
            emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
@@ -24616,7 +24635,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
             emit_label ctx l_some;
             copy_bytes ctx pair (addr_of ctx home payload_off) 16;
             emit_terminator ctx ("jmp " ^ (l_end));
-            emit_label ctx l_none;
+            restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
             let (text, len_text) = string_operand ctx denv body in
             emit ctx ("store " ^ (pair) ^ "+0, " ^ (text) ^ " as ptr");
             emit ctx
@@ -24641,7 +24661,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
             lower_block_into ctx env' (payload_tail "__sla_opt_payload")
               result;
             emit_terminator ctx ("jmp " ^ (l_end));
-            emit_label ctx l_none;
+            restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
             lower_block_into ctx denv
               { stmts = []; tail = Some body } result;
             emit_terminator ctx ("jmp " ^ (l_end));
@@ -24674,6 +24695,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            copy_aggregate ctx e.espan dst home (Enum_ty tname)
        | _ -> assert false);
       emit_terminator ctx ("jmp " ^ (l_end));
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       lower_block_into ctx denv { stmts = []; tail = Some body } result;
       emit_terminator ctx ("jmp " ^ (l_end));
@@ -24715,11 +24737,12 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       let (l_some, l_none, l_end) = branch_on_tag () in
       emit_label ctx l_some;
       let env' =
-        bind_payload_field ctx denv e.espan home payload payload_off pname
+        bind_option_payload ctx denv e.espan home payload payload_off pname
       in
       store_value_at ctx env' e.espan result_home u_off u body;
       emit ctx ("store " ^ (result_home) ^ "+0, " ^ Int64.to_string (rdisc) ^ " as i64");
       emit_terminator ctx ("jmp " ^ (l_end));
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
       emit_terminator ctx ("jmp " ^ (l_end));
@@ -24790,7 +24813,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
             let (l_some, l_none, l_end) = branch_on_tag () in
             emit_label ctx l_some;
             let env' =
-              bind_payload_field ctx denv e.espan home payload
+              bind_option_payload ctx denv e.espan home payload
                 payload_off pname
             in
             let (text, len_text) = string_operand ctx env' body in
@@ -24799,7 +24822,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
             emit ctx
               ("store " ^ pair ^ "+8, " ^ len_text ^ " as u64");
             emit_terminator ctx ("jmp " ^ l_end);
-            emit_label ctx l_none;
+            restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
             let (text, len_text) = string_operand ctx env d in
             emit ctx
               ("store " ^ pair ^ "+0, " ^ text ^ " as ptr");
@@ -24819,13 +24843,14 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
             let (l_some, l_none, l_end) = branch_on_tag () in
             emit_label ctx l_some;
             let env' =
-              bind_payload_field ctx denv e.espan home payload
+              bind_option_payload ctx denv e.espan home payload
                 payload_off pname
             in
             lower_block_into ctx env'
               { stmts = []; tail = Some body } result;
             emit_terminator ctx ("jmp " ^ l_end);
-            emit_label ctx l_none;
+            restore_table ctx.char_vars saved_chars;
+      emit_label ctx l_none;
             lower_block_into ctx env
               { stmts = []; tail = Some d } result;
             emit_terminator ctx ("jmp " ^ l_end);
@@ -24874,7 +24899,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       let (l_some, l_none, l_end) = branch_on_tag () in
       emit_label ctx l_some;
       let env' =
-        bind_payload_field ctx denv e.espan home payload payload_off pname
+        bind_option_payload ctx denv e.espan home payload payload_off pname
       in
       let (src, sty) = aggregate_home ctx env' body in
       if sty <> rty then
@@ -24882,6 +24907,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
           ("Option.and_then closure returns " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name rty)));
       copy_aggregate ctx e.espan result_home src rty;
       emit_terminator ctx ("jmp " ^ (l_end));
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
       emit_terminator ctx ("jmp " ^ (l_end));
@@ -24905,6 +24931,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       lower_block_into ctx env' (payload_tail "__sla_opt_payload")
         result;
       emit_terminator ctx ("jmp " ^ l_end);
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       emit_terminator ctx "panic(17)";
       emit_label ctx l_end;
@@ -24934,6 +24961,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
         (Printf.sprintf "store %s+0, %Ld as i64" result_home
            rdisc);
       emit_terminator ctx ("jmp " ^ l_end);
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       emit ctx
         (Printf.sprintf "store %s+0, 0 as i64" result_home);
@@ -24962,7 +24990,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       let (l_some, l_none, l_end) = branch_on_tag () in
       emit_label ctx l_some;
       let env' =
-        bind_payload_field ctx denv e.espan home payload
+        bind_option_payload ctx denv e.espan home payload
           payload_off pname
       in
       let (cond, _cty) =
@@ -24981,6 +25009,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       emit ctx
         (Printf.sprintf "store %s+0, 0 as i64" result_home);
       emit_terminator ctx ("jmp " ^ l_end);
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       emit ctx
         (Printf.sprintf "store %s+0, 0 as i64" result_home);
@@ -25017,7 +25046,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       let (l_some, l_none, l_end) = branch_on_tag () in
       emit_label ctx l_some;
       let env' =
-        bind_payload_field ctx denv e.espan home payload
+        bind_option_payload ctx denv e.espan home payload
           payload_off pname
       in
       let (cond, cty) =
@@ -25035,6 +25064,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
         (cv ^ " = ne " ^ operand_text cond ^ ", 0");
       emit ctx ("store " ^ slot ^ "+0, " ^ cv ^ " as u64");
       emit_terminator ctx ("jmp " ^ l_end);
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       emit_terminator ctx ("jmp " ^ l_end);
       emit_label ctx l_end;
@@ -25105,6 +25135,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
         (Printf.sprintf "store %s+0, %Ld as i64" result_home
            ok_disc);
       emit_terminator ctx ("jmp " ^ l_end);
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       emit ctx
         (Printf.sprintf "store %s+0, %Ld as i64" result_home
@@ -25179,6 +25210,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
         (Printf.sprintf "store %s+0, %Ld as i64" result_home
            ok_disc);
       emit_terminator ctx ("jmp " ^ l_end);
+      restore_table ctx.char_vars saved_chars;
       emit_label ctx l_none;
       store_value_at ctx denv e.espan result_home err_off err_ty
         body;
@@ -25197,6 +25229,9 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
             unwrap_or, unwrap_or_default, copied, \
             unwrap_or_else, map, and and_then)"
            mname)
+  in
+  restore_table ctx.char_vars saved_chars;
+  result
 
 (* [Result] method surface (unit 14), mirroring the SA
    stdlib [RESULT_*] macros and the referee codegen:
@@ -32645,45 +32680,86 @@ and parse_format span (fmt : string) =
    surface).  Shared by format [println] and computed strings
    ([format(...)] as a value, templates, concatenation).
    Aggregates are loud errors. *)
-and is_char_expr ctx env (a : expr) =
-  let rec classify names (a : expr) = match a.edesc with
-  | Int_lit (txt, _) ->
-      String.length txt > 4
-      && String.sub txt (String.length txt - 4) 4 = "char"
-  | Ident name -> List.mem name names
-  | Cast (_, Prim Sa_types.U32) -> is_char_cast a.espan
-  | Method_call (recv, ("to_ascii_lowercase" | "to_ascii_uppercase"), []) ->
-      classify names recv
-  | Ref recv | Ref_mut recv | Deref recv -> classify names recv
-  | If_expr (_, yes, Some no) -> block_char names yes && block_char names no
-  | Unsafe_expr b -> block_char names b
-  | Field (recv, field) ->
-      (* numeric residual: a [char] struct field (written
-         type recorded by the parser; [char] is [Prim U32]
-         downstream) prints the character *)
-      let rec struct_name = function
-        | Some (Struct_ty n) -> Some n
-        | Some (Ref_ty t) | Some (Mut_ref_ty t) -> struct_name (Some t)
-        | Some (Box_ty t) | Some (Rc_ty (_, t)) -> struct_name (Some t)
-        | _ -> None
-      in
-      (match struct_name (static_ty ctx env recv) with
-       | Some n -> is_char_field n field
-       | None -> false)
-  | _ -> false
-  and block_char names (b : block) =
+and is_char_expr ctx env a = char_expr_depth ctx env a = Some 0
+
+(* Written char identity survives U32 representation and Option wrapping.
+   A default char alone never makes an Option<u32> into Option<char>. *)
+and char_expr_depth ctx env a =
+  let rec classify fuel names (a : expr) =
+    if fuel = 0 then None else
+    let next = classify (fuel - 1) names in
+    let unwrap x = match next x with Some n when n > 0 -> Some (n - 1) | _ -> None in
+    let wrap x = Option.map ((+) 1) (next x) in
+    let closure payload c = match c.edesc with
+      | Closure ([p], body) ->
+          let names = List.remove_assoc p.cpname names in
+          let names = match payload with Some d -> (p.cpname, d) :: names | None -> names in
+          classify (fuel - 1) names body
+      | _ -> None
+    in
+    match a.edesc with
+    | Int_lit (txt, _) when String.ends_with ~suffix:"char" txt -> Some 0
+    | Ident name -> List.assoc_opt name names
+    | Cast (_, Prim Sa_types.U32) when is_char_cast a.espan -> Some 0
+    | Cast _ -> None
+    | Some_ctor x -> wrap x
+    | Enum_lit (ename, "Some", [("0", x)])
+      when opt_payload_ty ctx ename <> None -> wrap x
+    | Assoc_call ("char", "from_u32", [_]) -> Some 1
+    | Call (fname, _) ->
+        (match Hashtbl.find_opt ctx.sigs fname with
+         | Some f -> char_return_depth f.fspan
+         | None -> None)
+    | Method_call (recv, ("unwrap" | "expect" | "unwrap_or" | "unwrap_or_default" | "unwrap_or_else"), _) -> unwrap recv
+    | Method_call (recv, ("copied" | "cloned" | "clone" | "as_ref" | "as_mut" | "filter"), _) -> next recv
+    | Method_call (recv, "map", [c]) -> Option.map ((+) 1) (closure (unwrap recv) c)
+    | Method_call (recv, "and_then", [c]) -> closure (unwrap recv) c
+    | Method_call (recv, ("to_ascii_lowercase" | "to_ascii_uppercase"), []) ->
+        if next recv = Some 0 then Some 0 else None
+    | Method_call (recv, mname, _) ->
+        (match static_ty ctx env recv with
+         | Some (Struct_ty n) ->
+             (match Hashtbl.find_opt ctx.methods (n, mname) with
+              | Some (f, _) -> char_return_depth f.fspan
+              | None -> None)
+         | _ -> None)
+    | Ref recv | Ref_mut recv | Deref recv | Borrow recv -> next recv
+    | Try recv -> unwrap recv
+    | If_expr (_, yes, Some no) ->
+        let y = block (fuel - 1) names yes and n = block (fuel - 1) names no in
+        if y = n then y
+        else if empty_tail yes then n else if empty_tail no then y else None
+    | Unsafe_expr b -> block (fuel - 1) names b
+    | Field (recv, field) ->
+        let rec struct_name = function
+          | Some (Struct_ty n) -> Some n
+          | Some (Ref_ty t) | Some (Mut_ref_ty t)
+          | Some (Box_ty t) | Some (Rc_ty (_, t)) -> struct_name (Some t)
+          | _ -> None
+        in
+        (match struct_name (static_ty ctx env recv) with
+         | Some n -> char_field_depth n field
+         | None -> None)
+    | _ -> None
+  and empty_tail b = match b.tail with
+    | Some {edesc = None_ctor | Enum_lit (_, "None", []); _} -> true
+    | _ -> false
+  and block fuel names (b : block) =
     let names = List.fold_left
       (fun names (s : stmt) -> match s.sdesc with
          | Let (n, _, v) | Let_const (n, _, v) ->
-             let char = classify names v in
-             let names = List.filter ((<>) n) names in
-             if char then n :: names else names
+             let depth = match char_binding_depth s.sspan with
+               | Some depth -> depth
+               | None -> classify fuel names v
+             in
+             let names = List.remove_assoc n names in
+             (match depth with Some d -> (n, d) :: names | None -> names)
          | _ -> names)
       names b.stmts
     in
-    match b.tail with Some t -> classify names t | None -> false
+    match b.tail with Some t -> classify fuel names t | None -> None
   in
-  classify (Hashtbl.fold (fun n () names -> n :: names) ctx.char_vars []) a
+  classify 64 (Hashtbl.fold (fun n d names -> (n, d) :: names) ctx.char_vars []) a
 
 and lower_fmt_arg ctx env (a : expr) =
   if is_char_expr ctx env a then begin
@@ -41273,9 +41349,11 @@ and lower_stmt ctx env (s : stmt) : env * bool =
           tracked by name for [{}] formatting (prints the
           character, not the codepoint).  Shadowing with a
           non-char initializer clears it. *)
-       let is_char_init = is_char_expr ctx env value in
-       if is_char_init then Hashtbl.replace ctx.char_vars name ()
-       else Hashtbl.remove ctx.char_vars name
+       (match (match char_binding_depth s.sspan with
+               | Some depth -> depth
+               | None -> char_expr_depth ctx env value) with
+        | Some depth -> Hashtbl.replace ctx.char_vars name depth
+        | None -> Hashtbl.remove ctx.char_vars name)
    | _ -> ());
   let rec check_ref_mut e =
     match e.edesc with
@@ -44701,8 +44779,9 @@ let lower_func_body ctx (f : func_decl) =
   Hashtbl.clear ctx.char_vars;
   List.iter
     (fun (p : param) ->
-       if is_char_param f.fname p.pname then
-         Hashtbl.replace ctx.char_vars p.pname ())
+       match char_param_depth f.fname p.pname with
+       | Some depth -> Hashtbl.replace ctx.char_vars p.pname depth
+       | None -> ())
     f.params;
   List.iter
     (fun (p : param) ->
