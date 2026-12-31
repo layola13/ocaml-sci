@@ -16438,6 +16438,45 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_fs_i63"; "sa_fmt_free" ], false)
       | "sa_fs_dir_buffer_len" when n >= 1 ->
           Some ([ "sa_cx_fs_i63"; "sa_fmt_len" ], false)
+      (* segment191 (user release 2026-12-31 18:30):
+         merged small families sa_fs_dir_entries_bulk/
+         sa_fs_dir_entries_entry/sa_fs_dir_entries_free/
+         sa_fs_dir_entries_len/
+         sa_fs_dir_entry_file_name_len/
+         sa_fs_dir_entry_file_name_ptr/
+         sa_fs_dir_entry_free/sa_fs_dir_entry_ino/
+         sa_fs_dir_entry_kind/sa_fs_dir_entry_name_len
+         (10 names, residual order after
+         sa_fs_dir_buffer_len), the segment164-190
+         residual shape (core bodies with no
+         extern_core registration, fam_uncovered=1
+         each off-corpus); 10 single-helper value
+         arms (6 helpers, sa_cx_fs_dir_free shared
+         by 2 names, sa_cx_fs_dir_entry_field shared
+         by 4 names), no empty-ref, no conditional
+         ref (parameter forms are int_p/ptr_p casts
+         only, no float_p), no status arm, arity
+         guards mirror emit_core *)
+      | "sa_fs_dir_entries_bulk" when n >= 3 ->
+          Some ([ "sa_cx_fs_dir_bulk" ], false)
+      | "sa_fs_dir_entries_entry" when n >= 5 ->
+          Some ([ "sa_cx_fs_dir_entries_entry" ], false)
+      | "sa_fs_dir_entries_free" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_free" ], false)
+      | "sa_fs_dir_entries_len" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_entries_len" ], false)
+      | "sa_fs_dir_entry_file_name_len" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_entry_field" ], false)
+      | "sa_fs_dir_entry_file_name_ptr" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_entry_name_ptr" ], false)
+      | "sa_fs_dir_entry_free" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_free" ], false)
+      | "sa_fs_dir_entry_ino" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_entry_field" ], false)
+      | "sa_fs_dir_entry_kind" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_entry_field" ], false)
+      | "sa_fs_dir_entry_name_len" when n >= 1 ->
+          Some ([ "sa_cx_fs_dir_entry_field" ], false)
       | _ -> None
     in
     match arm with
