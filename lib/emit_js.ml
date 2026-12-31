@@ -14940,6 +14940,41 @@ function __mfind_u32(data, cnt, needle) {
     return cnt;
   } catch (e) { return cnt; }
 }
+function __mchr_u8(ptr, len, b) {
+  len = $t(len);
+  if (len <= 0 || $t(ptr) === 0) return Math.max(len, 0);
+  try {
+    const data = __bytes(ptr, len);
+    const byte = $t(b) & 255;
+    for (let i = 0; i < len; i++)
+      if (data[i] === byte) return i;
+    return len;
+  } catch (e) { return len; }
+}
+function __mscan_u8(ptr, len, set, slen) {
+  len = $t(len); slen = $t(slen);
+  if (len <= 0 || slen <= 0 || $t(ptr) === 0 || $t(set) === 0)
+    return Math.max(len, 0);
+  try {
+    const data = __bytes(ptr, len);
+    const setBytes = __bytes(set, slen);
+    const tbl = new Uint8Array(256);
+    for (let i = 0; i < slen; i++) tbl[setBytes[i]] = 1;
+    for (let i = 0; i < len; i++)
+      if (tbl[data[i]]) return i;
+    return len;
+  } catch (e) { return len; }
+}
+function __heap_mark() { return __heap; }
+function __heap_release(m) {
+  m = $t(m);
+  if (m >= 1024 && m <= __heap) {
+    __heap = m;
+    for (const p of __alloc_sizes.keys())
+      if (p >= m) __alloc_sizes.delete(p);
+  }
+  return 0;
+}
 /* Task surface (sa_task_*), mirroring the interpreter's
    synchronous model exactly: spawn allocates the handle
    from the shared next_handle counter, stores it to the
@@ -16019,7 +16054,7 @@ function __tui_create(cols, rows, out) {
     cols: cols, rows: rows,
     cur: __tui_cells(cols * rows, __tui_default_cell),
     prev: __tui_cells(cols * rows, __tui_invalid_cell),
-    entered: false, queue: new Uint8Array(0)
+    entered: false, queue: new Uint8Array(0), cursor: null
   });
   $w(out, "u64", h);
   return 0;
@@ -16193,8 +16228,19 @@ function __tui_render_bytes(s, commit) {
     }
   }
   if (any) pushText("\x1b[0m");
+  if (s.cursor)
+    pushText("\x1b[" + (s.cursor[1] + 1) + ";" + (s.cursor[0] + 1)
+             + "H" + (s.cursor[2] ? "\x1b[?25h" : "\x1b[?25l"));
   if (commit) s.prev = s.cur.slice();
   return new Uint8Array(bytes);
+}
+function __tui_set_cursor(h, x, y, vis) {
+  const s = __tui_session(h);
+  if (!s) return 2;
+  x = $t(x); y = $t(y);
+  if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
+  s.cursor = [x, y, $t(vis) !== 0];
+  return 0;
 }
 function __tui_render(h, out, cap, outLen) {
   const s = __tui_session(h);
@@ -31806,6 +31852,15 @@ function __hsrv_resp_stream_end(h, v2) {
   } else if (r.buf.length > 0) {
     if (__net_entry_write_all(r.id, r.buf) === null) return 2;
   }
+  r.ended = true;
+  __hsrv_close_conn(r);
+  return 0;
+}
+function __hsrv_resp_stream_abort(h, v2) {
+  const r = __hsrv_resps.get($t(h));
+  if (!r) return v2 ? 5 : 2;
+  if (r.ended) return 2;
+  r.buf = new Uint8Array(0);
   r.ended = true;
   __hsrv_close_conn(r);
   return 0;
@@ -55311,6 +55366,17 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__mfind_u32(%s, %s, %s)"
                 (arg 0) (arg 1) (arg 2))
+       | "sa_mchr_u8" ->
+           assign
+             (Printf.sprintf "__mchr_u8(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_mscan_u8" ->
+           assign
+             (Printf.sprintf "__mscan_u8(%s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3))
+       | "sa_heap_mark" -> assign "__heap_mark()"
+       | "sa_heap_release" ->
+           assign (Printf.sprintf "__heap_release(%s)" (arg 0))
        | "sa_term_raw_enter" ->
            assign
              (Printf.sprintf "__term_raw_enter(%s, %s)"
@@ -56718,6 +56784,8 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__tui_feed(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
        | "sa_std_tui_poll_event" ->
            assign (Printf.sprintf "__tui_poll_event(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "sa_std_tui_set_cursor" ->
+           assign (Printf.sprintf "__tui_set_cursor(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
        | "sa_netx_init" ->
            assign (Printf.sprintf "__netx_init(%s, %s)" (arg 0) (arg 1))
        | "sa_netx_listen" ->
@@ -57674,6 +57742,14 @@ let call_js ctx dst func args =
        | "sa_http_server_resp_stream_end_v2" ->
            assign
              (Printf.sprintf "__hsrv_resp_stream_end(%s, true)"
+                (arg 0))
+       | "sa_http_server_resp_stream_abort" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_stream_abort(%s, false)"
+                (arg 0))
+       | "sa_http_server_resp_stream_abort_v2" ->
+           assign
+             (Printf.sprintf "__hsrv_resp_stream_abort(%s, true)"
                 (arg 0))
        | "sa_http_server_resp_send" ->
            assign
