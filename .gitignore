@@ -11,3 +11,7 @@
 *.sab
 !test/fixtures/*.sab
 bear_sysfile_test.txt
+sart/**/build/
+*.bodies
+*.export
+*.rtc
