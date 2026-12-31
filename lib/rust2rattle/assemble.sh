@@ -113,7 +113,7 @@ fi
 
 if [ "$STAGE" = bin ] || [ "$STAGE" = all ]; then
     echo "== bin build"
-    "$RATTLE" build --crate-name symplect3d-bin \
+    "$RATTLE" build --crate-name symplect3d_bin \
         --output "$OUT/symplect3d.bin" --unproved \
         --library-crates core,os,global,access,alloc,heap,std,glam,rayon,png,crc32fast,symplect3d \
         core="$P/core.rti" \
@@ -128,6 +128,6 @@ if [ "$STAGE" = bin ] || [ "$STAGE" = all ]; then
         png="$OUT/crates/png.rti,core,std" \
         crc32fast="$OUT/crates/crc32fast.rti,core,std" \
         symplect3d="$OUT/crates/symplect3d.rti,core,std,glam,rayon,png,crc32fast" \
-        "symplect3d-bin=$OUT/bin/main.rt,core,std,symplect3d,glam,rayon,png,crc32fast"
+        "symplect3d_bin=$OUT/bin/main.rt,core,std,symplect3d,glam,rayon,png,crc32fast"
     echo "built $OUT/symplect3d.bin"
 fi

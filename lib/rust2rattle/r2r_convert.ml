@@ -462,6 +462,14 @@ let map_use ~filename ~line ~local_mods ?(keep_self_crate = false) text reg =
           drop_segment "any" use_text
         end else use_text
       in
+      let use_text =
+        if use_text = "use std::process::Command;" then
+          (* OS subprocess face: C shim single point,
+             RT-STUB panic until landed (only the macOS
+             sysctl branch reaches it) *)
+          "#[derive(Drop)]\nstruct CommandOutput { stdout: Vec<u8> }\n#[derive(Drop)]\nstruct Command { program: String }\nimpl Command { fn new(program: &str) -> Self { Self { program: program.to_string() } } fn args(&mut self, args: [&str; 3]) -> &mut Self { let _ = args; self } fn output(&mut self) -> io::Result<CommandOutput> { panic!(\"RT-STUB: std::process::Command C shim not landed ({})\", self.program) } }"
+        else use_text
+      in
       if
         not
           (contains_sub use_text "::{};"
