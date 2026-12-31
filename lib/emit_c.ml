@@ -16047,6 +16047,31 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_fd_into_raw" ], false)
       | "sa_std_fd_is_terminal" when n >= 2 ->
           Some ([ "sa_cx_fd_is_terminal" ], false)
+      (* segment180 (user release 2026-12-31 18:30):
+         the sa_std_pidfd_* unregistered family
+         (6 names), the segment164-179 residual
+         shape (core bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); single-helper value, no
+         prelude, no status arm (kill/send_signal
+         via sa_cx_proc_signal, wait/wait_raw via
+         sa_cx_proc_wait, try_wait/try_wait_raw
+         via sa_cx_proc_try_wait_arm, arity
+         guards mirror emit_core;
+         sa_std_process_*pidfd* are a separate
+         family, not mixed in) *)
+      | "sa_std_pidfd_kill" when n >= 1 ->
+          Some ([ "sa_cx_proc_signal" ], false)
+      | "sa_std_pidfd_send_signal" when n >= 2 ->
+          Some ([ "sa_cx_proc_signal" ], false)
+      | "sa_std_pidfd_wait" when n >= 2 ->
+          Some ([ "sa_cx_proc_wait" ], false)
+      | "sa_std_pidfd_wait_raw" when n >= 2 ->
+          Some ([ "sa_cx_proc_wait" ], false)
+      | "sa_std_pidfd_try_wait" when n >= 3 ->
+          Some ([ "sa_cx_proc_try_wait_arm" ], false)
+      | "sa_std_pidfd_try_wait_raw" when n >= 3 ->
+          Some ([ "sa_cx_proc_try_wait_arm" ], false)
       | _ -> None
     in
     match arm with
