@@ -16285,6 +16285,42 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_cookie_free" ], false)
       | "sa_cookie_header_pair_at" when n >= 3 ->
           Some ([ "sa_cx_cookie_header_pair_at" ], false)
+      (* segment187 (user release 2026-12-31 18:30):
+         merged small families sa_cookie_header_pair_count/
+         sa_cookie_is_expired/sa_cookie_is_host_only/
+         sa_cookie_jar_at/sa_cookie_jar_clear/
+         sa_cookie_jar_count/sa_cookie_jar_evict_expired/
+         sa_cookie_jar_free/sa_cookie_jar_header/
+         sa_cookie_jar_load (10 names, residual order
+         after sa_cookie_header_pair_at), the
+         segment164-186 residual shape (core bodies
+         with no extern_core registration,
+         fam_uncovered=1 each off-corpus); 10
+         single-helper value arms, no empty-ref, no
+         conditional ref (parameter forms are
+         u64_p/ptr_p/int_p casts only, no float_p),
+         no status arm, arity guards mirror
+         emit_core *)
+      | "sa_cookie_header_pair_count" when n >= 3 ->
+          Some ([ "sa_cx_cookie_header_pair_count" ], false)
+      | "sa_cookie_is_expired" when n >= 3 ->
+          Some ([ "sa_cx_cookie_is_expired" ], false)
+      | "sa_cookie_is_host_only" when n >= 2 ->
+          Some ([ "sa_cx_cookie_read_flag" ], false)
+      | "sa_cookie_jar_at" when n >= 2 ->
+          Some ([ "sa_cx_cookie_jar_at" ], false)
+      | "sa_cookie_jar_clear" when n >= 1 ->
+          Some ([ "sa_cx_cookie_jar_clear" ], false)
+      | "sa_cookie_jar_count" when n >= 2 ->
+          Some ([ "sa_cx_cookie_jar_count" ], false)
+      | "sa_cookie_jar_evict_expired" when n >= 3 ->
+          Some ([ "sa_cx_cookie_jar_evict_expired" ], false)
+      | "sa_cookie_jar_free" when n >= 1 ->
+          Some ([ "sa_cx_cookie_jar_free" ], false)
+      | "sa_cookie_jar_header" when n >= 6 ->
+          Some ([ "sa_cx_jar_header_at" ], false)
+      | "sa_cookie_jar_load" when n >= 4 ->
+          Some ([ "sa_cx_cookie_jar_load" ], false)
       | _ -> None
     in
     match arm with
