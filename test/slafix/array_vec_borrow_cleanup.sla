@@ -1,0 +1,16 @@
+@rattle_compat;
+struct Holder { p: Rc<i32> }
+fn main() -> i32 {
+    let p = Rc::new(42);
+    for i in 0..300 {
+        {
+            let h = Holder { p: p.clone() };
+            let (a, b) = if i % 2 == 0 { (vec![&h], vec![&h]) }
+                        else { (vec![&h], vec![&h]) };
+            if *a[0].p != 42 || *b[0].p != 42 { return 1; }
+            if p.strong_count() != 2 { return 2; }
+        }
+        if p.strong_count() != 1 { return 3; }
+    }
+    42
+}

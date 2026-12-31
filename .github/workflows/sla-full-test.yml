@@ -80,6 +80,10 @@ jobs:
           mutex_match_native_gate mutex_match_consume_reject mutex_match_native_consume_reject
           mutex_match_lock_scope mutex_match_rows_pressure mutex_match_rc_cleanup
           mutex_match_nested mutex_match_shadow_return mutex_match_struct_variant
+          array_vec_match_payload array_vec_branch array_vec_match_local array_vec_explicit
+          array_vec_struct_field array_vec_result_shadow array_vec_closure_pair
+          array_vec_borrow_cleanup array_vec_pressure array_vec_native_gate
+          array_vec_native_scalar array_vec_native_vec
           vec_try_reserve_success vec_try_reserve_overflow vec_try_reserve_pressure
           drop_only_rc drop_only_use_after_move drop_only_copy_boundary drop_only_heap_pressure
           to_vec_large_packed to_vec_packed_snapshot

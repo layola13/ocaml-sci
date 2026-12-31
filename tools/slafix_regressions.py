@@ -7,6 +7,18 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "array_vec_match_payload": (42, None),
+    "array_vec_branch": (42, None),
+    "array_vec_match_local": (42, None),
+    "array_vec_explicit": (42, None),
+    "array_vec_struct_field": (42, None),
+    "array_vec_result_shadow": (42, None),
+    "array_vec_closure_pair": (42, None),
+    "array_vec_borrow_cleanup": (42, None),
+    "array_vec_pressure": (42, None),
+    "array_vec_native_gate": (None, "arrays of Vec are not in"),
+    "array_vec_native_scalar": (42, None),
+    "array_vec_native_vec": (42, None),
     "mutex_match_nested": (42, None),
     "mutex_match_shadow_return": (42, None),
     "mutex_match_struct_variant": (42, None),

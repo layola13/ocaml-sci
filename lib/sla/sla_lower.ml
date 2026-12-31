@@ -11218,6 +11218,13 @@ and array_copy ctx span dst src elem n =
       done
   | Ref_ty (Prim Sa_types.Ptr) -> copy_bytes ctx dst src (n * 16)
   | Ref_ty _ -> copy_bytes ctx dst src (n * 8)
+  | Vec_ty _ ->
+      (* Compat homogeneous tuples use array layout. Copy every Vec
+         descriptor and fix up its buffer just like an aggregate field;
+         accepting the element type alone leaves the branch result empty. *)
+      check_array_elem_ty span elem;
+      copy_bytes ctx dst src (n * array_elem_stride ctx span elem);
+      deep_fixup ctx span dst src (Array_ty (elem, n))
   | Struct_ty _ | Enum_ty _ | Array_ty _ ->
       let stride = array_elem_stride ctx span elem in
       for i = 0 to n - 1 do

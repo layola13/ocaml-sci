@@ -1,0 +1,11 @@
+@rattle_compat;
+fn main() -> i32 {
+    let a: Result<Vec<i32>, i32> = Ok(vec![3i32, 4]);
+    let b: Result<Vec<i32>, i32> = Ok(vec![6i32, 7]);
+    let (a, b) = match (a, b) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => return 3,
+    };
+    if a.len() != 2 || b.len() != 2 || a[1] != 4 || b[0] != 6 { return 1; }
+    42
+}

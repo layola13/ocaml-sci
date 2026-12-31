@@ -1,0 +1,14 @@
+@rattle_compat;
+fn main() -> i32 {
+    for k in 0..4 {
+        let (a, b) = if k % 2 == 0 {
+            (vec![3i32, 4], vec![6i32, 7])
+        } else {
+            (vec![5i32, 6], vec![8i32, 9])
+        };
+        let d = (k % 2) as i32 * 2;
+        if a.len() != 2 || b.len() != 2 { return 1; }
+        if a[0] != 3 + d || a[1] != 4 + d || b[0] != 6 + d || b[1] != 7 + d { return 2; }
+    }
+    42
+}
