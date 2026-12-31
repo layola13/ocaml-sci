@@ -30836,7 +30836,7 @@ function __ts_available() {
 }
 function __ts_new_handle(cmd, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const p = __ts_cmd(cmd);
   if (!p) return 8;
@@ -30855,7 +30855,7 @@ function __ts_set_language(h, namePtr, nameLen) {
 }
 function __ts_parse(h, srcPtr, srcLen, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   srcPtr = $t(srcPtr);
   if (srcPtr === 0 || __ts_len_bad(srcLen, 4294967295)) return 1;
@@ -30869,7 +30869,7 @@ function __ts_parse(h, srcPtr, srcLen, out) {
 function __ts_parse_incremental(h, oldTree, srcPtr, srcLen, out) {
   if ($t(oldTree) === 0) return 1;
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   srcPtr = $t(srcPtr);
   if (srcPtr === 0 || __ts_len_bad(srcLen, 4294967295)) return 1;
@@ -30882,10 +30882,12 @@ function __ts_parse_incremental(h, oldTree, srcPtr, srcLen, out) {
 }
 function __ts_query_new(langPtr, langLen, srcPtr, srcLen, out, errOff, errKind) {
   out = $t(out);
-  if (out === 0) return 1;
-  $w(out, "u64", 0);
   errOff = $t(errOff);
   errKind = $t(errKind);
+  if (!__out_ok(out, 8)
+      || (errOff !== 0 && !__out_ok(errOff, 4))
+      || (errKind !== 0 && !__out_ok(errKind, 4))) return 1;
+  $w(out, "u64", 0);
   if (errOff !== 0) $w(errOff, "u32", 0);
   if (errKind !== 0) $w(errKind, "u32", 0);
   langPtr = $t(langPtr);
@@ -30906,7 +30908,7 @@ function __ts_query_new(langPtr, langLen, srcPtr, srcLen, out, errOff, errKind) 
 }
 function __ts_handle_out(cmd, h, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const p = __ts_cmd(cmd + " " + $t(h));
   if (!p) return 2;
@@ -30917,7 +30919,7 @@ function __ts_handle_out(cmd, h, out) {
 }
 function __ts_u32_out(cmd, h, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 4)) return 1;
   $w(out, "u32", 0);
   const p = __ts_cmd(cmd + " " + $t(h));
   if (!p) return 2;
@@ -30928,7 +30930,7 @@ function __ts_u32_out(cmd, h, out) {
 function __ts_pair_out(cmd, h, out1, out2) {
   out1 = $t(out1);
   out2 = $t(out2);
-  if (out1 === 0 || out2 === 0) return 1;
+  if (!__out_ok(out1, 4) || !__out_ok(out2, 4)) return 1;
   $w(out1, "u32", 0);
   $w(out2, "u32", 0);
   const p = __ts_cmd(cmd + " " + $t(h));
@@ -30942,7 +30944,7 @@ function __ts_pair_out(cmd, h, out1, out2) {
 }
 function __ts_node_child(h, index, named, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const p = __ts_cmd("node_child " + $t(h) + " "
     + ($t(index) >>> 0) + " " + ($t(named) >>> 0));
@@ -30954,7 +30956,7 @@ function __ts_node_child(h, index, named, out) {
 }
 function __ts_node_child_by_field(h, fieldPtr, fieldLen, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   fieldPtr = $t(fieldPtr);
   if (fieldPtr === 0 || __ts_len_bad(fieldLen, 64)
@@ -30972,7 +30974,8 @@ function __ts_next_match(cursor, outHas, outPattern, outCaptures) {
   outHas = $t(outHas);
   outPattern = $t(outPattern);
   outCaptures = $t(outCaptures);
-  if (outHas === 0 || outPattern === 0 || outCaptures === 0) return 1;
+  if (!__out_ok(outHas, 4) || !__out_ok(outPattern, 4)
+      || !__out_ok(outCaptures, 4)) return 1;
   $w(outHas, "u32", 0);
   $w(outPattern, "u32", 0);
   $w(outCaptures, "u32", 0);
@@ -30989,7 +30992,7 @@ function __ts_next_match(cursor, outHas, outPattern, outCaptures) {
 function __ts_match_capture(cursor, index, outNode, outCapture) {
   outNode = $t(outNode);
   outCapture = $t(outCapture);
-  if (outNode === 0 || outCapture === 0) return 1;
+  if (!__out_ok(outNode, 8) || !__out_ok(outCapture, 4)) return 1;
   $w(outNode, "u64", 0);
   $w(outCapture, "u32", 0);
   const p = __ts_cmd("query_match_capture " + $t(cursor) + " "
@@ -31003,20 +31006,23 @@ function __ts_match_capture(cursor, index, outNode, outCapture) {
 }
 /* sci copyOut: the handle/index status runs first in
    the supervisor; only on status 0 is the out_len
-   slot checked (null is 1, slot untouched), then
+   slot checked (null/OOB is 1, slot untouched; an OOB
+   destination buffer is 1 with out_len stored, like a
+   null buffer), then
    out_len := text length always, length over cap
    (unsigned) is 9 with the buffer untouched, a null
    buffer with nonempty text is 1. */
 function __ts_copy_out(text, buf, cap, outLen) {
   outLen = $t(outLen);
-  if (outLen === 0) return 1;
+  if (!__out_ok(outLen, 8)) return 1;
   cap = $t(cap);
   if (cap >= 0 && text.length > cap) {
     $w(outLen, "u64", text.length);
     return 9;
   }
   buf = $t(buf);
-  if (text.length > 0 && buf === 0) {
+  if (text.length > 0
+      && (buf === 0 || !__io_dest_ok(buf, text.length))) {
     $w(outLen, "u64", text.length);
     return 1;
   }
