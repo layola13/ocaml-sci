@@ -1,0 +1,8 @@
++ ocamlopt -o oracle unix.cmxa sa_types.ml trap.mli trap.ml util.ml syntax.mli syntax.ml capability.ml cap_contract.ml flattener.ml referee.ml sab.ml compile.ml dce.ml constprop_asm.ml inline_asm.ml ocaml_diff.ml rc= 0
+oracle rc=0 bytes=1479532 stderr=0
+rattle rc=0 bytes=1479532 stderr=0
+DIFF OK byte-identical 1479532B lines=43412
++ ocamlopt -o oracle unix.cmxa sa_types.ml trap.mli trap.ml util.ml syntax.mli syntax.ml capability.ml cap_contract.ml flattener.ml referee.ml sab.ml compile.ml dce.ml constprop_asm.ml inline_asm.ml ocaml_diff.ml rc= 0
+oracle rc=0 bytes=1479301 stderr=2202
+rattle rc=0 bytes=1479301 stderr=2202
+DIFF OK byte-identical 1479301B lines=43412

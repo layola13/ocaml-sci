@@ -1,0 +1,50 @@
+@extern extfn(x: i64) -> i64
+@const LIVE_MSG = utf8:"live token_fn here"
+@const DEAD_MSG = utf8:"dead"
+@const VT = vtable { call = @vt_fn }
+@const VT_DEAD = vtable { call = @vt_dead_fn }
+@vt_fn(x: i64) -> i64:
+L_E:
+    r = add x, 1
+    return r
+@vt_dead_fn(x: i64) -> i64:
+L_E:
+    return x
+@leaf(x: i64) -> i64:
+L_E:
+    r = mul x, 3
+    return r
+@wrap(x: i64) -> i64:
+L_E:
+    a = call @leaf(x)
+    b = call @leaf(a)
+    return b
+@single_wrap(x: i64) -> i64:
+L_E:
+    a = call @extfn(x)
+    r = add a, 1
+    return r
+@token_fn(x: i64) -> i64:
+L_E:
+    return x
+@deadfn(x: i64) -> i64:
+L_E:
+    r = call @leaf(x)
+    return r
+@export kept_export(x: i64) -> i64:
+L_E:
+    return x
+@test "t1"() -> i32:
+L_E:
+    return 0
+@ocaml_modify_slow(x: i64) -> i64:
+L_E:
+    return x
+@main() -> i64:
+L_M:
+    a = call @wrap(10)
+    p = alloc 16
+    store p+0, &VT as ptr
+    store p+8, &LIVE_MSG as ptr
+    !p
+    return a

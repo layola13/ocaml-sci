@@ -1,0 +1,11 @@
+link static
+mode whole
+env xmm15 0
+sig sa_hmac_sha1 normal 2 i64 0
+sig sa_base64url_encode normal 2 i64 0
+sig sa_bytes_buffer_append normal 2 i64 0
+sig sa_hmac_sha256 extern 2 i64 0
+sig sa_hmac_sha256_hex extern 2 i64 0
+sig sa_rsa_spki_to_jwk extern 2 i64 0
+sig sa_bytes_buffer_append_byte extern 2 i64 0
+sig sa_deno_random_uuid extern 2 i64 0

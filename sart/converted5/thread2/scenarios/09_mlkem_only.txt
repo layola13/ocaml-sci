@@ -1,0 +1,6 @@
+link static
+mode whole
+env xmm15 0
+sig sa_mlkem768_keygen extern 2 i64 0
+sig sa_mlkem768_encaps extern 2 i64 0
+sig sa_mlkem768_decaps extern 2 i64 0

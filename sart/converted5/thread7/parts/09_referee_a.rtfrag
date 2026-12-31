@@ -1,0 +1,1077 @@
+
+// referee.rt converted to rattle (round2 thread3). Source:
+// sart/thread2/referee.rt (2193 lines, verbatim lib/referee.ml).
+// Default immutable; mutation only via let mut / &mut / Mutex globals
+// (OCaml ref/mutable/:= sites). Adaptations, semantics preserved:
+// - IntMap/IntSet -> BTreeMap/BTreeSet (ascending iteration kept);
+//   Hashtbl -> HashMap. Rows are Copy values, updates insert fresh row.
+// - Optional/labelled args -> explicit Option params (fail) and a
+//   BindOpts struct with bind_opts() defaults (bind).
+// - Trap.raise_report panics (no catchable exception in rattle;
+//   panic carries no message, so fail paths eprintln the human
+//   report first to keep the diagnostic observable).
+// - Global refs -> std::sync::Mutex statics (no static mut).
+// - Fctx owns cloned Module/FuncSig (OCaml shared immutable records).
+// - Unix.gettimeofday -> SystemTime; Sys.getenv_opt -> env::var_os.
+// Capability masks come from the converted capability module
+// (MASK_*), types from converted sa_types, Trap from converted trap,
+// Syntax from the marked stub in 07_syntax_stub.rtfrag.
+pub mod referee {
+    use crate::capability as cap;
+    use crate::sa_types::*;
+    use crate::syntax::*;
+    use crate::trap::Trap;
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+    pub static PROF_CACHED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    pub fn prof_on() -> bool { *PROF_CACHED.lock() }
+    pub static TM_CLONE: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+    pub static TM_JOIN: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+    pub static TM_PROCESS: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+    pub static STAT_CLONES: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+    pub static STAT_JOINS: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+    pub static STAT_BLOCKS: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+    pub static STAT_JOIN_FAST: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+    pub static STAT_JOIN_MERGE_ROWS: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+    pub static STAT_JOIN_CHANGED: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+    pub static STAT_JOIN_DIFF_ROWS: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+
+    fn now_secs() -> f64 {
+        match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => d.as_secs_f64(),
+            Err(_) => 0.0,
+        }
+    }
+
+    // flag bits
+    pub const F_EPHEMERAL: i64 = 1;
+    pub const F_STACK: i64 = 2;
+    pub const F_VIEW_MUT: i64 = 4;
+    pub const F_ALLOC_ROOT: i64 = 8;
+    pub const F_MOVED: i64 = 16;
+    pub const F_ARENA: i64 = 32;
+
+    // origin kinds
+    pub const O_NONE: i64 = 0;
+    pub const O_REG: i64 = 1;
+    pub const O_CONST: i64 = 2;
+    pub const O_PARAM: i64 = 3;
+
+    #[derive(Clone, Copy)]
+    pub struct Row {
+        pub mask: i64,
+        pub flags: i64,
+        pub okind: i64,
+        pub oid: i64,
+        pub iparent: i64,
+        pub fty: i64,
+    }
+
+    pub fn zero_row() -> Row {
+        Row { mask: 0, flags: 0, okind: O_NONE, oid: 0, iparent: -1, fty: -1 }
+    }
+
+    #[derive(Clone, Drop)]
+    pub struct State {
+        pub rows: BTreeMap<i64, Row>,
+        pub roots: BTreeSet<i64>,
+        pub shared: bool,
+        pub locks: HashMap<i64, i64>,
+        pub atomics: HashMap<(i64, i64), AtomicOrdering>,
+        pub children: HashMap<i64, Vec<i64>>,
+        pub taken: HashMap<(i64, i64), ()>,
+    }
+
+    pub fn new_state() -> State {
+        State {
+            rows: BTreeMap::new(),
+            roots: BTreeSet::new(),
+            shared: true,
+            locks: HashMap::new(),
+            atomics: HashMap::new(),
+            children: HashMap::new(),
+            taken: HashMap::new(),
+        }
+    }
+
+    // OCaml copy-on-write shared sentinels: with owned HashMaps the
+    // clone already copies, so ensure_owned only clears the flag;
+    // the flag protocol (set on clone, cleared on first mutation)
+    // is preserved for parity.
+    pub fn ensure_owned(st: &mut State) {
+        if st.shared { st.shared = false; }
+    }
+
+    pub fn clone_state_go(st: &mut State) -> State {
+        st.shared = true;
+        let mut c = st.clone();
+        c.shared = true;
+        c
+    }
+
+    pub fn clone_state(st: &mut State) -> State {
+        *STAT_CLONES.lock() += 1;
+        if prof_on() {
+            let t0 = now_secs();
+            let r = clone_state_go(st);
+            *TM_CLONE.lock() += now_secs() - t0;
+            r
+        } else {
+            clone_state_go(st)
+        }
+    }
+
+    pub fn row_opt(st: &State, id: i64) -> Option<Row> {
+        match st.rows.get(&id) { Some(r) => Some(*r), None => None }
+    }
+
+    pub fn row_of(st: &mut State, id: i64) -> Row {
+        match row_opt(st, id) {
+            Some(r) => r,
+            None => {
+                let r = zero_row();
+                st.rows.insert(id, r);
+                r
+            }
+        }
+    }
+
+    pub fn set_mask(st: &mut State, id: i64, v: i64) {
+        let mut r = row_or_zero(st, id);
+        r.mask = v;
+        st.rows.insert(id, r);
+    }
+
+    pub fn mask_of(st: &State, id: i64) -> i64 {
+        match row_opt(st, id) { Some(r) => r.mask, None => 0 }
+    }
+    pub fn flags_of(st: &State, id: i64) -> i64 {
+        match row_opt(st, id) { Some(r) => r.flags, None => 0 }
+    }
+    pub fn okind_of(st: &State, id: i64) -> i64 {
+        match row_opt(st, id) { Some(r) => r.okind, None => O_NONE }
+    }
+    pub fn oid_of(st: &State, id: i64) -> i64 {
+        match row_opt(st, id) { Some(r) => r.oid, None => 0 }
+    }
+    pub fn iparent_of(st: &State, id: i64) -> i64 {
+        match row_opt(st, id) { Some(r) => r.iparent, None => -1 }
+    }
+    pub fn fty_of(st: &State, id: i64) -> i64 {
+        match row_opt(st, id) { Some(r) => r.fty, None => -1 }
+    }
+
+    pub fn has_flag(st: &State, id: i64, bit: i64) -> bool {
+        flags_of(st, id) & bit != 0
+    }
+
+    pub fn set_flag(st: &mut State, id: i64, bit: i64) {
+        let mut r = row_or_zero(st, id);
+        r.flags |= bit;
+        st.rows.insert(id, r);
+    }
+
+    pub fn clear_flag(st: &mut State, id: i64, bit: i64) {
+        match row_opt(st, id) {
+            Some(mut r) => {
+                r.flags &= !bit;
+                st.rows.insert(id, r);
+            }
+            None => {}
+        }
+    }
+
+    pub fn row_or_zero(st: &State, id: i64) -> Row {
+        match row_opt(st, id) { Some(r) => r, None => zero_row() }
+    }
+
+    pub fn update_row<F: Fn(Row) -> Row>(st: &mut State, id: i64, f: &F) {
+        let r = row_or_zero(st, id);
+        st.rows.insert(id, f(r));
+    }
+
+    pub fn set_mask_flag(st: &mut State, id: i64, v: i64, bit: i64) {
+        update_row(st, id, &|mut r: Row| { r.mask = v; r.flags |= bit; r });
+    }
+
+    pub fn set_mask_clear_flag(st: &mut State, id: i64, v: i64, bit: i64) {
+        update_row(st, id, &|mut r: Row| { r.mask = v; r.flags &= !bit; r });
+    }
+
+    #[derive(Clone, Drop)]
+    pub struct Fctx {
+        pub module_: Module,
+        pub sig_: FuncSig,
+        pub lo: i64,
+        pub hi: i64,
+        pub reg_names: Vec<String>,
+        pub reg_id: HashMap<String, i64>,
+        pub const_index: HashMap<String, i64>,
+        pub released_anywhere: Vec<bool>,
+        pub loop_locals: Vec<bool>,
+        pub callees: Vec<Option<(FuncSig, i64)>>,
+    }
+
+    // OCaml fail ?reg ?hint ?expected ?actual -> explicit Options.
+    pub fn fail(fctx: &Fctx, inst: &Instruction, t: Trap, msg: String,
+                reg: Option<&str>, hint: Option<&str>,
+                expected: Option<i64>, actual: Option<i64>) -> ! {
+        let (up_file, up_line, up_col) = match &inst.upstream {
+            Some(u) => (Some(u.ufile.clone()), u.uline, u.ucol),
+            None => (None, 0, 0),
+        };
+        let mut r = crate::trap::make(t, &msg);
+        r.file = Some(inst.origin_file.clone());
+        r.line = inst.expanded_line;
+        r.source_line = inst.source_line;
+        r.register = match reg { Some(s) => Some(String::from(s)), None => None };
+        r.func = Some(write_header(&fctx.sig_));
+        r.is_ffi_wrapper = Some(is_ffi_wrapper(&fctx.sig_));
+        r.expected_mask = expected;
+        r.actual_mask = actual;
+        r.hint = match hint { Some(s) => Some(String::from(s)), None => None };
+        r.upstream_file = up_file;
+        r.upstream_line = up_line;
+        r.upstream_col = up_col;
+        // round4: human print centralized in trap::raise_report
+        crate::trap::raise_report(&r)
+    }
+
+    pub fn rid(fctx: &Fctx, inst: &Instruction, name: &str) -> i64 {
+        match fctx.reg_id.get(name) {
+            Some(id) => *id,
+            None => fail(fctx, inst, Trap::Unknown_register,
+                         format!("unknown register '{}'", name),
+                         Some(name), None, None, None),
+        }
+    }
+
+    pub fn is_const_name(fctx: &Fctx, name: &str) -> bool {
+        fctx.const_index.contains_key(name) && !fctx.reg_id.contains_key(name)
+    }
+
+    pub fn is_consumed_mask(m: i64) -> bool { m == cap::MASK_CONSUMED }
+    pub fn is_live_mask(m: i64) -> bool {
+        m != 0 && !is_consumed_mask(m) && m != cap::MASK_UNTRACKED
+    }
+
+    pub fn canon_base_id(st: &State, bid: i64) -> i64 {
+        let r = row_or_zero(st, bid);
+        if r.okind == O_REG { r.oid } else { bid }
+    }
+
+    pub fn canon_of_row(bid: i64, r: Row) -> i64 {
+        if r.okind == O_REG { r.oid } else { bid }
+    }
+
+    pub fn taken_clear_base(st: &mut State, id: i64) {
+        if !st.taken.is_empty() {
+            let mut dead: Vec<(i64, i64)> = Vec::new();
+            for k in st.taken.keys() {
+                if k.0 == id { dead.push(*k); }
+            }
+            if !dead.is_empty() {
+                ensure_owned(st);
+                let mut i: usize = 0;
+                while i < dead.len() {
+                    st.taken.remove(&dead[i]);
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    // OCaml bind optional args -> BindOpts (defaults = OCaml defaults).
+    #[derive(Clone, Copy)]
+    pub struct BindOpts {
+        pub okind: i64,
+        pub oid: i64,
+        pub stack: bool,
+        pub mut_: bool,
+        pub iparent: i64,
+        pub ephemeral: bool,
+        pub fallible_ty: Option<PrimType>,
+        pub alloc_root: bool,
+        pub moved_in: bool,
+        pub replace_alloc: bool,
+        pub arena: bool,
+    }
+
+    pub fn bind_opts() -> BindOpts {
+        BindOpts {
+            okind: O_NONE, oid: 0, stack: false, mut_: false, iparent: -1,
+            ephemeral: false, fallible_ty: None, alloc_root: false,
+            moved_in: false, replace_alloc: false, arena: false,
+        }
+    }
+
+    pub fn bind(st: &mut State, fctx: &Fctx, inst: &Instruction, id: i64,
+                mask: i64, o: &BindOpts) -> i64 {
+        let prev = row_or_zero(st, id);
+        taken_clear_base(st, id);
+        if is_live_mask(prev.mask) && prev.flags & F_EPHEMERAL == 0
+            && !fctx.loop_locals[id as usize]
+            && !(o.replace_alloc && prev.flags & F_ALLOC_ROOT != 0)
+        {
+            let name = &fctx.reg_names[id as usize];
+            fail(fctx, inst, Trap::Register_redefinition,
+                 format!("register '{}' is still live", name),
+                 Some(name),
+                 Some("release (!r) or move (^r) it first, or use a fresh name"),
+                 None, None);
+        }
+        let row = Row {
+            mask: mask,
+            flags: (if o.ephemeral { F_EPHEMERAL } else { 0 })
+                | (if o.stack { F_STACK } else { 0 })
+                | (if o.mut_ { F_VIEW_MUT } else { 0 })
+                | (if o.alloc_root { F_ALLOC_ROOT } else { 0 })
+                | (if o.moved_in { F_MOVED } else { 0 })
+                | (if o.arena { F_ARENA } else { 0 }),
+            okind: o.okind,
+            oid: o.oid,
+            iparent: o.iparent,
+            fty: match o.fallible_ty {
+                Some(t) => prim_type_tag(t),
+                None => -1,
+            },
+        };
+        st.rows.insert(id, row);
+        if o.alloc_root && !fctx.released_anywhere[id as usize] {
+            st.roots.insert(id);
+        } else {
+            st.roots.remove(&id);
+        }
+        if o.iparent >= 0 {
+            let mut cur = match st.children.get(&o.iparent) {
+                Some(l) => l.clone(),
+                None => Vec::new(),
+            };
+            ensure_owned(st);
+            cur.insert(0, id);
+            st.children.insert(o.iparent, cur);
+        }
+        id
+    }
+
+    pub fn unknown_or_moved_row(fctx: &Fctx, inst: &Instruction, id: i64, m: i64) {
+        let name = &fctx.reg_names[id as usize];
+        if m == 0 {
+            fail(fctx, inst, Trap::Unknown_register,
+                 format!("unknown register '{}'", name),
+                 Some(name), None, None, None);
+        } else if is_consumed_mask(m) {
+            fail(fctx, inst, Trap::Use_after_move,
+                 format!("register '{}' was already consumed", name),
+                 Some(name),
+                 Some("a moved/released register cannot be used again"),
+                 None, None);
+        }
+    }
+
+    pub fn unknown_or_moved(st: &State, fctx: &Fctx, inst: &Instruction, id: i64) {
+        unknown_or_moved_row(fctx, inst, id, mask_of(st, id));
+    }
+
+    pub fn read_check_row(st: &State, fctx: &Fctx, inst: &Instruction, id: i64) -> Row {
+        let r0 = row_or_zero(st, id);
+        if !(r0.flags & F_EPHEMERAL != 0 && is_consumed_mask(r0.mask)) {
+            unknown_or_moved_row(fctx, inst, id, r0.mask);
+        }
+        let m = r0.mask;
+        let name = &fctx.reg_names[id as usize];
+        if m & cap::MASK_BORROW_VIEW != 0 {
+        } else if m & cap::MASK_LOCKED_MUT != 0 && m != cap::MASK_UNTRACKED {
+            fail(fctx, inst, Trap::Borrow_conflict,
+                 format!("register '{}' is mutably borrowed", name),
+                 Some(name),
+                 Some("release the live borrow first (!view)"),
+                 Some(cap::MASK_ACTIVE), Some(m));
+        }
+        r0
+    }
+
+    pub fn read_check(st: &State, fctx: &Fctx, inst: &Instruction, id: i64) {
+        let _ = read_check_row(st, fctx, inst, id);
+    }
+
+    pub fn is_const_origin(st: &State, id: i64) -> bool {
+        okind_of(st, id) == O_CONST
+    }
+
+    pub fn write_check_row(st: &mut State, fctx: &Fctx, inst: &Instruction, id: i64) -> Row {
+        let r0 = row_or_zero(st, id);
+        unknown_or_moved_row(fctx, inst, id, r0.mask);
+        let m = r0.mask;
+        let name = fctx.reg_names[id as usize].clone();
+        if m & cap::MASK_IMMUTABLE != 0 && m & cap::MASK_BORROW_VIEW == 0 {
+            fail(fctx, inst, Trap::Const_mutation,
+                 format!("cannot store through immutable '{}'", name),
+                 Some(&name), Some("@const values are read-only"), None, None);
+        }
+        if m & cap::MASK_BORROW_VIEW != 0 {
+            if r0.okind == O_CONST {
+                fail(fctx, inst, Trap::Const_mutation,
+                     format!("cannot store through a borrow of @const '{}'", name),
+                     Some(&name), Some("@const values are read-only"), None, None);
+            }
+            if m & cap::MASK_FFI_BORROW != 0 && r0.flags & F_VIEW_MUT == 0 {
+                let mut nr = r0;
+                nr.mask = m | cap::MASK_LOCKED_MUT;
+                nr.flags = r0.flags | F_VIEW_MUT;
+                st.rows.insert(id, nr);
+            }
+        } else if m & cap::MASK_LOCKED_READ != 0 && m & cap::MASK_LOCKED_MUT == 0 {
+            fail(fctx, inst, Trap::Read_write_conflict,
+                 format!("register '{}' is borrowed for reading", name),
+                 Some(&name),
+                 Some("take the borrow through a view (&r) so it can be upgraded, or release it"),
+                 None, None);
+        } else if m & cap::MASK_LOCKED_MUT != 0 {
+            fail(fctx, inst, Trap::Borrow_conflict,
+                 format!("register '{}' is mutably borrowed", name),
+                 Some(&name),
+                 Some("store through the borrow view instead"), None, None);
+        }
+        if m & cap::MASK_BORROW_VIEW != 0
+            && m & cap::MASK_FFI_BORROW != 0 && r0.flags & F_VIEW_MUT == 0
+        {
+            let mut nr = r0;
+            nr.mask = m | cap::MASK_LOCKED_MUT;
+            nr.flags = r0.flags | F_VIEW_MUT;
+            nr
+        } else {
+            r0
+        }
+    }
+
+    pub fn write_check(st: &mut State, fctx: &Fctx, inst: &Instruction, id: i64) {
+        let _ = write_check_row(st, fctx, inst, id);
+    }
+
+    pub fn upgrade_view_to_mut(row: Option<Row>, st: &mut State, fctx: &Fctx,
+                               inst: &Instruction, view_id: i64) {
+        let vr = match row { Some(r) => r, None => row_or_zero(st, view_id) };
+        if vr.flags & F_VIEW_MUT != 0 {
+            return;
+        }
+        if vr.okind == O_REG {
+            let parent = vr.oid;
+            let refs = match st.locks.get(&parent) { Some(n) => *n, None => 0 };
+            if refs > 1 {
+                let name = &fctx.reg_names[view_id as usize];
+                fail(fctx, inst, Trap::Read_write_conflict,
+                     format!("cannot make borrow '{}' mutable while {} borrows are live",
+                             name, refs),
+                     Some(name), Some("release the other borrows first"),
+                     None, None);
+            }
+            let pr = if parent == view_id { vr } else { row_or_zero(st, parent) };
+            let vmask = if pr.mask & cap::MASK_BORROW_VIEW == 0 {
+                let mut np = pr;
+                np.mask = cap::MASK_LOCKED_MUT;
+                st.rows.insert(parent, np);
+                if parent == view_id { cap::MASK_LOCKED_MUT }
+                else { vr.mask | cap::MASK_LOCKED_MUT }
+            } else {
+                vr.mask | cap::MASK_LOCKED_MUT
+            };
+            let mut vbase = vr;
+            if parent == view_id { vbase.mask = vmask; }
+            vbase.mask = vmask;
+            vbase.flags |= F_VIEW_MUT;
+            st.rows.insert(view_id, vbase);
+        } else {
+            let mut nr = vr;
+            nr.mask = vr.mask | cap::MASK_LOCKED_MUT;
+            nr.flags = vr.flags | F_VIEW_MUT;
+            st.rows.insert(view_id, nr);
+        }
+    }
+
+    pub fn unlock_view(st: &mut State, view_id: i64) {
+        let vr = row_or_zero(st, view_id);
+        if vr.okind == O_REG {
+            let parent = vr.oid;
+            let refs0 = match st.locks.get(&parent) { Some(n) => *n, None => 0 };
+            let refs = if refs0 - 1 > 0 { refs0 - 1 } else { 0 };
+            ensure_owned(st);
+            st.locks.insert(parent, refs);
+            if refs == 0 {
+                let pr = if parent == view_id { vr } else { row_or_zero(st, parent) };
+                if pr.mask & cap::MASK_BORROW_VIEW == 0
+                    && pr.mask & (cap::MASK_LOCKED_READ | cap::MASK_LOCKED_MUT) != 0
+                {
+                    let mut np = pr;
+                    np.mask = (pr.mask
+                        & !(cap::MASK_LOCKED_READ | cap::MASK_LOCKED_MUT))
+                        | cap::MASK_ACTIVE;
+                    st.rows.insert(parent, np);
+                }
+            }
+        }
+        if vr.okind != O_CONST {
+            let kids = match st.children.get(&view_id) {
+                Some(k) => Some(k.clone()),
+                None => None,
+            };
+            match kids {
+                Some(kids) => {
+                    let mut i: usize = 0;
+                    while i < kids.len() {
+                        let kid = kids[i];
+                        let kr = row_or_zero(st, kid);
+                        if kr.iparent == view_id {
+                            update_row(st, kid, &|mut r: Row| {
+                                r.mask &= !cap::MASK_INTERIOR_PTR;
+                                r.iparent = -1;
+                                r.flags |= F_EPHEMERAL;
+                                r
+                            });
+                        }
+                        i += 1;
+                    }
+                    ensure_owned(st);
+                    st.children.remove(&view_id);
+                }
+                None => {}
+            }
+        }
+        set_mask(st, view_id, 0);
+    }
+
+    pub fn move_check(st: &mut State, fctx: &Fctx, inst: &Instruction, id: i64,
+                      escape_stack: bool) {
+        let r0 = row_or_zero(st, id);
+        unknown_or_moved_row(fctx, inst, id, r0.mask);
+        let m = r0.mask;
+        let name = fctx.reg_names[id as usize].clone();
+        if m & cap::MASK_FFI_BORROW != 0 {
+            fail(fctx, inst, Trap::Ffi_ownership_violation,
+                 format!("cannot move FFI borrow '{}'", name),
+                 Some(&name),
+                 Some("FFI borrows are views; the foreign owner frees the memory"),
+                 None, None);
+        }
+        if m & cap::MASK_IMMUTABLE != 0 && r0.okind != O_CONST {
+            fail(fctx, inst, Trap::Const_mutation,
+                 format!("cannot move immutable '{}'", name),
+                 Some(&name), None, None, None);
+        }
+        if m & cap::MASK_BORROW_VIEW != 0 {
+            unlock_view(st, id);
+        } else if m & (cap::MASK_LOCKED_READ | cap::MASK_LOCKED_MUT) != 0
+            && fctx.sig_.fkind != FuncKind::Test_func
+        {
+            fail(fctx, inst, Trap::Borrow_conflict,
+                 format!("cannot move '{}' while it is borrowed", name),
+                 Some(&name),
+                 Some("release the live borrow first (!view)"),
+                 Some(cap::MASK_ACTIVE), Some(m));
+        }
+        if escape_stack && r0.flags & F_STACK != 0 {
+            fail(fctx, inst, Trap::Stack_escape,
+                 format!("stack allocation '{}' escapes the function", name),
+                 Some(&name),
+                 Some("stack slots die at return; heap-allocate (alloc) escaping values"),
+                 None, None);
+        }
+        if m != cap::MASK_UNTRACKED {
+            if m & cap::MASK_BORROW_VIEW != 0 {
+                set_mask(st, id, cap::MASK_CONSUMED);
+            } else {
+                let mut nr = r0;
+                nr.mask = cap::MASK_CONSUMED;
+                st.rows.insert(id, nr);
+            }
+        }
+    }
+
+    pub fn root_escapes(st: &State, returned_id: Option<i64>, id: i64) -> bool {
+        fn walk(st: &State, returned_id: Option<i64>, cur: i64, depth: i64) -> bool {
+            if depth > 32 || cur < 0 {
+                false
+            } else if returned_id == Some(cur) {
+                true
+            } else {
+                let r = row_or_zero(st, cur);
+                if r.mask == cap::MASK_UNTRACKED {
+                    true
+                } else {
+                    walk(st, returned_id, r.iparent, depth + 1)
+                }
+            }
+        }
+        let p = row_or_zero(st, id).iparent;
+        p >= 0 && walk(st, returned_id, p, 0)
+    }
+
+    pub fn leak_check(st: &State, fctx: &Fctx, inst: &Instruction, trap: Trap,
+                      returned_id: Option<i64>) {
+        if fctx.sig_.fkind != FuncKind::Test_func {
+            let mut leaked: Vec<String> = Vec::new();
+            for (id, row) in st.rows.iter() {
+                let id = *id;
+                let row = *row;
+                let m = row.mask;
+                let exempt = returned_id == Some(id)
+                    || row.flags & F_EPHEMERAL != 0
+                    || fctx.loop_locals[id as usize]
+                    || m == 0
+                    || is_consumed_mask(m)
+                    || m == cap::MASK_UNTRACKED
+                    || row.flags & F_STACK != 0
+                    || row.flags & F_ARENA != 0
+                    || m & cap::MASK_IMMUTABLE != 0
+                    || (m & cap::MASK_INTERIOR_PTR != 0
+                        && root_escapes(st, returned_id, id));
+                if !exempt && m != 0 && !is_consumed_mask(m)
+                    && m != cap::MASK_UNTRACKED
+                {
+                    leaked.push(fctx.reg_names[id as usize].clone());
+                }
+            }
+            if !leaked.is_empty() {
+                // OCaml consed ascending then reversed: same order.
+                let first = leaked[leaked.len() - 1].clone(); // OCaml List.hd of consed list
+                fail(fctx, inst, trap,
+                     format!("live register(s) at exit: {}", leaked.join(", ")),
+                     Some(&first),
+                     Some("release every owned register with !r before returning (SA has no implicit drops)"),
+                     None, None);
+            }
+        }
+    }
+
+    pub fn value_id(fctx: &Fctx, v: &Value) -> Option<i64> {
+        match v {
+            Value::Reg(name) => match fctx.reg_id.get(name) {
+                Some(id) => Some(*id),
+                None => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn check_value_read(st: &State, fctx: &Fctx, inst: &Instruction, v: &Value) {
+        match value_id(fctx, v) {
+            Some(id) => read_check(st, fctx, inst, id),
+            None => {}
+        }
+    }
+
+    pub fn check_value_read_row(st: &State, fctx: &Fctx, inst: &Instruction,
+                                v: &Value) -> Option<(i64, Row)> {
+        match value_id(fctx, v) {
+            Some(id) => Some((id, read_check_row(st, fctx, inst, id))),
+            None => None,
+        }
+    }
+
+    pub fn do_borrow(st: &mut State, fctx: &Fctx, inst: &Instruction,
+                     dst_id: i64, src_name: &str, mut_: bool) {
+        if is_const_name(fctx, src_name) {
+            let cidx = *fctx.const_index.get(src_name).unwrap();
+            let mut o = bind_opts();
+            o.okind = O_CONST;
+            o.oid = cidx;
+            o.mut_ = mut_;
+            o.ephemeral = true;
+            let _ = bind(st, fctx, inst, dst_id,
+                         cap::MASK_ACTIVE | cap::MASK_BORROW_VIEW
+                             | cap::MASK_IMMUTABLE, &o);
+        } else {
+            let sid = rid(fctx, inst, src_name);
+            let sr = row_or_zero(st, sid);
+            unknown_or_moved_row(fctx, inst, sid, sr.mask);
+            let parent_mask = sr.mask;
+            let src_is_view = parent_mask & cap::MASK_BORROW_VIEW != 0;
+            if sr.okind == O_CONST && src_is_view {
+                let mut o = bind_opts();
+                o.okind = O_CONST;
+                o.oid = sr.oid;
+                o.mut_ = false;
+                o.ephemeral = sr.flags & F_EPHEMERAL != 0;
+                let _ = bind(st, fctx, inst, dst_id, sr.mask, &o);
+            } else {
+                if !src_is_view {
+                    if parent_mask & cap::MASK_LOCKED_MUT != 0 {
+                        if mut_ {
+                            fail(fctx, inst, Trap::Double_mutable_borrow,
+                                 format!("register '{}' is already mutably borrowed", src_name),
+                                 Some(src_name), None,
+                                 Some(cap::MASK_ACTIVE), Some(parent_mask));
+                        }
+                        fail(fctx, inst, Trap::Borrow_conflict,
+                             format!("register '{}' is mutably borrowed", src_name),
+                             Some(src_name),
+                             Some("release the mutable borrow first"),
+                             Some(cap::MASK_ACTIVE), Some(parent_mask));
+                    }
+                    if parent_mask & cap::MASK_LOCKED_READ != 0 && mut_ {
+                        fail(fctx, inst, Trap::Read_write_conflict,
+                             format!("register '{}' has live read borrows", src_name),
+                             Some(src_name),
+                             Some("release the read borrows before taking a mutable borrow"),
+                             Some(cap::MASK_ACTIVE), Some(parent_mask));
+                    }
+                    if mut_ {
+                        let mut nr = sr;
+                        nr.mask = cap::MASK_LOCKED_MUT;
+                        st.rows.insert(sid, nr);
+                    } else if parent_mask & cap::MASK_LOCKED_READ == 0
+                        && parent_mask != cap::MASK_UNTRACKED
+                    {
+                        let mut nr = sr;
+                        nr.mask = cap::MASK_LOCKED_READ;
+                        st.rows.insert(sid, nr);
+                    }
+                }
+                let view_mask = cap::MASK_ACTIVE | cap::MASK_BORROW_VIEW
+                    | (if mut_ { cap::MASK_LOCKED_MUT } else { 0 });
+                let mut o = bind_opts();
+                o.okind = O_REG;
+                o.oid = sid;
+                o.mut_ = mut_;
+                let _ = bind(st, fctx, inst, dst_id, view_mask, &o);
+                ensure_owned(st);
+                let n = match st.locks.get(&sid) { Some(n) => *n, None => 0 };
+                st.locks.insert(sid, n + 1);
+            }
+        }
+    }
+
+    pub fn do_release(st: &mut State, fctx: &Fctx, inst: &Instruction, id: i64) {
+        let name = fctx.reg_names[id as usize].clone();
+        let r0 = row_or_zero(st, id);
+        let m = r0.mask;
+        if m == 0 {
+            fail(fctx, inst, Trap::Unknown_register,
+                 format!("unknown register '{}'", name),
+                 Some(&name), None, None, None);
+        }
+        if is_consumed_mask(m) {
+            fail(fctx, inst, Trap::Use_after_move,
+                 format!("register '{}' was already released/moved (double free)", name),
+                 Some(&name), None, None, None);
+        }
+        if m & cap::MASK_BORROW_VIEW != 0 {
+            unlock_view(st, id);
+        } else if m & cap::MASK_IMMUTABLE != 0 {
+            fail(fctx, inst, Trap::Const_mutation,
+                 format!("cannot release immutable '{}'", name),
+                 Some(&name), None, None, None);
+        } else if m & (cap::MASK_LOCKED_READ | cap::MASK_LOCKED_MUT) != 0
+            && m != cap::MASK_UNTRACKED
+        {
+            fail(fctx, inst, Trap::Borrow_conflict,
+                 format!("cannot release '{}' while it is borrowed", name),
+                 Some(&name),
+                 Some("release the borrow view (!view); the owner is released separately"),
+                 None, None);
+        } else {
+            let mut nr = r0;
+            nr.mask = cap::MASK_CONSUMED;
+            st.rows.insert(id, nr);
+        }
+    }
+
+    pub fn ordering_strength(o: AtomicOrdering) -> i64 {
+        match o {
+            AtomicOrdering::Relaxed => 0,
+            AtomicOrdering::Acquire => 1,
+            AtomicOrdering::Release => 2,
+            AtomicOrdering::Acq_rel => 3,
+            AtomicOrdering::Seq_cst => 4,
+        }
+    }
+
+    pub fn synth_sys_sig(func: &str, args: &Vec<CallArg>) -> (FuncSig, i64) {
+        let params = crate::util::map(
+            &|a: &CallArg| Param {
+                pname: String::from("arg"),
+                pty: PrimType::I64,
+                pcap: a.acap,
+                pnominal: None,
+            },
+            args);
+        let s = FuncSig {
+            fid: -1,
+            fname: String::from(func),
+            params: params,
+            fkind: FuncKind::External,
+            return_cap: None,
+            return_ty: PrimType::I64,
+            return_nominal: None,
+            return_fallible: false,
+            fails_declared: None,
+            entry: 0,
+            is_variadic: false,
+            ignored: false,
+            should_panic: false,
+        };
+        (s, args.len() as i64)
+    }
+
+    pub fn do_call(st: &mut State, fctx: &Fctx, inst: &Instruction,
+                   dst: &Option<String>, func: &str, args: &Vec<CallArg>,
+                   callee_info: &Option<(FuncSig, i64)>) {
+        let (callee, nparams, prechecked) = match callee_info {
+            Some((s, np)) => (s.clone(), *np, true),
+            None => match find_sig(&fctx.module_, func) {
+                Some(s) => {
+                    let np = s.params.len() as i64;
+                    (s, np, false)
+                }
+                None => {
+                    if crate::util::starts_with(func, "sys_") {
+                        let (s, np) = synth_sys_sig(func, args);
+                        (s, np, false)
+                    } else {
+                        fail(fctx, inst, Trap::Capability_mismatch,
+                             format!("call to unknown function '@{}'", func),
+                             None,
+                             Some("declare it with @extern, define it, or import its .sai"),
+                             None, None)
+                    }
+                }
+            },
+        };
+        let nargs = args.len() as i64;
+        if !prechecked && !callee.is_variadic && nargs != nparams {
+            fail(fctx, inst, Trap::Capability_mismatch,
+                 format!("call to '@{}' has {} arguments, signature declares {}",
+                         func, nargs, nparams),
+                 None, None, None, None);
+        }
+        let boundary = is_extern(&callee) || is_export_decl(&callee)
+            || is_ffi_wrapper(&callee);
+        let mut idx: i64 = 0;
+        while (idx as usize) < args.len() {
+            let arg = &args[idx as usize];
+            if (idx as usize) >= callee.params.len() {
+                check_value_read(st, fctx, inst, &arg.aval);
+            } else {
+                let p = &callee.params[idx as usize];
+                let const_arg_ok = match &arg.aval {
+                    Value::Const_ref(_) => {
+                        (arg.acap == Cap::Borrow || arg.acap == Cap::By_value)
+                            && (p.pcap == Cap::Borrow || p.pcap == Cap::By_value)
+                            && p.pty == PrimType::Ptr
+                    }
+                    _ => arg.acap == Cap::Borrow && p.pcap == Cap::By_value
+                        && p.pty == PrimType::Ptr,
+                };
+                if !prechecked && arg.acap != p.pcap && !const_arg_ok {
+                    fail(fctx, inst, Trap::Capability_mismatch,
+                         format!("argument {} of '@{}': prefix '{}' does not match parameter '{}' ({})",
+                                 idx + 1, func, cap_text(arg.acap), p.pname,
+                                 cap_text(p.pcap)),
+                         Some(&p.pname.clone()),
+                         Some("call-site prefixes must match the signature exactly: & borrow, ^ move, * raw"),
+                         None, None);
+                }
+                if arg.acap != Cap::Borrow && boundary {
+                    match &arg.aval {
+                        Value::Reg(rname) => {
+                            match fctx.reg_id.get(rname) {
+                                Some(rid0) => {
+                                    let rid0 = *rid0;
+                                    let r0 = row_or_zero(st, rid0);
+                                    if r0.mask & cap::MASK_INTERIOR_PTR != 0 {
+                                        fn walk(st: &State, cur: i64, r: Row,
+                                                depth: i64) -> bool {
+                                            if depth > 32 || cur < 0 {
+                                                false
+                                            } else if r.mask & cap::MASK_BORROW_VIEW != 0 {
+                                                true
+                                            } else if r.okind == O_PARAM {
+                                                true
+                                            } else {
+                                                let nxt = r.iparent;
+                                                walk(st, nxt, row_or_zero(st, nxt),
+                                                     depth + 1)
+                                            }
+                                        }
+                                        if walk(st, rid0, r0, 0) {
+                                            fail(fctx, inst, Trap::Interior_ptr_escape,
+                                                 format!("interior pointer '{}' cannot cross the {} boundary",
+                                                         rname,
+                                                         if is_ffi_wrapper(&callee) {
+                                                             "ffi_wrapper"
+                                                         } else { "extern" }),
+                                                 Some(rname), None, None, None);
+                                        }
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                match arg.acap {
+                    Cap::Borrow => match &arg.aval {
+                        Value::Reg(rname) => {
+                            let id = rid(fctx, inst, rname);
+                            let ir = read_check_row(st, fctx, inst, id);
+                            if ir.mask & cap::MASK_LOCKED_MUT != 0
+                                && ir.mask & cap::MASK_BORROW_VIEW == 0
+                            {
+                                fail(fctx, inst, Trap::Borrow_conflict,
+                                     format!("cannot borrow '{}' for call while mutably borrowed", rname),
+                                     Some(rname), None, None, None);
+                            }
+                            if ir.mask & cap::MASK_BORROW_VIEW == 0
+                                && ir.mask & cap::MASK_INTERIOR_PTR == 0
+                                && ir.flags & F_ALLOC_ROOT != 0
+                            {
+                                let mut nr = ir;
+                                nr.mask = cap::MASK_UNTRACKED;
+                                st.rows.insert(id, nr);
+                            }
+                        }
+                        Value::Const_ref(_) => {}
+                        Value::Imm(_) | Value::Imm_u(_) => {}
+                        _ => {
+                            fail(fctx, inst, Trap::Capability_mismatch,
+                                 format!("borrow argument {} of '@{}' must be a register or @const",
+                                         idx + 1, func),
+                                 None, None, None, None);
+                        }
+                    },
+                    Cap::Move => match &arg.aval {
+                        Value::Reg(rname) => {
+                            let id = rid(fctx, inst, rname);
+                            move_check(st, fctx, inst, id, true);
+                        }
+                        Value::Const_ref(c) => {
+                            fail(fctx, inst, Trap::Const_mutation,
+                                 format!("cannot move @const '{}'", c),
+                                 Some(c), None, None, None);
+                        }
+                        _ => {
+                            fail(fctx, inst, Trap::Capability_mismatch,
+                                 format!("move argument {} of '@{}' must be a register",
+                                         idx + 1, func),
+                                 None, None, None, None);
+                        }
+                    },
+                    Cap::Raw => match &arg.aval {
+                        Value::Reg(rname) => {
+                            let id = rid(fctx, inst, rname);
+                            read_check(st, fctx, inst, id);
+                        }
+                        _ => {}
+                    },
+                    Cap::By_value => match &arg.aval {
+                        Value::Reg(rname) => {
+                            match fctx.reg_id.get(rname) {
+                                Some(id) => {
+                                    let id = *id;
+                                    let ir = read_check_row(st, fctx, inst, id);
+                                    if ir.mask & cap::MASK_ACTIVE != 0
+                                        && ir.mask & cap::MASK_BORROW_VIEW == 0
+                                    {
+                                        let mut nr = ir;
+                                        nr.mask = cap::MASK_UNTRACKED;
+                                        st.rows.insert(id, nr);
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                        v => check_value_read(st, fctx, inst, v),
+                    },
+                }
+            }
+            idx += 1;
+        }
+        match dst {
+            Some(dname) => {
+                let did = rid(fctx, inst, dname);
+                if callee.return_ty == PrimType::Void
+                    && callee.return_cap.is_none()
+                {
+                    fail(fctx, inst, Trap::Capability_mismatch,
+                         format!("'@{}' returns void but a destination register was given", func),
+                         None, None, None, None);
+                }
+                let fallible_bit = if callee.return_fallible {
+                    cap::MASK_FALLIBLE
+                } else { 0 };
+                let mask = if is_extern(&callee) || is_export_decl(&callee) {
+                    let base = match callee.return_cap {
+                        Some(Cap::Move) => cap::MASK_ACTIVE,
+                        Some(Cap::Borrow) => {
+                            cap::MASK_ACTIVE | cap::MASK_BORROW_VIEW
+                        }
+                        _ => {
+                            if callee.return_ty == PrimType::Ptr
+                                || callee.return_ty == PrimType::Blob_handle
+                            {
+                                cap::MASK_UNTRACKED
+                            } else {
+                                cap::MASK_ACTIVE
+                            }
+                        }
+                    };
+                    base | fallible_bit
+                } else if callee.return_ty == PrimType::Ptr
+                    && callee.return_cap != Some(Cap::Move)
+                {
+                    (cap::MASK_ACTIVE | cap::MASK_INTERIOR_PTR) | fallible_bit
+                } else {
+                    cap::MASK_ACTIVE | fallible_bit
+                };
+                let mut o = bind_opts();
+                o.ephemeral = (is_scalar(callee.return_ty)
+                    && !callee.return_fallible)
+                    || (callee.return_ty == PrimType::Ptr
+                        && callee.return_cap != Some(Cap::Move));
+                o.alloc_root = callee.return_cap == Some(Cap::Move)
+                    && callee.return_ty == PrimType::Ptr;
+                o.fallible_ty = if callee.return_fallible {
+                    Some(callee.return_ty)
+                } else { None };
+                let _ = bind(st, fctx, inst, did, mask, &o);
+            }
+            None => {
+                if callee.return_fallible {
+                    fail(fctx, inst, Trap::Fallible_contract_mismatch,
+                         format!("fallible result of '@{}' discarded without '?'", func),
+                         None,
+                         Some("bind the result and propagate it with ? or handle the status"),
+                         None, None);
+                }
+            }
+        }
+    }
+
+    pub fn early_leak_check(st: &State, fctx: &Fctx, inst: &Instruction,
+                            src_id: i64) {
+        if fctx.sig_.return_fallible && fctx.sig_.fkind != FuncKind::Test_func {
+            let mut roots: Vec<String> = Vec::new();
+            for id in st.roots.iter() {
+                let id = *id;
+                if id != src_id && !fctx.released_anywhere[id as usize] {
+                    match row_opt(st, id) {
+                        Some(row) if row.flags & F_ALLOC_ROOT != 0
+                            && is_live_mask(row.mask) => {
+                            roots.push(fctx.reg_names[id as usize].clone());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if !roots.is_empty() {
+                let first = roots[roots.len() - 1].clone(); // OCaml List.hd of consed list
+                fail(fctx, inst, Trap::Early_return_leak,
+                     format!("heap register(s) would leak on the '?' early-return path: {}",
+                             roots.join(", ")),
+                     Some(&first),
+                     Some("release heap allocations before using ?, or handle the error manually"),
+                     None, None);
+            }
+        }
+    }

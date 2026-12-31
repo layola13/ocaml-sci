@@ -1,0 +1,45 @@
+// sart round4 thread6 self-written fib sample: fib(15) == 610
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+
+@const OK_MSG = utf8:"fib ok\n"
+@const ERR_MSG = utf8:"fib err\n"
+
+@fib(n: i64) -> i64:
+L_ENTRY:
+    small = slt n, 2
+    br small -> L_BASE, L_REC
+
+L_BASE:
+    !small
+    return n
+
+L_REC:
+    !small
+    n1 = sub n, 1
+    a = call @fib(n1)
+    !n1
+    n2 = sub n, 2
+    b = call @fib(n2)
+    !n2
+    !n
+    s = add a, b
+    !a
+    !b
+    return s
+
+@main() -> i32:
+L_ENTRY:
+    r = call @fib(15)
+    ok = eq r, 610
+    !r
+    br ok -> L_OK, L_ERR
+
+L_OK:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 7)
+    return 0
+
+L_ERR:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 8)
+    return 1

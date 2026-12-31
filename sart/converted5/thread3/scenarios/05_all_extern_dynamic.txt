@@ -1,0 +1,39 @@
+link dynamic
+mode whole
+env xmm15 0
+sig sa_std_dtls_server_accept extern 2 i64 0
+sig sa_std_dtls_server_read extern 2 i64 0
+sig sa_std_dtls_server_write extern 2 i64 0
+sig sa_std_dtls_server_close extern 2 i64 0
+sig sa_std_tls_server_accept extern 2 i64 0
+sig sa_std_tls_shaped_connect extern 2 i64 0
+sig sa_std_tls_shaped_start_tls extern 2 i64 0
+sig sa_std_tls_shaped_read extern 2 i64 0
+sig sa_std_tls_shaped_write extern 2 i64 0
+sig sa_std_tls_shaped_close extern 2 i64 0
+sig sa_std_tls_shaped_negotiated_json extern 2 i64 0
+sig sa_std_tls_shaped_peer_cert_chain_json extern 2 i64 0
+sig sa_std_tls_shaped_hello_ja3 extern 2 i64 0
+sig sa_std_tls_shaped_hello_ja3_string extern 2 i64 0
+sig sa_std_tls_shaped_hello_ja4 extern 2 i64 0
+sig sa_std_tls_shaped_session_blob extern 2 i64 0
+sig sa_std_tls_server_read extern 2 i64 0
+sig sa_std_tls_server_write extern 2 i64 0
+sig sa_std_tls_server_close extern 2 i64 0
+sig sa_std_tls_server_negotiated_json extern 2 i64 0
+sig sa_std_tls_server_peer_cert_chain_json extern 2 i64 0
+sig sa_std_tls_server_session_verify_result extern 2 i64 0
+sig sa_std_tls_server_ctx_require_client_cert extern 2 i64 0
+sig sa_std_ssh_auth_keyfile extern 2 i64 0
+sig sa_std_http2_client_request extern 2 i64 0
+sig sa_std_http2_client_request_with_settings extern 2 i64 0
+sig sa_std_http2_get_packed_settings extern 2 i64 0
+sig sa_std_http2_get_unpacked_settings_json extern 2 i64 0
+sig sa_std_http2_perform_server_handshake extern 2 i64 0
+sig sa_netx_init extern 2 i64 0
+sig sa_netx_listen extern 2 i64 0
+sig sa_netx_recv_ticket extern 2 i64 0
+sig sa_netx_push_outbound extern 2 i64 0
+sig sa_netx_broadcast extern 2 i64 0
+sig sa_netx_close_slot extern 2 i64 0
+sig sa_netx_shutdown extern 2 i64 0

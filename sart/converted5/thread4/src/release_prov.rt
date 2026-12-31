@@ -1,0 +1,560 @@
+// sart round5 thread4/8: Release_prov, FULL translation of
+// lib/release_prov.ml (342 lines, sart head baf3c71 tree).
+//
+// F4 Release provenance (shared by the ASM emitter and the
+// interpreter so the two routes cannot drift).
+//
+// Base rule: a register defined exactly once by a heap [Alloc]
+// (not stack, not arena) is an alloc root; [Release] of a root
+// really frees.  Everything else (borrow / scalar / stack /
+// assign / call results) stays a no-op: leak but safe.
+//
+// Home-slot extension (relay 66416, Vec buffer): a container
+// ("home") slot that only ever stores alloc roots hands that
+// provenance to a load from it, so dropping a Vec frees its
+// buffer even though the buffer pointer reaches [Release]
+// through [load home+off].  A slot [(base, offset)] qualifies
+// only when all of the following hold, conservatively:
+//
+// - [base] is defined exactly once by an [Alloc] (heap, stack
+//   or arena: a fresh home object, never a param/call result)
+//   and never escapes: it appears only as its own definition,
+//   as the base of a load/store/atomic access, in
+//   [Release]/[Move_inst], or in a null test.  Passing it to a
+//   call, storing it, borrowing it, deriving a pointer from it
+//   or returning it disqualifies every slot of that home,
+//   because unseen code could then write the slot.
+// - every write overlapping the 8-byte slot is a plain full
+//   width [Store] at exactly [offset] of either a provenance
+//   register or the constant 0 (empty-Vec init; freeing 0 is
+//   a validated no-op).  Narrow/overlapping stores, atomic
+//   stores, cmpxchg and atomic rmw disqualify the slot.
+// - at least one such store stores a provenance register, so
+//   provenance is grounded in a real heap [Alloc]; chains
+//   through further home slots resolve by fixpoint and
+//   ungrounded cycles never qualify.
+// - the load result is defined exactly once and is 64-bit
+//   (ptr/i64/u64), and does not escape: it may only be
+//   released, null-tested, or used as a load base.  Storing
+//   it (cons-list head into the new node), passing, returning
+//   or deriving from it means another alias stays live, so
+//   releasing this load would free a live block.
+//
+// Double release is NOT safe on the ASM route: header/meta
+// validation only rejects freeing a block that is still free.
+// If the block is reallocated between two releases of aliases
+// of the same allocation (the SLA deepcopy assignment shape:
+// unconditional drop of the old home-slot value, reallocating
+// copy, then a guarded drop of the same slot), the second
+// release frees the live new block (ABA).  The interpreter is
+// immune (block ids are never reused), so the routes would
+// drift.  Therefore an alias group -- an alloc root plus the
+// home-slot loads that inherit its provenance, transitively --
+// keeps provenance only when it is released at most once in
+// the function body; multi-release groups leak instead.
+//
+// Deviations (marked): OCaml [~single] closure -> caller-built
+// set of exactly-once-defined registers (missing = false, same
+// answers); (string,unit) Hashtbl sets -> HashMap<String,bool>;
+// (string*int64) keyed tables -> Vec of tuples with linear
+// lookup (slot counts are small; result sets are identical --
+// OCaml Hashtbl.iter order is unspecified and every consumer
+// here is order-insensitive: fixpoint is monotone, prune counts
+// per union-find group); writes list order is chronological
+// instead of OCaml cons-reversed (stored order only feeds
+// all-membership tests and union, both order-insensitive);
+// recursive find with path compression -> iterative find with
+// the same compression.  Immutable by default; let mut only
+// for loop counters / accumulators mirroring OCaml refs.
+use std::collections::HashMap;
+use crate::sa_types::*;
+use crate::syntax::*;
+
+pub fn is_ptr_width(t: PrimType) -> bool {
+    t == PrimType::Ptr || t == PrimType::I64 || t == PrimType::U64
+}
+
+fn is_single(single: &HashMap<String, bool>, r: &str) -> bool {
+    single.contains_key(r)
+}
+
+// Union-find find with path compression (OCaml recursive find).
+fn uf_find(parent: &mut HashMap<String, String>, r: &str) -> String {
+    let mut root = String::from(r);
+    let mut chasing = true;
+    while chasing {
+        match parent.get(&root) {
+            Some(p) => { root = p.clone(); }
+            None => { chasing = false; }
+        }
+    }
+    // compress: point every node on the path at root
+    let mut cur = String::from(r);
+    let mut compressing = true;
+    while compressing {
+        match parent.get(&cur) {
+            Some(p) => {
+                let next = p.clone();
+                if next == root {
+                    compressing = false;
+                } else {
+                    parent.insert(cur.clone(), root.clone());
+                    cur = next;
+                }
+            }
+            None => { compressing = false; }
+        }
+    }
+    root
+}
+
+fn uf_union(parent: &mut HashMap<String, String>, a: &str, b: &str) {
+    let ra = uf_find(parent, a);
+    let rb = uf_find(parent, b);
+    if ra != rb {
+        parent.insert(ra, rb);
+    }
+}
+
+// Prune alias groups released more than once (see header):
+// [qualified] is the list of (stored, loads) home slots that
+// qualified; union stored registers with their loads, count
+// syntactic Release instructions per group, and drop every
+// member of a multi-release group from [roots].  Ungrouped
+// roots released more than once are dropped too.
+fn prune_multi_release(qualified: &Vec<(Vec<String>, Vec<String>)>,
+                       roots: &mut HashMap<String, bool>,
+                       insts: &Vec<Instruction>, lo: i64, hi: i64) {
+    let mut parent: HashMap<String, String> = HashMap::new();
+    let mut qi: usize = 0;
+    while qi < qualified.len() {
+        let (stored, loads) = &qualified[qi];
+        // OCaml: match stored @ loads with [] -> () | first :: rest
+        let mut members: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < stored.len() { members.push(stored[i].clone()); i += 1; }
+        let mut j: usize = 0;
+        while j < loads.len() { members.push(loads[j].clone()); j += 1; }
+        if members.len() > 0 {
+            let first = members[0].clone();
+            let mut k: usize = 1;
+            while k < members.len() {
+                let m = members[k].clone();
+                uf_union(&mut parent, &first, &m);
+                k += 1;
+            }
+        }
+        qi += 1;
+    }
+    let mut releases: HashMap<String, i64> = HashMap::new();
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Release(r) => {
+                if roots.contains_key(r) {
+                    let g = uf_find(&mut parent, r);
+                    let n = match releases.get(&g) {
+                        Some(v) => *v + 1,
+                        None => 1,
+                    };
+                    releases.insert(g, n);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let mut keys: Vec<String> = Vec::new();
+    for (k, _v) in roots.iter() { keys.push(k.clone()); }
+    let mut doomed: Vec<String> = Vec::new();
+    let mut ki: usize = 0;
+    while ki < keys.len() {
+        let g = uf_find(&mut parent, &keys[ki]);
+        match releases.get(&g) {
+            Some(n) => {
+                if *n > 1 { doomed.push(keys[ki].clone()); }
+            }
+            None => {}
+        }
+        ki += 1;
+    }
+    let mut di: usize = 0;
+    while di < doomed.len() {
+        roots.remove(&doomed[di]);
+        di += 1;
+    }
+}
+
+// Escape-scan state (OCaml closure refs/tables -> struct).
+#[derive(Drop)]
+pub struct Prov {
+    pub homes: HashMap<String, bool>,
+    pub escaped: HashMap<String, bool>,
+    pub load_dsts: HashMap<String, bool>,
+    // slot key -> load results
+    pub slot_loads: Vec<(String, i64, Vec<String>)>,
+    // writes to a home: (base, offset, width, stored value);
+    // value is [None] for writes that can never qualify
+    // (atomic store / cmpxchg / atomic rmw)
+    pub writes: Vec<(String, i64, i64, Option<Value>)>,
+}
+
+pub fn prov_new() -> Prov {
+    Prov { homes: HashMap::new(), escaped: HashMap::new(),
+           load_dsts: HashMap::new(), slot_loads: Vec::new(),
+           writes: Vec::new() }
+}
+
+fn escape(prov: &mut Prov, r: &str) {
+    if prov.homes.contains_key(r) || prov.load_dsts.contains_key(r) {
+        prov.escaped.insert(String::from(r), true);
+    }
+}
+fn escape_value(prov: &mut Prov, v: &Value) {
+    match v {
+        Value::Reg(r) => { let rr = r.clone(); escape(prov, &rr); }
+        _ => {}
+    }
+}
+fn escape_opt(prov: &mut Prov, v: &Option<Value>) {
+    match v {
+        Some(x) => escape_value(prov, x),
+        None => {}
+    }
+}
+fn escape_args(prov: &mut Prov, args: &Vec<CallArg>) {
+    let mut i: usize = 0;
+    while i < args.len() {
+        escape_value(prov, &args[i].aval);
+        i += 1;
+    }
+}
+
+// [extend single roots insts lo hi] adds home-slot load results
+// to [roots] in place.  [single] holds the registers with
+// exactly one definition in the function (params count as a
+// definition); [roots] initially holds the single-definition
+// heap Alloc roots.  Instructions are insts[lo .. hi-1].
+pub fn extend(single: &HashMap<String, bool>,
+              roots: &mut HashMap<String, bool>,
+              insts: &Vec<Instruction>, lo: i64, hi: i64) {
+    if roots.len() == 0 {
+        return;
+    }
+    let mut prov = prov_new();
+    // candidate home bases: single-definition Alloc results
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Alloc { dst, .. } => {
+                if is_single(single, dst) {
+                    prov.homes.insert(dst.clone(), true);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if prov.homes.len() == 0 {
+        let empty: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+        prune_multi_release(&empty, roots, insts, lo, hi);
+        return;
+    }
+    // load_dsts pre-pass: qualifying home-slot load results
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Load { dst, base, ty, .. } => {
+                if prov.homes.contains_key(base)
+                    && is_single(single, dst) && is_ptr_width(*ty) {
+                    prov.load_dsts.insert(dst.clone(), true);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    // escape / writes scan (arm-for-arm with the OCaml match;
+    // note Atomic_load and Load never escape their base, and
+    // only plain Store escapes a load_dst used as base)
+    let mut i = lo;
+    while i < hi {
+        match &insts[i as usize].body {
+            Body::Alloc { size, .. } => escape_value(&mut prov, size),
+            Body::Load { dst, base, offset, ty, .. } => {
+                if prov.homes.contains_key(base)
+                    && is_single(single, dst) && is_ptr_width(*ty) {
+                    let mut found = false;
+                    let mut si: usize = 0;
+                    while si < prov.slot_loads.len() {
+                        if prov.slot_loads[si].0 == *base
+                            && prov.slot_loads[si].1 == *offset {
+                            prov.slot_loads[si].2.push(dst.clone());
+                            found = true;
+                        }
+                        si += 1;
+                    }
+                    if !found {
+                        prov.slot_loads.push(
+                            (base.clone(), *offset, vec![dst.clone()]));
+                    }
+                }
+            }
+            Body::Store { base, offset, value, ty, .. } => {
+                if prov.load_dsts.contains_key(base) {
+                    prov.escaped.insert(base.clone(), true);
+                }
+                if prov.homes.contains_key(base) {
+                    let width = match ty {
+                        Some(t) => prim_type_bytes(*t),
+                        None => 8,
+                    };
+                    let qualifying_shape = match ty {
+                        None => true,
+                        Some(t) => is_ptr_width(*t),
+                    };
+                    let v = if qualifying_shape {
+                        Some(value.clone())
+                    } else {
+                        None
+                    };
+                    prov.writes.push((base.clone(), *offset, width, v));
+                }
+                escape_value(&mut prov, value);
+            }
+            Body::Atomic_load { .. } => {}
+            Body::Atomic_store { base, offset, value, ty, .. } => {
+                if prov.homes.contains_key(base) {
+                    let width = match ty {
+                        Some(t) => prim_type_bytes(*t),
+                        None => 8,
+                    };
+                    prov.writes.push((base.clone(), *offset, width, None));
+                }
+                escape_value(&mut prov, value);
+            }
+            Body::Cmpxchg { base, offset, expected, new_value, ty, .. } => {
+                if prov.homes.contains_key(base) {
+                    let width = match ty {
+                        Some(t) => prim_type_bytes(*t),
+                        None => 8,
+                    };
+                    prov.writes.push((base.clone(), *offset, width, None));
+                }
+                escape_value(&mut prov, expected);
+                escape_value(&mut prov, new_value);
+            }
+            Body::Atomic_rmw { base, offset, value, ty, .. } => {
+                if prov.homes.contains_key(base) {
+                    let width = match ty {
+                        Some(t) => prim_type_bytes(*t),
+                        None => 8,
+                    };
+                    prov.writes.push((base.clone(), *offset, width, None));
+                }
+                escape_value(&mut prov, value);
+            }
+            Body::Borrow { src, .. } => { let s = src.clone(); escape(&mut prov, &s); }
+            Body::Move_inst(_) => {}
+            Body::Release(_) => {}
+            Body::Assign { src, .. } => escape_value(&mut prov, src),
+            Body::Op { a, b, c, .. } => {
+                escape_value(&mut prov, a);
+                escape_opt(&mut prov, b);
+                escape_opt(&mut prov, c);
+            }
+            Body::Ptr_add { base, off, .. } => {
+                let bb = base.clone();
+                escape(&mut prov, &bb);
+                escape_value(&mut prov, off);
+            }
+            Body::Br { .. } => {}
+            Body::Jmp(_) => {}
+            Body::Label(_) => {}
+            Body::Fence(_) => {}
+            Body::Early_return => {}
+            Body::Return(None) => {}
+            Body::Native(_) => {}
+            Body::Br_null { .. } => {}
+            Body::Call { args, .. } => escape_args(&mut prov, args),
+            Body::Call_indirect { fn_, args, .. } => {
+                escape_value(&mut prov, fn_);
+                escape_args(&mut prov, args);
+            }
+            Body::Try_op { src, .. } => { let s = src.clone(); escape(&mut prov, &s); }
+            Body::Try_bare(src) => { let s = src.clone(); escape(&mut prov, &s); }
+            Body::Panic(v) => escape_value(&mut prov, v),
+            Body::Panic_msg { code, msg, len } => {
+                escape_value(&mut prov, code);
+                escape_opt(&mut prov, msg);
+                escape_opt(&mut prov, len);
+            }
+            Body::Return(Some(v)) => escape_value(&mut prov, v),
+            Body::Raw_cast { src, .. } => { let s = src.clone(); escape(&mut prov, &s); }
+            Body::Assume_safe { src, .. } => { let s = src.clone(); escape(&mut prov, &s); }
+            Body::Assume_borrow { src, .. } => { let s = src.clone(); escape(&mut prov, &s); }
+            Body::Transfer { container, value_reg } => {
+                let c1 = container.clone();
+                let c2 = value_reg.clone();
+                escape(&mut prov, &c1);
+                escape(&mut prov, &c2);
+            }
+            Body::Memcpy { dst, src, n } => {
+                escape_value(&mut prov, dst);
+                escape_value(&mut prov, src);
+                escape_value(&mut prov, n);
+            }
+            Body::Memmove { dst, src, n } => {
+                escape_value(&mut prov, dst);
+                escape_value(&mut prov, src);
+                escape_value(&mut prov, n);
+            }
+            Body::Memset { dst, val_byte, n } => {
+                escape_value(&mut prov, dst);
+                escape_value(&mut prov, val_byte);
+                escape_value(&mut prov, n);
+            }
+            Body::Rdtsc(_) => {}
+            Body::Va_op { operands, .. } => {
+                let mut oi: usize = 0;
+                while oi < operands.len() {
+                    let o = operands[oi].clone();
+                    escape(&mut prov, &o);
+                    oi += 1;
+                }
+            }
+            Body::Assert_pred { reg, bound, .. } => {
+                let rr = reg.clone();
+                escape(&mut prov, &rr);
+                escape_value(&mut prov, bound);
+            }
+            Body::Assume_cap { .. } => {}
+            Body::Assert_cap { .. } => {}
+            Body::Register_contract { .. } => {}
+            Body::Assume_pred { .. } => {}
+            Body::Handle_fails { .. } => {}
+        }
+        i += 1;
+    }
+    // per-slot store values, for slots that have a load and a
+    // non-escaping home; disqualified slots simply never enter
+    // [pending] (OCaml stores them as None and filters them out)
+    let mut pending: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    let mut si: usize = 0;
+    while si < prov.slot_loads.len() {
+        let base = prov.slot_loads[si].0.clone();
+        let offset = prov.slot_loads[si].1;
+        let loads = prov.slot_loads[si].2.clone();
+        if !prov.escaped.contains_key(&base) {
+            let mut stored: Vec<String> = Vec::new();
+            let mut bad = false;
+            let mut wi: usize = 0;
+            while wi < prov.writes.len() {
+                let wbase = prov.writes[wi].0.clone();
+                let woffset = prov.writes[wi].1;
+                let width = prov.writes[wi].2;
+                if wbase == base {
+                    // overlap with [offset, offset+8)
+                    let lo64 = offset - 7;
+                    if woffset >= lo64 && woffset < offset + 8 {
+                        match &prov.writes[wi].3 {
+                            Some(Value::Reg(r)) => {
+                                if woffset == offset && width == 8 {
+                                    stored.push(r.clone());
+                                } else {
+                                    bad = true;
+                                }
+                            }
+                            Some(Value::Imm(k)) => {
+                                if *k == 0 && woffset == offset && width == 8 {
+                                } else {
+                                    bad = true;
+                                }
+                            }
+                            Some(Value::Imm_u(k)) => {
+                                if *k == 0 && woffset == offset && width == 8 {
+                                } else {
+                                    bad = true;
+                                }
+                            }
+                            _ => { bad = true; }
+                        }
+                    }
+                }
+                wi += 1;
+            }
+            if !bad && stored.len() > 0 {
+                let mut kept_loads: Vec<String> = Vec::new();
+                let mut li: usize = 0;
+                while li < loads.len() {
+                    if !prov.escaped.contains_key(&loads[li]) {
+                        kept_loads.push(loads[li].clone());
+                    }
+                    li += 1;
+                }
+                pending.push((stored, kept_loads));
+            }
+        }
+        si += 1;
+    }
+    // fixpoint: a slot qualifies once every stored register
+    // is provenance; then its load results become provenance.
+    // Ungrounded cycles never become ready and are dropped
+    // when a round makes no progress (OCaml fixpoint [] / no
+    // ready -> ()).
+    let mut todo = pending.clone();
+    let mut progress = true;
+    while progress && todo.len() > 0 {
+        let mut ready: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+        let mut rest: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+        let mut ti: usize = 0;
+        while ti < todo.len() {
+            let stored = &todo[ti].0;
+            let mut all_in = true;
+            let mut sj: usize = 0;
+            while sj < stored.len() {
+                if !roots.contains_key(&stored[sj]) { all_in = false; }
+                sj += 1;
+            }
+            if all_in {
+                ready.push(todo[ti].clone());
+            } else {
+                rest.push(todo[ti].clone());
+            }
+            ti += 1;
+        }
+        if ready.len() == 0 {
+            progress = false;
+        } else {
+            let mut ri: usize = 0;
+            while ri < ready.len() {
+                let loads = &ready[ri].1;
+                let mut li: usize = 0;
+                while li < loads.len() {
+                    roots.insert(loads[li].clone(), true);
+                    li += 1;
+                }
+                ri += 1;
+            }
+            todo = rest;
+        }
+    }
+    // a slot qualified iff every stored register ended up
+    // provenance (its loads were then added to [roots])
+    let mut qualified: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    let mut pi: usize = 0;
+    while pi < pending.len() {
+        let stored = &pending[pi].0;
+        let mut all_in = true;
+        let mut sj: usize = 0;
+        while sj < stored.len() {
+            if !roots.contains_key(&stored[sj]) { all_in = false; }
+            sj += 1;
+        }
+        if all_in {
+            qualified.push(pending[pi].clone());
+        }
+        pi += 1;
+    }
+    prune_multi_release(&qualified, roots, insts, lo, hi);
+}

@@ -1,0 +1,16 @@
+gate1 template sha: 85/85 ok
+gate2 rattle probe exit=42 stdout_bytes=3149473
+scenarios parsed: ['01_empty', '02_all_extern_static', '03_all_extern_thr_static', '04_all_extern_thr_dynamic', '05_all_defined_static', '06_all_normal_runtime', '07_subset_mixed', '08_called_only', '09_gate_prefixes_only', '10_defined_suppression']
+01_empty: batch4=1207B oracle_seg=1207B oracle_full=49527B byte_diff=OK sha=4ef21f028f546050 (tui_needed=false bytes=49527)
+02_all_extern_static: batch4=481592B oracle_seg=481592B oracle_full=1837736B byte_diff=OK sha=5a23e60d78e8c3df (tui_needed=false bytes=1837736)
+03_all_extern_thr_static: batch4=481592B oracle_seg=481592B oracle_full=1840883B byte_diff=OK sha=5a23e60d78e8c3df (tui_needed=false bytes=1840883)
+04_all_extern_thr_dynamic: batch4=481592B oracle_seg=481592B oracle_full=1975801B byte_diff=OK sha=5a23e60d78e8c3df (tui_needed=false bytes=1975801)
+05_all_defined_static: batch4=287360B oracle_seg=287360B oracle_full=991923B byte_diff=OK sha=ab3fb25351f30fdd (tui_needed=false bytes=991923)
+06_all_normal_runtime: batch4=481592B oracle_seg=481592B oracle_full=1837682B byte_diff=OK sha=5a23e60d78e8c3df (tui_needed=false bytes=1837682)
+07_subset_mixed: batch4=432140B oracle_seg=432140B oracle_full=1630178B byte_diff=OK sha=8070a555adf11811 (tui_needed=false bytes=1630178)
+08_called_only: batch4=1207B oracle_seg=1207B oracle_full=49527B byte_diff=OK sha=4ef21f028f546050 (tui_needed=false bytes=49527)
+09_gate_prefixes_only: batch4=287360B oracle_seg=287360B oracle_full=988506B byte_diff=OK sha=ab3fb25351f30fdd (tui_needed=false bytes=988506)
+10_defined_suppression: batch4=213183B oracle_seg=213183B oracle_full=321475B byte_diff=OK sha=d179c3e42961eca4 (tui_needed=false bytes=321475)
+template coverage: 85/85 emitted
+negative control: 1-byte mutation caught OK
+ALL GATES PASS

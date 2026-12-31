@@ -1,0 +1,9 @@
+batch5 range 79497..97615 lines=18119 accounted=18119 stats={'template_span_lines': 16601, 'code_transformed': 842, 'comment': 50, 'blank': 1, 'manual_pattern': 0, 'condition_lines': 431, 'generator_lines': 194}
+templates=136 template_bytes=331610 list_iters=31
+batch5.rt lines=17958 app.rt lines=18157 scenarios=10
+transform OK, manual queue empty
+/home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle build core=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/core.rti os=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/os.rti,core access=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/access.rti,core,os global=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/global.rti,core heap=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/heap.rti,core,access,os alloc=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/alloc.rti,core,global std=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/std.rti,core,access,alloc,global,heap,os app=src/app.rt,core,std --crate-name app --output bin/app --unproved --library-crates core,alloc,os,access,heap,global,std
+rc=0 compile_s=0.110
+
+note: this build checks no proof, so no theorem covers it
+

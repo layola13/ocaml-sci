@@ -1,0 +1,825 @@
+mod sa_types;
+mod syntax;
+mod emit_function;
+mod release_prov;
+use std::collections::HashMap;
+use crate::sa_types::*;
+use crate::syntax::*;
+use crate::emit_function::*;
+
+fn inst(body: Body) -> Instruction {
+    Instruction { body: body, source_line: 0, expanded_line: 0,
+        upstream: None, origin_file: String::from(""), raw_text: String::from(""),
+        from_macro: false }
+}
+fn sig(name: &str, entry: i64, params: Vec<Param>, fallible: bool) -> FuncSig {
+    FuncSig { fid: 0, fname: String::from(name), params: params,
+        fkind: FuncKind::Normal, return_cap: None, return_ty: PrimType::I64,
+        return_nominal: None, return_fallible: fallible, fails_declared: None,
+        entry: entry, is_variadic: false, ignored: false, should_panic: false }
+}
+fn param(n: &str, t: PrimType) -> Param {
+    Param { pname: String::from(n), pty: t, pcap: Cap::By_value, pnominal: None }
+}
+fn contains(s: &str, sub: &str) -> bool {
+    let a = s.as_bytes(); let b = sub.as_bytes();
+    if b.len() == 0 { return true; }
+    if a.len() < b.len() { return false; }
+    let mut i: usize = 0;
+    while i + b.len() <= a.len() {
+        let mut j: usize = 0;
+        let mut ok = true;
+        while j < b.len() { if a[i + j] != b[j] { ok = false; } j += 1; }
+        if ok { return true; }
+        i += 1;
+    }
+    false
+}
+
+
+fn count_occ(s: &str, sub: &str) -> i64 {
+    let a = s.as_bytes(); let b = sub.as_bytes();
+    let mut n: i64 = 0; let mut i: usize = 0;
+    while i + b.len() <= a.len() {
+        let mut j: usize = 0; let mut ok = true;
+        while j < b.len() { if a[i + j] != b[j] { ok = false; } j += 1; }
+        if ok { n += 1; i += b.len(); } else { i += 1; }
+    }
+    n
+}
+fn run1(name: &str, params: Vec<Param>, insts: Vec<Instruction>,
+        opts: &EmitOpts) -> String {
+    let fsig = sig(name, 0, params, false);
+    let m = Module { sigs: vec![fsig.clone()], consts: Vec::new(), insts: insts };
+    emit_function(&m, &fsig, HashMap::new(), opts)
+}
+fn alloc_inst(dst: &str, size: Value, stack: bool, arena: bool, nozero: bool) -> Instruction {
+    inst(Body::Alloc { dst: String::from(dst), size: size, stack: stack,
+        arena: arena, nozero: nozero })
+}
+fn op_inst(dst: &str, op: OpKind, a: Value, b: Option<Value>) -> Instruction {
+    inst(Body::Op { dst: String::from(dst), op: op, a: a, b: b,
+        c: None, target_ty: None })
+}
+fn reg(n: &str) -> Value { Value::Reg(String::from(n)) }
+
+fn arg(v: Value) -> CallArg { CallArg { acap: Cap::By_value, aval: v } }
+fn call_inst(dst: Option<&str>, func: &str, args: Vec<CallArg>) -> Instruction {
+    inst(Body::Call {
+        dst: match dst { Some(d) => Some(String::from(d)), None => None },
+        func: String::from(func), args: args })
+}
+fn sig_kind(name: &str, entry: i64, kind: FuncKind, ty: PrimType,
+            fallible: bool) -> FuncSig {
+    FuncSig { fid: 0, fname: String::from(name), params: Vec::new(),
+        fkind: kind, return_cap: None, return_ty: ty,
+        return_nominal: None, return_fallible: fallible,
+        fails_declared: None, entry: entry, is_variadic: false,
+        ignored: false, should_panic: false }
+}
+fn run_mod(caller: &FuncSig, others: Vec<FuncSig>,
+           insts: Vec<Instruction>, opts: &EmitOpts) -> String {
+    let mut sigs: Vec<FuncSig> = vec![caller.clone()];
+    let mut i: usize = 0;
+    while i < others.len() { sigs.push(others[i].clone()); i += 1; }
+    let m = Module { sigs: sigs, consts: Vec::new(), insts: insts };
+    emit_function(&m, caller, HashMap::new(), opts)
+}
+
+fn main() -> u8 {
+    let mut checks: i64 = 0;
+    // f(x): i=0; L: i=i (assign); br i L2 L2; L2: return i
+    // hot i gets pin via loop uses: many assigns in loop
+    let mut insts: Vec<Instruction> = Vec::new();
+    insts.push(inst(Body::Assign { dst: String::from("i"), src: Value::Imm(0) }));
+    insts.push(inst(Body::Label(String::from("L"))));
+    let mut k: i64 = 0;
+    while k < 6 {
+        insts.push(inst(Body::Assign { dst: String::from("i"),
+            src: Value::Reg(String::from("i")) }));
+        insts.push(inst(Body::Ptr_add { dst: String::from("p"),
+            base: String::from("i"), off: Value::Imm(8) }));
+        insts.push(inst(Body::Load { dst: String::from("v"),
+            base: String::from("p"), offset: 0, ty: PrimType::I64, is_take: false }));
+        insts.push(inst(Body::Store { base: String::from("p"), offset: 8,
+            value: Value::Reg(String::from("v")), ty: None, move_: false }));
+        k += 1;
+    }
+    insts.push(inst(Body::Br { cond: String::from("i"),
+        then_label: String::from("L"), else_label: String::from("done") }));
+    insts.push(inst(Body::Label(String::from("done"))));
+    insts.push(inst(Body::Return(Some(Value::Reg(String::from("i"))))));
+    let fsig = sig("f", 0, vec![param("x", PrimType::I64)], false);
+    let m = Module { sigs: vec![fsig.clone()], consts: Vec::new(), insts: insts };
+    let opts = emit_opts_default();
+    let text = emit_function(&m, &fsig, HashMap::new(), &opts);
+    let must: Vec<&str> = vec![
+        "    .globl sa_f_f\n", "sa_f_f:\n", "    push rbp\n",
+        "    mov rbp, rsp\n", "    sub rsp, ", ".Lf_L:\n", ".Lf_done:\n",
+        ".Lf_ret:\n", "    leave\n", "    ret\n", "    lea rax, [rax+8]\n",
+        "    mov rax, [rax]\n",
+    ];
+    let mut i: usize = 0;
+    while i < must.len() {
+        if !contains(&text, must[i]) { eprintln!("missing {:?}", must[i]); return 1; }
+        checks += 1; i += 1;
+    }
+    // prescan counts/types/pins/label_dirty direct
+    let (lo, hi) = func_range(&m, &fsig);
+    let mut pre = pre_new(hi - lo, false);
+    let (frame, _off) = prescan(&mut pre, &m, &fsig, &opts, &m.insts, lo, hi);
+    if frame < 16 { return 2; } checks += 1;
+    if ty_of_reg(&pre.sa, "p") != PrimType::Ptr { return 3; } checks += 1;
+    if ty_of_reg(&pre.sa, "v") != PrimType::I64 { return 4; } checks += 1;
+    let i_uses = match pre.sa.reg_info.get("i") { Some(x) => x.uses, None => 0 };
+    if i_uses < 6 { return 5; } checks += 1;
+    let i_bonus = match pre.sa.reg_info.get("i") { Some(x) => x.loop_bonus, None => 0 };
+    if i_bonus <= 0 { return 6; } checks += 1;
+    let pins = select_pins(&mut pre, &m, &fsig, &opts, &m.insts, lo, hi);
+    if pins.len() == 0 { return 7; } checks += 1;
+    let ld = compute_label_dirty(&mut pre, &m, &fsig, &opts, &pins, &m.insts, lo, hi);
+    if !ld.contains_key("L") { return 8; } checks += 1;
+    // fallible callee prescan: status cand + payload (dispatch STUB, prescan only)
+    let callee = sig("g", 0, Vec::new(), true);
+    let caller = sig("h", 0, Vec::new(), false);
+    let m2 = Module { sigs: vec![callee, caller.clone()], consts: Vec::new(),
+        insts: vec![
+            inst(Body::Call { dst: Some(String::from("r")),
+                func: String::from("g"), args: Vec::new() }),
+            inst(Body::Try_op { dst: String::from("r2"), src: String::from("r") }),
+            inst(Body::Return(Some(Value::Reg(String::from("r2"))))),
+        ] };
+    let mut pre2 = pre_new(3, false);
+    let _f2 = prescan(&mut pre2, &m2, &caller, &opts, &m2.insts, 0, 3);
+    if pre2.status_cands.len() != 2 { return 9; } checks += 1;
+    let st_slot = match pre2.sa.reg_info.get(&status_slot_name("r")) {
+        Some(x) => x.slot.clone(), None => String::from(""),
+    };
+    if st_slot == "" || st_slot == "\0pending" { return 10; } checks += 1;
+    // stack area prescan
+    let m3 = Module { sigs: vec![caller.clone()], consts: Vec::new(),
+        insts: vec![
+            inst(Body::Alloc { dst: String::from("buf"), size: Value::Imm(100),
+                stack: true, arena: false, nozero: false }),
+            inst(Body::Alloc { dst: String::from("dyn"), size: Value::Reg(String::from("n")),
+                stack: true, arena: false, nozero: false }),
+            inst(Body::Return(None)),
+        ] };
+    let mut pre3 = pre_new(3, false);
+    let (frame3, off3) = prescan(&mut pre3, &m3, &caller, &opts, &m3.insts, 0, 3);
+    match off3.get("buf") { Some((_, sz)) => { if *sz != 112 { return 11; } } None => return 11 }
+    checks += 1;
+    if frame3 < 112 { return 12; } checks += 1;
+    if pre3.dyn_stack_dsts.len() != 1 { return 13; } checks += 1;
+    // helpers: alloc_st_selected / clear_outline / cmp_dead / pending
+    let mut o2 = emit_opts_default();
+    o2.alloc_st_mode = AllocStMode::Hot;
+    let bonus: Vec<i64> = vec![7, 0];
+    if alloc_st_selected(&o2, &bonus, 0, 10, 0, 8) != Some(1) { return 14; } checks += 1;
+    if alloc_st_selected(&o2, &bonus, 0, 10, 1, 8) != Some(2) { return 15; } checks += 1;
+    o2.clear_outline = 3;
+    if clear_outline_this(&o2, &bonus, 0, 10, 0) { return 16; } checks += 1;
+    if !clear_outline_this(&o2, &bonus, 0, 10, 1) { return 17; } checks += 1;
+    let mut cache: Option<HashMap<String, i64>> = None;
+    if !cmp_dead_after(&mut cache, &m.insts, lo, hi, hi - 3, "nonexistent") { return 18; }
+    checks += 1;
+    // slot_share >16 names, two blocks
+    let mut insts4: Vec<Instruction> = Vec::new();
+    let mut blk: i64 = 0;
+    while blk < 2 {
+        insts4.push(inst(Body::Label(format!("B{}", blk))));
+        let mut j: i64 = 0;
+        while j < 12 {
+            insts4.push(inst(Body::Assign {
+                dst: format!("t{}_{}", blk, j), src: Value::Imm(j) }));
+            j += 1;
+        }
+        blk += 1;
+    }
+    insts4.push(inst(Body::Return(None)));
+    let m4 = Module { sigs: vec![caller.clone()], consts: Vec::new(), insts: insts4 };
+    let mut o4 = emit_opts_default(); o4.slot_share = true;
+    let mut pre4 = pre_new(27, false);
+    let _f4 = prescan(&mut pre4, &m4, &caller, &o4, &m4.insts, 0, 27);
+    maybe_slot_share(&mut pre4, &caller, &o4, &m4.insts, 0, 27);
+    let s0 = match pre4.sa.reg_info.get("t0_0") { Some(x) => x.slot.clone(), None => String::from("") };
+    let s1 = match pre4.sa.reg_info.get("t1_0") { Some(x) => x.slot.clone(), None => String::from("") };
+    if s0 == "" || s0 != s1 { eprintln!("slot_share {} {}", s0, s1); return 19; }
+    checks += 1;
+    // second function: exercise remaining dispatch arms
+    let fsig2 = sig("h2", 0, vec![param("a", PrimType::Ptr), param("b", PrimType::Ptr)], false);
+    let m5 = Module { sigs: vec![fsig2.clone()], consts: Vec::new(), insts: vec![
+        inst(Body::Fence(None)),
+        inst(Body::Memset { dst: Value::Reg(String::from("a")),
+            val_byte: Value::Imm(0), n: Value::Imm(16) }),
+        inst(Body::Memcpy { dst: Value::Reg(String::from("a")),
+            src: Value::Reg(String::from("b")), n: Value::Imm(16) }),
+        inst(Body::Rdtsc(String::from("t"))),
+        inst(Body::Atomic_rmw { dst: String::from("t"), base: String::from("a"),
+            offset: 0, value: Value::Imm(1), rmw_op: AtomicRmwOp::Rmw_add,
+            ordering: AtomicOrdering::Seq_cst, ty: None }),
+        inst(Body::Cmpxchg { dst: String::from("t"), ok: Some(String::from("ok")),
+            base: String::from("a"), offset: 0, expected: Value::Imm(0),
+            new_value: Value::Imm(1), ty: None,
+            succ_ordering: None, fail_ordering: None }),
+        inst(Body::Assert_pred { reg: String::from("t"), op: String::from("ge"),
+            bound: Value::Imm(0) }),
+        inst(Body::Native(String::from(""))),
+        inst(Body::Br_null { reg: String::from("a"),
+            null_label: String::from("done"), notnull_label: String::from("done") }),
+        inst(Body::Label(String::from("done"))),
+        inst(Body::Return(Some(Value::Reg(String::from("t"))))),
+    ] };
+    let text2 = emit_function(&m5, &fsig2, HashMap::new(), &opts);
+    let must2: Vec<&str> = vec!["    mfence\n", "    rep stosb\n",
+        "    rep movsb\n", "    rdtsc\n", "    lock xadd qword ptr [rdi], rcx\n",
+        "    lock cmpxchg qword ptr [rdi], rcx\n", "    sete dl\n",
+        "# native escape with empty template", ".Lh2_done:\n"];
+    let mut i2: usize = 0;
+    while i2 < must2.len() {
+        if !contains(&text2, must2[i2]) { eprintln!("missing2 {:?}", must2[i2]); return 20; }
+        checks += 1; i2 += 1;
+    }
+
+    // ---- round4: Alloc heap arms ----
+    let mut oa = emit_opts_default(); oa.alloc_inline = true;
+    let t = run1("af", vec![], vec![
+        alloc_inst("p", Value::Imm(32), false, false, false),
+        inst(Body::Return(Some(reg("p"))))], &oa);
+    let must: Vec<&str> = vec!["sa_heap_freelist", "0xA110C00100000020",
+        "    movaps [rax], xmm0\n", "    call .Lsa_heap_alloc\n",
+        "alloc_fail", "    test rax, rax\n", "    mov edi, 235\n"];
+    let mut i: usize = 0;
+    while i < must.len() {
+        if !contains(&t, must[i]) { eprintln!("alloc_fixed missing {:?}", must[i]); return 30; }
+        checks += 1; i += 1;
+    }
+    // dyn + arena + nozero: freelist and zeroing skipped
+    let t = run1("ad", vec![param("n", PrimType::I64)], vec![
+        alloc_inst("p", reg("n"), false, true, true),
+        inst(Body::Return(Some(reg("p"))))], &oa);
+    if !contains(&t, "    cmp r10, 128\n")
+        || !contains(&t, "    call .Lsa_heap_alloc_nozero\n")
+        || contains(&t, "sa_heap_freelist") || contains(&t, "movaps") {
+        eprintln!("alloc_dyn_arena_nozero {}", t); return 31;
+    }
+    checks += 4;
+    // dyn plain zero_dyn shape
+    let t = run1("ad2", vec![param("n", PrimType::I64)], vec![
+        alloc_inst("p", reg("n"), false, false, false),
+        inst(Body::Return(Some(reg("p"))))], &oa);
+    if !contains(&t, "alloc_zero") || !contains(&t, "sa_heap_freelist")
+        || !contains(&t, "    cmp r11, 64\n") { return 32; }
+    checks += 3;
+    // outline mode 1 + object alloc_die
+    let mut oo = emit_opts_default(); oo.alloc_inline = true; oo.alloc_outline = 1;
+    let t = run1("ao", vec![], vec![
+        alloc_inst("p", Value::Imm(64), false, false, false),
+        inst(Body::Return(Some(reg("p"))))], &oo);
+    if !contains(&t, "    call .Lsa_alloc_outline64_die\n")
+        || contains(&t, "sa_heap_freelist") { return 33; }
+    checks += 2;
+    let mut od = emit_opts_default(); od.object_mode = true; od.alloc_die_on = true;
+    let t = run1("adie", vec![], vec![
+        alloc_inst("p", Value::Imm(200), false, false, false),
+        inst(Body::Return(Some(reg("p"))))], &od);
+    if !contains(&t, "    call sa_heap_alloc_die\n") { return 34; }
+    checks += 1;
+    // ---- Alloc stack arms ----
+    let t = run1("asf", vec![], vec![
+        alloc_inst("buf", Value::Imm(48), true, false, false),
+        inst(Body::Return(Some(reg("buf"))))], &opts);
+    if !contains(&t, "    lea rax, [rbp-") || !contains(&t, "], 0\n")
+        || count_occ(&t, "mov qword ptr [rax") != 6 { eprintln!("{}", t); return 35; }
+    checks += 3;
+    let mut oc = emit_opts_default(); oc.clear_outline = 1;
+    let t = run1("asc", vec![], vec![
+        alloc_inst("buf", Value::Imm(48), true, false, false),
+        inst(Body::Return(Some(reg("buf"))))], &oc);
+    if !contains(&t, "    call .Lsa_clear_outline48\n") { return 36; }
+    checks += 1;
+    // zero-elide: all 4 words stored before observe -> no zero stores
+    let mut oz = emit_opts_default(); oz.zero_elide_on = true;
+    let mut zi: Vec<Instruction> = vec![
+        alloc_inst("buf", Value::Imm(32), true, false, false)];
+    let mut k: i64 = 0;
+    while k < 4 {
+        zi.push(inst(Body::Store { base: String::from("buf"), offset: k * 8,
+            value: Value::Imm(7), ty: Some(PrimType::I64), move_: false }));
+        k += 1;
+    }
+    zi.push(inst(Body::Return(Some(reg("buf")))));
+    let t = run1("asz", vec![], zi, &oz);
+    if contains(&t, "], 0\n") { eprintln!("zero_elide {}", t); return 37; }
+    checks += 1;
+    // dyn stack
+    let t = run1("asd", vec![param("n", PrimType::I64)], vec![
+        alloc_inst("buf", reg("n"), true, false, false),
+        inst(Body::Return(Some(reg("buf"))))], &opts);
+    if !contains(&t, "stk_grow") || !contains(&t, "    rep stosb\n")
+        || !contains(&t, "    sub rsp, rcx\n") { return 38; }
+    checks += 3;
+    // ---- fused: word_copy fwd 12 pairs ----
+    let mut ow = emit_opts_default(); ow.word_copy = true;
+    let mut wi: Vec<Instruction> = Vec::new();
+    let mut k: i64 = 0;
+    while k < 12 {
+        wi.push(inst(Body::Load { dst: format!("t{}", k),
+            base: String::from("src"), offset: k * 8,
+            ty: PrimType::I64, is_take: false }));
+        wi.push(inst(Body::Store { base: String::from("dst"), offset: k * 8,
+            value: reg(&format!("t{}", k)), ty: Some(PrimType::I64),
+            move_: false }));
+        k += 1;
+    }
+    wi.push(inst(Body::Return(None)));
+    let t = run1("wc", vec![param("src", PrimType::Ptr),
+        param("dst", PrimType::Ptr)], wi, &ow);
+    if !contains(&t, "    call .Lsa_word_copy_fwd\n")
+        || !contains(&t, "    mov edx, 12\n") { eprintln!("{}", t); return 39; }
+    checks += 2;
+    // exn
+    let mut oe = emit_opts_default(); oe.exn_check = true;
+    let t = run1("ex", vec![param("bounce", PrimType::Ptr)], vec![
+        inst(Body::Load { dst: String::from("flag"),
+            base: String::from("bounce"), offset: 24,
+            ty: PrimType::I64, is_take: false }),
+        inst(Body::Br { cond: String::from("flag"),
+            then_label: String::from("XR"), else_label: String::from("XO") }),
+        inst(Body::Label(String::from("XO"))),
+        inst(Body::Return(Some(Value::Imm(0)))),
+        inst(Body::Label(String::from("XR"))),
+        inst(Body::Return(Some(Value::Imm(1))))], &oe);
+    if !contains(&t, "    cmp qword ptr [rax + 24], 0\n") { eprintln!("{}", t); return 40; }
+    checks += 1;
+    // bool_tag
+    let mut ob = emit_opts_default(); ob.bool_tag = true;
+    let t = run1("bt", vec![param("x", PrimType::I64)], vec![
+        op_inst("a", OpKind::Op_shl, reg("x"), Some(Value::Imm(1))),
+        op_inst("b", OpKind::Op_add, reg("a"), Some(Value::Imm(1))),
+        op_inst("c", OpKind::Op_ashr, reg("b"), Some(Value::Imm(1))),
+        inst(Body::Return(Some(reg("c"))))], &ob);
+    if !contains(&t, "    shl rax, 1\n") || !contains(&t, "    sar rax, 1\n") {
+        eprintln!("{}", t); return 41;
+    }
+    checks += 2;
+    // tick sle shape
+    let mut ot = emit_opts_default(); ot.tick_dec_mem = true;
+    let t = run1("tk", vec![param("bounce", PrimType::Ptr)], vec![
+        inst(Body::Load { dst: String::from("b"),
+            base: String::from("bounce"), offset: 16568,
+            ty: PrimType::I64, is_take: false }),
+        op_inst("b", OpKind::Op_sub, reg("b"), Some(Value::Imm(1))),
+        inst(Body::Store { base: String::from("bounce"), offset: 16568,
+            value: reg("b"), ty: None, move_: false }),
+        op_inst("z", OpKind::Op_sle, reg("b"), Some(Value::Imm(0))),
+        inst(Body::Br { cond: String::from("z"),
+            then_label: String::from("TICK"), else_label: String::from("OK") }),
+        inst(Body::Label(String::from("OK"))),
+        inst(Body::Return(Some(Value::Imm(0)))),
+        inst(Body::Label(String::from("TICK"))),
+        inst(Body::Return(Some(Value::Imm(1))))], &ot);
+    if !contains(&t, "    dec qword ptr [rax + 16568]\n") { eprintln!("{}", t); return 42; }
+    checks += 1;
+    // tick widened br-on-value shape
+    let t = run1("tk2", vec![param("bounce", PrimType::Ptr)], vec![
+        inst(Body::Load { dst: String::from("b"),
+            base: String::from("bounce"), offset: 16568,
+            ty: PrimType::I64, is_take: false }),
+        op_inst("b", OpKind::Op_sub, reg("b"), Some(Value::Imm(1))),
+        inst(Body::Store { base: String::from("bounce"), offset: 16568,
+            value: reg("b"), ty: None, move_: false }),
+        inst(Body::Br { cond: String::from("b"),
+            then_label: String::from("OK"), else_label: String::from("TICK") }),
+        inst(Body::Label(String::from("TICK"))),
+        inst(Body::Return(Some(Value::Imm(1)))),
+        inst(Body::Label(String::from("OK"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &ot);
+    if !contains(&t, "    dec qword ptr [rax + 16568]\n") { eprintln!("{}", t); return 43; }
+    checks += 1;
+    // index fusion single access
+    let mut oi = emit_opts_default(); oi.mem2reg_on = true;
+    let t = run1("ix", vec![param("base", PrimType::Ptr),
+        param("idx", PrimType::I64)], vec![
+        op_inst("off", OpKind::Op_mul, reg("idx"), Some(Value::Imm(8))),
+        inst(Body::Ptr_add { dst: String::from("p"),
+            base: String::from("base"), off: reg("off") }),
+        inst(Body::Load { dst: String::from("v"), base: String::from("p"),
+            offset: 16, ty: PrimType::I64, is_take: false }),
+        inst(Body::Return(Some(reg("v"))))], &oi);
+    if !contains(&t, "*8+16]") { eprintln!("{}", t); return 44; }
+    checks += 1;
+    // pending_fused direct unit
+    {
+        let fsigp = sig("pd", 0, vec![param("base", PrimType::Ptr),
+            param("idx", PrimType::I64)], false);
+        let instsp: Vec<Instruction> = vec![
+            inst(Body::Load { dst: String::from("v"), base: String::from("p"),
+                offset: 8, ty: PrimType::I64, is_take: false }),
+            inst(Body::Return(Some(reg("v"))))];
+        let mp = Module { sigs: vec![fsigp.clone()], consts: Vec::new(),
+            insts: instsp };
+        let mut prep = pre_new(2, false);
+        let _fp = prescan(&mut prep, &mp, &fsigp, &opts, &mp.insts, 0, 2);
+        let ri = std::mem::replace(&mut prep.sa.reg_info, HashMap::new());
+        let mut ctxp = make_ctx(fsigp.clone(), ri, HashMap::new(),
+            Vec::new(), HashMap::new(), &opts);
+        let mut pend: PendingIdx = HashMap::new();
+        pend.insert(String::from("p"), (String::from("base"),
+            String::from("idx"), String::from(""), 8, String::from("")));
+        let mut cachep: Option<HashMap<String, i64>> = None;
+        let roots_p: HashMap<String, bool> = HashMap::new();
+        let nxt = try_fused(&mut ctxp, &opts, &roots_p, &mp.insts, 0, 2, 0,
+                            &mut pend, &mut cachep);
+        let tp = buf_text(&ctxp);
+        if nxt != Some(1) || !contains(&tp, "[rax+rcx*8+8]") || pend.len() != 0 {
+            eprintln!("pending {}", tp); return 45;
+        }
+        checks += 3;
+    }
+    // cmp-br fusion
+    let t = run1("cb", vec![param("x", PrimType::I64)], vec![
+        op_inst("c", OpKind::Op_slt, reg("x"), Some(Value::Imm(5))),
+        inst(Body::Br { cond: String::from("c"),
+            then_label: String::from("LT"), else_label: String::from("GE") }),
+        inst(Body::Label(String::from("GE"))),
+        inst(Body::Return(Some(Value::Imm(0)))),
+        inst(Body::Label(String::from("LT"))),
+        inst(Body::Return(Some(Value::Imm(1))))], &opts);
+    if !contains(&t, "    cmp rax, 5\n") { eprintln!("{}", t); return 46; }
+    checks += 1;
+    // ================= round5: Call/Panic/Release/Op =================
+    // ---- plain Call arm: body callee -> sa_f_ label, reg args ----
+    let gsig = sig("g", 1000, vec![], false);
+    let caller = sig("cf", 0, vec![param("x", PrimType::I64)], false);
+    let t = run_mod(&caller, vec![gsig.clone()], vec![
+        call_inst(Some("r"), "g", vec![arg(reg("x")), arg(Value::Imm(7))]),
+        inst(Body::Return(Some(reg("r"))))], &opts);
+    if !contains(&t, "    call sa_f_g\n")
+        || !contains(&t, "    mov rsi, 7\n") { eprintln!("call_plain {}", t); return 50; }
+    checks += 2;
+    // dst None + extern callee -> bare label
+    let esig = sig_kind("ext_fn", 1000, FuncKind::External, PrimType::I64, false);
+    let t = run_mod(&caller, vec![esig], vec![
+        call_inst(None, "ext_fn", vec![arg(Value::Imm(1))]),
+        inst(Body::Return(None))], &opts);
+    if !contains(&t, "    call ext_fn\n") { eprintln!("call_ext {}", t); return 51; }
+    checks += 1;
+    // 8 args: stack args pushed right-to-left, cleanup 16
+    let mut args8: Vec<CallArg> = Vec::new();
+    let mut ai: i64 = 1;
+    while ai <= 8 { args8.push(arg(Value::Imm(ai))); ai += 1; }
+    let t = run_mod(&caller, vec![gsig.clone()], vec![
+        call_inst(Some("r"), "g", args8),
+        inst(Body::Return(Some(reg("r"))))], &opts);
+    if !contains(&t, "    push 8\n") || !contains(&t, "    push 7\n")
+        || !contains(&t, "    add rsp, 16\n") { eprintln!("call8 {}", t); return 52; }
+    checks += 3;
+    // dynamic 7 args: odd extra -> 8B alignment pad, cleanup 16
+    let mut odyn = emit_opts_default(); odyn.dynamic = true;
+    let mut args7: Vec<CallArg> = Vec::new();
+    let mut ai: i64 = 1;
+    while ai <= 7 { args7.push(arg(Value::Imm(ai))); ai += 1; }
+    let t = run_mod(&caller, vec![gsig.clone()], vec![
+        call_inst(Some("r"), "g", args7),
+        inst(Body::Return(Some(reg("r"))))], &odyn);
+    if !contains(&t, "    sub rsp, 8\n") || !contains(&t, "    push 7\n")
+        || !contains(&t, "    add rsp, 16\n") { eprintln!("call7dyn {}", t); return 53; }
+    checks += 3;
+    // fallible callee: status slot + movsxd, Try_op consumes
+    let fsig_g = sig("gf", 1000, vec![], true);
+    let t = run_mod(&caller, vec![fsig_g], vec![
+        call_inst(Some("r"), "gf", vec![]),
+        inst(Body::Try_op { dst: String::from("r2"), src: String::from("r") }),
+        inst(Body::Return(Some(reg("r2"))))], &opts);
+    if !contains(&t, "    call sa_f_gf\n")
+        || !contains(&t, "    movsxd rax, eax\n")
+        || !contains(&t, "try_ok") { eprintln!("call_fallible {}", t); return 54; }
+    checks += 3;
+    // F64 callee: xmm0 -> rax
+    let dsig = sig_kind("gd", 1000, FuncKind::Normal, PrimType::F64, false);
+    let t = run_mod(&caller, vec![dsig], vec![
+        call_inst(Some("r"), "gd", vec![]),
+        inst(Body::Return(Some(reg("r"))))], &opts);
+    if !contains(&t, "    movq rax, xmm0\n") { eprintln!("call_f64 {}", t); return 55; }
+    checks += 1;
+    // ---- modify inline: undeclared slow -> sa_f_ocaml_modify_slow ----
+    let mcaller = sig("mf", 0, vec![param("st", PrimType::Ptr),
+        param("slot", PrimType::Ptr), param("val", PrimType::I64)], false);
+    let mod_args = vec![arg(reg("st")), arg(reg("slot")), arg(reg("val"))];
+    let mut omod = emit_opts_default(); omod.modify_inline = true;
+    let t = run_mod(&mcaller, vec![], vec![
+        call_inst(None, "ocaml_modify_st", mod_args.clone()),
+        inst(Body::Return(None))], &omod);
+    if !contains(&t, "    mov [rsi], rdx\n")
+        || !contains(&t, "    test rdx, 1\n")
+        || !contains(&t, "    call sa_f_ocaml_modify_slow\n")
+        || contains(&t, "    call ocaml_modify_st\n") {
+        eprintln!("modify_inline {}", t); return 56;
+    }
+    checks += 4;
+    // declared @extern slow -> bare foreign name
+    let slow_ext = sig_kind("ocaml_modify_slow", 1000,
+        FuncKind::External, PrimType::I64, false);
+    let t = run_mod(&mcaller, vec![slow_ext], vec![
+        call_inst(None, "ocaml_modify_st", mod_args.clone()),
+        inst(Body::Return(None))], &omod);
+    if !contains(&t, "    call ocaml_modify_slow\n")
+        || contains(&t, "sa_f_ocaml_modify_slow") {
+        eprintln!("modify_slow_ext {}", t); return 57;
+    }
+    checks += 2;
+    // modify_inline off -> plain call
+    let t = run_mod(&mcaller, vec![], vec![
+        call_inst(None, "ocaml_modify_st", mod_args.clone()),
+        inst(Body::Return(None))], &opts);
+    if !contains(&t, "    call ocaml_modify_st\n")
+        || contains(&t, "    mov [rsi], rdx\n") {
+        eprintln!("modify_off {}", t); return 58;
+    }
+    checks += 2;
+    // ---- alloc_st inline (All) + census ----
+    let acaller = sig("af2", 0, vec![param("st", PrimType::Ptr)], false);
+    let alloc_args = vec![arg(reg("st")), arg(Value::Imm(3)),
+        arg(Value::Imm(5)), arg(Value::Imm(0))];
+    let mut oall = emit_opts_default(); oall.alloc_st_mode = AllocStMode::All;
+    alloc_st_census_reset(); set_alloc_st_census_on(true);
+    let t = run_mod(&acaller, vec![], vec![
+        call_inst(Some("p"), "ocaml_alloc_st", alloc_args.clone()),
+        inst(Body::Return(Some(reg("p"))))], &oall);
+    if !contains(&t, "    cmp qword ptr [rdi+232], 0\n")
+        || !contains(&t, "    mov r9d, 3077\n")
+        || !contains(&t, "alloc_st_slow")
+        || !contains(&t, "    call ocaml_alloc_st\n") {
+        eprintln!("alloc_st_all {}", t); return 59;
+    }
+    checks += 4;
+    if alloc_st_census_get(0) != 1 || alloc_st_census_get(1) != 1
+        || alloc_st_census_get(2) != 0 || alloc_st_census_get(3) != 0 {
+        eprintln!("census all"); return 60;
+    }
+    checks += 4;
+    // alloc_st Off: plain call, census eligible only
+    alloc_st_census_reset();
+    let t = run_mod(&acaller, vec![], vec![
+        call_inst(Some("p"), "ocaml_alloc_st", alloc_args.clone()),
+        inst(Body::Return(Some(reg("p"))))], &opts);
+    if !contains(&t, "    call ocaml_alloc_st\n")
+        || contains(&t, "alloc_st_slow") { eprintln!("alloc_st_off {}", t); return 61; }
+    checks += 2;
+    if alloc_st_census_get(0) != 1 || alloc_st_census_get(1) != 0 {
+        eprintln!("census off"); return 62;
+    }
+    checks += 2;
+    // alloc_st Hot small: selected=Small census[3]
+    let mut ohot = emit_opts_default(); ohot.alloc_st_mode = AllocStMode::Hot;
+    alloc_st_census_reset();
+    let t = run_mod(&acaller, vec![], vec![
+        call_inst(Some("p"), "ocaml_alloc_st", alloc_args.clone()),
+        inst(Body::Return(Some(reg("p"))))], &ohot);
+    if !contains(&t, "alloc_st_slow") || alloc_st_census_get(3) != 1
+        || alloc_st_census_get(2) != 0 { eprintln!("alloc_st_hot {}", t); return 63; }
+    checks += 3;
+    // alloc_st Loop: call inside back-edge interval, census[2]
+    let mut oloop = emit_opts_default(); oloop.alloc_st_mode = AllocStMode::Loop;
+    alloc_st_census_reset();
+    let t = run_mod(&acaller, vec![], vec![
+        inst(Body::Label(String::from("L"))),
+        call_inst(Some("p"), "ocaml_alloc_st", alloc_args.clone()),
+        inst(Body::Br { cond: String::from("p"),
+            then_label: String::from("L"), else_label: String::from("done") }),
+        inst(Body::Label(String::from("done"))),
+        inst(Body::Return(Some(reg("p"))))], &oloop);
+    if !contains(&t, "alloc_st_slow") || alloc_st_census_get(2) != 1 {
+        eprintln!("alloc_st_loop {} census2={}", t, alloc_st_census_get(2));
+        return 64;
+    }
+    checks += 2;
+    set_alloc_st_census_on(false); alloc_st_census_reset();
+    // alloc_st bad shape (tag 251) under All -> plain call
+    let bad_args = vec![arg(reg("st")), arg(Value::Imm(3)),
+        arg(Value::Imm(251)), arg(Value::Imm(0))];
+    let t = run_mod(&acaller, vec![], vec![
+        call_inst(Some("p"), "ocaml_alloc_st", bad_args),
+        inst(Body::Return(Some(reg("p"))))], &oall);
+    if !contains(&t, "    call ocaml_alloc_st\n")
+        || contains(&t, "alloc_st_slow") { eprintln!("alloc_st_bad {}", t); return 65; }
+    checks += 2;
+    // alloc_st fallible callee under All -> plain fallible call
+    let alloc_fall = sig("ocaml_alloc_st", 1000, vec![], true);
+    let t = run_mod(&acaller, vec![alloc_fall], vec![
+        call_inst(Some("p"), "ocaml_alloc_st", alloc_args.clone()),
+        inst(Body::Return(Some(reg("p"))))], &oall);
+    if !contains(&t, "    call sa_f_ocaml_alloc_st\n")
+        || !contains(&t, "    movsxd rax, eax\n")
+        || contains(&t, "alloc_st_slow") { eprintln!("alloc_st_fall {}", t); return 66; }
+    checks += 3;
+    // ---- Call_indirect stack args + cleanup ----
+    let icaller = sig("icf", 0, vec![param("fp", PrimType::Ptr)], false);
+    let mut args8: Vec<CallArg> = Vec::new();
+    let mut ai: i64 = 1;
+    while ai <= 8 { args8.push(arg(Value::Imm(ai))); ai += 1; }
+    let t = run_mod(&icaller, vec![], vec![
+        inst(Body::Call_indirect { dst: Some(String::from("r")),
+            fn_: reg("fp"), args: args8, carried_sig: None }),
+        inst(Body::Return(Some(reg("r"))))], &opts);
+    if !contains(&t, "    push 8\n") || !contains(&t, "    add rsp, 16\n")
+        || !contains(&t, "    call ") { eprintln!("call_indirect8 {}", t); return 67; }
+    checks += 3;
+    let mut args7: Vec<CallArg> = Vec::new();
+    let mut ai: i64 = 1;
+    while ai <= 7 { args7.push(arg(Value::Imm(ai))); ai += 1; }
+    let t = run_mod(&icaller, vec![], vec![
+        inst(Body::Call_indirect { dst: Some(String::from("r")),
+            fn_: reg("fp"), args: args7, carried_sig: None }),
+        inst(Body::Return(Some(reg("r"))))], &odyn);
+    if !contains(&t, "    sub rsp, 8\n") || !contains(&t, "    add rsp, 16\n") {
+        eprintln!("call_indirect7dyn {}", t); return 68;
+    }
+    checks += 2;
+    // ---- Op arm (unfused) ----
+    let t = run1("opadd", vec![param("x", PrimType::I64)], vec![
+        op_inst("y", OpKind::Op_add, reg("x"), Some(Value::Imm(3))),
+        inst(Body::Return(Some(reg("y"))))], &opts);
+    if !contains(&t, "    add rax, 3\n") { eprintln!("op_add {}", t); return 69; }
+    checks += 1;
+    let t = run1("opdiv", vec![param("x", PrimType::I64)], vec![
+        op_inst("y", OpKind::Op_sdiv, reg("x"), Some(Value::Imm(3))),
+        inst(Body::Return(Some(reg("y"))))], &opts);
+    if !contains(&t, "idiv") { eprintln!("op_sdiv {}", t); return 70; }
+    checks += 1;
+    let t = run1("opfadd", vec![param("x", PrimType::F64)], vec![
+        op_inst("y", OpKind::Op_fadd, reg("x"), Some(reg("x"))),
+        inst(Body::Return(Some(reg("y"))))], &opts);
+    if !contains(&t, "addsd") { eprintln!("op_fadd {}", t); return 71; }
+    checks += 1;
+    // ---- Panic arms ----
+    panic_stubs_reset();
+    let mut opan = emit_opts_default(); opan.imm32_mov_on = true;
+    let t = run1("pan1", vec![], vec![
+        inst(Body::Panic(Value::Imm(5)))], &opan);
+    if !contains(&t, "    jmp sa_pk_133\n") { eprintln!("panic_stub {}", t); return 72; }
+    checks += 1;
+    let sts = panic_stubs_list();
+    if sts.len() != 1 || sts[0] != 133 { eprintln!("panic_stubs_list"); return 73; }
+    checks += 2;
+    let tail = emit_panic_stubs(false);
+    if !contains(&tail, "sa_pk_133:\n    mov edi, 133\n    mov eax, 231\n")
+        || panic_stubs_list().len() != 0 { eprintln!("panic_tail {}", tail); return 74; }
+    checks += 2;
+    // object mode tail: COMDAT section per stub
+    let t = run1("pan2", vec![], vec![
+        inst(Body::Panic(Value::Imm_u(5)))], &opan);
+    let tail = emit_panic_stubs(true);
+    if !contains(&t, "    jmp sa_pk_133\n")
+        || !contains(&tail, ".pushsection .text.sa_pk_133")
+        || !contains(&tail, "comdat")
+        || !contains(&tail, "    .popsection\n") {
+        eprintln!("panic_obj {}", tail); return 75;
+    }
+    checks += 4;
+    // imm32 on, stub off: inline status
+    let mut opan2 = emit_opts_default();
+    opan2.imm32_mov_on = true; opan2.panic_stub_on = false;
+    let t = run1("pan3", vec![], vec![
+        inst(Body::Panic(Value::Imm(5)))], &opan2);
+    if !contains(&t, "    mov edi, 133\n") || contains(&t, "sa_pk_") {
+        eprintln!("panic_imm32 {}", t); return 76;
+    }
+    checks += 2;
+    // imm32 off: generic arm; reg code under imm32: generic arm
+    let t = run1("pan4", vec![], vec![
+        inst(Body::Panic(Value::Imm(5)))], &opts);
+    if !contains(&t, "    and eax, 127\n") || contains(&t, "sa_pk_") {
+        eprintln!("panic_generic {}", t); return 77;
+    }
+    checks += 2;
+    let t = run1("pan5", vec![param("c", PrimType::I64)], vec![
+        inst(Body::Panic(reg("c")))], &opan);
+    if !contains(&t, "    and eax, 127\n") || contains(&t, "sa_pk_") {
+        eprintln!("panic_reg {}", t); return 78;
+    }
+    checks += 2;
+    // ---- Release provenance ----
+    let free = "    call .Lsa_heap_free_root\n";
+    // heap root released once -> free
+    let t = run1("rel1", vec![], vec![
+        alloc_inst("p", Value::Imm(32), false, false, false),
+        inst(Body::Release(String::from("p"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &opts);
+    if count_occ(&t, free) != 1 { eprintln!("rel_root {}", t); return 79; }
+    checks += 1;
+    // arena / stack roots -> no free
+    let t = run1("rel2", vec![], vec![
+        alloc_inst("p", Value::Imm(32), false, true, false),
+        inst(Body::Release(String::from("p"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &opts);
+    if contains(&t, free) { eprintln!("rel_arena {}", t); return 80; }
+    checks += 1;
+    let t = run1("rel3", vec![], vec![
+        alloc_inst("buf", Value::Imm(32), true, false, false),
+        inst(Body::Release(String::from("buf"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &opts);
+    if contains(&t, free) { eprintln!("rel_stack {}", t); return 81; }
+    checks += 1;
+    // assign alias -> no free
+    let t = run1("rel4", vec![], vec![
+        alloc_inst("p", Value::Imm(32), false, false, false),
+        inst(Body::Assign { dst: String::from("q"), src: reg("p") }),
+        inst(Body::Release(String::from("q"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &opts);
+    if contains(&t, free) { eprintln!("rel_alias {}", t); return 82; }
+    checks += 1;
+    // double release of root -> pruned, no free at all
+    let t = run1("rel5", vec![], vec![
+        alloc_inst("p", Value::Imm(32), false, false, false),
+        inst(Body::Release(String::from("p"))),
+        inst(Body::Release(String::from("p"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &opts);
+    if contains(&t, free) { eprintln!("rel_double {}", t); return 83; }
+    checks += 1;
+    // home-slot: buf stored into home, loaded, released -> free once
+    let home_insts = vec![
+        alloc_inst("home", Value::Imm(16), false, false, false),
+        alloc_inst("buf", Value::Imm(32), false, false, false),
+        inst(Body::Store { base: String::from("home"), offset: 0,
+            value: reg("buf"), ty: Some(PrimType::Ptr), move_: false }),
+        inst(Body::Load { dst: String::from("v"),
+            base: String::from("home"), offset: 0,
+            ty: PrimType::Ptr, is_take: false }),
+        inst(Body::Release(String::from("v"))),
+        inst(Body::Return(Some(Value::Imm(0))))];
+    let t = run1("rel6", vec![], home_insts.clone(), &opts);
+    if count_occ(&t, free) != 1 { eprintln!("rel_home {}", t); return 84; }
+    checks += 1;
+    // alias group released twice (buf + v) -> whole group pruned
+    let mut gi = home_insts.clone();
+    gi.insert(5, inst(Body::Release(String::from("buf"))));
+    let t = run1("rel7", vec![], gi, &opts);
+    if contains(&t, free) { eprintln!("rel_group2 {}", t); return 85; }
+    checks += 1;
+    // escaped home (passed to call) -> load loses provenance
+    let hcaller = sig("rel8", 0, vec![], false);
+    let t = run_mod(&hcaller, vec![gsig.clone()], vec![
+        alloc_inst("home", Value::Imm(16), false, false, false),
+        alloc_inst("buf", Value::Imm(32), false, false, false),
+        inst(Body::Store { base: String::from("home"), offset: 0,
+            value: reg("buf"), ty: Some(PrimType::Ptr), move_: false }),
+        call_inst(None, "g", vec![arg(reg("home"))]),
+        inst(Body::Load { dst: String::from("v"),
+            base: String::from("home"), offset: 0,
+            ty: PrimType::Ptr, is_take: false }),
+        inst(Body::Release(String::from("v"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &opts);
+    if contains(&t, free) { eprintln!("rel_escaped {}", t); return 86; }
+    checks += 1;
+    // only 0 stored -> ungrounded, no free
+    let t = run1("rel9", vec![], vec![
+        alloc_inst("home", Value::Imm(16), false, false, false),
+        alloc_inst("buf", Value::Imm(32), false, false, false),
+        inst(Body::Store { base: String::from("home"), offset: 0,
+            value: Value::Imm(0), ty: Some(PrimType::Ptr), move_: false }),
+        inst(Body::Load { dst: String::from("v"),
+            base: String::from("home"), offset: 0,
+            ty: PrimType::Ptr, is_take: false }),
+        inst(Body::Release(String::from("v"))),
+        inst(Body::Release(String::from("buf"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &opts);
+    if count_occ(&t, free) != 1 { eprintln!("rel_zero {}", t); return 87; }
+    checks += 1;
+    // narrow overlapping store disqualifies the slot
+    let t = run1("rel10", vec![], vec![
+        alloc_inst("home", Value::Imm(16), false, false, false),
+        alloc_inst("buf", Value::Imm(32), false, false, false),
+        inst(Body::Store { base: String::from("home"), offset: 0,
+            value: reg("buf"), ty: Some(PrimType::Ptr), move_: false }),
+        inst(Body::Store { base: String::from("home"), offset: 4,
+            value: Value::Imm(1), ty: Some(PrimType::I32), move_: false }),
+        inst(Body::Load { dst: String::from("v"),
+            base: String::from("home"), offset: 0,
+            ty: PrimType::Ptr, is_take: false }),
+        inst(Body::Release(String::from("v"))),
+        inst(Body::Return(Some(Value::Imm(0))))], &opts);
+    if contains(&t, free) { eprintln!("rel_narrow {}", t); return 88; }
+    checks += 1;
+    // ---- Sa_regalloc.areas global write ----
+    let t = run1("area1", vec![], vec![
+        alloc_inst("buf", Value::Imm(100), true, false, false),
+        inst(Body::Return(Some(reg("buf"))))], &opts);
+    let areas = sa_regalloc_areas();
+    let mut area_ok = false;
+    let mut aidx: usize = 0;
+    while aidx < areas.len() {
+        if areas[aidx].1 == 112 { area_ok = true; }
+        aidx += 1;
+    }
+    if !area_ok { eprintln!("areas {:?}", areas); return 89; }
+    checks += 1;
+    let t = run1("area2", vec![param("x", PrimType::I64)], vec![
+        inst(Body::Return(Some(reg("x"))))], &opts);
+    if sa_regalloc_areas().len() != 0 { eprintln!("areas empty"); return 90; }
+    checks += 1;
+    eprintln!("checks={} text_bytes={} pins={} text2_bytes={}", checks, text.len(), pins.len(), text2.len());
+    if checks < 120 { eprintln!("checks too few {}", checks); return 99; }
+    42
+}

@@ -1,0 +1,471 @@
+// Probe for dataflow.rt (sart round5 thread5): mem2reg + coalesce.
+// Expectations hand-derived from lib/emit_asm.ml 2475-2893; exit 42.
+mod sa_types;
+mod syntax;
+mod dataflow;
+use sa_types::*;
+use syntax::*;
+use dataflow::*;
+
+fn ck(ok: bool, name: &str, bad: &mut i64, total: &mut i64) {
+    *total += 1;
+    if !ok {
+        *bad += 1;
+        eprintln!("FAIL {}", name);
+    }
+}
+fn s(x: &str) -> String { String::from(x) }
+fn reg(x: &str) -> Value { Value::Reg(s(x)) }
+fn imm(n: i64) -> Value { Value::Imm(n) }
+fn mk(body: Body) -> Instruction {
+    Instruction {
+        body: body, source_line: 0, expanded_line: 0, upstream: None,
+        origin_file: s(""), raw_text: s(""), from_macro: false,
+    }
+}
+fn fsig(params: Vec<Param>) -> FuncSig {
+    FuncSig {
+        fid: 0, fname: s("foo"), params: params, fkind: FuncKind::Normal,
+        return_cap: None, return_ty: PrimType::I64, return_nominal: None,
+        return_fallible: false, fails_declared: None, entry: 0,
+        is_variadic: false, ignored: false, should_panic: false,
+    }
+}
+fn param(name: &str) -> Param {
+    Param { pname: s(name), pty: PrimType::Ptr, pcap: Cap::By_value,
+            pnominal: None }
+}
+fn stack8(dst: &str) -> Instruction {
+    mk(Body::Alloc { dst: s(dst), size: imm(8), stack: true,
+                     arena: false, nozero: false })
+}
+fn heap_alloc(dst: &str, n: i64) -> Instruction {
+    mk(Body::Alloc { dst: s(dst), size: imm(n), stack: false,
+                     arena: false, nozero: false })
+}
+fn store(base: &str, v: Value) -> Instruction {
+    mk(Body::Store { base: s(base), offset: 0, value: v,
+                     ty: Some(PrimType::I64), move_: false })
+}
+fn load(dst: &str, base: &str) -> Instruction {
+    mk(Body::Load { dst: s(dst), base: s(base), offset: 0,
+                    ty: PrimType::I64, is_take: false })
+}
+fn assign(dst: &str, v: Value) -> Instruction {
+    mk(Body::Assign { dst: s(dst), src: v })
+}
+fn op(dst: &str, a: Value, b: Value) -> Instruction {
+    mk(Body::Op { dst: s(dst), op: OpKind::Op_add, a: a, b: Some(b),
+                  c: None, target_ty: None })
+}
+fn ret(v: Value) -> Instruction { mk(Body::Return(Some(v))) }
+fn release(r: &str) -> Instruction { mk(Body::Release(s(r))) }
+fn label(l: &str) -> Instruction { mk(Body::Label(s(l))) }
+
+fn vtext(v: &Value) -> String {
+    match v {
+        Value::Reg(r) => r.clone(),
+        Value::Imm(n) => format!("{}", n),
+        Value::Imm_u(n) => format!("{}u", n),
+        Value::Const_ref(r) => s("&") + r,
+        Value::Text_lit(t) => s("text:") + t,
+        Value::Float_lit(_) => s("float"),
+    }
+}
+fn btext(b: &Body) -> String {
+    match b {
+        Body::Alloc { dst, size, stack, .. } => {
+            format!("alloc {} {} stack={}", dst, vtext(size), stack)
+        }
+        Body::Load { dst, base, offset, .. } => {
+            format!("load {} {}+{}", dst, base, offset)
+        }
+        Body::Store { base, offset, value, .. } => {
+            format!("store {}+{} {}", base, offset, vtext(value))
+        }
+        Body::Assign { dst, src } => format!("{} = {}", dst, vtext(src)),
+        Body::Op { dst, a, b, .. } => {
+            let bt = match b { Some(x) => vtext(x), None => s("-") };
+            format!("{} = add {} {}", dst, vtext(a), bt)
+        }
+        Body::Release(r) => format!("release {}", r),
+        Body::Return(v) => match v {
+            Some(x) => format!("return {}", vtext(x)),
+            None => s("return"),
+        },
+        Body::Label(l) => format!("label {}", l),
+        Body::Br { cond, then_label, else_label } => {
+            format!("br {} {} {}", cond, then_label, else_label)
+        }
+        Body::Call { dst, func, args } => {
+            let d = match dst { Some(x) => x.clone(), None => s("-") };
+            let mut out = format!("call {} {}(", d, func);
+            let mut i: usize = 0;
+            while i < args.len() {
+                if i > 0 { out.push_str(","); }
+                out.push_str(&vtext(&args[i].aval));
+                i += 1;
+            }
+            out.push(')');
+            out
+        }
+        Body::Native(t) => format!("native {}", t),
+        _ => s("other"),
+    }
+}
+fn render(insts: &Vec<Instruction>) -> String {
+    let mut out = String::new();
+    let mut i: usize = 0;
+    while i < insts.len() {
+        if i > 0 { out.push_str("; "); }
+        out.push_str(&btext(&insts[i].body));
+        i += 1;
+    }
+    out
+}
+fn ck_some(got: &Option<(Vec<Instruction>, i64, i64)>, want: &str,
+           name: &str, bad: &mut i64, total: &mut i64) {
+    match got {
+        Some((out, lo, hi)) => {
+            let r = render(out);
+            if r != want || *lo != 0 || *hi != out.len() as i64 {
+                eprintln!("FAIL {} got={:?} lo={} hi={} want={:?}",
+                          name, r, lo, hi, want);
+            }
+            ck(r == want && *lo == 0 && *hi == out.len() as i64,
+               name, bad, total);
+        }
+        None => {
+            eprintln!("FAIL {} got=None want={:?}", name, want);
+            ck(false, name, bad, total);
+        }
+    }
+}
+fn ck_none(got: &Option<(Vec<Instruction>, i64, i64)>, name: &str,
+           bad: &mut i64, total: &mut i64) {
+    ck(got.is_none(), name, bad, total);
+}
+
+fn main() -> u8 {
+    let mut bad: i64 = 0;
+    let mut total: i64 = 0;
+    let f0 = fsig(Vec::new());
+    ck(mem2reg_on(), "mem2reg_on_default", &mut bad, &mut total);
+
+    // inst_reads_writes cons-reversed order
+    let (rs, ws) = inst_reads_writes(&op("d", reg("a"), reg("b")));
+    ck(rs.len() == 2 && rs[0] == "b" && rs[1] == "a"
+       && ws.len() == 1 && ws[0] == "d",
+       "rw_order_op", &mut bad, &mut total);
+    let cx = mk(Body::Cmpxchg {
+        dst: s("d"), ok: Some(s("ok")), base: s("p"), offset: 0,
+        expected: reg("e"), new_value: reg("n"), ty: None,
+        succ_ordering: None, fail_ordering: None,
+    });
+    let (rs, ws) = inst_reads_writes(&cx);
+    ck(ws.len() == 2 && ws[0] == "ok" && ws[1] == "d"
+       && rs.len() == 3 && rs[0] == "n" && rs[2] == "p",
+       "rw_order_cmpxchg", &mut bad, &mut total);
+
+    // mem2reg basic promote (with lo offset: dummy label before)
+    let insts = vec![
+        label("entry"), stack8("slot"), store("slot", imm(7)),
+        load("x", "slot"), release("slot"), ret(reg("x")),
+    ];
+    let got = mem2reg(&f0, &insts, 1, 6);
+    ck_some(&got,
+        "slot#m2r = 0; slot#m2r = 7; x = slot#m2r; release slot#m2r; return x",
+        "m2r_basic", &mut bad, &mut total);
+    // input untouched
+    ck(render(&insts) ==
+       "label entry; alloc slot 8 stack=true; store slot+0 7; load x slot+0; release slot; return x",
+       "m2r_input_untouched", &mut bad, &mut total);
+
+    // name collision: slot#m2r already a name -> slot#m2r#
+    let insts = vec![
+        assign("y", reg("slot#m2r")), stack8("slot"),
+        store("slot", imm(1)), load("x", "slot"), ret(reg("x")),
+    ];
+    let got = mem2reg(&f0, &insts, 0, 5);
+    ck_some(&got,
+        "y = slot#m2r; slot#m2r# = 0; slot#m2r# = 1; x = slot#m2r#; return x",
+        "m2r_name_collision", &mut bad, &mut total);
+
+    // escape via call arg -> None
+    let insts = vec![
+        stack8("slot"), store("slot", imm(7)),
+        mk(Body::Call { dst: None, func: s("f"),
+                        args: vec![CallArg { acap: Cap::By_value,
+                                             aval: reg("slot") }] }),
+        ret(imm(0)),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 4), "m2r_escape_call",
+            &mut bad, &mut total);
+
+    // ptrish stored value (alloc-defined) -> None
+    let insts = vec![
+        heap_alloc("p", 16), stack8("slot"), store("slot", reg("p")),
+        load("x", "slot"), ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 5), "m2r_ptrish_store",
+            &mut bad, &mut total);
+
+    // ptrish two-level: q = p (alloc) then store q
+    let insts = vec![
+        heap_alloc("p", 16), assign("q", reg("p")), stack8("slot"),
+        store("slot", reg("q")), load("x", "slot"), ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 6), "m2r_ptrish_two_level",
+            &mut bad, &mut total);
+
+    // loaded value dereferenced -> None
+    let insts = vec![
+        stack8("slot"), store("slot", imm(7)), load("x", "slot"),
+        load("y", "x"), ret(reg("y")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 5), "m2r_loaded_deref",
+            &mut bad, &mut total);
+
+    // param-named slot not a candidate -> None
+    let fp = fsig(vec![param("slot")]);
+    let insts = vec![
+        stack8("slot"), store("slot", imm(7)), load("x", "slot"),
+        ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&fp, &insts, 0, 4), "m2r_param_slot",
+            &mut bad, &mut total);
+
+    // store width I32 -> bad; store const_ref -> bad
+    let insts = vec![
+        stack8("slot"),
+        mk(Body::Store { base: s("slot"), offset: 0, value: imm(7),
+                         ty: Some(PrimType::I32), move_: false }),
+        load("x", "slot"), ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 4), "m2r_store_i32",
+            &mut bad, &mut total);
+    let insts = vec![
+        stack8("slot"), store("slot", Value::Const_ref(s("c"))),
+        load("x", "slot"), ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 4), "m2r_store_const_ref",
+            &mut bad, &mut total);
+
+    // Native bails whole function
+    let insts = vec![
+        stack8("slot"), store("slot", imm(7)),
+        mk(Body::Native(s("nop"))), load("x", "slot"), ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 5), "m2r_native_bail",
+            &mut bad, &mut total);
+
+    // no stack_alloc 8 / stack_alloc 16 -> None
+    let insts = vec![assign("x", imm(1)), ret(reg("x"))];
+    ck_none(&mem2reg(&f0, &insts, 0, 2), "m2r_no_alloc",
+            &mut bad, &mut total);
+    let insts = vec![
+        mk(Body::Alloc { dst: s("slot"), size: imm(16), stack: true,
+                         arena: false, nozero: false }),
+        store("slot", imm(7)), load("x", "slot"), ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 4), "m2r_alloc16",
+            &mut bad, &mut total);
+
+    // two slots, one escapes: only the good one promoted
+    let insts = vec![
+        stack8("good"), stack8("bad"), store("good", imm(1)),
+        store("bad", imm(2)), assign("esc", reg("bad")),
+        load("x", "good"), ret(reg("x")),
+    ];
+    let got = mem2reg(&f0, &insts, 0, 7);
+    ck_some(&got,
+        "good#m2r = 0; alloc bad 8 stack=true; good#m2r = 1; store bad+0 2; esc = bad; x = good#m2r; return x",
+        "m2r_two_slots_one_bad", &mut bad, &mut total);
+
+    // alloc + release only still promotes
+    let insts = vec![stack8("slot"), release("slot"), ret(imm(0))];
+    let got = mem2reg(&f0, &insts, 0, 3);
+    ck_some(&got, "slot#m2r = 0; release slot#m2r; return 0",
+            "m2r_alloc_release_only", &mut bad, &mut total);
+
+    // take load / move store / double def -> None
+    let insts = vec![
+        stack8("slot"), store("slot", imm(7)),
+        mk(Body::Load { dst: s("x"), base: s("slot"), offset: 0,
+                        ty: PrimType::I64, is_take: true }),
+        ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 4), "m2r_take_load",
+            &mut bad, &mut total);
+    let insts = vec![
+        stack8("slot"),
+        mk(Body::Store { base: s("slot"), offset: 0, value: imm(7),
+                         ty: Some(PrimType::I64), move_: true }),
+        load("x", "slot"), ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 4), "m2r_move_store",
+            &mut bad, &mut total);
+    let insts = vec![
+        stack8("slot"), store("slot", imm(7)), stack8("slot"),
+        load("x", "slot"), ret(reg("x")),
+    ];
+    ck_none(&mem2reg(&f0, &insts, 0, 5), "m2r_double_def",
+            &mut bad, &mut total);
+
+    // store ty None is allowed; Imm_u 8 alloc size allowed
+    let insts = vec![
+        mk(Body::Alloc { dst: s("slot"), size: Value::Imm_u(8),
+                         stack: true, arena: false, nozero: false }),
+        mk(Body::Store { base: s("slot"), offset: 0, value: imm(3),
+                         ty: None, move_: false }),
+        load("x", "slot"), ret(reg("x")),
+    ];
+    let got = mem2reg(&f0, &insts, 0, 4);
+    ck_some(&got, "slot#m2r = 0; slot#m2r = 3; x = slot#m2r; return x",
+            "m2r_ty_none_imm_u", &mut bad, &mut total);
+
+    // ---- coalesce ----
+    // form (1): rename single-def/single-use
+    let insts = vec![
+        op("t", reg("a"), imm(1)), assign("dst", reg("t")), ret(reg("dst")),
+    ];
+    let got = coalesce(&insts, 0, 3);
+    ck_some(&got, "dst = add a 1; dst = dst; return dst",
+            "coal_form1", &mut bad, &mut total);
+
+    // form (1) blocked by dst touched between -> form (2) return sub
+    let insts = vec![
+        op("t", reg("a"), imm(1)), op("dst", reg("a"), imm(2)),
+        assign("dst", reg("t")), ret(reg("dst")),
+    ];
+    let got = coalesce(&insts, 0, 4);
+    ck_some(&got, "t = add a 1; dst = add a 2; dst = dst; return t",
+            "coal_touched_then_form2", &mut bad, &mut total);
+
+    // form (2) Op operand
+    let insts = vec![
+        assign("dst", reg("src")), op("y", reg("dst"), imm(1)),
+        ret(reg("y")),
+    ];
+    let got = coalesce(&insts, 0, 3);
+    ck_some(&got, "dst = dst; y = add src 1; return y",
+            "coal_form2_op", &mut bad, &mut total);
+
+    // form (2) Br cond
+    let insts = vec![
+        assign("dst", reg("src")),
+        mk(Body::Br { cond: s("dst"), then_label: s("L1"),
+                      else_label: s("L2") }),
+        label("L1"), ret(imm(1)), label("L2"), ret(imm(0)),
+    ];
+    let got = coalesce(&insts, 0, 6);
+    ck_some(&got,
+        "dst = dst; br src L1 L2; label L1; return 1; label L2; return 0",
+        "coal_form2_br", &mut bad, &mut total);
+
+    // form (2) blocked: src rewritten before use -> None
+    let insts = vec![
+        assign("dst", reg("src")), op("src", reg("a"), imm(1)),
+        op("y", reg("dst"), imm(1)), ret(reg("y")),
+    ];
+    ck_none(&coalesce(&insts, 0, 4), "coal_form2_src_rewritten",
+            &mut bad, &mut total);
+
+    // form (1b): reused temp name in two segments
+    let insts = vec![
+        op("t", reg("a"), imm(1)), assign("dst", reg("t")),
+        op("y", reg("dst"), imm(1)), op("t", reg("a"), imm(2)),
+        assign("dst2", reg("t")), ret(reg("dst2")),
+    ];
+    let got = coalesce(&insts, 0, 6);
+    ck_some(&got,
+        "dst = add a 1; dst = dst; y = add dst 1; dst2 = add a 2; dst2 = dst2; return dst2",
+        "coal_form1b_reused", &mut bad, &mut total);
+
+    // form (1b) blocked when src live after first copy; second renames
+    let insts = vec![
+        op("t", reg("a"), imm(1)), assign("dst", reg("t")),
+        op("y", reg("t"), imm(1)), op("t", reg("a"), imm(2)),
+        assign("dst2", reg("t")), ret(reg("y")),
+    ];
+    let got = coalesce(&insts, 0, 6);
+    ck_some(&got,
+        "t = add a 1; dst = t; y = add t 1; dst2 = add a 2; dst2 = dst2; return y",
+        "coal_form1b_live_after", &mut bad, &mut total);
+
+    // Alloc def never renamed; form (2) still erases copy at return
+    let insts = vec![
+        heap_alloc("t", 16), assign("dst", reg("t")), ret(reg("dst")),
+    ];
+    let got = coalesce(&insts, 0, 3);
+    ck_some(&got, "alloc t 16 stack=false; dst = dst; return t",
+            "coal_alloc_not_renamed", &mut bad, &mut total);
+
+    // no reg assign / self copy -> None
+    let insts = vec![assign("x", imm(1)), ret(reg("x"))];
+    ck_none(&coalesce(&insts, 0, 2), "coal_no_reg_assign",
+            &mut bad, &mut total);
+    let insts = vec![assign("x", reg("x")), ret(reg("x"))];
+    ck_none(&coalesce(&insts, 0, 2), "coal_self_copy",
+            &mut bad, &mut total);
+
+    // form (2) blocked: dst read again after use (uses>1 scan)
+    let insts = vec![
+        assign("dst", reg("src")), op("y", reg("dst"), imm(1)),
+        op("z", reg("dst"), imm(2)), ret(reg("z")),
+    ];
+    ck_none(&coalesce(&insts, 0, 4), "coal_form2_dst_reread",
+            &mut bad, &mut total);
+
+    // form (2) ok: dst redefined after use, later read is new value
+    let insts = vec![
+        assign("dst", reg("src")), op("y", reg("dst"), imm(1)),
+        op("dst", reg("a"), imm(9)), op("z", reg("dst"), imm(2)),
+        ret(reg("z")),
+    ];
+    let got = coalesce(&insts, 0, 5);
+    ck_some(&got,
+        "dst = dst; y = add src 1; dst = add a 9; z = add dst 2; return z",
+        "coal_form2_dst_redefined", &mut bad, &mut total);
+
+    // form (1) distance > 32 and use shape not substitutable -> None
+    let mut insts: Vec<Instruction> = Vec::new();
+    insts.push(op("t", reg("a"), imm(1)));
+    let mut i: i64 = 0;
+    while i < 33 {
+        insts.push(assign(&(s("f") + &format!("{}", i)), imm(i)));
+        i += 1;
+    }
+    insts.push(assign("dst", reg("t")));
+    insts.push(store("p", reg("dst")));
+    insts.push(ret(imm(0)));
+    ck_none(&coalesce(&insts, 0, insts.len() as i64),
+            "coal_distance_gt32", &mut bad, &mut total);
+
+    // Release read does not count as a use for form (1)
+    let insts = vec![
+        op("t", reg("a"), imm(1)), assign("dst", reg("t")),
+        release("t"), ret(reg("dst")),
+    ];
+    let got = coalesce(&insts, 0, 4);
+    ck_some(&got, "dst = add a 1; dst = dst; release t; return dst",
+            "coal_release_not_use", &mut bad, &mut total);
+
+    // integration: mem2reg then coalesce (pipeline order head)
+    let insts = vec![
+        stack8("slot"), store("slot", imm(7)), load("x", "slot"),
+        op("y", reg("x"), imm(1)), ret(reg("y")),
+    ];
+    match mem2reg(&f0, &insts, 0, 5) {
+        Some((mid, mlo, mhi)) => {
+            let got = coalesce(&mid, mlo, mhi);
+            ck_some(&got,
+                "slot#m2r = 0; x = 7; x = x; y = add x 1; return y",
+                "m2r_then_coalesce", &mut bad, &mut total);
+        }
+        None => ck(false, "m2r_then_coalesce", &mut bad, &mut total),
+    }
+
+    println!("probe total={} bad={}", total, bad);
+    if bad == 0 { 42 } else { 1 }
+}

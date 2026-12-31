@@ -1,0 +1,26 @@
+File "lib/.sci.objs/native/_unknown_", line 1, characters 0-0:
+/tmp/build_88ecfa_dune/camlasm2aa5eb.s: Fatal error: lib/.sci.objs/native/unicode_data.o: No such file or directory
+File "lib/unicode_data.ml", line 1:
+Error: Assembler error, input left in file /tmp/build_88ecfa_dune/camlasm2aa5eb.s
+File "lib/.sci.objs/native/_unknown_", line 1, characters 0-0:
+Command exited with code 2.
+File "lib/.sci.objs/native/_unknown_", line 1, characters 0-0:
+/tmp/build_88ecfa_dune/camlasmf27f67.s: Fatal error: lib/.sci.objs/native/sa_regalloc.o: No such file or directory
+File "lib/sa_regalloc.ml", line 1:
+Error: Assembler error, input left in file /tmp/build_88ecfa_dune/camlasmf27f67.s
+File "lib/.sci.objs/byte/_unknown_", line 1, characters 0-0:
+Command exited with code 2.
+File "lib/dune", line 1, characters 0-196:
+1 | (library
+2 |  (name sci)
+3 |  (public_name ocaml-sci.sci)
+4 |  (wrapped false)
+5 |  (libraries unix)
+6 |  (foreign_stubs
+7 |   (language c)
+8 |   (names pty_stubs keyring_stubs ts_stubs quic_stubs unix_stubs dlcodec_stubs)))
+Command exited with code 2.
+Error: No space left on device
+-> required by _build/default/lib/.sci.objs/native/dtls.cmx
+-> required by _build/default/lib/sci.cmxa
+-> required by _build/default/bin/main.exe

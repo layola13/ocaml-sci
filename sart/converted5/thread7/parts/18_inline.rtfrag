@@ -1,0 +1,815 @@
+// sart round5 thread7/8: inline_asm.ml (1095 lines) SUBSET:
+// verdict layer fully converted (prepare/recursive_funcs/env_int/
+// count_reject/profile_line/body_allowed/stack_bytes_of/
+// is_sla_copy_helper/check_inlineable/inlineable/is_inlineable,
+// OCaml lines 1-~660). expand_function + splice (~435 lines,
+// register/label renaming) DEFERRED to next round: the stub below
+// panics loudly, never silently returns unexpanded code.
+// Adaptations: Plan does not own the module (OCaml plan.m); every
+// entry takes &Module. verdict cache stores callee fname instead of
+// func_sig (find_sig re-resolves; first-definition wins both sides).
+// Hashtbl -> Vec pairs. is_sla_copy_helper env captured in prepare
+// (OCaml captures at module load; standalone fn reads env per call).
+pub mod inline_asm {
+    use crate::sa_types::*;
+    use crate::syntax::*;
+
+    #[derive(Clone, PartialEq, Eq, Drop)]
+    pub struct Verdict {
+        // Some((callee_fname, inner_call_names, has_try))
+        pub callee: Option<(String, Vec<String>, bool)>,
+        pub reason: Option<String>,
+    }
+
+    #[derive(Clone, PartialEq, Drop)]
+    pub struct Plan {
+        pub verdict: Vec<(String, Verdict)>,
+        pub counting: bool,
+        pub rejects: Vec<(String, i64)>,
+        pub total_sites: i64,
+        pub expanded_sites: i64,
+        pub depth2: bool,
+        pub d2_expanded: i64,
+        pub max_body: i64,
+        pub max_added: i64,
+        pub max_inner: i64,
+        pub single_call: bool,
+        pub multi_call: bool,
+        pub fallible: bool,
+        pub exported: bool,
+        pub indirect: bool,
+        pub recursive: Vec<String>,
+        pub stack_bytes: Vec<(String, i64)>,
+        pub sla_copy_off: bool,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct Stats { pub sites: i64, pub expanded_insts: i64 }
+
+    pub const max_body_insts: i64 = 16;
+    pub const max_sites_per_caller: i64 = 64;
+    pub const max_added_per_caller: i64 = 256;
+    pub const max_params: i64 = 24;
+    pub const max_inner_args: i64 = 12;
+    pub const max_inner_calls: i64 = 8;
+    pub const max_inline_stack_bytes: i64 = 8192;
+
+    // OCaml int_of_string_opt: optional sign, 0x/0o/0b, underscores.
+    fn parse_ocaml_int(s: &str) -> Option<i64> {
+        let bytes = s.as_bytes();
+        if bytes.is_empty() { return None; }
+        let mut i: usize = 0;
+        let mut neg = false;
+        if bytes[0] == b'-' { neg = true; i = 1; }
+        else if bytes[0] == b'+' { i = 1; }
+        if i >= bytes.len() { return None; }
+        let mut radix: i64 = 10;
+        if i + 1 < bytes.len() && bytes[i] == b'0' {
+            match bytes[i + 1] {
+                b'x' | b'X' => { radix = 16; i += 2; }
+                b'o' | b'O' => { radix = 8; i += 2; }
+                b'b' | b'B' => { radix = 2; i += 2; }
+                _ => {}
+            }
+        }
+        if i >= bytes.len() { return None; }
+        let mut acc: i64 = 0;
+        let mut any = false;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c == b'_' {
+                if !any { return None; }
+                i += 1;
+                continue;
+            }
+            let d: i64 = if c >= b'0' && c <= b'9' {
+                (c - b'0') as i64
+            } else if c >= b'a' && c <= b'f' {
+                (c - b'a') as i64 + 10
+            } else if c >= b'A' && c <= b'F' {
+                (c - b'A') as i64 + 10
+            } else { return None; };
+            if d >= radix { return None; }
+            acc = match acc.checked_mul(radix) {
+                Some(v) => match v.checked_add(d) {
+                    Some(w) => w,
+                    None => return None,
+                },
+                None => return None,
+            };
+            any = true;
+            i += 1;
+        }
+        if !any { return None; }
+        Some(if neg { -acc } else { acc })
+    }
+
+    pub fn env_int(name: &str, default: i64, lo: i64, hi: i64) -> i64 {
+        match std::env::var(name) {
+            Ok(v) => match parse_ocaml_int(&v) {
+                Some(n) => {
+                    let a = if lo > n { lo } else { n };
+                    if hi < a { hi } else { a }
+                }
+                None => default,
+            },
+            Err(_) => default,
+        }
+    }
+
+    fn env_is(name: &str, want: &str) -> bool {
+        match std::env::var(name) {
+            Ok(v) => v == want,
+            Err(_) => false,
+        }
+    }
+
+    // Kosaraju SCC, iterative; names in nontrivial SCC or self-edge.
+    pub fn recursive_funcs(m: &Module) -> Vec<String> {
+        // defined: fname -> sig index, last wins (Hashtbl.replace)
+        let mut defined: Vec<(String, usize)> = Vec::new();
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            let sg = &m.sigs[i];
+            if has_body(sg) {
+                let mut found = false;
+                let mut j: usize = 0;
+                while j < defined.len() {
+                    if defined[j].0 == sg.fname {
+                        defined[j].1 = i;
+                        found = true;
+                    }
+                    j += 1;
+                }
+                if !found { defined.push((sg.fname.clone(), i)); }
+            }
+            i += 1;
+        }
+        let is_defined = |name: &str, defined: &Vec<(String, usize)>| -> bool {
+            let mut j: usize = 0;
+            let mut r = false;
+            while j < defined.len() {
+                if defined[j].0 == name { r = true; }
+                j += 1;
+            }
+            r
+        };
+        let mut edges: Vec<(String, Vec<String>)> = Vec::new();
+        let mut redges: Vec<(String, Vec<String>)> = Vec::new();
+        let mut di: usize = 0;
+        while di < defined.len() {
+            let name = defined[di].0.clone();
+            let sg = &m.sigs[defined[di].1];
+            let (lo, hi) = func_range(m, sg);
+            let mut ii = lo;
+            while ii < hi {
+                match &m.insts[ii as usize].body {
+                    Body::Call { func, .. } => {
+                        if is_defined(func, &defined) {
+                            add_edge(&mut edges, &name, func);
+                            add_edge(&mut redges, func, &name);
+                        }
+                    }
+                    _ => {}
+                }
+                ii += 1;
+            }
+            di += 1;
+        }
+        let mut visited: Vec<String> = Vec::new();
+        let mut order: Vec<String> = Vec::new();
+        di = 0;
+        while di < defined.len() {
+            let start = defined[di].0.clone();
+            if !visited.contains(&start) {
+                let mut stack: Vec<(String, bool)> = vec![(start, false)];
+                while !stack.is_empty() {
+                    let (n, expanded) = stack.pop().unwrap();
+                    if expanded {
+                        order.push(n);
+                    } else if !visited.contains(&n) {
+                        visited.push(n.clone());
+                        stack.push((n.clone(), true));
+                        let cs = edge_list(&edges, &n);
+                        let mut ci: usize = 0;
+                        while ci < cs.len() {
+                            stack.push((cs[ci].clone(), false));
+                            ci += 1;
+                        }
+                    }
+                }
+            }
+            di += 1;
+        }
+        // OCaml iterates !order (head = last finished): order list
+        // was consed, so iteration is reverse of finish sequence.
+        // Our order Vec is finish sequence; iterate reversed.
+        let mut comp: Vec<String> = Vec::new();
+        let mut recursive: Vec<String> = Vec::new();
+        let mut oi = order.len();
+        while oi > 0 {
+            oi -= 1;
+            let start = order[oi].clone();
+            if !comp.contains(&start) {
+                let mut members: Vec<String> = Vec::new();
+                let mut stack: Vec<String> = vec![start.clone()];
+                comp.push(start);
+                while !stack.is_empty() {
+                    let n = stack.pop().unwrap();
+                    members.push(n.clone());
+                    let cs = edge_list(&redges, &n);
+                    let mut ci: usize = 0;
+                    while ci < cs.len() {
+                        if !comp.contains(&cs[ci]) {
+                            comp.push(cs[ci].clone());
+                            stack.push(cs[ci].clone());
+                        }
+                        ci += 1;
+                    }
+                }
+                if members.len() == 1 {
+                    let single = members[0].clone();
+                    if edge_list(&edges, &single).contains(&single) {
+                        recursive.push(single);
+                    }
+                } else {
+                    let mut mi: usize = 0;
+                    while mi < members.len() {
+                        recursive.push(members[mi].clone());
+                        mi += 1;
+                    }
+                }
+            }
+        }
+        recursive
+    }
+
+    fn add_edge(tbl: &mut Vec<(String, Vec<String>)>, a: &str, b: &str) {
+        let mut i: usize = 0;
+        while i < tbl.len() {
+            if tbl[i].0 == a {
+                tbl[i].1.push(String::from(b));
+                return;
+            }
+            i += 1;
+        }
+        tbl.push((String::from(a), vec![String::from(b)]));
+    }
+
+    fn edge_list(tbl: &Vec<(String, Vec<String>)>, a: &str) -> Vec<String> {
+        let mut i: usize = 0;
+        while i < tbl.len() {
+            if tbl[i].0 == a { return tbl[i].1.clone(); }
+            i += 1;
+        }
+        Vec::new()
+    }
+
+    pub fn prepare(m: &Module) -> Plan {
+        Plan {
+            verdict: Vec::new(),
+            counting: match std::env::var("SA_PROFILE") {
+                Ok(v) => !v.is_empty(),
+                Err(_) => false,
+            },
+            rejects: Vec::new(),
+            total_sites: 0,
+            expanded_sites: 0,
+            depth2: env_is("SA_INLINE_DEPTH2", "1"),
+            d2_expanded: 0,
+            max_body: env_int("SA_INLINE_MAX_BODY", max_body_insts, 0, 512),
+            max_added: env_int("SA_INLINE_MAX_ADDED",
+                               max_added_per_caller, 0, 8192),
+            max_inner: env_int("SA_INLINE_MAX_INNER_CALLS",
+                               max_inner_calls, 0, 32),
+            single_call: !env_is("SA_INLINE_SINGLE_CALL", "0"),
+            multi_call: !env_is("SA_INLINE_MULTI_CALL", "0"),
+            fallible: !env_is("SA_INLINE_FALLIBLE", "0"),
+            exported: !env_is("SA_INLINE_EXPORTED", "0"),
+            indirect: !env_is("SA_INLINE_INDIRECT", "0"),
+            recursive: recursive_funcs(m),
+            stack_bytes: Vec::new(),
+            sla_copy_off: std::env::var_os("SA_INLINE_SLA_COPY").is_some(),
+        }
+    }
+
+    pub fn count_reject(plan: &mut Plan, reason: &str) {
+        if plan.counting {
+            let mut i: usize = 0;
+            let mut found = false;
+            while i < plan.rejects.len() {
+                if plan.rejects[i].0 == reason {
+                    plan.rejects[i].1 += 1;
+                    found = true;
+                }
+                i += 1;
+            }
+            if !found {
+                plan.rejects.push((String::from(reason), 1));
+            }
+        }
+    }
+
+    pub fn profile_line(plan: &Plan) -> String {
+        if !plan.counting || plan.total_sites == 0 {
+            return String::new();
+        }
+        // descending by count, stable (OCaml List.sort stable;
+        // tie order there is Hashtbl-fold order, unspecified)
+        let mut rows = plan.rejects.clone();
+        let mut i: usize = 1;
+        while i < rows.len() {
+            let mut j = i;
+            while j > 0 && rows[j - 1].1 < rows[j].1 {
+                rows.swap(j - 1, j);
+                j -= 1;
+            }
+            i += 1;
+        }
+        let mut b = format!("[inline] sites={} expanded={} d2={}",
+                            plan.total_sites, plan.expanded_sites,
+                            plan.d2_expanded);
+        let mut k: usize = 0;
+        while k < rows.len() {
+            b.push_str(&format!(" {}={}", rows[k].0, rows[k].1));
+            k += 1;
+        }
+        b.push('\n');
+        b
+    }
+
+    pub fn body_allowed(b: &Body) -> bool {
+        match b {
+            Body::Op { .. } | Body::Assign { .. } | Body::Load { .. }
+            | Body::Store { .. } | Body::Ptr_add { .. }
+            | Body::Borrow { .. } | Body::Move_inst(_)
+            | Body::Release(_) | Body::Jmp(_) | Body::Br { .. }
+            | Body::Br_null { .. } | Body::Label(_)
+            | Body::Return(_) | Body::Raw_cast { .. }
+            | Body::Assume_safe { .. } | Body::Assume_borrow { .. }
+            | Body::Transfer { .. } => true,
+            Body::Fence(_) | Body::Rdtsc(_) | Body::Panic(_)
+            | Body::Panic_msg { .. } | Body::Memcpy { .. }
+            | Body::Memset { .. } | Body::Memmove { .. }
+            | Body::Atomic_load { .. } | Body::Atomic_store { .. }
+            | Body::Cmpxchg { .. } | Body::Atomic_rmw { .. } => true,
+            Body::Alloc { stack: false, .. } => true,
+            Body::Alloc { stack: true, size, .. } => match size {
+                Value::Imm(n) | Value::Imm_u(n) =>
+                    *n > 0 && *n <= 1048576,
+                _ => false,
+            },
+            Body::Try_op { .. } | Body::Try_bare(_) => true,
+            Body::Call_indirect { .. } => true,
+            _ => false,
+        }
+    }
+
+    pub fn stack_bytes_of(plan: &mut Plan, m: &Module, s: &FuncSig) -> i64 {
+        let mut i: usize = 0;
+        while i < plan.stack_bytes.len() {
+            if plan.stack_bytes[i].0 == s.fname {
+                return plan.stack_bytes[i].1;
+            }
+            i += 1;
+        }
+        let (lo, hi) = func_range(m, s);
+        let mut areas: Vec<(String, i64)> = Vec::new();
+        let mut ii = lo;
+        while ii < hi {
+            match &m.insts[ii as usize].body {
+                Body::Alloc { dst, size, stack: true, .. } => {
+                    match size {
+                        Value::Imm(n) | Value::Imm_u(n) => {
+                            if *n > 0 && *n <= 1048576 {
+                                let sz = ((*n + 15) / 16) * 16;
+                                let mut found = false;
+                                let mut ai: usize = 0;
+                                while ai < areas.len() {
+                                    if areas[ai].0 == *dst {
+                                        if areas[ai].1 < sz {
+                                            areas[ai].1 = sz;
+                                        }
+                                        found = true;
+                                    }
+                                    ai += 1;
+                                }
+                                if !found {
+                                    areas.push((dst.clone(), sz));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            ii += 1;
+        }
+        let mut total: i64 = 0;
+        let mut ai: usize = 0;
+        while ai < areas.len() {
+            total += areas[ai].1;
+            ai += 1;
+        }
+        plan.stack_bytes.push((s.fname.clone(), total));
+        total
+    }
+
+    pub fn is_sla_copy_helper_off(off: bool, n: &str) -> bool {
+        if off { return false; }
+        let pre = |p: &str| -> bool {
+            n.len() > p.len() && &n[..p.len()] == p
+        };
+        pre("__sla_deepcopy_") || pre("__sla_vcopy_")
+            || pre("__sla_move_") || pre("__sla_release_")
+            || pre("__sla_reldup_") || pre("__sla_relelems_")
+    }
+
+    pub fn is_sla_copy_helper(n: &str) -> bool {
+        is_sla_copy_helper_off(
+            std::env::var_os("SA_INLINE_SLA_COPY").is_some(), n)
+    }
+
+    fn reject(r: &str) -> Verdict {
+        Verdict { callee: None, reason: Some(String::from(r)) }
+    }
+
+    // reach: reg flows into a Return through Assign copies
+    fn reach_return(returns: &Vec<String>,
+                    copies: &Vec<(String, String)>, start: &str) -> bool {
+        let mut seen: Vec<String> = Vec::new();
+        reach_go(returns, copies, &mut seen, start)
+    }
+
+    fn reach_go(returns: &Vec<String>, copies: &Vec<(String, String)>,
+                seen: &mut Vec<String>, r: &str) -> bool {
+        if seen.iter().any(|x| x == r) { return false; }
+        seen.push(String::from(r));
+        if returns.iter().any(|x| x == r) { return true; }
+        let mut i: usize = 0;
+        while i < copies.len() {
+            if copies[i].1 == r
+                && reach_go(returns, copies, seen, &copies[i].0.clone())
+            {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn check_inlineable(plan: &mut Plan, m: &Module, s: &FuncSig)
+        -> Verdict
+    {
+        if s.fname == "ocaml_alloc_st" || s.fname == "ocaml_modify_st" {
+            return reject("gc_intrinsic");
+        }
+        let kind_bad = match s.fkind {
+            FuncKind::Normal => false,
+            FuncKind::Exported => !plan.exported,
+            FuncKind::Ffi_wrapper | FuncKind::External
+            | FuncKind::Exported_decl | FuncKind::Test_func
+            | FuncKind::Gpu => true,
+        };
+        if kind_bad {
+            let kn = match s.fkind {
+                FuncKind::Normal => "normal",
+                FuncKind::Exported => "exported",
+                FuncKind::External => "external",
+                FuncKind::Exported_decl => "export_decl",
+                FuncKind::Ffi_wrapper => "ffi",
+                FuncKind::Test_func => "test",
+                FuncKind::Gpu => "gpu",
+            };
+            return reject(&format!("sig_kind_{}", kn));
+        }
+        if s.is_variadic { return reject("variadic"); }
+        if s.ignored { return reject("ignored"); }
+        if s.should_panic { return reject("should_panic"); }
+        if s.return_fallible && !plan.fallible {
+            return reject("fallible");
+        }
+        if s.return_ty == PrimType::V128 { return reject("v128_ret"); }
+        let mut pi: usize = 0;
+        while pi < s.params.len() {
+            if s.params[pi].pty == PrimType::V128 {
+                return reject("v128_param");
+            }
+            pi += 1;
+        }
+        if s.params.len() as i64 > max_params {
+            return reject("params_gt");
+        }
+        if is_sla_copy_helper_off(plan.sla_copy_off, &s.fname) {
+            return reject("sla_copy_helper");
+        }
+        let (lo, hi) = func_range(m, s);
+        let mut count: i64 = 0;
+        let mut bad: Option<String> = if hi > lo {
+            None
+        } else {
+            Some(String::from("empty_body"))
+        };
+        // calls/indirects/returns/copies/try_srcs in body order
+        let mut calls: Vec<(Option<String>, String, Vec<CallArg>)> =
+            Vec::new();
+        let mut indirects: Vec<(Option<String>, Vec<CallArg>)> = Vec::new();
+        let mut returns: Vec<String> = Vec::new();
+        let mut copies: Vec<(String, String)> = Vec::new();
+        let mut try_srcs: Vec<(String, i64)> = Vec::new();
+        let mut call_idx: Vec<(String, i64)> = Vec::new();
+        let mut i = lo;
+        while i < hi {
+            let b = &m.insts[i as usize].body;
+            match b {
+                Body::Label(_) => {}
+                _ => count += 1,
+            }
+            match b {
+                Body::Call { dst, func, args } => {
+                    calls.push((dst.clone(), func.clone(), args.clone()));
+                    match dst {
+                        Some(d) => call_idx.push((d.clone(), i)),
+                        None => {}
+                    }
+                }
+                Body::Call_indirect { dst, args, .. } => {
+                    indirects.push((dst.clone(), args.clone()));
+                }
+                Body::Return(Some(Value::Reg(r))) => {
+                    returns.push(r.clone());
+                }
+                Body::Assign { dst, src: Value::Reg(r) } => {
+                    copies.push((dst.clone(), r.clone()));
+                }
+                Body::Try_op { src, .. } => {
+                    try_srcs.push((src.clone(), i));
+                }
+                Body::Try_bare(src) => {
+                    try_srcs.push((src.clone(), i));
+                }
+                _ => {}
+            }
+            if bad.is_none() && !body_allowed(b) {
+                match b {
+                    Body::Call { .. } => {}
+                    _ => {
+                        bad = Some(format!(
+                            "body:{}", inst_kind_name(kind_tag(b))));
+                    }
+                }
+            }
+            if bad.is_none() && !plan.indirect {
+                match b {
+                    Body::Call_indirect { .. } => {
+                        bad = Some(String::from("body:call_indirect"));
+                    }
+                    _ => {}
+                }
+            }
+            if bad.is_none() {
+                match b {
+                    Body::Return(Some(_)) => {
+                        if s.return_ty == PrimType::Void {
+                            bad = Some(String::from(
+                                "return_void_mismatch"));
+                        }
+                    }
+                    Body::Return(None) => {
+                        if s.return_ty != PrimType::Void {
+                            bad = Some(String::from(
+                                "return_void_mismatch"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        let mut fallible_dsts: Vec<String> = Vec::new();
+        let mut ci: usize = 0;
+        while ci < calls.len() {
+            match (&calls[ci].0, find_sig(m, &calls[ci].1)) {
+                (Some(d), Some(g)) => {
+                    if g.return_fallible {
+                        fallible_dsts.push(d.clone());
+                    }
+                }
+                _ => {}
+            }
+            ci += 1;
+        }
+        if bad.is_none() {
+            let mut ti: usize = 0;
+            let mut try_bad = false;
+            while ti < try_srcs.len() {
+                if !fallible_dsts.contains(&try_srcs[ti].0) {
+                    try_bad = true;
+                }
+                ti += 1;
+            }
+            if try_bad { bad = Some(String::from("try_src")); }
+        }
+        if bad.is_none() {
+            let mut ti: usize = 0;
+            let mut order_bad = false;
+            while ti < try_srcs.len() {
+                // List.assoc_opt: first match
+                let mut found: Option<i64> = None;
+                let mut ki: usize = 0;
+                while ki < call_idx.len() {
+                    if found.is_none() && call_idx[ki].0 == try_srcs[ti].0 {
+                        found = Some(call_idx[ki].1);
+                    }
+                    ki += 1;
+                }
+                match found {
+                    Some(cidx) => {
+                        if cidx > try_srcs[ti].1 { order_bad = true; }
+                    }
+                    None => order_bad = true,
+                }
+                ti += 1;
+            }
+            if order_bad { bad = Some(String::from("try_order")); }
+        }
+        match bad {
+            Some(r) => return reject(&r),
+            None => {}
+        }
+        if stack_bytes_of(plan, m, s) > max_inline_stack_bytes {
+            return reject("stack_bytes_gt");
+        }
+        if count > plan.max_body {
+            return reject(if count <= 16 { "body_1_16" }
+                          else if count <= 32 { "body_17_32" }
+                          else if count <= 64 { "body_33_64" }
+                          else if count <= 128 { "body_65_128" }
+                          else if count <= 256 { "body_129_256" }
+                          else { "body_gt256" });
+        }
+        let ncalls = (calls.len() + indirects.len()) as i64;
+        if ncalls == 0 {
+            return Verdict {
+                callee: Some((s.fname.clone(), Vec::new(),
+                              !try_srcs.is_empty())),
+                reason: None,
+            };
+        }
+        if ncalls > plan.max_inner {
+            return reject(if ncalls <= 8 { "multi_5_8" }
+                          else if ncalls <= 16 { "multi_9_16" }
+                          else { "multi_gt16" });
+        }
+        if ncalls >= 1 && !plan.single_call {
+            return reject("single_disabled");
+        }
+        if ncalls > 1 && !plan.multi_call {
+            return reject("multi_disabled");
+        }
+        // validate every inner call, first failure in body order
+        let mut inner_bad: Option<String> = None;
+        ci = 0;
+        while ci < calls.len() && inner_bad.is_none() {
+            let (dst, gname, args) = &calls[ci];
+            match find_sig(m, gname) {
+                None => inner_bad = Some(String::from("inner_unknown")),
+                Some(g) => {
+                    if *gname == s.fname {
+                        inner_bad = Some(String::from("inner_self"));
+                    } else if g.return_fallible && !plan.fallible {
+                        inner_bad = Some(String::from("inner_fallible"));
+                    } else if g.is_variadic {
+                        inner_bad = Some(String::from("inner_variadic"));
+                    } else if g.return_ty == PrimType::V128 {
+                        inner_bad = Some(String::from("inner_v128_ret"));
+                    } else if g.params.iter()
+                        .any(|p| p.pty == PrimType::V128)
+                    {
+                        inner_bad = Some(String::from("inner_v128_param"));
+                    } else if match g.fkind {
+                        FuncKind::Normal | FuncKind::External
+                        | FuncKind::Exported
+                        | FuncKind::Exported_decl => false,
+                        FuncKind::Ffi_wrapper | FuncKind::Test_func
+                        | FuncKind::Gpu => true,
+                    } {
+                        inner_bad = Some(String::from("inner_kind"));
+                    } else if args.len() as i64 > max_inner_args {
+                        inner_bad = Some(String::from("inner_args_gt"));
+                    } else if args.len() != g.params.len() {
+                        inner_bad = Some(String::from("inner_arity"));
+                    } else if g.return_ty == PrimType::Void
+                        && dst.is_some()
+                    {
+                        inner_bad = Some(String::from("inner_void_dst"));
+                    } else {
+                        let passthrough = match dst {
+                            None => false,
+                            Some(d) => reach_return(&returns, &copies, d),
+                        };
+                        if passthrough && g.return_ty != s.return_ty {
+                            inner_bad =
+                                Some(String::from("passthrough_ty"));
+                        }
+                    }
+                }
+            }
+            ci += 1;
+        }
+        if inner_bad.is_none() {
+            let mut ii2: usize = 0;
+            while ii2 < indirects.len() && inner_bad.is_none() {
+                let (dst, args) = &indirects[ii2];
+                if args.len() as i64 > max_inner_args {
+                    inner_bad = Some(String::from("inner_args_gt"));
+                } else if match dst {
+                    Some(d) => reach_return(&returns, &copies, d)
+                        && s.return_ty != PrimType::I64,
+                    None => false,
+                } {
+                    inner_bad = Some(String::from("passthrough_ty"));
+                }
+                ii2 += 1;
+            }
+        }
+        match inner_bad {
+            Some(r) => return reject(&r),
+            None => {}
+        }
+        // multi-inner-leaf guard (see OCaml comment)
+        if ncalls > 1 && !plan.depth2 && indirects.is_empty() {
+            let mut all_leaf = true;
+            ci = 0;
+            while ci < calls.len() {
+                let gname = calls[ci].1.clone();
+                let leaf = match find_sig(m, &gname) {
+                    None => false,
+                    Some(gs) => {
+                        let (glo, ghi) = func_range(m, &gs);
+                        let mut has_call = false;
+                        let mut gi = glo;
+                        while gi < ghi {
+                            match &m.insts[gi as usize].body {
+                                Body::Call { .. }
+                                | Body::Call_indirect { .. } => {
+                                    has_call = true;
+                                }
+                                _ => {}
+                            }
+                            gi += 1;
+                        }
+                        !has_call && is_inlineable(plan, m, &gname)
+                    }
+                };
+                if !leaf { all_leaf = false; }
+                ci += 1;
+            }
+            if all_leaf { return reject("multi_inner_leaf"); }
+        }
+        let mut inners: Vec<String> = Vec::new();
+        ci = 0;
+        while ci < calls.len() {
+            inners.push(calls[ci].1.clone());
+            ci += 1;
+        }
+        Verdict {
+            callee: Some((s.fname.clone(), inners, !try_srcs.is_empty())),
+            reason: None,
+        }
+    }
+
+    pub fn inlineable(plan: &mut Plan, m: &Module, name: &str) -> Verdict {
+        let mut i: usize = 0;
+        while i < plan.verdict.len() {
+            if plan.verdict[i].0 == name {
+                return plan.verdict[i].1.clone();
+            }
+            i += 1;
+        }
+        let v = match find_sig(m, name) {
+            Some(s) => check_inlineable(plan, m, &s),
+            None => Verdict {
+                callee: None,
+                reason: Some(String::from("unknown_sig")),
+            },
+        };
+        plan.verdict.push((String::from(name), v.clone()));
+        v
+    }
+
+    pub fn is_inlineable(plan: &mut Plan, m: &Module, name: &str) -> bool {
+        inlineable(plan, m, name).callee.is_some()
+    }
+
+    // DEFERRED (next round): expand_function/splice renaming.
+    // Loud panic, never a silent unexpanded return.
+    pub fn expand_function(_plan: &mut Plan, _m: &Module,
+                           _caller: &FuncSig)
+        -> (Option<Vec<Instruction>>, i64, i64,
+            Vec<(String, PrimType)>, Stats)
+    {
+        panic!("inline_asm::expand_function deferred in sart round5 thread7 subset")
+    }
+}
