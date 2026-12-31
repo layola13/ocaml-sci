@@ -141,7 +141,7 @@ let ident_at s pos =
 
 let known_crates =
   [ "std"; "core"; "alloc"; "crate"; "super"; "self"; "glam";
-    "rayon" ]
+    "rayon"; "symplect3d" ]
 
 (* Map one [use] line.  Unknown external crates are a loud
    error: their shim does not exist yet (rayon/png/crc32fast
@@ -179,8 +179,32 @@ let map_use ~filename ~line ~local_mods text reg =
               "%s:%d: use rayon::prelude::* stripped (serial rayon mapping: par_* methods rewritten to iter forms)"
               filename line ]
     end else begin
+      (* self-reference use (batch 7): the bin-side
+         [use symplect3d::render::Scene;] names this same
+         crate; the converted output is one crate, so the
+         crate name maps to the module path root [crate::] *)
+      let use_text =
+        if first = "symplect3d" then begin
+          let t = trim text in
+          let rec find pos =
+            if pos + 10 > String.length t then t
+            else if String.sub t pos 10 = "symplect3d" then
+              String.sub t 0 pos ^ "crate"
+              ^ String.sub t (pos + 10)
+                  (String.length t - pos - 10)
+            else find (pos + 1)
+          in
+          find 0
+        end else trim text
+      in
       reg.R2r_print.use_lines :=
-        !(reg.R2r_print.use_lines) @ [ trim text ];
+        !(reg.R2r_print.use_lines) @ [ use_text ];
+      if first = "symplect3d" then
+        reg.R2r_print.notes :=
+          !(reg.R2r_print.notes)
+          @ [ Printf.sprintf
+                "%s:%d: use symplect3d:: mapped to crate:: (self-reference; converted output is one crate)"
+                filename line ];
       if first = "glam" then
         reg.R2r_print.notes :=
           !(reg.R2r_print.notes)
@@ -1774,6 +1798,7 @@ let prescan ~filename ?(verbatim_consts = []) src =
           let text = trim (String.sub orig start (!p - start)) in
           if
             is_fn_trait || contains_sub text "=" || contains_sub text "+"
+            || contains_sub text "<"
           then begin
             incr impl_trait_counter;
             let placeholder =
@@ -3743,6 +3768,266 @@ let prescan ~filename ?(verbatim_consts = []) src =
       end
     in
     scan_let_pat 0;
+    (* ---- batch 7: self-reference use, array length const
+       expressions, Box<dyn multi-bound>, const generic
+       type arguments ---- *)
+    (* 19. [symplect3d::] path in type/expression position
+       (bin-side self-reference): map the crate name to the
+       module path root [crate::] *)
+    let rec scan_self_crate i =
+      if i < n then begin
+        if is_word_start i && fst (word_at i) = "symplect3d" then begin
+          let _, stop = word_at i in
+          let prev_ok =
+            match prev_non_ws i with
+            | Some p -> s.[p] <> '.' && s.[p] <> ':'
+            | None -> true
+          in
+          if
+            prev_ok && stop + 1 < n
+            && String.sub s stop 2 = "::"
+          then
+            add "self-reference crate path" i stop "crate";
+          scan_self_crate stop
+        end else scan_self_crate (i + 1)
+      end
+    in
+    scan_self_crate 0;
+    (* 20. array length const expressions / cross-module
+       consts ([0; 3 * BLOCK], [[u32; N]], [f64; DEGREE + 1],
+       [points; OCTAVES]): sentinel literal near the parser
+       limit (0..8192), printer restores the expression.
+       [vec![x; n]] keeps its expression (the parser desugars
+       it to a resize loop). *)
+    let array_sentinel = ref 8192 in
+    let next_sentinel () =
+      let rec go v =
+        if contains_sub s ("; " ^ string_of_int v ^ "]")
+           || contains_sub s (";" ^ string_of_int v ^ "]")
+        then go (v - 1)
+        else v
+      in
+      let v = go !array_sentinel in
+      array_sentinel := v - 1;
+      v
+    in
+    let bracket_match_from pos =
+      let rec go j depth =
+        if j >= n then None
+        else if s.[j] = '[' then go (j + 1) (depth + 1)
+        else if s.[j] = ']' then
+          if depth = 1 then Some j else go (j + 1) (depth - 1)
+        else go (j + 1) depth
+      in
+      go pos 0
+    in
+    let rec scan_array_len i =
+      if i < n then begin
+        if s.[i] = '[' then begin
+          (match bracket_match_from i with
+           | Some close ->
+               let vec_macro =
+                 match prev_non_ws i with
+                 | Some p when s.[p] = '!' ->
+                     let rec word_start k =
+                       if k >= 0 && is_ident_char s.[k] then
+                         word_start (k - 1)
+                       else k + 1
+                     in
+                     (match prev_non_ws p with
+                      | Some q ->
+                          let ws = word_start q in
+                          String.sub s ws (q - ws + 1) = "vec"
+                      | None -> false)
+                 | _ -> false
+               in
+               if not vec_macro then begin
+                 let rec find_semi j paren bracket brace =
+                   if j >= close then None
+                   else
+                     match s.[j] with
+                     | '(' -> find_semi (j + 1) (paren + 1) bracket brace
+                     | ')' -> find_semi (j + 1) (paren - 1) bracket brace
+                     | '[' -> find_semi (j + 1) paren (bracket + 1) brace
+                     | ']' -> find_semi (j + 1) paren (bracket - 1) brace
+                     | '{' -> find_semi (j + 1) paren bracket (brace + 1)
+                     | '}' -> find_semi (j + 1) paren bracket (brace - 1)
+                     | ';' when paren = 0 && bracket = 0 && brace = 0 ->
+                         Some j
+                     | _ -> find_semi (j + 1) paren bracket brace
+                 in
+                 match find_semi (i + 1) 0 0 0 with
+                 | Some semi ->
+                     let len_start = skip_ws_from (semi + 1) in
+                     let len_end =
+                       let rec back k =
+                         if
+                           k > len_start
+                           && (s.[k - 1] = ' ' || s.[k - 1] = '\t'
+                               || s.[k - 1] = '\n')
+                         then back (k - 1)
+                         else k
+                       in
+                       back close
+                     in
+                     let len_text =
+                       trim
+                         (String.sub cleaned len_start
+                            (len_end - len_start))
+                     in
+                     let plain_literal =
+                       len_text <> ""
+                       && String.for_all
+                            (fun c ->
+                               (c >= '0' && c <= '9') || c = '_')
+                            len_text
+                     in
+                     if len_text <> "" && not plain_literal then begin
+                       let sentinel = next_sentinel () in
+                       Hashtbl.replace reg.R2r_print.array_len_expr
+                         sentinel len_text;
+                       add "array length const expression" len_start
+                         len_end
+                         (string_of_int sentinel
+                          ^ newlines_between len_start len_end)
+                     end
+                 | None -> ()
+               end
+           | None -> ());
+          scan_array_len (i + 1)
+        end else scan_array_len (i + 1)
+      end
+    in
+    scan_array_len 0;
+    (* 21. [Box<dyn A + B>] / [&dyn A + Send] /
+       [&(dyn Error + 'static)] / [dyn Fn(..) -> T + Send]:
+       the parser takes a single dyn trait; a multi-bound
+       (or Fn-shaped / associated-binding) dyn type becomes
+       a placeholder type with the verbatim text (+ Drop)
+       registered for the printer *)
+    let dyn_counter = ref 0 in
+    let capture_trait_shape j =
+      (* path [<args>] / [(args) [-> ret]] starting at [j];
+         returns end position *)
+      let rec path p =
+        let _, stop = word_at p in
+        if stop + 1 < n && String.sub s stop 2 = "::" then
+          path (skip_ws_from (stop + 2))
+        else stop
+      in
+      let p = path j in
+      let p = skip_ws_from p in
+      if p < n && s.[p] = '<' then
+        match balanced_angle s p with
+        | Some e -> e
+        | None -> p
+      else if p < n && s.[p] = '(' then
+        match paren_match s p with
+        | Some close ->
+            let after = skip_ws_from (close + 1) in
+            if after + 1 < n && String.sub s after 2 = "->" then begin
+              let rec scan_ret k depth =
+                if k >= n then k
+                else
+                  match s.[k] with
+                  | '(' | '[' | '<' -> scan_ret (k + 1) (depth + 1)
+                  | ')' | ']' ->
+                      if depth = 0 then k
+                      else scan_ret (k + 1) (depth - 1)
+                  | '>' ->
+                      if k > 0 && s.[k - 1] = '-' then
+                        scan_ret (k + 1) depth
+                      else if depth = 0 then k
+                      else scan_ret (k + 1) (depth - 1)
+                  | ',' | '+' | '{' | ';' | '=' | '|' when depth = 0 -> k
+                  | _ -> scan_ret (k + 1) depth
+              in
+              scan_ret (after + 2) 0
+            end else close + 1
+        | None -> p
+      else p
+    in
+    let rec scan_dyn i =
+      if i < n then begin
+        if is_word_start i && fst (word_at i) = "dyn" then begin
+          let _, dyn_stop = word_at i in
+          let trait_start = skip_ws_from dyn_stop in
+          let first_end = capture_trait_shape trait_start in
+          let rec bounds p count =
+            let q = skip_ws_from p in
+            if q < n && s.[q] = '+' then begin
+              let r = skip_ws_from (q + 1) in
+              if r < n && s.[r] = '\'' then begin
+                let _, stop = ident_at s (r + 1) in
+                bounds stop (count + 1)
+              end else if r < n && s.[r] = '?' then
+                bounds (capture_trait_shape (r + 1)) (count + 1)
+              else bounds (capture_trait_shape r) (count + 1)
+            end else (p, count)
+          in
+          let stop, bound_count = bounds first_end 0 in
+          let text = trim (String.sub cleaned i (stop - i)) in
+          let needs_placeholder =
+            bound_count > 0
+            || contains_sub text "("
+            || contains_sub text "="
+          in
+          if needs_placeholder && first_end > trait_start then begin
+            incr dyn_counter;
+            let placeholder =
+              Printf.sprintf "__R2rImplTraitDyn%d" !dyn_counter
+            in
+            Hashtbl.replace reg.R2r_print.impl_trait_types
+              placeholder (impl_trait_drop text);
+            add "dyn multi-bound type" i stop placeholder
+          end;
+          scan_dyn stop
+        end else scan_dyn (i + 1)
+      end
+    in
+    scan_dyn 0;
+    (* 22. const generic type arguments ([Fbm3Batch<4>],
+       [Fbm2Table<3, 65536>], [Slow<N>]): placeholder type
+       per const argument in type position, printer
+       restores (same registry as const turbofish) *)
+    let rec scan_const_type_arg i =
+      if i < n then begin
+        if is_word_start i then begin
+          let word, stop = word_at i in
+          if
+            word <> "" && word.[0] >= 'A' && word.[0] <= 'Z'
+            && stop < n && s.[stop] = '<'
+            && not (stop + 1 < n && s.[stop + 1] = '<')
+          then begin
+            match balanced_angle s stop with
+            | Some e ->
+                let inner = String.sub s (stop + 1) (e - stop - 2) in
+                List.iter
+                  (fun (a, b) ->
+                     let text = String.sub cleaned a (b - a) in
+                     if is_const_arg text then begin
+                       let lead = skip_ws_from a in
+                       let trail =
+                         let rec back k =
+                           if
+                             k > lead
+                             && (s.[k - 1] = ' ' || s.[k - 1] = '\t')
+                           then back (k - 1)
+                           else k
+                         in
+                         back b
+                       in
+                       add "const generic type argument" lead trail
+                         (const_placeholder text)
+                     end)
+                  (split_args_with_offsets inner (stop + 1));
+                scan_const_type_arg (stop + 1)
+            | None -> scan_const_type_arg stop
+          end else scan_const_type_arg stop
+        end else scan_const_type_arg (i + 1)
+      end
+    in
+    scan_const_type_arg 0;
     (* apply edits right-to-left; overlapping edits keep the
        outermost span (e.g. an Ok::<_, E> turbofish rewrite
        contains a type-[_] placeholder edit) *)
@@ -3781,7 +4066,7 @@ let prescan ~filename ?(verbatim_consts = []) src =
       sorted;
     Hashtbl.iter
       (fun kind (count, first_line) ->
-         note "%s:%d: %s x%d (batch 5/6 mapping; first occurrence here)"
+         note "%s:%d: %s x%d (batch 5-7 mapping; first occurrence here)"
            filename first_line kind count)
       counts;
     !result

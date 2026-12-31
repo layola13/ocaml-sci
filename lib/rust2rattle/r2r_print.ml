@@ -131,6 +131,12 @@ type registry = {
      inference, so the pre-scan registers and deletes it
      and the printer re-emits it *)
   closure_ret_lines : (int, string list ref) Hashtbl.t;
+  (* array length expression sentinels (batch 7): a length
+     the parser cannot const-evaluate ([0; 3 * BLOCK],
+     [[u32; N]], [f64; DEGREE + 1]) is rewritten to a
+     sentinel literal near the parser limit and the
+     printer restores the written expression *)
+  array_len_expr : (int, string) Hashtbl.t;
 }
 
 let make_registry () =
@@ -169,7 +175,8 @@ let make_registry () =
     turbo_ctor_lines = Hashtbl.create 8;
     tuple_lit_lines = Hashtbl.create 16;
     const_turbo = Hashtbl.create 16;
-    closure_ret_lines = Hashtbl.create 8 }
+    closure_ret_lines = Hashtbl.create 8;
+    array_len_expr = Hashtbl.create 16 }
 
 (* enum variant shapes from the program being printed:
    (enum, variant) -> is_struct_variant.  The AST pattern node
@@ -216,7 +223,16 @@ let rec dyn_ty_str span = function
 and ty_str span = function
   | Prim p -> prim_name p
   | Raw_ptr -> "*mut u8"
-  | Array_ty (elem, n) -> Printf.sprintf "[%s; %d]" (ty_str span elem) n
+  | Array_ty (elem, n) ->
+      let len =
+        match !current_registry with
+        | Some reg ->
+            (match Hashtbl.find_opt reg.array_len_expr n with
+             | Some expr -> expr
+             | None -> string_of_int n)
+        | None -> string_of_int n
+      in
+      Printf.sprintf "[%s; %s]" (ty_str span elem) len
   | Struct_ty name | Enum_ty name | Ty_var name ->
       (* the AST keeps only the last path segment of a type;
          [fmt::Arguments] (format_args! parameter type) has
@@ -615,7 +631,13 @@ let rec expr_str ind prec (e : expr) : string =
          | _ -> "")
   | String_lit s -> escape_string s
   | Bool_lit b -> if b then "true" else "false"
-  | Ident name -> name
+  | Ident name ->
+      (match !current_registry with
+       | Some reg ->
+           (match Hashtbl.find_opt reg.const_turbo name with
+            | Some text -> text
+            | None -> name)
+       | None -> name)
   | Call ("__r2r_none_str", []) -> "None::<&str>"
   | Call ("__r2r_turbo_none", []) ->
       (match !current_registry with
@@ -719,7 +741,15 @@ let rec expr_str ind prec (e : expr) : string =
         Printf.sprintf "[%s]"
           (String.concat ", " (List.map (expr_str ind 0) elems))
   | Array_repeat (v, n) ->
-      Printf.sprintf "[%s; %d]" (expr_str ind 0 v) n
+      let len =
+        match !current_registry with
+        | Some reg ->
+            (match Hashtbl.find_opt reg.array_len_expr n with
+             | Some expr -> expr
+             | None -> string_of_int n)
+        | None -> string_of_int n
+      in
+      Printf.sprintf "[%s; %s]" (expr_str ind 0 v) len
   | Index (target, idx) ->
       let tuple_field =
         match idx.edesc with

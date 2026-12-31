@@ -1,4 +1,4 @@
-# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明 + 批5 首墙/rayon + 批6 泛型/let/闭包/复合赋值，2026-12-31）
+# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明 + 批5 首墙/rayon + 批6 泛型/let/闭包/复合赋值 + 批7 自引用use/数组长度/Box<dyn多界>/const泛型，2026-12-31）
 
 Rust 源码 → Rattle `.rt` 源码转换器。设计见
 `docs/rust2rattle-design.md`（OCaml 实现，复用 `lib/sla`
@@ -132,6 +132,22 @@ dune build lib/rust2rattle/rust2rattle.exe
    剥引用层；赋值作闭包体/match 臂表达式
    （`|v| *v /= scale`、`=> f *= f`、`|c| c.z = 0.0`）
    包块改语句形。
+   **自引用 use（批7）**：bin 侧 `use symplect3d::render::Scene;`
+   与路径 `symplect3d::gpu::Gpu` 的 crate 名映射为模块
+   路径根 `crate::`（转换产物为单 crate）。
+   **数组长度 const（批7）**：`[0; 3 * BLOCK]`/
+   `[[u32; N]]`/`[f64; DEGREE + 1]`/`[points; OCTAVES]`
+   长度表达式/跨模块 const/const 泛型改哨兵字面量
+   （8192 向下，避开源码已有长度），打印恢复表达式；
+   `vec![x; n]` 保留表达式（parser 脱糖 resize 循环）。
+   **Box<dyn 多界>（批7）**：`Box<dyn T + Send>`/
+   `Box<dyn T + 'a>`/`&(dyn Error + 'static)`/
+   `&dyn Fn(..) -> T` 占位类型回收（verbatim + Drop
+   重发）；`impl Into<String>` 等带泛型实参的
+   impl Trait 同占位。
+   **const 泛型类型实参（批7）**：`Batch<4>`/
+   `Table<3, 65536>`/`Slow<N>` 类型位 const 实参占位
+   回收（与批6 const turbofish 同登记）。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -182,34 +198,32 @@ derive 登记 + type alias + const。批2：20 cfg 求值/属性
 批5：26 数值后缀/select、27 usize/isize 类型位
 （wall 转正）、28 type _/闭包/模式 `..`、29 const
 原文/inline mod、30 rayon 串行面。批6：31 泛型/关联调用/let 模式/
-闭包参数模式/复合赋值表达式。探针 20/20 +
-负探针 7/7（2026-12-31）。
+闭包参数模式/复合赋值表达式。批7：32 自引用 use/
+数组长度/Box<dyn 多界>/const 泛型类型实参。
+探针 21/21 + 负探针 7/7（2026-12-31）。
 
 ## 已知差距（symplect3d 首墙普查，2026-12-31）
 
 顶层 `src/*.rs` 51 文件逐个转换：首批 1/51，批2 后
 5/51、9/70，批3/4 后 5/51、10/70，批5 后 14/51、
-20/70，**批6 后 27/51、33/70**（新增 backend/caustics/
-denoise/drip/gait/motion/path/rigid/rope/shore/slug/
-soft_tissue/surface + balloon 回归修复）。每文件只记
-第一堵墙；批6 清掉的类：`Formatter<'_>`、Fn 界糖、
-impl where、闭包返回类型、const turbofish、关联
-turbofish 打印编码、qualified path、无 else 可反驳
-let、let-else panic、or 模式、`|&&s|`/`|&[a, b]|`
-闭包参数、赋值表达式。
+20/70，批6 后 27/51、33/70，**批7 后 30/51、36/70**
+（新增 color/field/subsurface，envmap/main/proof
+越过自引用 use 与 impl Into 墙）。每文件只记第一堵
+墙；批7 清掉的类：`symplect3d::` 自引用 use/路径、
+数组长度 const 表达式/跨模块 const、`Box<dyn .. + ..>`
+多界、const 泛型类型实参、`impl Into<String>`。
 
-剩余首墙（37 文件，按类）：嵌套 fn 项（cloth/
+剩余首墙（34 文件，按类）：嵌套 fn 项（cloth/
 layered/bsdf/yarn 4）、fn 内 static（foam/tables/
-clouds 3）、数组长度 const 表达式/const 泛型
-（contact/color/leaf/math/subsurface 5）、const 泛型
-类型实参（field/snow_shore 2）、`symplect3d::`
-自引用 use（3）、`Box<dyn .. + ..>` 多界（render/
-envmap 2）、match 或/结构体模式（output/mesh 2）、
-元组赋值解构语句（bvh）、union（post）、const 块
-表达式（sunset）、fn 类型字段（asmr）、字符串转义
-（fluid）、其余各 1（audio 块尾、heightmap 赋值形、
-json `??`、sea 结构体表达式、shishi const 求值、
-portable 内联 mod 闭包数组参数）+ 排除面
+clouds 3）、fn 类型字段/参数（asmr/bsdf）、match
+或/结构体/引用模式（output/mesh/render 3）、元组
+赋值解构语句（bvh）、union（post）、const 块表达式
+（sunset/math/snow_shore 3）、字符串转义（fluid/
+proof 2）、其余各 1（audio 块尾、contact `&&` 类型、
+envmap `?.`、film `self` 类型、heightmap 赋值形、
+leaf turbofish 形、machine 未知宏、main 路径形、
+portable 内联 mod 闭包数组参数、json `??`、sea
+结构体表达式、shishi const 求值）+ 排除面
 （pollster/wgpu、include_str/bytes、test 文件）。
 类型面残差：char→u32；元组字面量登记是启发式
 （字段值位 `x: (1, 2)` 不登记）；模式重命名 binder
