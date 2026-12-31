@@ -7314,6 +7314,9 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
                    qualifier [a::b::Type] keeps its last
                    segment. *)
                 match slabob_prim_of_name tname with
+                | Some Sa_types.U32 when tname = "char" && mname = "from_u32" ->
+                    (* Preserve the written Option<char> payload identity. *)
+                    tname
                 | Some t
                   when not (Hashtbl.mem ctx.methods (tname, mname)) ->
                     Sa_types.prim_type_name t

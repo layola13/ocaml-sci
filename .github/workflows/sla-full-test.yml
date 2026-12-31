@@ -96,6 +96,8 @@ jobs:
           string_overwrite_alias string_overwrite_rhs_effect string_overwrite_view_reject
           char_match_piece char_match_piece_native scoped_tail_identity scoped_tail_identity_compat
           scoped_tail_borrow_reject scoped_tail_borrow_reject_compat scoped_tail_dyn_escape
+          char_option_dispatch char_option_native_gate char_option_identity char_option_identity_compat
+          char_option_map_scope char_option_map_scope_compat
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

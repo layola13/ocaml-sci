@@ -42,10 +42,11 @@ let rc_kind_name = function Rc -> "Rc" | Arc -> "Arc" | Weak -> "Weak"
    the codepoint).  Keys are the written (function,
    parameter) and (struct, field) names; lowering matches
    module-mangled / instantiated names by affix. *)
-let char_param_names : (string * string, unit) Hashtbl.t =
+(* Zero is a scalar char; each extra level is an Option wrapper. *)
+let char_param_names : (string * string, int) Hashtbl.t =
   Hashtbl.create 16
 
-let char_field_names : (string * string, unit) Hashtbl.t =
+let char_field_names : (string * string, int) Hashtbl.t =
   Hashtbl.create 16
 
 (* Physical spans distinguish equal offsets in different modules. *)
@@ -58,6 +59,19 @@ let char_cast_spans = Char_cast_spans.create 32
 let register_char_cast span = Char_cast_spans.replace char_cast_spans span ()
 let is_char_cast span = Char_cast_spans.mem char_cast_spans span
 
+let char_binding_depths : int option Char_cast_spans.t = Char_cast_spans.create 16
+let register_char_binding span depth =
+  Char_cast_spans.replace char_binding_depths span depth
+let char_binding_depth span = Char_cast_spans.find_opt char_binding_depths span
+
+(* Declaration spans stay stable through module renaming/monomorphization;
+   unlike a bare method name, they cannot confuse different impls. *)
+let char_return_depths : int option Char_cast_spans.t = Char_cast_spans.create 16
+let register_char_return span depth = Char_cast_spans.replace char_return_depths span depth
+let char_return_depth span = match Char_cast_spans.find_opt char_return_depths span with
+  | Some depth -> depth
+  | None -> None
+
 let char_name_matches written actual =
   written = actual
   || (String.length actual > String.length written + 1
@@ -68,17 +82,18 @@ let char_name_matches written actual =
                (String.length written + 1)
              = "_" ^ written))
 
-let is_char_param fname pname =
+let char_param_depth fname pname =
   Hashtbl.fold
-    (fun (f, p) () acc ->
-       acc || (p = pname && char_name_matches f fname))
-    char_param_names false
+    (fun (f, p) depth acc ->
+       if p = pname && char_name_matches f fname then Some depth else acc)
+    char_param_names None
 
-let is_char_field sname field =
+let char_field_depth sname field =
   Hashtbl.fold
-    (fun (s, f) () acc ->
-       acc || (f = field && char_name_matches s sname))
-    char_field_names false
+    (fun (s, f) depth acc ->
+       if f = field && char_name_matches s sname then Some depth else acc)
+    char_field_names None
+
 
 type ty =
   | Prim of Sa_types.prim_type

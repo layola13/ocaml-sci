@@ -1,0 +1,26 @@
+@rattle_compat;
+trait Tag { fn tag(self) -> i32; }
+impl Tag for char { fn tag(self) -> i32 { 1 } }
+impl Tag for u32 { fn tag(self) -> i32 { 2 } }
+fn main() -> i32 {
+    if char::from_u32(233).unwrap_or('_').tag() != 1 { return 1; }
+    let o = char::from_u32(233);
+    let alias = o;
+    if alias.unwrap().tag() != 1 { return 2; }
+    let c = o.expect("char");
+    if c.tag() != 1 || (c as u32).tag() != 2 { return 3; }
+    if !str_eq(format!("{}", o.unwrap_or('_')), "é") { return 4; }
+    if !str_eq(format!("{}", char::from_u32(0x1f600).unwrap_or('_')), "😀") { return 5; }
+    if Some(65u32).unwrap_or('_').tag() != 2 { return 6; }
+    if !str_eq(format!("{}", Some(65u32).unwrap_or('_')), "65") { return 7; }
+    if o.map(|c| c as u32).unwrap_or(0u32).tag() != 2 { return 8; }
+    if o.map(|c| c.to_ascii_uppercase()).unwrap_or('_').tag() != 1 { return 9; }
+    if o.and_then(|c| Some(c)).unwrap_or('_').tag() != 1 { return 10; }
+    if !o.is_some_and(|c| c.tag() == 1) { return 11; }
+    if o.filter(|c| c.tag() == 1).unwrap().tag() != 1 { return 13; }
+    let c = 65u32;
+    let empty: Option<char> = None;
+    if !str_eq(empty.map_or(format!("{}", c), |c| format!("{}", c)), "65") { return 14; }
+    if c.tag() != 2 { return 15; }
+    42
+}
