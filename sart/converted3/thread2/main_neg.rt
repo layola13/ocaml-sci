@@ -1,0 +1,26 @@
+// Negative probe: v128 op must hit emit_error (panic, nonzero exit),
+// same arm as OCaml. PROBE_CASE=missing selects missing-operand error.
+mod sa_types;
+mod syntax;
+mod emit_fnctx;
+mod emit_op;
+use std::collections::HashMap;
+use sa_types::*;
+use syntax::*;
+use emit_fnctx::*;
+use emit_op::*;
+fn main() -> u8 {
+    let mut sa = slot_alloc_new(4);
+    alloc_slot(&mut sa, "a"); alloc_slot(&mut sa, "d"); assign_slots(&mut sa);
+    let fsig = FuncSig { fid: 0, fname: String::from("foo"), params: Vec::new(),
+        fkind: FuncKind::Normal, return_cap: None, return_ty: PrimType::Void,
+        return_nominal: None, return_fallible: false, fails_declared: None,
+        entry: 0, is_variadic: false, ignored: false, should_panic: false };
+    let mut ctx = make_ctx(fsig, sa.reg_info, HashMap::new(), Vec::new(), HashMap::new());
+    let a = Value::Reg(String::from("a"));
+    match std::env::var("PROBE_CASE") {
+        Ok(v) if v == "missing" => emit_op(&mut ctx, "d", OpKind::Op_add, &a, None, None, None),
+        _ => emit_op(&mut ctx, "d", OpKind::Op_add_v128, &a, Some(&a), None, None),
+    }
+    42
+}

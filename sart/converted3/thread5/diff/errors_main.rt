@@ -1,0 +1,64 @@
+use obj_encode::*;
+fn main() -> u8 {
+    match encode_string_classified(".text\nadd rax, 5000000000\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nlock mov rax, rbx\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nmov ah, r8b\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".section .bss\nmov rax, rbx\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nadd [rax], 1\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nrep add rax, rbx\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nshl rax, rcx\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nfoo:\nret\nfoo:\nret\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nfrobnicate rax\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nmovzx eax, edx\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\npush 5000000000\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nfild st(1)\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\nmov qword ptr [rax], 5000000000\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\ntest xmm0, xmm0\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    match encode_string_classified(".text\njmp .Lmissing\n") {
+        Ok(_) => println!("OK"),
+        Err(rj) => println!("{}|{}|{}", rj.rj_stage, rj.rj_bucket, rj.rj_why),
+    }
+    42
+}

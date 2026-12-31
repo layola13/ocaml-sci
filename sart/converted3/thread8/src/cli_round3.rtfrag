@@ -1,0 +1,1054 @@
+// ===== round3 thread8: cache (660-1021) + emit-runtime (1579-1745,
+// 2207-2280) + do_test (3459-3525), bin/main.ml =====
+// Default immutable; let mut only for counters/accumulators/threading.
+// Deviations, loud: dependency_manifest below is a closure subset of
+// Flattener.dependency_manifest (collect_file/flatten are flattener
+// thread): same seen/sidecar/@import/INCLUDE rules and sorted deps,
+// but root_lines is only retained as a presence flag + line count and
+// contents are not threaded into the STUB compile::load_path, so a
+// miss re-reads. Any resolution/parse failure returns None here where
+// source raises and cache_key catches -> bypass, same net effect.
+// Digest.string is MD5: implemented below, vector-probed.
+
+pub fn str_set_contains(xs: &Vec<String>, x: &str) -> bool {
+    let mut i: usize = 0;
+    while i < xs.len() { if xs[i] == x { return true; } i += 1; }
+    false
+}
+pub fn sort_uniq_strs(xs: &Vec<String>) -> Vec<String> {
+    let mut out = xs.clone();
+    out.sort();
+    out.dedup();
+    out
+}
+pub fn join_strs(xs: &Vec<String>, sep: &str) -> String {
+    let mut s = String::new();
+    let mut i: usize = 0;
+    while i < xs.len() {
+        if i > 0 { s.push_str(sep); }
+        s.push_str(&xs[i]);
+        i += 1; }
+    s
+}
+pub fn out_path(opts: &Vec<String>, flags: &Vec<String>, path: &str)
+    -> String {
+    match opt_value(opts, "out-dir") {
+        Some(dir) => concat_path(&dir,
+            &basename(&replace_extension(path, out_extension(flags)))),
+        None => replace_extension(path, out_extension(flags)) }
+}
+
+// ---- MD5 (OCaml Digest.string / Digest.to_hex) ----
+pub fn md5_hex(data: &[u8]) -> String {
+    let k: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
+        0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+        0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+        0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+        0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+        0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
+        0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+        0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391];
+    let sh: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21];
+    let mut msg: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < data.len() { msg.push(data[i]); i += 1; }
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 { msg.push(0); }
+    let mut j: usize = 0;
+    while j < 8 {
+        msg.push(((bit_len >> (j as u32 * 8)) & 0xff) as u8);
+        j += 1; }
+    let mut a0: u32 = 0x67452301;
+    let mut b0: u32 = 0xefcdab89;
+    let mut c0: u32 = 0x98badcfe;
+    let mut d0: u32 = 0x10325476;
+    let mut chunk: usize = 0;
+    while chunk < msg.len() {
+        let mut m: [u32; 16] = [0; 16];
+        let mut w: usize = 0;
+        while w < 16 {
+            let o = chunk + w * 4;
+            m[w] = (msg[o] as u32) | ((msg[o + 1] as u32) << 8)
+                | ((msg[o + 2] as u32) << 16)
+                | ((msg[o + 3] as u32) << 24);
+            w += 1; }
+        let mut a = a0;
+        let mut b = b0;
+        let mut c = c0;
+        let mut d = d0;
+        let mut t: usize = 0;
+        while t < 64 {
+            let (f, g) = if t < 16 {
+                ((b & c) | (!b & d), t)
+            } else if t < 32 {
+                ((d & b) | (!d & c), (5 * t + 1) % 16)
+            } else if t < 48 {
+                (b ^ c ^ d, (3 * t + 5) % 16)
+            } else {
+                (c ^ (b | !d), (7 * t) % 16)
+            };
+            let tmp = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(
+                a.wrapping_add(f).wrapping_add(k[t]).wrapping_add(m[g])
+                    .rotate_left(sh[t]));
+            a = tmp;
+            t += 1; }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+        chunk += 64; }
+    let words: [u32; 4] = [a0, b0, c0, d0];
+    let mut out = String::new();
+    let mut wi: usize = 0;
+    while wi < 4 {
+        let mut bi: u32 = 0;
+        while bi < 4 {
+            out.push_str(&format!("{:02x}",
+                (words[wi] >> (bi * 8)) & 0xff));
+            bi += 1; }
+        wi += 1; }
+    out
+}
+
+// ---- Flattener closure subset (normalize/resolve/manifest) ----
+pub mod flattener {
+    pub fn dirname(path: &str) -> String {
+        match path.rfind('/') {
+            None => String::from("."),
+            Some(0) => String::from("/"),
+            Some(i) => String::from(&path[..i]) }
+    }
+    pub fn cwd() -> String {
+        match std::env::current_dir() {
+            Ok(p) => p.display().to_string(),
+            Err(_) => String::from(".") }
+    }
+    // Lexical normalization, transcribed: absolute against cwd, fold
+    // "." / ".." without touching the filesystem.
+    pub fn normalize_path(path: &str) -> String {
+        let absolute = if path.starts_with("/") {
+            String::from(path)
+        } else { super::concat_path(&cwd(), path) };
+        let mut stack: Vec<String> = Vec::new();
+        for part in absolute.split('/') {
+            if part == "" || part == "." {}
+            else if part == ".." { let _ = stack.pop(); }
+            else { stack.push(String::from(part)); } }
+        format!("/{}", super::join_strs(&stack, "/"))
+    }
+    pub fn env_list(name: &str) -> Vec<String> {
+        match std::env::var(name) {
+            Err(_) => Vec::new(),
+            Ok(v) => {
+                let mut out: Vec<String> = Vec::new();
+                for s in v.split(':') {
+                    if s != "" { out.push(String::from(s)); } }
+                out } }
+    }
+    fn has_known_ext(p: &str) -> bool {
+        p.ends_with(".sa") || p.ends_with(".sal")
+            || p.ends_with(".sai") || p.ends_with(".sla")
+    }
+    fn probe_ext(cand: &str) -> String {
+        if has_known_ext(cand) { String::from(cand) }
+        else if std::path::Path::new(&format!("{}.sa", cand)).exists() {
+            format!("{}.sa", cand) }
+        else if std::path::Path::new(&format!("{}.sal", cand)).exists() {
+            format!("{}.sal", cand) }
+        else if std::path::Path::new(&format!("{}.sai", cand)).exists() {
+            format!("{}.sai", cand) }
+        else { String::from(cand) }
+    }
+    fn find_with_stripping(base: &str, initial: &str) -> Option<String> {
+        let mut cur = String::from(initial);
+        loop {
+            let joined = if cur.starts_with("/") { cur.clone() }
+                else { super::concat_path(base, &cur) };
+            let cand = probe_ext(&joined);
+            if std::path::Path::new(&cand).exists() {
+                return Some(cand); }
+            match cur.find('/') {
+                Some(i) => { cur = String::from(&cur[i + 1..]); },
+                None => return None } }
+    }
+    fn dedup(xs: &Vec<String>) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < xs.len() {
+            if !super::str_set_contains(&out, &xs[i]) {
+                out.push(xs[i].clone()); }
+            i += 1; }
+        out
+    }
+    // resolve_import_uncached with extra_paths = [] (cache_key path).
+    // None = source Import_resolution_failed trap -> cache bypass.
+    pub fn resolve_import(from_file: &str, path: &str) -> Option<String> {
+        let sa_path = env_list("SA_PATH");
+        let sa_std = env_list("SA_STD_PATH");
+        let mut bases0: Vec<String> = Vec::new();
+        bases0.push(dirname(from_file));
+        bases0.push(cwd());
+        let mut i: usize = 0;
+        while i < sa_path.len() { bases0.push(sa_path[i].clone()); i += 1; }
+        i = 0;
+        while i < sa_std.len() { bases0.push(sa_std[i].clone()); i += 1; }
+        let bases = dedup(&bases0);
+        let mut std0: Vec<String> = Vec::new();
+        std0.push(cwd());
+        i = 0;
+        while i < sa_std.len() { std0.push(sa_std[i].clone()); i += 1; }
+        let std_bases = dedup(&std0);
+        let stripped = if path.starts_with("sa_std/") {
+            Some(String::from(&path[7..]))
+        } else { None };
+        i = 0;
+        while i < bases.len() {
+            match find_with_stripping(&bases[i], path) {
+                Some(c) => return Some(normalize_path(&c)),
+                None => {} }
+            i += 1; }
+        i = 0;
+        while i < std_bases.len() {
+            match find_with_stripping(&std_bases[i], path) {
+                Some(c) => return Some(normalize_path(&c)),
+                None => {} }
+            match &stripped {
+                Some(r) => {
+                    let b = super::concat_path(&std_bases[i], "sa_std");
+                    match find_with_stripping(&b, r) {
+                        Some(c) => return Some(normalize_path(&c)),
+                        None => {} } },
+                None => {} }
+            i += 1; }
+        // Last resort: one-level sibling search under std roots' parents.
+        let mut roots0: Vec<String> = Vec::new();
+        i = 0;
+        while i < sa_std.len() { roots0.push(sa_std[i].clone()); i += 1; }
+        i = 0;
+        while i < sa_path.len() { roots0.push(sa_path[i].clone()); i += 1; }
+        let roots = dedup(&roots0);
+        i = 0;
+        while i < roots.len() {
+            let parent = dirname(&roots[i]);
+            match find_with_stripping(&parent, path) {
+                Some(c) => return Some(normalize_path(&c)),
+                None => {} }
+            match std::fs::read_dir(&parent) {
+                Ok(it) => {
+                    for entry in it {
+                        match entry {
+                            Ok(en) => {
+                                let d = super::concat_path(&parent,
+                                    &en.file_name().to_string_lossy()
+                                        .to_string());
+                                if std::path::Path::new(&d).is_dir() {
+                                    match find_with_stripping(&d, path) {
+                                        Some(c) =>
+                                            return Some(normalize_path(&c)),
+                                        None => {} } } },
+                            Err(_) => {} } } },
+                Err(_) => {} }
+            i += 1; }
+        None
+    }
+    pub fn is_import_line(text: &str) -> bool {
+        let t = text.trim_start();
+        if !t.starts_with("@import") { return false; }
+        if t.len() == 7 { return true; }
+        let c = t.as_bytes()[7];
+        c == b' ' || c == b'\t' || c == b'"' || c == b'\r'
+    }
+    pub fn parse_import_path(text: &str) -> Option<String> {
+        let t = super::util::strip_comment_trim(text);
+        if t.len() < 7 { return None; }
+        let rest = t[7..].trim();
+        if !rest.starts_with("\"") { return None; }
+        let b = rest.as_bytes();
+        let mut i: usize = 1;
+        let mut esc = false;
+        let mut endq: Option<usize> = None;
+        while i < b.len() {
+            if esc { esc = false; }
+            else if b[i] == b'\\' { esc = true; }
+            else if b[i] == b'"' { endq = Some(i); break; }
+            i += 1; }
+        match endq {
+            None => None,
+            Some(e) => {
+                let trailing = rest[e + 1..].trim();
+                if trailing != "" && !trailing.starts_with("//") {
+                    return None; }
+                Some(String::from(&rest[1..e])) } }
+    }
+    fn stem_of(path: &str) -> String {
+        if path.len() > 3 && path.ends_with(".sa") {
+            String::from(&path[..path.len() - 3])
+        } else { String::from(path) }
+    }
+    // Closure state threaded explicitly (no globals).
+    #[derive(Clone, Drop)]
+    pub struct Manifest {
+        pub deps: Vec<(String, Option<String>)>,
+        pub root_line_count: i64,
+    }
+    #[derive(Drop)]
+    struct Collect {
+        seen: Vec<String>,
+        visiting: Vec<String>,
+        contents: Vec<(String, String)>,
+        root_lines: i64,
+        failed: bool,
+    }
+    fn content_of(st: &Collect, canon: &str) -> Option<String> {
+        let mut i: usize = 0;
+        while i < st.contents.len() {
+            if st.contents[i].0 == canon {
+                return Some(st.contents[i].1.clone()); }
+            i += 1; }
+        None
+    }
+    fn collect_into(st: &mut Collect, sidecar: bool, orig: &str,
+                    canon: &str) {
+        if st.failed { return; }
+        if super::str_set_contains(&st.seen, canon) { return; }
+        if super::str_set_contains(&st.visiting, canon) {
+            st.failed = true; return; } // import cycle -> bypass
+        st.visiting.push(String::from(canon));
+        if !sidecar && orig.ends_with(".sa") {
+            let exts: [&str; 2] = [".sai", ".sal"];
+            let mut e: usize = 0;
+            while e < 2 {
+                let sib = format!("{}{}", stem_of(canon), exts[e]);
+                if std::path::Path::new(&sib).exists() {
+                    collect_into(st, true, &sib.clone(), &sib.clone()); }
+                e += 1; } }
+        let content = match content_of(st, canon) {
+            Some(c) => c,
+            None => match std::fs::read_to_string(canon) {
+                Ok(c) => {
+                    st.contents.push((String::from(canon), c.clone()));
+                    c },
+                Err(_) => { st.failed = true; String::new() } } };
+        if !st.failed {
+            for line in content.lines() {
+                if is_import_line(line) {
+                    match parse_import_path(line) {
+                        Some(p) => match resolve_import(canon, &p) {
+                            Some(resolved) => collect_into(
+                                st, false, &resolved.clone(),
+                                &resolved.clone()),
+                            None => { st.failed = true; } },
+                        None => { st.failed = true; } }
+                } else { st.root_lines += 1; }
+                if st.failed { break; } } }
+        // remove from visiting
+        let mut kept: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < st.visiting.len() {
+            if st.visiting[i] != canon {
+                kept.push(st.visiting[i].clone()); }
+            i += 1; }
+        st.visiting = kept;
+        if !super::str_set_contains(&st.seen, canon) {
+            st.seen.push(String::from(canon)); }
+    }
+    fn resolve_include(from_file: &str, raw: &str) -> String {
+        let first = if raw.starts_with("/") { String::from(raw) }
+            else { super::concat_path(&dirname(from_file), raw) };
+        if std::path::Path::new(&first).exists() { return first; }
+        let mut dir = dirname(from_file);
+        let mut depth: i64 = 8;
+        loop {
+            let cand = super::concat_path(&dir, raw);
+            if std::path::Path::new(&cand).exists() { return cand; }
+            if depth <= 0 { return first; }
+            let parent = dirname(&dir);
+            if parent == dir { return first; }
+            dir = parent;
+            depth -= 1; }
+    }
+    // dependency_manifest subset: collect closure, then INCLUDE scan
+    // over seen files (macro-body INCLUDE / non-literal path fails ->
+    // bypass, as source failwith). Deps sorted, scanned content kept,
+    // INCLUDE_STR!/BYTES! targets content None.
+    pub fn dependency_manifest(path: &str) -> Option<Manifest> {
+        let mut st = Collect { seen: Vec::new(), visiting: Vec::new(),
+            contents: Vec::new(), root_lines: 0, failed: false };
+        let canon = normalize_path(path);
+        collect_into(&mut st, false, path, &canon);
+        if st.failed { return None; }
+        let mut scanned: Vec<String> = Vec::new();
+        let mut worklist = st.seen.clone();
+        while !worklist.is_empty() {
+            let file = worklist.remove(0);
+            if super::str_set_contains(&scanned, &file) { continue; }
+            scanned.push(file.clone());
+            let content = match content_of(&st, &file) {
+                Some(c) => c,
+                None => match std::fs::read_to_string(&file) {
+                    Ok(c) => {
+                        st.contents.push((file.clone(), c.clone())); c },
+                    Err(_) => return None } };
+            // INCLUDE scan: linear candidate pass over '[' / 'I'.
+            let b = content.as_bytes();
+            let n = b.len();
+            let mut macro_depth: i64 = 0;
+            let mut i: usize = 0;
+            while i < n {
+                let mut next = i;
+                while next < n && b[next] != b'[' && b[next] != b'I' {
+                    next += 1; }
+                if next >= n { break; }
+                let rest = &content[next..];
+                if b[next] == b'[' {
+                    if rest.starts_with("[MACRO]") {
+                        macro_depth += 1; i = next + 7;
+                    } else if rest.starts_with("[END_MACRO]") {
+                        if macro_depth > 0 { macro_depth -= 1; }
+                        i = next + 11;
+                    } else { i = next + 1; }
+                } else {
+                    let (is_sa, adv) = if rest.starts_with("INCLUDE!") {
+                        (true, 8)
+                    } else if rest.starts_with("INCLUDE_STR!") {
+                        (false, 12)
+                    } else if rest.starts_with("INCLUDE_BYTES!") {
+                        (false, 14)
+                    } else { (false, 0) };
+                    if adv == 0 { i = next + 1; continue; }
+                    if macro_depth > 0 { return None; }
+                    let after = &content[next + adv..];
+                    let q = match after.find('"') {
+                        Some(q) => q, None => return None };
+                    let tail = &after[q + 1..];
+                    let e = match tail.find('"') {
+                        Some(e) => e, None => return None };
+                    let raw = &tail[..e];
+                    if raw.contains('%') || raw.contains('\\') {
+                        return None; }
+                    let resolved = normalize_path(
+                        &resolve_include(&file, raw));
+                    if is_sa {
+                        let before = st.seen.len();
+                        collect_into(&mut st, false,
+                                     &resolved.clone(), &resolved.clone());
+                        if st.failed { return None; }
+                        if st.seen.len() > before {
+                            let mut s2: usize = 0;
+                            while s2 < st.seen.len() {
+                                if !super::str_set_contains(
+                                        &scanned, &st.seen[s2]) {
+                                    worklist.push(st.seen[s2].clone()); }
+                                s2 += 1; } }
+                    } else if !str_set_contains_pub(&st.seen, &resolved) {
+                        st.seen.push(resolved); }
+                    i = next + adv; } } }
+        let deps_sorted = {
+            let mut d = st.seen.clone();
+            d.sort();
+            d };
+        let mut deps: Vec<(String, Option<String>)> = Vec::new();
+        let mut i: usize = 0;
+        while i < deps_sorted.len() {
+            let c = content_of(&st, &deps_sorted[i]);
+            deps.push((deps_sorted[i].clone(), c));
+            i += 1; }
+        Some(Manifest { deps: deps, root_line_count: st.root_lines })
+    }
+    fn str_set_contains_pub(xs: &Vec<String>, x: &str) -> bool {
+        super::str_set_contains(xs, x)
+    }
+}
+
+// ---- build_fingerprint + cache_key (660-1021) ----
+pub fn build_fingerprint() -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let exe = match std::env::current_exe() {
+        Ok(p) => p, Err(_) => return None };
+    let st = match std::fs::metadata(&exe) {
+        Ok(m) => m, Err(_) => return None };
+    let mtime = match st.modified() {
+        Ok(t) => match t.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => d.as_secs_f64(), Err(_) => return None },
+        Err(_) => return None };
+    let ctime = st.ctime() as f64 + st.ctime_nsec() as f64 / 1.0e9;
+    Some(format!("{}|exe={}:{:.6}:{:.6}:{}",
+                 compiler_version::version_string(),
+                 st.len(), mtime, ctime, st.ino()))
+}
+
+#[derive(Clone, Drop)]
+pub struct CacheResult {
+    pub key: Option<String>,
+    pub has_contents: bool,
+    pub has_root_lines: bool,
+}
+
+// Strict same-line ENV! <reg>, "PLAIN_KEY" scan, transcribed.
+pub fn cache_env_keys(content: &str) -> Option<Vec<String>> {
+    let b = content.as_bytes();
+    let n = b.len();
+    let mut keys: Vec<String> = Vec::new();
+    let mut ok = true;
+    let is_ident = |c: u8| (c >= b'A' && c <= b'Z')
+        || (c >= b'a' && c <= b'z') || (c >= b'0' && c <= b'9')
+        || c == b'_';
+    let mut i: usize = 0;
+    while i < n {
+        // jump to next 'E' candidate
+        while i < n && b[i] != b'E' { i += 1; }
+        if i + 4 > n { break; }
+        if b[i + 1] == b'N' && b[i + 2] == b'V' && b[i + 3] == b'!' {
+            let mut j = i + 4;
+            while j < n && (b[j] == b' ' || b[j] == b'\t') { j += 1; }
+            let reg_start = j;
+            while j < n && is_ident(b[j]) { j += 1; }
+            while j < n && (b[j] == b' ' || b[j] == b'\t') { j += 1; }
+            if j == reg_start || j >= n || b[j] != b',' {
+                ok = false;
+            } else {
+                j += 1;
+                while j < n && (b[j] == b' ' || b[j] == b'\t') { j += 1; }
+                if j >= n || b[j] != b'"' { ok = false; }
+                else {
+                    let mut e = j + 1;
+                    while e < n && b[e] != b'"' { e += 1; }
+                    if e >= n { ok = false; }
+                    else {
+                        let key = &content[j + 1..e];
+                        let kb = key.as_bytes();
+                        let mut all_ident = !kb.is_empty();
+                        let mut t: usize = 0;
+                        while t < kb.len() {
+                            if !is_ident(kb[t]) { all_ident = false; }
+                            t += 1; }
+                        if all_ident { keys.push(String::from(key)); }
+                        else { ok = false; } } } }
+            i += 4;
+        } else { i += 1; } }
+    if ok { Some(keys) } else { None }
+}
+
+pub fn cache_finish(opts: &Vec<String>, flags: &Vec<String>, dir: &str,
+                    path: &str, parts: &Vec<String>,
+                    keys: &Vec<String>, bypass: bool,
+                    has_contents: bool, has_root_lines: bool)
+    -> CacheResult {
+    if bypass {
+        return CacheResult { key: None, has_contents: has_contents,
+                             has_root_lines: has_root_lines }; }
+    let fingerprint = match build_fingerprint() {
+        Some(f) => f,
+        None => return CacheResult { key: None,
+            has_contents: has_contents,
+            has_root_lines: has_root_lines } };
+    let env = |name: &str| match std::env::var(name) {
+        Ok(v) => v, Err(_) => String::new() };
+    let norm_env_path = |name: &str| {
+        let mut normed: Vec<String> = Vec::new();
+        for s in env(name).split(':') {
+            if s != "" {
+                normed.push(flattener::normalize_path(s)); } }
+        join_strs(&normed, ":") };
+    let env_tag = {
+        let uniq = sort_uniq_strs(keys);
+        let mut segs: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < uniq.len() {
+            let k = &uniq[i];
+            match std::env::var(k) {
+                Ok(v) => segs.push(format!("{}=1:{}:{}", k, v.len(), v)),
+                Err(_) => segs.push(format!("{}=0:", k)) }
+            i += 1; }
+        join_strs(&segs, ",") };
+    let sa_env_tag = {
+        let mut segs: Vec<String> = Vec::new();
+        for (k, v) in std::env::vars() {
+            if k.len() > 3 && k.starts_with("SA_")
+                && k != "SA_PATH" && k != "SA_STD_PATH" {
+                segs.push(format!("{}={}:{}", k, v.len(), v)); } }
+        join_strs(&sort_uniq_strs(&segs), ",") };
+    let switch_names: [&str; 43] = [
+        "SA_ABS32_K", "SA_ALLOC_DIE", "SA_COMDAT_ALL_SLA",
+        "SA_CONST_COMDAT", "SA_CS_FRAME", "SA_CS_MIN_GAIN",
+        "SA_CS_PRESERVE", "SA_CS_PROMOTE", "SA_DEAD",
+        "SA_DTLS_DEBUG", "SA_EPI_STUB", "SA_FRAME_SHRINK",
+        "SA_FRAME_SORT", "SA_FUNCTION_SECTIONS", "SA_IMM32_MOV",
+        "SA_IMM32_ZX", "SA_INLINE_SLA_COPY", "SA_MEMCPY_CALL",
+        "SA_MOVE_ELIDE", "SA_MOVE_ELIDE_DLOCAL", "SA_MOVE_ELIDE_FW",
+        "SA_MOVE_ELIDE_ZFILL", "SA_NARROW", "SA_NOFRAME",
+        "SA_NO_COMDAT_HELPERS", "SA_PANIC_STUB", "SA_PEEP",
+        "SA_PIN_CENSUS", "SA_PRO_STUB", "SA_PUSH_IMM",
+        "SA_REGALLOC", "SA_REGALLOC_PROMOTE", "SA_REGALLOC_XZ",
+        "SA_REMAT", "SA_RETARGET_FAR", "SA_RET_VOID",
+        "SA_RSP_FRAME", "SA_SLOT_SHARE", "SA_STRIP_DENSITY",
+        "SA_XCHG", "SA_XMM15_ZERO", "SA_ZERO_ELIDE", "SA_ZERO_PAIR"];
+    let switches = {
+        let mut segs: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < 43 {
+            segs.push(format!("{}={}", switch_names[i],
+                              env(switch_names[i])));
+            i += 1; }
+        join_strs(&segs, ",") };
+    let mut tag_parts: Vec<String> = Vec::new();
+    tag_parts.push(fingerprint);
+    tag_parts.push(compiler_version::sa_version_label());
+    tag_parts.push(compiler_version::sa_epoch_label());
+    tag_parts.push(match opt_value(opts, "link") {
+        Some(v) => v, None => String::from("static") });
+    tag_parts.push(join_strs(flags, ","));
+    tag_parts.push(format!("fnsize={}/{}", compile::fn_size_warn(),
+                           compile::fn_size_limit()));
+    tag_parts.push(format!("root={}", flattener::normalize_path(path)));
+    tag_parts.push(format!("crate={}", match opt_value(opts, "crate") {
+        Some(v) => v, None => String::new() }));
+    let inline_names: [(&str, &str); 20] = [
+        ("noinline", "SA_NO_INLINE"),
+        ("inlsingle", "SA_INLINE_SINGLE_CALL"),
+        ("inlmulti", "SA_INLINE_MULTI_CALL"),
+        ("inlfall", "SA_INLINE_FALLIBLE"),
+        ("inldepth2", "SA_INLINE_DEPTH2"),
+        ("inlexported", "SA_INLINE_EXPORTED"),
+        ("inlindirect", "SA_INLINE_INDIRECT"),
+        ("inlmaxbody", "SA_INLINE_MAX_BODY"),
+        ("inlmaxadded", "SA_INLINE_MAX_ADDED"),
+        ("inlmaxinner", "SA_INLINE_MAX_INNER_CALLS"),
+        ("noconstprop", "SA_NO_CONSTPROP"),
+        ("noregalloc", "SA_NO_REGALLOC"),
+        ("noallocinline", "SA_NO_ALLOC_INLINE"),
+        ("noflushelide", "SA_NO_FLUSH_ELIDE"),
+        ("nomodifyinline", "SA_NO_MODIFY_INLINE"),
+        ("norel8", "SA_NO_REL8"),
+        ("maxsrc", "SA_MAX_SOURCE_BYTES"),
+        ("heapmb", "SA_HEAP_MB"),
+        ("sa_path", ""), ("sa_std_path", "")];
+    let mut i: usize = 0;
+    while i < 15 {
+        tag_parts.push(format!("{}={}", inline_names[i].0,
+                               env(inline_names[i].1)));
+        i += 1; }
+    tag_parts.push(format!("allocstinline=v2:{}/{}",
+        env("SA_ALLOC_ST_INLINE"), env("SA_NO_ALLOC_ST_INLINE")));
+    tag_parts.push(format!("norel8={}", env("SA_NO_REL8")));
+    tag_parts.push(switches);
+    tag_parts.push(format!("sa_path={}", norm_env_path("SA_PATH")));
+    tag_parts.push(format!("sa_std_path={}",
+                           norm_env_path("SA_STD_PATH")));
+    tag_parts.push(format!("maxsrc={}", env("SA_MAX_SOURCE_BYTES")));
+    tag_parts.push(format!("heapmb={}", env("SA_HEAP_MB")));
+    tag_parts.push(format!("saenv={}", sa_env_tag));
+    tag_parts.push(format!("envkeys={}", env_tag));
+    let tag = join_strs(&tag_parts, "|");
+    let mut rev_parts: Vec<String> = Vec::new();
+    let mut r = parts.len();
+    while r > 0 { r -= 1; rev_parts.push(parts[r].clone()); }
+    let preimage = format!("{}\n{}", tag, join_strs(&rev_parts, "\n"));
+    let key = concat_path(dir, &format!("{}{}",
+        md5_hex(preimage.as_bytes()), out_extension(flags)));
+    CacheResult { key: Some(key), has_contents: has_contents,
+                  has_root_lines: has_root_lines }
+}
+
+pub fn cache_key(opts: &Vec<String>, flags: &Vec<String>, path: &str)
+    -> CacheResult {
+    let none_result = CacheResult { key: None, has_contents: false,
+                                    has_root_lines: false };
+    let dir = match opt_value(opts, "cache-dir") {
+        Some(d) => d, None => return none_result };
+    // Single-file fast path: no sidecar, no @import/INCLUDE token.
+    let canon = flattener::normalize_path(path);
+    let has_sidecar = if path.ends_with(".sa") {
+        let stem = &canon[..canon.len() - 3];
+        std::path::Path::new(&format!("{}.sai", stem)).exists()
+            || std::path::Path::new(&format!("{}.sal", stem)).exists()
+    } else { false };
+    if !has_sidecar {
+        let content = match std::fs::read_to_string(path) {
+            Ok(c) => c, Err(_) => return none_result };
+        if !content.contains("@import") && !content.contains("INCLUDE") {
+            let parts: Vec<String> = {
+                let mut p: Vec<String> = Vec::new();
+                p.push(canon.clone());
+                p.push(md5_hex(content.as_bytes()));
+                p };
+            return match cache_env_keys(&content) {
+                None => cache_finish(opts, flags, &dir, path, &parts,
+                    &Vec::new(), true, true, false),
+                Some(keys) => cache_finish(opts, flags, &dir, path,
+                    &parts, &keys, false, true, false) }; } }
+    // Manifest path.
+    let manifest = match flattener::dependency_manifest(path) {
+        Some(m) => m, None => return none_result };
+    let mut parts: Vec<String> = Vec::new();
+    let mut bypass = false;
+    let mut keys: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < manifest.deps.len() {
+        let dep = manifest.deps[i].0.clone();
+        let content = match &manifest.deps[i].1 {
+            Some(c) => c.clone(),
+            None => match std::fs::read_to_string(&dep) {
+                Ok(c) => c, Err(_) => return none_result } };
+        match cache_env_keys(&content) {
+            Some(ks) => {
+                let mut j: usize = 0;
+                while j < ks.len() { keys.push(ks[j].clone()); j += 1; } },
+            None => { bypass = true; } }
+        parts.push(dep);
+        parts.push(md5_hex(content.as_bytes()));
+        i += 1; }
+    // Source parts is dep::digest::... prepended per dep (reverse dep
+    // order); finish revs it. Our parts is in dep order, so reverse
+    // pairs to match the preimage exactly.
+    let mut rev_pairs: Vec<String> = Vec::new();
+    let mut r = parts.len();
+    while r >= 2 {
+        rev_pairs.push(parts[r - 2].clone());
+        rev_pairs.push(parts[r - 1].clone());
+        r -= 2; }
+    cache_finish(opts, flags, &dir, path, &rev_pairs, &keys, bypass,
+                 true, true)
+}
+
+// build_one hit validation + store (1258-1320), serial form.
+pub fn cache_hit_bytes(flags: &Vec<String>, key: &Option<String>)
+    -> Option<Vec<u8>> {
+    match key {
+        None => None,
+        Some(k) => {
+            if !std::path::Path::new(k).exists() { return None; }
+            match read_artifact_opt(k) {
+                Some(b) => {
+                    if !emit_obj(flags)
+                        || (b.len() >= 64 && b[0] == 0x7f
+                            && b[1] == b'E' && b[2] == b'L'
+                            && b[3] == b'F' && b[4] == 2
+                            && b[16] == 1 && b[17] == 0
+                            && b[18] == 0x3e && b[19] == 0) {
+                        Some(b)
+                    } else { None } },
+                None => None } } }
+}
+pub fn cache_store(opts: &Vec<String>, flags: &Vec<String>, path: &str,
+                   cache: &CacheResult, code: i32, cacheable: bool) {
+    let key = match &cache.key {
+        Some(k) => k.clone(), None => return };
+    if code != 0 || !cacheable { return; }
+    let sidecar_appeared = !cache.has_root_lines && cache.has_contents
+        && path.ends_with(".sa") && {
+            let canon = flattener::normalize_path(path);
+            let stem = &canon[..canon.len() - 3];
+            std::path::Path::new(&format!("{}.sai", stem)).exists()
+                || std::path::Path::new(&format!("{}.sal", stem)).exists() };
+    if sidecar_appeared { return; }
+    let out = out_path(opts, flags, path);
+    match read_artifact_opt(&out) {
+        Some(bytes) => {
+            let tmp = format!("{}.tmp{}", key, std::process::id());
+            match std::fs::write(&tmp, &bytes) {
+                Ok(()) => {
+                    let _ = std::fs::rename(&tmp, &key); },
+                Err(_) => {} } },
+        None => {} }
+}
+
+// ---- elf_undef_defined + do_emit_runtime (1579-1745) ----
+// @BUILTINS@ is Emit_asm.builtin_externs_raw extracted verbatim by
+// build.py from lib/emit_asm.ml (read-only source).
+pub const BUILTIN_EXTERNS_RAW: &str = @BUILTINS@;
+pub fn builtin_extern_set() -> Vec<String> {
+    let mut set: Vec<String> = Vec::new();
+    for w in BUILTIN_EXTERNS_RAW.split(|c: char| c == ' ' || c == '\n') {
+        if w != "" && !str_set_contains(&set, w) {
+            set.push(String::from(w)); } }
+    set
+}
+pub fn elf_bad(path: &str, why: &str) -> ! {
+    eprintln!("error: emit-runtime: {}: {}", path, why);
+    std::process::exit(2)
+}
+pub fn elf_undef_defined(path: &str) -> (Vec<String>, Vec<String>) {
+    let data = match std::fs::read(path) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("error: cannot open '{}': {}", path, e);
+            std::process::exit(1); } };
+    let n = data.len();
+    if n < 64 || data[0] != 0x7f || data[1] != b'E'
+        || data[2] != b'L' || data[3] != b'F' {
+        elf_bad(path, "not an ELF file"); }
+    if data[4] != 2 { elf_bad(path, "not ELF64"); }
+    if data[5] != 1 { elf_bad(path, "not little-endian"); }
+    let u16le = |off: usize| -> i64 {
+        if off + 2 > n { elf_bad(path, "truncated ELF"); }
+        (data[off] as i64) | ((data[off + 1] as i64) << 8) };
+    let u32le = |off: usize| -> i64 {
+        if off + 4 > n { elf_bad(path, "truncated ELF"); }
+        (data[off] as i64) | ((data[off + 1] as i64) << 8)
+            | ((data[off + 2] as i64) << 16)
+            | ((data[off + 3] as i64) << 24) };
+    let u64le = |off: usize| -> i64 {
+        if off + 8 > n { elf_bad(path, "truncated ELF"); }
+        u32le(off) | (u32le(off + 4) << 32) };
+    let shoff = u64le(0x28) as usize;
+    let shentsize = u16le(0x3a) as usize;
+    let shnum = u16le(0x3c) as usize;
+    if shoff == 0 || shentsize < 64 {
+        elf_bad(path, "no section headers"); }
+    // section(i) = (type, offset, size, link, entsize)
+    let section = |i: usize| -> (i64, usize, usize, usize, usize) {
+        let off = shoff + i * shentsize;
+        (u32le(off + 4), u64le(off + 24) as usize,
+         u64le(off + 32) as usize, u32le(off + 40) as usize,
+         u64le(off + 56) as usize) };
+    let mut undef: Vec<String> = Vec::new();
+    let mut defined: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < shnum {
+        let (shtype, sh_offset, sh_size, sh_link, sh_entsize) =
+            section(i);
+        if shtype == 2 {
+            if sh_entsize < 24 {
+                elf_bad(path, "bad symtab entry size"); }
+            let (_t, str_off, str_size, _l, _e) = section(sh_link);
+            let count = sh_size / sh_entsize;
+            let mut j: usize = 0;
+            while j < count {
+                let off = sh_offset + j * sh_entsize;
+                if off + 24 > n { elf_bad(path, "truncated symtab"); }
+                let noff = u32le(off) as usize;
+                let name = if noff == 0 { String::new() } else {
+                    let start = str_off + noff;
+                    if start >= str_off + str_size || start >= n {
+                        elf_bad(path, "symbol name out of range"); }
+                    let mut stop = start;
+                    while stop < n && data[stop] != 0 { stop += 1; }
+                    if stop >= n {
+                        elf_bad(path, "unterminated symbol name"); }
+                    String::from_utf8_lossy(&data[start..stop])
+                        .to_string() };
+                let bind = (data[off + 4] >> 4) as i64;
+                let shndx = u16le(off + 6);
+                if name != "" && (bind == 1 || bind == 2) {
+                    if shndx == 0 {
+                        if !str_set_contains(&undef, &name) {
+                            undef.push(name); }
+                    } else if !str_set_contains(&defined, &name) {
+                        defined.push(name); } }
+                j += 1; } }
+        i += 1; }
+    (undef, defined)
+}
+
+pub fn do_emit_runtime(opts: &Vec<String>, _flags: &Vec<String>,
+                       pos: &Vec<String>) -> i32 {
+    if pos.is_empty() {
+        eprintln!("error: emit-runtime needs at least one unit .o");
+        return 2; }
+    let mut undef: Vec<String> = Vec::new();
+    let mut defined: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < pos.len() {
+        let (u, d) = elf_undef_defined(&pos[i]);
+        let mut j: usize = 0;
+        while j < u.len() {
+            if !str_set_contains(&undef, &u[j]) {
+                undef.push(u[j].clone()); }
+            j += 1; }
+        j = 0;
+        while j < d.len() {
+            if !str_set_contains(&defined, &d[j]) {
+                defined.push(d[j].clone()); }
+            j += 1; }
+        i += 1; }
+    let builtins = builtin_extern_set();
+    let mut wanted: Vec<String> = Vec::new();
+    let mut other: Vec<String> = Vec::new();
+    i = 0;
+    while i < undef.len() {
+        let name = &undef[i];
+        if name != "sa_f_main" && !str_set_contains(&defined, name) {
+            if str_set_contains(&builtins, name)
+                || name == "sa_heap_alloc" || name == "sa_heap_free"
+                || name == "sa_oom_die" {
+                wanted.push(name.clone());
+            } else { other.push(name.clone()); } }
+        i += 1; }
+    wanted.sort();
+    other.sort();
+    let mut src = String::new();
+    i = 0;
+    while i < wanted.len() {
+        if wanted[i] == "mmap" {
+            src.push_str("@extern mmap(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64\n");
+        } else {
+            src.push_str(&format!("@extern {}(x: i64) -> i64\n",
+                                  wanted[i])); }
+        i += 1; }
+    let link = match opt_value(opts, "link") {
+        None => emit_asm::Link::Static,
+        Some(v) if v == "static" => emit_asm::Link::Static,
+        Some(v) if v == "dynamic" => emit_asm::Link::Dynamic,
+        Some(other_link) => {
+            eprintln!("error: unknown --link '{}' (static|dynamic)",
+                      other_link);
+            exit2() } };
+    let m = compile::load_source("<emit-runtime>", &src);
+    let _gas = compile::verify(&m);
+    let asm = emit_asm::emit_asm(link, emit_asm::Mode::Runtime,
+                                 &None, &None, &m);
+    match opt_value(opts, "o") {
+        Some(out) => write_file(&out, asm.as_bytes()),
+        None => print!("{}", asm) }
+    eprintln!("[emit-runtime] units={} builtins={} unresolved_nonbuiltin={}",
+              pos.len(), wanted.len(), other.len());
+    i = 0;
+    while i < other.len() {
+        eprintln!("[emit-runtime] unresolved (not a builtin, left for ld): {}",
+                  other[i]);
+        i += 1; }
+    0
+}
+
+// ---- build_undefined_builtins + build_runtime_asm (2207-2280) ----
+// ASM-chain helpers for build/build-sla (dispatch still deferred);
+// translated and unit-probed, not yet CLI-reachable.
+pub fn build_undefined_builtins(asm: &str) -> Vec<String> {
+    let builtins = builtin_extern_set();
+    let mut defined: Vec<String> = Vec::new();
+    let is_ident = |c: u8| (c >= b'a' && c <= b'z')
+        || (c >= b'A' && c <= b'Z') || (c >= b'0' && c <= b'9')
+        || c == b'_' || c == b'.';
+    for line in asm.lines() {
+        let t = line.trim();
+        let n = t.len();
+        if n > 1 && t.ends_with(':') {
+            let name = &t[..n - 1];
+            let nb = name.as_bytes();
+            let mut all_ident = true;
+            let mut i: usize = 0;
+            while i < nb.len() {
+                if !is_ident(nb[i]) { all_ident = false; }
+                i += 1; }
+            if all_ident && !str_set_contains(&defined, name) {
+                defined.push(String::from(name)); }
+        } else if t.starts_with(".set ") {
+            let rest = &t[5..];
+            match rest.find(',') {
+                Some(idx) => {
+                    let name = rest[..idx].trim();
+                    if !str_set_contains(&defined, name) {
+                        defined.push(String::from(name)); } },
+                None => {} } } }
+    let b = asm.as_bytes();
+    let n = b.len();
+    let mut found: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        if is_ident(b[i]) {
+            let start = i;
+            while i < n && is_ident(b[i]) { i += 1; }
+            let tok = &asm[start..i];
+            if str_set_contains(&builtins, tok)
+                && !str_set_contains(&defined, tok)
+                && !str_set_contains(&found, tok) {
+                found.push(String::from(tok)); }
+        } else { i += 1; } }
+    found.sort();
+    found
+}
+pub fn build_runtime_asm(undef: &Vec<String>) -> String {
+    let decls = if undef.is_empty() {
+        String::from("@extern sa_print_bytes() -> void\n")
+    } else {
+        let mut s = String::new();
+        let mut i: usize = 0;
+        while i < undef.len() {
+            s.push_str(&format!("@extern {}() -> void\n", undef[i]));
+            i += 1; }
+        s };
+    let m = compile::load_source("<sla-build-runtime>.sa", &decls);
+    let _gas = compile::verify(&m);
+    emit_asm::emit_asm(emit_asm::Link::Static, emit_asm::Mode::Runtime,
+                       &None, &None, &m)
+}
+
+// ---- display_test_name + do_test (3459-3525) ----
+pub fn display_test_name(fname: &str) -> String {
+    let len = fname.len();
+    if len >= 2 && fname.starts_with("\"") && fname.ends_with("\"") {
+        String::from(&fname[1..len - 1])
+    } else { String::from(fname) }
+}
+pub fn do_test(opts: &Vec<String>, flags: &Vec<String>,
+               pos: &Vec<String>) -> i32 {
+    let path = file_arg(pos, "test");
+    let (m, _gas) = load_and_verify(&path);
+    let filter = opt_value(opts, "filter");
+    let mut tests: Vec<compile::Sig> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.sigs.len() {
+        let s = &m.sigs[i];
+        if s.kind == "test" && compile::has_body(s) {
+            let keep = match &filter {
+                None => true,
+                Some(sub) => util::contains(
+                    &display_test_name(&s.fname), sub) };
+            if keep { tests.push(s.clone()); } }
+        i += 1; }
+    if has_flag(flags, "list") {
+        i = 0;
+        while i < tests.len() {
+            println!("{}", display_test_name(&tests[i].fname));
+            i += 1; }
+        return 0; }
+    let mut passed: i64 = 0;
+    let mut failed: i64 = 0;
+    let mut skipped: i64 = 0;
+    i = 0;
+    while i < tests.len() {
+        let s = &tests[i];
+        if s.ignored { skipped += 1; }
+        else {
+            let name = display_test_name(&s.fname);
+            let rv = interp::call_named(&m, &s.fname);
+            // outcome: Pass / Fail / Panic as in source; void tests
+            // only fail on panic, non-void on nonzero int/fallible.
+            let outcome = match rv {
+                interp::Value::Panic => 2,
+                interp::Value::Int(v) => {
+                    if s.return_ty != "void" && v != 0 { 1 } else { 0 } },
+                interp::Value::Fallible(st) => {
+                    if s.return_ty != "void" && st != 0 { 1 } else { 0 } },
+                interp::Value::Void => 0 };
+            let ok = (outcome == 0 && !s.should_panic)
+                || (outcome == 2 && s.should_panic);
+            if ok {
+                passed += 1;
+                println!("test {} ... ok", name);
+            } else {
+                failed += 1;
+                println!("test {} ... FAILED", name); } }
+        i += 1; }
+    println!("{} passed; {} failed; {} skipped",
+             passed, failed, skipped);
+    if failed == 0 { 0 } else { 1 }
+}

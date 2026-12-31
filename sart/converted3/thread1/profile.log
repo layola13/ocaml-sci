@@ -1,0 +1,52 @@
+[profile] prescan+forbidden 0.000s lines=22
+[profile] materialize 0.000s lines=22
+[profile] collect_macros 0.000s lines=22
+[profile] collect_defs 0.000s lines=22
+[profile] emit 0.000s insts~19
+[profile] expand user=0 builtin=0 distinct=0 body_lines=0 distinct_body_lines=0 reuse_lines=0.00 rep_iters=0 rep_body_lines=0 subst_exclude=0.000s hygiene=0.000s sh_share=0.0% macros_defined=0
+[profile] classify_fast hit=17 miss=0 miss_shapes=
+[profile] prescan+forbidden 0.000s lines=8
+[profile] materialize 0.000s lines=8
+[profile] collect_macros 0.000s lines=8
+[profile] collect_defs 0.000s lines=8
+[profile] emit 0.000s insts~1
+[profile] expand user=0 builtin=0 distinct=0 body_lines=0 distinct_body_lines=0 reuse_lines=0.00 rep_iters=0 rep_body_lines=0 subst_exclude=0.000s hygiene=0.000s sh_share=0.0% macros_defined=0
+[profile] classify_fast hit=1 miss=0 miss_shapes=
+[profile] prescan+forbidden 0.000s lines=29
+[profile] materialize 0.000s lines=24
+[profile] forbidden-rescan 0.000s lines=24
+[profile] collect_macros 0.000s lines=20
+[profile] collect_defs 0.000s lines=19
+[profile] emit 0.001s insts~10
+[profile] expand user=2 builtin=0 distinct=1 body_lines=4 distinct_body_lines=2 reuse_lines=2.00 rep_iters=2 rep_body_lines=2 subst_exclude=0.000s hygiene=0.000s sh_share=3.5% macros_defined=1
+[profile] classify_fast hit=7 miss=3 miss_shapes=add:3
+[profile] prescan+forbidden 0.000s lines=14
+[profile] materialize 0.000s lines=14
+[profile] collect_macros 0.000s lines=14
+[profile] collect_defs 0.000s lines=14
+[profile] emit 0.000s insts~12
+[profile] expand user=0 builtin=2 distinct=0 body_lines=0 distinct_body_lines=0 reuse_lines=0.00 rep_iters=0 rep_body_lines=0 subst_exclude=0.000s hygiene=0.000s sh_share=0.0% macros_defined=0
+[profile] classify_fast hit=5 miss=0 miss_shapes=
+[profile] prescan+forbidden 0.000s lines=3
+[profile] materialize 0.000s lines=3
+[profile] collect_macros 0.000s lines=3
+[profile] collect_defs 0.000s lines=3
+[profile] emit 0.000s insts~1
+[profile] expand user=0 builtin=0 distinct=0 body_lines=0 distinct_body_lines=0 reuse_lines=0.00 rep_iters=0 rep_body_lines=0 subst_exclude=0.000s hygiene=0.000s sh_share=0.0% macros_defined=0
+[profile] classify_fast hit=1 miss=0 miss_shapes=
+[profile] collect_file 0.000s lines=6
+[profile] prescan+forbidden 0.000s lines=6
+[profile] materialize 0.000s lines=6
+[profile] collect_macros 0.000s lines=6
+[profile] collect_defs 0.000s lines=6
+[profile] emit 0.000s insts~3
+[profile] expand user=0 builtin=2 distinct=0 body_lines=0 distinct_body_lines=0 reuse_lines=0.00 rep_iters=0 rep_body_lines=0 subst_exclude=0.000s hygiene=0.000s sh_share=0.0% macros_defined=0
+[profile] classify_fast hit=3 miss=0 miss_shapes=
+[profile] collect_file 0.000s lines=6
+[profile] prescan+forbidden 0.000s lines=6
+[profile] materialize 0.000s lines=6
+[profile] collect_macros 0.000s lines=6
+[profile] collect_defs 0.000s lines=6
+[profile] emit 0.000s insts~3
+[profile] expand user=0 builtin=2 distinct=0 body_lines=0 distinct_body_lines=0 reuse_lines=0.00 rep_iters=0 rep_body_lines=0 subst_exclude=0.000s hygiene=0.000s sh_share=0.0% macros_defined=0
+[profile] classify_fast hit=3 miss=0 miss_shapes=

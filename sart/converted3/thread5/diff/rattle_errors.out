@@ -1,0 +1,15 @@
+encode|encode/add:r64,imm|line 2: immediate 5000000000 does not fit sign-extended 32 bits (add add:r64,imm)
+encode|encode/lock mov:r64,r64|line 2: lock prefix on mov (mov lock mov:r64,r64)
+encode|encode/mov:r8,r8|line 2: high-byte register with REX-requiring operand (mov mov:r8,r8)
+encode|encode/mov:r64,r64|line 2: instruction in .bss section (mov mov:r64,r64)
+encode|encode/add:m[reg+disp],imm|line 2: add mem,imm without size qualifier (add add:m[reg+disp],imm)
+encode|encode/rep add:r64,r64|line 2: rep prefix on add (add rep add:r64,r64)
+encode|encode/shl:r64,r64|line 2: shl count register is not cl (shl shl:r64,r64)
+encode|encode/duplicate_label|duplicate label foo
+parse|parse/unknown_mnemonic/frobnicate|parse fallback line 2: unknown mnemonic frobnicate (frobnicate rax)
+encode|encode/movzx:r32,r32|line 2: movzx source width 32 (movzx movzx:r32,r32)
+encode|encode/push:imm|line 2: push imm does not fit 32 bits (push push:imm)
+encode|encode/fild:r80|line 2: fild st(i) unsupported (fild fild:r80)
+encode|encode/mov:m64[reg+disp],imm|line 2: mov qword mem, imm does not fit sign-extended 32 bits (mov mov:m64[reg+disp],imm)
+encode|encode/test:xmm,xmm|line 2: test xmm (test test:xmm,xmm)
+encode|encode/undefined_local_label|undefined local label .Lmissing

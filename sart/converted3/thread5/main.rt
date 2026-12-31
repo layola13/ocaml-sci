@@ -1,0 +1,195 @@
+// sart round3 thread5 probe: encode corpus.s (self-written,
+// broad mnemonic/mem-shape coverage) through obj_parse ADT ->
+// obj_encode encode_inst -> ELF, plus error-path checks with
+// source-exact why/bucket text. Writes bin/probe.o for the
+// OCaml differential (diff_check.py, SA_NO_REL8=1 parity).
+// Exit 42 = all checks pass; else exit = first failed check id.
+
+use obj_encode::*;
+
+fn contains(s: &str, sub: &str) -> bool {
+    let (a, b) = (s.as_bytes(), sub.as_bytes());
+    if b.len() > a.len() { return false; }
+    let mut i: usize = 0;
+    while i + b.len() <= a.len() {
+        let mut j: usize = 0;
+        let mut eq: bool = true;
+        while j < b.len() {
+            if a[i + j] != b[j] { eq = false; }
+            j += 1;
+        }
+        if eq { return true; }
+        i += 1;
+    }
+    false
+}
+
+#[derive(Drop)]
+struct Checker { n: i64, first_fail: i64 }
+impl Checker {
+    fn check(&mut self, cond: bool) {
+        self.n += 1;
+        if !cond && self.first_fail == 0 {
+            self.first_fail = self.n;
+            println!("FAIL check {}", self.n);
+        }
+    }
+}
+
+fn expect_err(c: &mut Checker, src: &str, stage: &str,
+              bucket: &str, why_sub: &str) {
+    match encode_string_classified(src) {
+        Ok(_) => {
+            println!("expected Err, got Ok for: {}", src);
+            c.check(false);
+        }
+        Err(rj) => {
+            let ok: bool = rj.rj_stage == stage
+                && rj.rj_bucket == bucket
+                && contains(&rj.rj_why, why_sub);
+            if !ok {
+                println!("err mismatch: stage={} bucket={} why={}",
+                         rj.rj_stage, rj.rj_bucket, rj.rj_why);
+            }
+            c.check(ok);
+        }
+    }
+}
+
+fn main() -> u8 {
+    let mut c = Checker { n: 0, first_fail: 0 };
+
+    // corpus: full parse -> encode_inst -> ELF
+    let corpus: String = match std::fs::read_to_string("corpus.s") {
+        Ok(s) => s,
+        Err(_) => {
+            println!("cannot read corpus.s");
+            return 1;
+        }
+    };
+    let out: Vec<u8> = match encode_string(&corpus) {
+        Ok(bytes) => bytes,
+        Err(why) => {
+            println!("corpus encode failed: {}", why);
+            return 2;
+        }
+    };
+    c.check(out.len() > 1024);
+    c.check(out[0] == 0x7f && out[1] == b'E' && out[2] == b'L'
+            && out[3] == b'F');
+    c.check(out[4] == 2 && out[5] == 1); // ELF64, little-endian
+    match std::fs::write("bin/probe.o", &out) {
+        Ok(()) => c.check(true),
+        Err(_) => c.check(false),
+    }
+    println!("corpus elf_bytes={}", out.len());
+
+    // encode(items) route agrees byte-for-byte
+    match obj_parse::parse(&corpus) {
+        Ok(items) => match encode(items) {
+            Ok(bytes2) => c.check(bytes2 == out),
+            Err(_) => c.check(false),
+        },
+        Err(_) => c.check(false),
+    }
+
+    // direct encode_inst on obj_parse ADT operands
+    let mut st: State = new_state(0);
+    match ensure_section(&mut st, ".text") {
+        Ok(()) => c.check(true),
+        Err(_) => c.check(false),
+    }
+    let rax: obj_parse::Reg = match obj_parse::find_reg("rax") {
+        Some(r) => r,
+        None => return 3,
+    };
+    let mut ops: Vec<obj_parse::Operand> = Vec::new();
+    ops.push(obj_parse::Operand::Reg(rax));
+    ops.push(obj_parse::Operand::Imm(42));
+    match encode_inst(&mut st, "add", &None, &ops) {
+        Ok(()) => c.check(true),
+        Err(_) => c.check(false),
+    }
+    // 48 83 c0 2a in .text
+    match st.sections.get(".text") {
+        Some(sec) => {
+            c.check(sec.slen == 4 && sec.sbytes[0] == 0x48
+                    && sec.sbytes[1] == 0x83 && sec.sbytes[2] == 0xc0
+                    && sec.sbytes[3] == 0x2a);
+        }
+        None => c.check(false),
+    }
+    // bad scale through mem_plan_into
+    let rcx: obj_parse::Reg = match obj_parse::find_reg("rcx") {
+        Some(r) => r,
+        None => return 4,
+    };
+    let bad_mem: obj_parse::Operand = obj_parse::mem_operand(
+        64, Some(rax), Some((rcx, 3)), 0, None, None);
+    match rm_plan_into(&mut st, RM_HEAD, 0, &bad_mem) {
+        Err(why) => c.check(why == "bad scale 3"),
+        Ok(()) => c.check(false),
+    }
+    // rsp as index
+    let rsp: obj_parse::Reg = match obj_parse::find_reg("rsp") {
+        Some(r) => r,
+        None => return 5,
+    };
+    let rsp_idx: obj_parse::Operand = obj_parse::mem_operand(
+        64, Some(rax), Some((rsp, 1)), 0, None, None);
+    match rm_plan_into(&mut st, RM_HEAD, 0, &rsp_idx) {
+        Err(why) => {
+            c.check(why == "rsp cannot be an index register");
+        }
+        Ok(()) => c.check(false),
+    }
+    // unknown mnemonic direct (parse would reject earlier)
+    let no_ops: Vec<obj_parse::Operand> = Vec::new();
+    match encode_inst(&mut st, "frobnicate", &None, &no_ops) {
+        Err(why) => {
+            c.check(why == "unsupported mnemonic frobnicate");
+        }
+        Ok(()) => c.check(false),
+    }
+
+    // error paths: stage/bucket/why from source fail text
+    expect_err(&mut c, ".text\nadd rax, 5000000000\n",
+               "encode", "encode/add:r64,imm",
+               "immediate 5000000000 does not fit \
+                sign-extended 32 bits");
+    expect_err(&mut c, ".text\nlock mov rax, rbx\n",
+               "encode", "encode/lock mov:r64,r64",
+               "lock prefix on mov");
+    expect_err(&mut c, ".text\nmov ah, r8b\n",
+               "encode", "encode/mov:r8,r8",
+               "high-byte register with REX-requiring operand");
+    expect_err(&mut c, ".section .bss\nmov rax, rbx\n",
+               "encode", "encode/mov:r64,r64",
+               "instruction in .bss section");
+    expect_err(&mut c, ".text\nadd [rax], 1\n",
+               "encode", "encode/add:m[reg+disp],imm",
+               "add mem,imm without size qualifier");
+    expect_err(&mut c, ".text\nrep add rax, rbx\n",
+               "encode", "encode/rep add:r64,r64",
+               "rep prefix on add");
+    expect_err(&mut c, ".text\nshl rax, rcx\n",
+               "encode", "encode/shl:r64,r64",
+               "shl count register is not cl");
+    expect_err(&mut c, ".text\nfoo:\nret\nfoo:\nret\n",
+               "encode", "encode/duplicate_label",
+               "duplicate label foo");
+    // parse-stage reject bucket
+    match encode_string_classified(".text\nfrobnicate rax\n") {
+        Err(rj) => {
+            c.check(rj.rj_stage == "parse"
+                    && contains(&rj.rj_bucket,
+                                "parse/unknown_mnemonic/"));
+            println!("parse reject bucket={} why={}",
+                     rj.rj_bucket, rj.rj_why);
+        }
+        Ok(_) => c.check(false),
+    }
+
+    println!("checks={} first_fail={}", c.n, c.first_fail);
+    if c.first_fail == 0 { 42 } else { c.first_fail as u8 }
+}

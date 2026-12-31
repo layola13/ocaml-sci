@@ -1,0 +1,3 @@
+corpus elf_bytes=2896
+parse reject bucket=parse/unknown_mnemonic/frobnicate why=parse fallback line 2: unknown mnemonic frobnicate (frobnicate rax)
+checks=20 first_fail=0

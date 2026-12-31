@@ -1,0 +1,293 @@
+// Probe for flattener back half (round3 thread1) + real syntax.
+// Exit 42 = all pass. Self-written cases only; no bob/sci.
+mod sa_types;
+mod syntax;
+mod trap;
+mod util;
+mod flattener;
+use flattener::*;
+use syntax::*;
+use sa_types::*;
+
+fn ln(text: &str, n: i64) -> Line {
+    Line { text: String::from(text), file: String::from("t.sa"), lineno: n }
+}
+fn tag(m: &Module, i: usize) -> InstKindTag { kind_tag(&m.insts[i].body) }
+
+fn main() -> u8 {
+    let mut bad: i64 = 0;
+    let noextra: Vec<String> = Vec::new();
+
+    // 1. parse_string: header/const/fast shapes/label/br/return
+    let src = "@const MSG = utf8:\"hi\\n\"\n@main(a: i64) -> i64:\n  x = add a, 3 as i64\n  p = alloc_nozero 64\n  v = take p+8 as i32\n  store p+0, ^v as i64\n  r = call @foo(&x, ^p, 7)\n  call @bar(r)\n  f = 1.5\n  b = &mut p\n  w = *p\n  q = ?r\n  !p\n  ^x\n  ?q\nL1:\n  br x -> L1, L2\nL2:\n  memcpy p, q, 16\n  panic_msg(3, MSG, 2)\n  return x\n";
+    let m = parse_string("<string>", &noextra, src);
+    if m.sigs.len() != 1 || m.sigs[0].fname != "main"
+        || m.sigs[0].entry != 0 { bad += 1; }
+    if m.consts.len() != 1 || m.consts[0].cname != "MSG"
+        || m.consts[0].ckind != ConstKind::Utf8
+        || m.consts[0].cbytes != "hi\n" { bad += 1; }
+    if m.insts.len() != 19 { bad += 1; }
+    if tag(&m, 0) != InstKindTag::Op || tag(&m, 1) != InstKindTag::Alloc
+        || tag(&m, 2) != InstKindTag::Take
+        || tag(&m, 3) != InstKindTag::Store
+        || tag(&m, 4) != InstKindTag::Call
+        || tag(&m, 6) != InstKindTag::Assign
+        || tag(&m, 7) != InstKindTag::Borrow
+        || tag(&m, 8) != InstKindTag::Raw_cast
+        || tag(&m, 13) != InstKindTag::Label
+        || tag(&m, 14) != InstKindTag::Br
+        || tag(&m, 16) != InstKindTag::Memcpy
+        || tag(&m, 17) != InstKindTag::Panic_msg
+        || tag(&m, 18) != InstKindTag::Return { bad += 1; }
+    match &m.insts[0].body {
+        Body::Op { dst, op, b, target_ty, .. } => {
+            if dst != "x" || *op != OpKind::Op_add
+                || *b != Some(Value::Imm(3))
+                || *target_ty != Some(PrimType::I64) { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    match &m.insts[1].body {
+        Body::Alloc { nozero, arena, stack, .. } => {
+            if !*nozero || *arena || *stack { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    match &m.insts[4].body {
+        Body::Call { dst, func, args } => {
+            if *dst != Some(String::from("r")) || func != "foo"
+                || args.len() != 3 || args[0].acap != Cap::Borrow
+                || args[1].acap != Cap::Move { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    match &m.insts[6].body {
+        Body::Assign { src, .. } => {
+            if *src != Value::Float_lit(1.5) { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    // panic_msg is inst 16? recount: label/br/label/memcpy/panic/return
+    match &m.insts[17].body {
+        Body::Panic_msg { code, msg, len } => {
+            if *code != Value::Imm(3) || msg.is_none() || len.is_none() {
+                bad += 1;
+            }
+        }
+        _ => bad += 1,
+    }
+
+    // 2. @const kinds + duplicate-same ok
+    let m2 = parse_string("<string>", &noextra,
+        "@const A = hex:\\x01\\x02\n@const A = hex:\\x01\\x02\n@const R = repeat: 4 of 0xFF\n@const V = vtable { m0 = @foo, m1 = @bar }\n@const S = struct { a: 2 = hex:\\x01\\x02, b: 1 = utf8:\"x\" }\n@f() -> i64:\n  return 0\n");
+    if m2.consts.len() != 4 { bad += 1; }
+    if m2.consts[0].ckind != ConstKind::Hex
+        || m2.consts[1].ckind != ConstKind::Repeat
+        || m2.consts[1].crepeat_count != Some(4)
+        || m2.consts[1].crepeat_byte != Some(255)
+        || m2.consts[2].vtable_slots.len() != 2
+        || m2.consts[2].vtable_slots[1].1 != "bar"
+        || m2.consts[3].ckind != ConstKind::Struct_
+        || slen(&m2.consts[3].cbytes) != 3 { bad += 1; }
+
+    // 3. macro EXPAND + hygiene, REP, IF/ELSE, target, #def fold
+    let m3 = parse_string("<string>", &noextra,
+        "#def K = 40\n[MACRO] INC %dst, %src\n  tmp = add %src, 1\n  %dst = add tmp, K\n[END_MACRO]\n@f() -> i64:\n  EXPAND INC out, inp\n  EXPAND INC out2, inp\n[REP 2]\n  y%i = add %i, 0\n[END_REP]\n[IF defined(K)]\n  z = add K, 2\n[ELSE]\n  z = add 0, 0\n[END_IF]\n[IF false]\n  w = add 9, 9\n[ELSE]\n  w = add 1, 1\n[END_IF]\n@target-begin\n@target wasm\n  bad1 = add 1, 1\n@target native\n  good1 = add 2, 2\n@target-end\n  return out\n");
+    // insts: tmp__m1,out,tmp__m2,out2,y0,y1,z,w,good1,return = 10
+    if m3.insts.len() != 10 { bad += 1; }
+    match &m3.insts[0].body {
+        Body::Op { dst, .. } => if dst != "tmp__m1" { bad += 1; },
+        _ => bad += 1,
+    }
+    match &m3.insts[1].body {
+        Body::Op { dst, b, .. } => {
+            if dst != "out" || *b != Some(Value::Imm(40)) { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    match &m3.insts[2].body {
+        Body::Op { dst, .. } => if dst != "tmp__m2" { bad += 1; },
+        _ => bad += 1,
+    }
+    match &m3.insts[4].body {
+        Body::Op { dst, a, .. } => {
+            if dst != "y0__m3" || *a != Value::Imm(0) { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    match &m3.insts[5].body {
+        Body::Op { dst, a, .. } => {
+            if dst != "y1__m4" || *a != Value::Imm(1) { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    match &m3.insts[6].body {
+        Body::Assign { dst, .. } => if dst != "z" { bad += 1; },
+        _ => {
+            match &m3.insts[6].body {
+                Body::Op { dst, b, .. } => {
+                    if dst != "z" || *b != Some(Value::Imm(2)) {
+                        bad += 1;
+                    }
+                }
+                _ => bad += 1,
+            }
+        }
+    }
+    match &m3.insts[8].body {
+        Body::Op { dst, .. } => if dst != "good1" { bad += 1; },
+        _ => bad += 1,
+    }
+
+    let m4 = parse_string("<string>", &noextra,
+        "@f() -> i64:\n#loc \"orig.sa\":10:5\n  x = add 1, 2\n  assume_cap fs from entry_policy\n  assert_cap net\n  assume_pred x lt 100 from entry_policy\n  assert_pred x ge 0\n  handle fails=io,net from entry_policy\n  contract c1 cap_fs line 12\n  $ nop $\n  EXPAND LINE! ln1\n  EXPAND FILE! fr\n  return x\n");
+    // x,assume,assert,assume_pred,assert_pred,handle,contract,native,
+    // ln1 assign, fr add0, fr ^const, return = 12
+    if m4.insts.len() != 12 { bad += 1; }
+    match &m4.insts[0].upstream {
+        Some(u) => {
+            if u.ufile != "orig.sa" || u.uline != 10 || u.ucol != 5 {
+                bad += 1;
+            }
+        }
+        None => bad += 1,
+    }
+    if m4.insts[1].upstream.is_some() { bad += 1; }
+    match &m4.insts[5].body {
+        Body::Handle_fails { mask, .. } => if *mask != 3 { bad += 1; },
+        _ => bad += 1,
+    }
+    match &m4.insts[7].body {
+        Body::Native(s) => if s != "nop" { bad += 1; },
+        _ => bad += 1,
+    }
+    if m4.consts.len() != 1 { bad += 1; }
+
+    // 5. subst/hygiene/prescan/target/find_assignment direct
+    let mut map: Vec<(String, String)> = Vec::new();
+    map.push((String::from("name"), String::from("X")));
+    map.push((String::from("name_SIZE"), String::from("Y")));
+    let tbl = subst_table(&map);
+    if subst_params_tbl("a %name_SIZE b %name c %nope", &tbl)
+        != "a Y b X c %nope" { bad += 1; }
+    if subst_params_tbl("plain", &tbl) != "plain" { bad += 1; }
+    if replace_word("x = add x, xy // \"x\"", "x", "zz")
+        != "zz = add zz, xy // \"x\"" { bad += 1; }
+    if raw_lhs_names("a, b = call @f()").len() != 2 { bad += 1; }
+    if raw_lhs_names("L9:")[0] != "L9" { bad += 1; }
+    let mut ctx = ctx_new(Vec::new());
+    let mut body: Vec<String> = Vec::new();
+    body.push(String::from("t = add a, 1"));
+    body.push(String::from("out = add t, ext"));
+    let mut excl: Vec<String> = Vec::new();
+    excl.push(String::from("out"));
+    let renamed = hygiene_rename(&mut ctx, &excl, &body);
+    if renamed[0] != "t__m1 = add a, 1"
+        || renamed[1] != "out = add t__m1, ext" { bad += 1; }
+    match find_assignment("x = add (1), 2") {
+        Some((l, r)) => if l != "x" || r != "add (1), 2" { bad += 1; },
+        None => bad += 1,
+    }
+    if find_assignment("call @f(a = 1)").is_some() { bad += 1; }
+    match target_marker_of("  // @target native") {
+        Some(TargetMarker::Variant(v)) => if v != "native" { bad += 1; },
+        _ => bad += 1,
+    }
+    match target_marker_of("@target-begin") {
+        Some(TargetMarker::Begin) => {}
+        _ => bad += 1,
+    }
+    if target_marker_of("@extern foo").is_some() { bad += 1; }
+    let mut plines: Vec<Line> = Vec::new();
+    plines.push(ln("[MACRO] M", 1));
+    plines.push(ln("#def A = 1", 2));
+    plines.push(ln("@target-begin", 3));
+    let (pre, cand) = prescan_lines(true, &plines);
+    if !pre.has_macro || !pre.has_def || !pre.has_target
+        || cand.is_some() { bad += 1; }
+    if !eval_if_cond(&ctx, "true", "f", 1)
+        || eval_if_cond(&ctx, "0", "f", 1)
+        || !eval_if_cond(&ctx, "3", "f", 1) { bad += 1; }
+    let cargs = parse_call_args_text("&a, 7");
+    if cargs.len() != 2 || cargs[0].acap != Cap::Borrow { bad += 1; }
+    if parse_ocaml_int("0x1F") != Some(31)
+        || parse_ocaml_int("-0b101") != Some(-5)
+        || parse_ocaml_int("1_000") != Some(1000)
+        || parse_ocaml_int("12x").is_some() { bad += 1; }
+
+    // 6. intern + rehash (>2048 entries forces grow)
+    let mut ictx = ctx_new(Vec::new());
+    let mut i: i64 = 0;
+    while i < 3000 {
+        let name = format!("reg{}", i);
+        let got = intern_slice(&mut ictx, &name, 0, slen(&name));
+        if got != name { bad += 1; }
+        i += 1;
+    }
+    if ictx.intern_count != 3000
+        || ictx.intern_buckets.len() != 2048 { bad += 1; }
+    let again = intern_slice(&mut ictx, "xxreg42yy", 2, 7);
+    if again != "reg42" || ictx.intern_count != 3000 { bad += 1; }
+
+    // 7. classify_fast direct via classify_line slow/fast mix
+    let mut cctx = ctx_new(Vec::new());
+    classify_line(&mut cctx, &ln("x = add a, b", 1));
+    classify_line(&mut cctx, &ln("store p-8, 0 as u64", 2));
+    classify_line(&mut cctx, &ln("jmp L1", 3));
+    classify_line(&mut cctx, &ln("return", 4));
+    classify_line(&mut cctx, &ln("panic 7", 5));
+    classify_line(&mut cctx, &ln("y = rdtsc", 6));
+    if cctx.inst_count != 6 { bad += 1; }
+    match &cctx.inst_buf[1].body {
+        Body::Store { offset, ty, .. } => {
+            if *offset != -8 || *ty != Some(PrimType::U64) { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+
+    // 8. flatten_lines direct + extern-then-def duplicate rule
+    let mut flines: Vec<Line> = Vec::new();
+    flines.push(ln("@extern foo(x: i64) -> i64", 1));
+    flines.push(ln("@foo(x: i64) -> i64:", 2));
+    flines.push(ln("  return x", 3));
+    let fm = flatten_lines(None, &noextra, flines);
+    if fm.sigs.len() != 1 || fm.sigs[0].fkind == FuncKind::External
+        || fm.insts.len() != 1 { bad += 1; }
+
+    // 9. parse_file / dependency_closure / INCLUDE! on disk
+    let dir = "bin/probe_tmp";
+    match std::fs::create_dir_all(dir) { Ok(_) => {}, Err(_) => bad += 1 }
+    match std::fs::write("bin/probe_tmp/inc.sa",
+                         "  y = add x, 1\n") {
+        Ok(_) => {}, Err(_) => bad += 1,
+    }
+    match std::fs::write("bin/probe_tmp/data.txt", "hello") {
+        Ok(_) => {}, Err(_) => bad += 1,
+    }
+    match std::fs::write("bin/probe_tmp/main.sa",
+        "@main() -> i64:\n  x = add 1, 2\n  EXPAND INCLUDE! \"inc.sa\"\n  EXPAND INCLUDE_STR! \"data.txt\"\n  return y\n") {
+        Ok(_) => {}, Err(_) => bad += 1,
+    }
+    let pm = parse_file(&noextra, None, None, "bin/probe_tmp/main.sa");
+    if pm.insts.len() != 3 || pm.consts.len() != 1
+        || pm.consts[0].cbytes != "hello" { bad += 1; }
+    let deps = dependency_closure(&noextra, "bin/probe_tmp/main.sa");
+    if deps.len() != 3 { bad += 1; }
+    let (mdeps, _contents, root) =
+        dependency_manifest(&noextra, "bin/probe_tmp/main.sa");
+    // root 6 = 5 lines + trailing empty segment (collect discipline)
+    if mdeps.len() != 3 || root.len() != 6 { bad += 1; }
+    let mut with_content: i64 = 0;
+    let mut di: usize = 0;
+    while di < mdeps.len() {
+        if mdeps[di].1.is_some() { with_content += 1; }
+        di += 1;
+    }
+    if with_content != 2 { bad += 1; }
+    // parse_file reusing manifest root_lines/contents
+    let pm2 = parse_file(&noextra, Some(_contents), Some(root),
+                         "bin/probe_tmp/main.sa");
+    if pm2.insts.len() != 3 { bad += 1; }
+
+    if bad == 0 { 42 } else { 1 }
+}

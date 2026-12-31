@@ -1,0 +1,13 @@
+feed stats lines=22 fast=10 generic=12 bytes=280
+CASE 0 parse|parse/unknown_mnemonic/bogusmnem|parse fallback line 1: unknown mnemonic bogusmnem (bogusmnem rax)
+CASE 1 parse|parse/unknown_directive/.bogusdir|parse fallback line 1: unknown directive .bogusdir (.bogusdir 1)
+CASE 2 parse|parse/unterminated_mem_operand|parse fallback line 1: unterminated mem operand (mov rax, [bogus+)
+CASE 3 encode|encode/duplicate_label|duplicate label x
+CASE 4 encode|encode/type_only_symbol|type-only symbol ghost
+CASE 5 encode|encode/alias_undefined|alias to undefined symbol a
+CASE 6 encode|encode/cyclic_set_alias|cyclic .set alias b
+CASE 7 encode|encode/unsupported_section|unsupported section .bogus
+CASE 8 encode|encode/unsupported_type|unsupported .type @bogus for f
+CASE 9 parse|parse/unknown_mnemonic/other|parse fallback line 1: unknown mnemonic aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa rax)
+CASE 10 OK 720
+checks=141 first_fail=0 probe_o=1448 entry_o=1088

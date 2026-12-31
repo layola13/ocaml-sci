@@ -1,0 +1,1 @@
+extern long sa_print_bytes(long); extern long mmap();extern long sa_heap_alloc(long); extern long unknown_ext(long);long sa_f_main(long x){return x;}long use(long x){return sa_print_bytes(x)+mmap()+sa_heap_alloc(x)+unknown_ext(x);}

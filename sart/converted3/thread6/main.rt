@@ -1,0 +1,511 @@
+// sart round3 thread6/8 probe: relax_text + entry/feed/bucket.
+// Exit 42 = all checks pass; else exit = first failed check id.
+// Self-written cases only; no bob/sci. Writes bin/probe.o
+// (relax scenario A) and bin/entry.o (encode_string directive
+// source) for byte differential vs the OCaml original.
+// SA_NO_REL8=1 + PROBE_NOREL8=1 runs the no-relax branch only.
+// build.py strips the two mod lines into main_crate.rt and
+// builds obj_parse/obj_encode as separate crates (obj_encode
+// refers to the obj_parse crate, not a sibling module).
+
+mod obj_parse;
+mod obj_encode;
+use obj_encode::*;
+
+fn rd(out: &Vec<u8>, off: i64, n: i64) -> i64 {
+    let mut v: i64 = 0;
+    let mut i: i64 = n - 1;
+    while i >= 0 {
+        v = (v << 8) | (out[(off + i) as usize] as i64);
+        i -= 1;
+    }
+    v
+}
+fn cstr(out: &Vec<u8>, off: i64) -> String {
+    let mut s: String = String::new();
+    let mut i: i64 = off;
+    while out[i as usize] != 0 {
+        s.push(out[i as usize] as char);
+        i += 1;
+    }
+    s
+}
+fn shdr(out: &Vec<u8>, idx: i64, field: i64, n: i64) -> i64 {
+    rd(out, rd(out, 40, 8) + 64 * idx + field, n)
+}
+// (offset, size) of named section, (-1,-1) if absent
+fn sec_info(out: &Vec<u8>, want: &str) -> (i64, i64) {
+    let shnum: i64 = rd(out, 60, 2);
+    let shstr: i64 = shdr(out, rd(out, 62, 2), 24, 8);
+    let mut i: i64 = 1;
+    while i < shnum {
+        if cstr(out, shstr + shdr(out, i, 0, 4)) == want {
+            return (shdr(out, i, 24, 8), shdr(out, i, 32, 8));
+        }
+        i += 1;
+    }
+    (-1, -1)
+}
+fn text_of(out: &Vec<u8>) -> Vec<u8> {
+    let (off, size) = sec_info(out, ".text");
+    let mut v: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    while i < size {
+        v.push(out[(off + i) as usize]);
+        i += 1;
+    }
+    v
+}
+fn sym_value(out: &Vec<u8>, want: &str) -> i64 {
+    let (sym_off, sym_size) = sec_info(out, ".symtab");
+    let shnum: i64 = rd(out, 60, 2);
+    let shstr: i64 = shdr(out, rd(out, 62, 2), 24, 8);
+    let mut str_off: i64 = -1;
+    let mut i: i64 = 1;
+    while i < shnum {
+        if cstr(out, shstr + shdr(out, i, 0, 4)) == ".strtab" {
+            str_off = shdr(out, i, 24, 8);
+        }
+        i += 1;
+    }
+    let mut j: i64 = 0;
+    while j < sym_size / 24 {
+        let nm: String =
+            cstr(out, str_off + rd(out, sym_off + 24 * j, 4));
+        if nm == want && rd(out, sym_off + 24 * j + 4, 1) != 3 {
+            return rd(out, sym_off + 24 * j + 8, 8);
+        }
+        j += 1;
+    }
+    -1
+}
+
+#[derive(Drop)]
+struct Checker { n: i64, first_fail: i64 }
+impl Checker {
+    fn check(&mut self, cond: bool) {
+        self.n += 1;
+        if !cond && self.first_fail == 0 {
+            self.first_fail = self.n;
+            println!("FAIL check {}", self.n);
+        }
+    }
+}
+fn must(r: Result<(), String>, c: &mut Checker) {
+    match r {
+        Ok(()) => c.check(true),
+        Err(e) => {
+            println!("unexpected Err: {}", e);
+            c.check(false);
+        }
+    }
+}
+fn emit(st: &mut State, b: &[u8], c: &mut Checker) {
+    match cur_section_mut(st) {
+        Ok(sec) => {
+            sec.spresent = true;
+            sec_add_bytes(sec, b);
+            c.check(true);
+        }
+        Err(_) => c.check(false),
+    }
+}
+fn fix(st: &mut State, foff: i64, fstart: i64, fkind: i64,
+       label: &str, fplt: bool) {
+    push_fixup(st, Fixup {
+        fsec: String::from(".text"), foff, fstart, fkind,
+        fshort: false, flabel: String::from(label), fplt,
+    });
+}
+fn finish(st: &mut State, c: &mut Checker) -> Vec<u8> {
+    match finish_state(st) {
+        Ok(b) => { c.check(true); b }
+        Err(r) => {
+            println!("finish Err {} {}", r.rj_bucket, r.rj_why);
+            c.check(false);
+            Vec::new()
+        }
+    }
+}
+
+fn main() -> u8 {
+    let mut c = Checker { n: 0, first_fail: 0 };
+    // ---- SA_NO_REL8 branch (separate process, env set) ----
+    if std::env::var("PROBE_NOREL8").is_ok() {
+        let mut st: State = new_state(0);
+        must(define_label(&mut st, ".Lloop"), &mut c);
+        emit(&mut st, &[0xe9u8, 0, 0, 0, 0], &mut c);
+        fix(&mut st, 1, 0, 1, ".Lloop", false);
+        must(define_label(&mut st, "after"), &mut c);
+        must(encode_directive(&mut st, Directive::DByte(0xc3)), &mut c);
+        let out: Vec<u8> = finish(&mut st, &mut c);
+        let t: Vec<u8> = text_of(&out);
+        c.check(t.len() == 6 && t[0] == 0xe9);
+        c.check(sym_value(&out, "after") == 5);
+        println!("norel8 checks={} first_fail={}", c.n, c.first_fail);
+        if c.first_fail == 0 { return 42; }
+        return c.first_fail as u8;
+    }
+
+    // ---- A: relax integrated (pre-relax long forms) ----
+    // main: call extern_fn; .Lloop: jmp .Lloop; helper: ret;
+    // weak_fn: ret; je .Lloop; jmp .Lfwd; ret; .Lfwd: quad msg;
+    // quad main; COMDAT foo; rodata/data/bss/note as round2.
+    let mut st: State = new_state(0);
+    must(ensure_section(&mut st, ".text"), &mut c);
+    must(encode_directive(&mut st,
+        Directive::DGlobl(String::from("main"))), &mut c);
+    must(encode_directive(&mut st, Directive::DType(
+        String::from("main"), String::from("@function"))), &mut c);
+    must(encode_directive(&mut st,
+        Directive::DHidden(String::from("helper"))), &mut c);
+    must(encode_directive(&mut st,
+        Directive::DWeak(String::from("weak_fn"))), &mut c);
+    must(encode_directive(&mut st,
+        Directive::DGlobl(String::from("data_obj"))), &mut c);
+    must(encode_directive(&mut st, Directive::DType(
+        String::from("data_obj"), String::from("@object"))), &mut c);
+    must(encode_directive(&mut st, Directive::DSet(
+        String::from("main_alias"), String::from("main"))), &mut c);
+    must(define_label(&mut st, "main"), &mut c);
+    emit(&mut st, &[0xe8u8, 0, 0, 0, 0], &mut c);
+    fix(&mut st, 1, 0, 0, "extern_fn", true);
+    must(define_label(&mut st, ".Lloop"), &mut c);
+    emit(&mut st, &[0xe9u8, 0, 0, 0, 0], &mut c);
+    fix(&mut st, 6, 5, 1, ".Lloop", false);
+    must(define_label(&mut st, "helper"), &mut c);
+    must(encode_directive(&mut st, Directive::DByte(0xc3)), &mut c);
+    must(define_label(&mut st, "weak_fn"), &mut c);
+    must(encode_directive(&mut st, Directive::DByte(0xc3)), &mut c);
+    emit(&mut st, &[0x0fu8, 0x84, 0, 0, 0, 0], &mut c);
+    fix(&mut st, 14, 12, 6, ".Lloop", false); // je = 2+cc(4)
+    emit(&mut st, &[0xe9u8, 0, 0, 0, 0], &mut c);
+    fix(&mut st, 19, 18, 1, ".Lfwd", false);
+    must(encode_directive(&mut st, Directive::DByte(0xc3)), &mut c);
+    must(define_label(&mut st, ".Lfwd"), &mut c);
+    must(encode_directive(&mut st,
+        Directive::DQuadLabel(String::from("msg"))), &mut c);
+    must(encode_directive(&mut st,
+        Directive::DQuadLabel(String::from("main"))), &mut c);
+    must(encode_directive(&mut st, Directive::DPushsection(
+        String::from(".text.foo"), Some(String::from("main")))), &mut c);
+    must(define_label(&mut st, "foo_fn"), &mut c);
+    must(encode_directive(&mut st, Directive::DByte(0xc3)), &mut c);
+    must(encode_directive(&mut st, Directive::DPopsection), &mut c);
+    must(encode_directive(&mut st, Directive::DSection(
+        String::from(".rodata"), None)), &mut c);
+    must(define_label(&mut st, "msg"), &mut c);
+    must(encode_directive(&mut st,
+        Directive::DAscii(vec![0x68u8, 0x69, 0])), &mut c);
+    must(encode_directive(&mut st, Directive::DAlign(8)), &mut c);
+    must(define_label(&mut st, "msg2"), &mut c);
+    must(encode_directive(&mut st, Directive::DByte(7)), &mut c);
+    must(encode_directive(&mut st, Directive::DSection(
+        String::from(".data"), None)), &mut c);
+    must(define_label(&mut st, "data_obj"), &mut c);
+    must(encode_directive(&mut st, Directive::DQuadImm(42)), &mut c);
+    must(encode_directive(&mut st,
+        Directive::DData(2, vec![0x1234i64, -2])), &mut c);
+    must(encode_directive(&mut st, Directive::DSection(
+        String::from(".bss"), None)), &mut c);
+    must(define_label(&mut st, "buf"), &mut c);
+    must(encode_directive(&mut st, Directive::DZero(16)), &mut c);
+    must(encode_directive(&mut st, Directive::DSection(
+        String::from(".note.GNU-stack"), None)), &mut c);
+    let out: Vec<u8> = finish(&mut st, &mut c);
+    let t: Vec<u8> = text_of(&out);
+    // post-relax: call(5) jmp->eb fe helper@7 ret weak@8 ret
+    // je->74 fa @9, jmp->eb 01 @11, ret@13, quads @14,@22
+    c.check(t.len() == 30);
+    c.check(t[0] == 0xe8 && t[5] == 0xeb && t[6] == 0xfe);
+    c.check(t[7] == 0xc3 && t[8] == 0xc3);
+    c.check(t[9] == 0x74 && t[10] == 0xfa);
+    c.check(t[11] == 0xeb && t[12] == 0x01 && t[13] == 0xc3);
+    c.check(sym_value(&out, "main") == 0);
+    c.check(sym_value(&out, "helper") == 7);
+    c.check(sym_value(&out, "weak_fn") == 8);
+    c.check(sym_value(&out, "main_alias") == 0);
+    let (rela_off, rela_size) = sec_info(&out, ".rela.text");
+    c.check(rela_size == 72);
+    c.check(rd(&out, rela_off, 8) == 1);        // call PLT32
+    c.check(rd(&out, rela_off + 24, 8) == 14);  // quad msg remapped
+    c.check(rd(&out, rela_off + 48, 8) == 22);  // quad main remapped
+    match std::fs::write("bin/probe.o", &out) {
+        Ok(()) => c.check(true),
+        Err(_) => c.check(false),
+    }
+
+    // ---- B: align pad between branch and target blocks ----
+    let mut stb: State = new_state(0);
+    emit(&mut stb, &[0xe9u8, 0, 0, 0, 0], &mut c);
+    fix(&mut stb, 1, 0, 1, ".Ltarget", false);
+    must(encode_directive(&mut stb, Directive::DP2align(4)), &mut c);
+    must(encode_directive(&mut stb, Directive::DZero(4)), &mut c);
+    must(define_label(&mut stb, ".Ltarget"), &mut c);
+    must(encode_directive(&mut stb, Directive::DByte(0xc3)), &mut c);
+    let outb: Vec<u8> = finish(&mut stb, &mut c);
+    match std::fs::write("bin/probe_b.o", &outb) { Ok(()) => c.check(true), Err(_) => c.check(false), }
+    let tb: Vec<u8> = text_of(&outb);
+    c.check(tb.len() == 21 && tb[0] == 0xe9); // not shrunk
+    c.check(tb[5] == 0x90 && tb[15] == 0x90); // align pad kept
+    c.check(rd(&outb, sec_info(&outb, ".text").0 + 1, 4) == 15);
+
+    // ---- C: zero-pad align at branch start blocks ----
+    let mut stc: State = new_state(0);
+    must(define_label(&mut stc, ".Lback"), &mut c);
+    must(encode_directive(&mut stc, Directive::DZero(8)), &mut c);
+    must(encode_directive(&mut stc, Directive::DAlign(8)), &mut c);
+    emit(&mut stc, &[0xe9u8, 0, 0, 0, 0], &mut c);
+    fix(&mut stc, 9, 8, 1, ".Lback", false);
+    let outc: Vec<u8> = finish(&mut stc, &mut c);
+    match std::fs::write("bin/probe_c.o", &outc) { Ok(()) => c.check(true), Err(_) => c.check(false), }
+    let tc: Vec<u8> = text_of(&outc);
+    c.check(tc.len() == 13 && tc[8] == 0xe9); // not shrunk
+
+    // ---- D: second-order rounds (B shrink enables A) ----
+    let mut std_: State = new_state(0);
+    emit(&mut std_, &[0xe9u8, 0, 0, 0, 0], &mut c);
+    fix(&mut std_, 1, 0, 1, ".Lend", false);
+    emit(&mut std_, &[0xe9u8, 0, 0, 0, 0], &mut c);
+    fix(&mut std_, 6, 5, 1, ".Lmid", false);
+    must(encode_directive(&mut std_, Directive::DZero(120)), &mut c);
+    must(define_label(&mut std_, ".Lmid"), &mut c);
+    must(encode_directive(&mut std_, Directive::DZero(4)), &mut c);
+    must(define_label(&mut std_, ".Lend"), &mut c);
+    must(encode_directive(&mut std_, Directive::DByte(0xc3)), &mut c);
+    let outd: Vec<u8> = finish(&mut std_, &mut c);
+    match std::fs::write("bin/probe_d.o", &outd) { Ok(()) => c.check(true), Err(_) => c.check(false), }
+    let td: Vec<u8> = text_of(&outd);
+    c.check(td.len() == 129); // 135 - 3 - 3
+    c.check(td[0] == 0xeb && td[1] == 126);
+    c.check(td[2] == 0xeb && td[3] == 120);
+
+    // ---- E: named jmp keeps PLT32, named jcc shrinks ----
+    let mut ste: State = new_state(0);
+    must(define_label(&mut ste, "named"), &mut c);
+    emit(&mut ste, &[0xe9u8, 0, 0, 0, 0], &mut c);
+    fix(&mut ste, 1, 0, 1, "named", true);
+    emit(&mut ste, &[0x0fu8, 0x85, 0, 0, 0, 0], &mut c);
+    fix(&mut ste, 7, 5, 7, "named", false); // jne = 2+5
+    let oute: Vec<u8> = finish(&mut ste, &mut c);
+    match std::fs::write("bin/probe_e.o", &oute) { Ok(()) => c.check(true), Err(_) => c.check(false), }
+    let te: Vec<u8> = text_of(&oute);
+    c.check(te.len() == 7 && te[0] == 0xe9);      // jmp untouched
+    c.check(te[5] == 0x75 && te[6] == 0xf9);      // jne rel8 -7
+
+    // ---- entry: encode_string directive-only source ----
+    let src: &str = ".intel_syntax noprefix\n.text\n.globl main\n.type main, @function\nmain:\n.quad msg\n.quad main\n.section .rodata\nmsg:\n.ascii \"hi\\0\"\n.align 8\nmsg2:\n.byte 7\n.section .data\n.globl data_obj\ndata_obj:\n.quad 42\n.word 4660, -2\n.section .bss\nbuf:\n.zero 16\n.section .note.GNU-stack,\"\",@progbits\n";
+    let entry_out: Vec<u8> = match encode_string(src) {
+        Ok(b) => { c.check(true); b }
+        Err(e) => {
+            println!("encode_string Err {}", e);
+            c.check(false);
+            Vec::new()
+        }
+    };
+    c.check(sym_value(&entry_out, "main") == 0);
+    c.check(sec_info(&entry_out, ".text").1 == 16);
+    match std::fs::write("bin/entry.o", &entry_out) {
+        Ok(()) => c.check(true),
+        Err(_) => c.check(false),
+    }
+    // encode_classified over parsed items = same bytes
+    match obj_parse::parse(src) {
+        Ok(items) => match encode_classified(items) {
+            Ok(b) => c.check(b == entry_out),
+            Err(r) => {
+                println!("encode_classified Err {}", r.rj_why);
+                c.check(false);
+            }
+        },
+        Err(_) => c.check(false),
+    }
+    // encode() why-only surface
+    match obj_parse::parse("x:\nx:\n") {
+        Ok(items) => match encode(items) {
+            Err(why) => c.check(why == "duplicate label x"),
+            Ok(_) => c.check(false),
+        },
+        Err(_) => c.check(false),
+    }
+    // reject precedence: first failure in source order wins
+    match encode_string_classified("x:\nx:\nbogusmnem rax\n") {
+        Err(r) => c.check(r.rj_bucket == "encode/duplicate_label"),
+        Ok(_) => c.check(false),
+    }
+    match encode_string_classified("bogusmnem rax\nx:\nx:\n") {
+        Err(r) => c.check(
+            r.rj_bucket == "parse/unknown_mnemonic/bogusmnem"),
+        Ok(_) => c.check(false),
+    }
+    // instruction stub: shape bucket + line attribution
+    match encode_string_classified("main:\nret\n") {
+        Err(r) => {
+            c.check(r.rj_stage == "encode");
+            c.check(r.rj_bucket == "encode/ret:");
+            c.check(r.rj_why
+                == "line 2: unsupported instruction ret (ret ret:)");
+        }
+        Ok(_) => c.check(false),
+    }
+    // bucket_of_parse_why direct
+    c.check(bucket_of_parse_why("unknown operand xyz")
+        == "parse/unknown_operand");
+    c.check(bucket_of_parse_why("unknown mnemonic Foo")
+        == "parse/unknown_mnemonic/other");
+    c.check(bucket_of_parse_why("bad thing here")
+        == "parse/bad_thing_here");
+    c.check(bucket_of_parse_why("unknown directive .byte")
+        == "parse/unknown_directive/.byte");
+
+    // ---- feed: fragmented, same bytes, stats ----
+    let mut feed = |fs: &mut FeedSink| -> Result<(), Reject> {
+        fs.set_context("ctxfn");
+        fs.add_string(".intel_syntax noprefix\n.te")?;
+        fs.add_string("xt\n.globl main\n")?;
+        fs.add_char(b'.')?;
+        fs.add_string("type main, @function\nmain:\n.quad msg\n")?;
+        fs.add_chunk(".quad main\n.section .rodata\nmsg:\n.ascii \"hi\\0\"\n.align 8\nmsg2:\n.byte 7\n")?;
+        fs.add_chunk(".section .data\n.globl data_obj\ndata_obj:\n.quad 42\n.word 4660, -2\n.section .bss\nbuf:\n.zero 16\n.section .note.GNU-stack,\"\",@progbits\n")?;
+        Ok(())
+    };
+    match encode_feed(src.len() as i64, &mut feed) {
+        Ok((bytes, stats)) => {
+            c.check(bytes == entry_out);
+            c.check(stats.sk_last_label == "buf");
+            c.check(stats.sk_context == "ctxfn");
+            c.check(stats.sk_lines > 0
+                && stats.sk_fast + stats.sk_generic > 0);
+            println!("feed stats lines={} fast={} generic={} bytes={}",
+                     stats.sk_lines, stats.sk_fast,
+                     stats.sk_generic, stats.sk_bytes);
+        }
+        Err(r) => {
+            println!("encode_feed Err {} {}", r.rj_bucket, r.rj_why);
+            c.check(false);
+        }
+    }
+    // feed parse error: bucket + (in label)
+    let mut feed2 = |fs: &mut FeedSink| -> Result<(), Reject> {
+        fs.add_string("f:\nbogusmnem rax\n")?;
+        Ok(())
+    };
+    match encode_feed(0, &mut feed2) {
+        Err(r) => {
+            c.check(r.rj_stage == "parse");
+            c.check(r.rj_bucket
+                == "parse/unknown_mnemonic/bogusmnem");
+            c.check(r.rj_why == "parse fallback line 2: unknown mnemonic bogusmnem (bogusmnem rax) (in f)");
+        }
+        Ok(_) => c.check(false),
+    }
+    // feed encode error: context wins over last label
+    let mut feed3 = |fs: &mut FeedSink| -> Result<(), Reject> {
+        fs.set_context("myfn");
+        fs.add_string("f:\nf:\n")?;
+        Ok(())
+    };
+    match encode_feed(0, &mut feed3) {
+        Err(r) => {
+            c.check(r.rj_bucket == "encode/duplicate_label");
+            c.check(r.rj_why == "duplicate label f (in myfn)");
+        }
+        Ok(_) => c.check(false),
+    }
+    // feed finish error: type-only, labelled
+    let mut feed4 = |fs: &mut FeedSink| -> Result<(), Reject> {
+        fs.add_string("f:\n.type ghost, @function\n")?;
+        Ok(())
+    };
+    match encode_feed(0, &mut feed4) {
+        Err(r) => {
+            c.check(r.rj_bucket == "encode/type_only_symbol");
+            c.check(r.rj_why == "type-only symbol ghost (in f)");
+        }
+        Ok(_) => c.check(false),
+    }
+    // feed sticky failure: second add returns same reject
+    let mut feed5 = |fs: &mut FeedSink| -> Result<(), Reject> {
+        match fs.add_string("f:\nf:\n") {
+            Err(r1) => match fs.add_string(".byte 1\n") {
+                Err(r2) => {
+                    if r1.rj_why == r2.rj_why
+                        && r1.rj_bucket == r2.rj_bucket {
+                        Err(r2)
+                    } else {
+                        Err(Reject {
+                            rj_stage: String::from("x"),
+                            rj_bucket: String::from("x"),
+                            rj_why: String::from("sticky mismatch"),
+                        })
+                    }
+                }
+                Ok(()) => Err(r1),
+            },
+            Ok(()) => Ok(()),
+        }
+    };
+    match encode_feed(0, &mut feed5) {
+        Err(r) => c.check(r.rj_bucket == "encode/duplicate_label"),
+        Ok(_) => c.check(false),
+    }
+
+    // ---- reg/pack/scratch/cc helpers ----
+    let rax = obj_parse::Reg { rname: "rax", rwidth: 64, rindex: 0 };
+    let ah = obj_parse::Reg { rname: "ah", rwidth: 8, rindex: 4 };
+    let spl = obj_parse::Reg { rname: "spl", rwidth: 8, rindex: 4 };
+    let xmm0 = obj_parse::Reg { rname: "xmm0", rwidth: 128, rindex: 0 };
+    c.check(reg_index(&rax) == 0 && is_xmm(&xmm0) && !is_xmm(&rax));
+    c.check(is_high_byte(&ah) && !reg_needs_rex(&ah));
+    c.check(!is_high_byte(&spl) && reg_needs_rex(&spl));
+    c.check(fits_i8(-128) && fits_i8(127) && !fits_i8(128));
+    c.check(pack1(0x90) == 0x90 | (1i64 << 32));
+    c.check(append_packed(pack2(0x0f, 0x84), pack1(0x00))
+        == pack3(0x0f, 0x84, 0x00));
+    let mut scr: Vec<u8> = vec![0u8; 32];
+    c.check(scratch_put_packed(&mut scr, 8, pack3(1, 2, 3)) == 11);
+    c.check(scr[8] == 1 && scr[9] == 2 && scr[10] == 3);
+    c.check(scratch_put_imm(&mut scr, 11, 4, -2) == 15);
+    c.check(scr[11] == 0xfe && scr[14] == 0xff);
+    c.check(modrm_byte(1, 3, 0) == 0xc8);
+    c.check(match sib_byte(4, 1, 0) { Ok(v) => v == 0x88, Err(_) => false });
+    c.check(sib_byte(3, 1, 0).is_err());
+    c.check(match check_addr_reg(&rax) { Ok(v) => v == 0, Err(_) => false });
+    c.check(check_addr_reg(&ah).is_err());
+    c.check(RM_HEAD == 8 && width_w(64) && !width_w(32));
+    c.check(width_packed(16) == pack1(0x66) && width_packed(32) == 0);
+    c.check(check_mem_width(0, 32).is_ok()
+        && check_mem_width(64, 32).is_err());
+    c.check(operand_width(&obj_parse::Operand::Reg(rax)) == 64);
+    c.check(cc_code_at("je", 1) == 4 && cc_code_at("jne", 1) == 5);
+    c.check(cc_code_at("jbe", 1) == 6 && cc_code_at("jnae", 1) == 2);
+    c.check(cc_code_at("jnl", 1) == 13 && cc_code_at("jx", 1) == -1);
+    c.check(cc_code_at("setae", 3) == 3);
+
+    // ---- differential cases (printed for diff_check.py) ----
+    let cases: Vec<&str> = vec![
+        "bogusmnem rax\n",
+        ".bogusdir 1\n",
+        "mov rax, [bogus+\n",
+        "x:\nx:\n",
+        ".type ghost, @function\n",
+        ".set a, nowhere\n",
+        ".set a, b\n.set b, a\n",
+        ".section .bogus\n",
+        ".globl f\n.type f, @bogus\nf:\n.byte 1\n",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa rax\n",
+        ".section .text\n.globl f\nf:\n.quad f\n",
+    ];
+    let mut i: usize = 0;
+    while i < cases.len() {
+        match encode_string_classified(cases[i]) {
+            Ok(b) => println!("CASE {} OK {}", i, b.len()),
+            Err(r) => println!("CASE {} {}|{}|{}",
+                                i, r.rj_stage, r.rj_bucket, r.rj_why),
+        }
+        i += 1;
+    }
+    println!("checks={} first_fail={} probe_o={} entry_o={}",
+             c.n, c.first_fail, out.len(), entry_out.len());
+    if c.first_fail == 0 { 42 } else { c.first_fail as u8 }
+}

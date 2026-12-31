@@ -1,0 +1,8 @@
+@test "alpha passes"() -> void:
+  ret
+@test "beta int"() -> i32:
+  ret 0
+@test ignored "gamma skipped"() -> void:
+  ret
+@fn helper() -> i32
+  ret 1

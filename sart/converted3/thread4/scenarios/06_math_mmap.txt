@@ -1,0 +1,38 @@
+link static
+mode whole
+env xmm15 0
+sig main normal 0 i64 1
+sig mmap extern 6 i64 0
+sig munmap extern 2 i64 0
+sig mprotect extern 3 i64 0
+sig malloc extern 1 i64 0
+sig free extern 1 i64 0
+sig realloc extern 2 i64 0
+sig memcmp extern 3 i64 0
+sig strlen extern 1 i64 0
+sig sa_mem_realloc extern 2 i64 0
+sig sa_math_floor extern 1 i64 0
+sig sa_math_ceil extern 1 i64 0
+sig sa_math_sqrt extern 1 i64 0
+sig sa_math_sin extern 1 i64 0
+sig sa_math_cos extern 1 i64 0
+sig sa_math_pow extern 2 i64 0
+sig sa_math_tan extern 1 i64 0
+sig sa_math_atan extern 1 i64 0
+sig sa_math_asin extern 1 i64 0
+sig sa_math_acos extern 1 i64 0
+sig sa_math_log extern 1 i64 0
+sig sa_math_log2 extern 1 i64 0
+sig sa_math_log10 extern 1 i64 0
+sig sa_math_log1p extern 1 i64 0
+sig sa_math_atan2 extern 2 i64 0
+sig sa_math_hypot extern 2 i64 0
+sig sa_math_exp extern 1 i64 0
+sig sa_math_sinh extern 1 i64 0
+sig sa_math_cosh extern 1 i64 0
+sig sa_math_tanh extern 1 i64 0
+sig sa_math_expm1 extern 1 i64 0
+sig sa_math_frexp extern 2 i64 0
+sig memmove extern 3 i64 0
+sig memset extern 3 i64 0
+sig sa_mem_copy extern 3 i64 0

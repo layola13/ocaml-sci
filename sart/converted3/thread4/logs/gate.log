@@ -1,0 +1,14 @@
+gate1 template sha: 88/88 ok
+gate2 rattle probe exit=42 stdout_bytes=916194
+scenarios parsed: ['01_empty', '02_main_static', '03_main_dynamic_fallible', '04_runtime', '05_json_unicode', '06_math_mmap', '07_xmm15', '08_defined_suppress', '09_full_oracle']
+01_empty: batch1=22485B oracle=49495B prefix_byte_diff=OK sha_batch1=b717d066b82edf02 sha_oracle=20232f86bdb835b7 (tui_needed=false bytes=49495)
+02_main_static: batch1=26125B oracle=53135B prefix_byte_diff=OK sha_batch1=ddfa4b95dd04d641 sha_oracle=d38b5426ccf4cf08 (tui_needed=false bytes=53135)
+03_main_dynamic_fallible: batch1=26731B oracle=54599B prefix_byte_diff=OK sha_batch1=08dc376b4b555cdd sha_oracle=4fc92374cc4b6239 (tui_needed=false bytes=54599)
+04_runtime: batch1=322649B oracle=361616B prefix_byte_diff=OK sha_batch1=b57cb7bbc5246349 sha_oracle=88241f8f6cbe16ec (tui_needed=false bytes=361616)
+05_json_unicode: batch1=331659B oracle=1284295B prefix_byte_diff=OK sha_batch1=0406814650e8e6d8 sha_oracle=973894a81e624562 (tui_needed=false bytes=1284295)
+06_math_mmap: batch1=41123B oracle=68489B prefix_byte_diff=OK sha_batch1=66c99b1d2006571b sha_oracle=a945006c9fd570f2 (tui_needed=false bytes=68489)
+07_xmm15: batch1=22884B oracle=49894B prefix_byte_diff=OK sha_batch1=abffaa11fdfff0f5 sha_oracle=ae98d25250e62539 (tui_needed=false bytes=49894)
+08_defined_suppress: batch1=58898B oracle=91498B prefix_byte_diff=OK sha_batch1=902a9fb71b84a14e sha_oracle=94a5d086cf7368c7 (tui_needed=false bytes=91498)
+09_full_oracle: batch1=63156B oracle=1421246B prefix_byte_diff=OK sha_batch1=8bcb74f9e0c4fa29 sha_oracle=e8cad4b1f9689c03 (tui_needed=true bytes=1421246)
+negative control: 1-byte mutation caught OK
+ALL GATES PASS

@@ -1,0 +1,2 @@
+@test should_panic "boom"() -> void:
+  ret

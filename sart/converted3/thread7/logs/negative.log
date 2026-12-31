@@ -1,0 +1,67 @@
+== double_release rc=-4 'OK'
+error[UseAfterMove-1009]: probe.sa:1: register 'p' was already released/moved (double free) [p]
+== leak rc=-4 'OK'
+error[MemoryLeak-1012]: probe.sa:1: live register(s) at exit: p [p]
+  hint: release every owned register with !r before returning (SA has no implicit drops)
+== unknown_callee rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: call to unknown function '@nope'
+== borrow_conflict rc=-4 'OK'
+error[BorrowConflict-1008]: probe.sa:1: register 'p' is mutably borrowed [p]
+  hint: release the live borrow first (!view)
+== duplicate_label rc=-4 'OK'
+error[DuplicateLabel-1003]: probe.sa:1: duplicate label 'l' [l]
+== fallthrough rc=-4 'OK'
+error[FallthroughForbidden-1014]: probe.sa:1: instruction after terminator without an intervening label
+== phi_conflict rc=-4 'OK'
+error[PhiStateConflict-1015]: probe.sa:1: phi state conflict for 'p' at label 'join' [p]
+== fn_size rc=-4 'OK'
+error[FnSizeLimitExceeded-1063]: probe.sa:1: fn-size-guard: error: function 'main' has 3 instructions (limit 2; effective thresholds warn=2000/error=2)
+  hint: split the function into smaller units, or replace mechanical repetition with a loop or a shared helper
+== taken_twice rc=-4 'OK'
+error[UseAfterMove-1009]: probe.sa:1: slot 'p+0' was already taken; the moved-out value cannot be read again [p]
+  hint: store a fresh value into the slot before taking/loading it again
+== cap_fs_denied rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: function 'g' holds none but calls 'sa_fs_open' which requires cap_fs (FS/NET boundary)
+== cap_net_via_helper rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: function 'f' holds cap_fs but calls 'helper' which requires cap_net (FS/NET boundary)
+== forged_assume rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: forged assume_cap cap_fs from 'contract:nope:1' in function 'g': source does not trace to entry policy or a registered contract
+== macro_assume rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: macro-generated assume_cap cap_fs in function 'main' is forbidden (user macros cannot mint capability assumes)
+== macro_register rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: macro-generated contract registration 'c1' is forbidden (user macros cannot register contracts)
+== register_inside rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: contract 'c1' registered inside a function body; registrations belong before any function
+== register_twice rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: contract 'c1' registered twice (provenance must be unique)
+== token_twice rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: capability token 'tok' in function 'f' used more than once (tokens are linear, move-only)
+== token_copy rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: capability token 'tok' in function 'f' may not be copied (tokens are linear, move-only)
+== indirect_annotated rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: annotated function 'f' holds cap_fs but makes an indirect call whose FS/NET requirement cannot be proven
+== assert_cap_denied rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: assert_cap cap_net in function 'g' which holds none
+== both_hold_renounce rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: function 'g' both holds and renounces cap_fs
+== fails_declared_escape rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: function 'main' declares fails none but requires fails io (unhandled io; source: main -> sa_fs_open); entry policy does not widen a declared fails set
+== fails_via_helper rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: function 'f' declares fails none but requires fails io (unhandled io; source: f -> helper -> sa_fs_open)
+== handle_forged rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: forged handle fails=io from 'contract:x:1' in function 'main': source does not trace to entry policy or a registered fails contract
+== handle_after_call rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: function 'main' declares fails none but requires fails io (unhandled io; source: main -> sa_fs_open); entry policy does not widen a declared fails set
+== assume_after_call rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: function 'g' holds none but calls 'sa_fs_open' which requires cap_fs (FS/NET boundary)
+== pred_contradict_assume rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: assume_pred x ge in function 'main' contradicts earlier assumed predicates
+== pred_assert_contradict rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: assert_pred x gt in function 'main' contradicts the assumed predicates
+== pred_ne_assume rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: assume_pred x ne in function 'main' is not a linear constraint (ne cannot be assumed)
+== pred_undefined rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: assume_pred on undefined register 'z' in function 'main'
+== unknown_cap rc=-4 'OK'
+error[CapabilityMismatch-1013]: probe.sa:1: cap-contract: unknown capability 'cap_disk' in function 'main' (want cap_fs or cap_net)
+negatives: 31/31 trap as expected

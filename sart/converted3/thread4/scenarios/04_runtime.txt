@@ -1,0 +1,8 @@
+link static
+mode runtime
+env xmm15 0
+sig main extern 0 void 0
+sig sa_math_tan extern 1 i64 0
+sig sa_json_parse extern 2 i64 0
+sig sa_unicode_normalize extern 4 i64 0
+sig sa_time_buffer_data extern 1 i64 0
