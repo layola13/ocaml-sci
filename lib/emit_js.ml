@@ -2048,6 +2048,96 @@ function __signal_pending() {
   __sig_pending_mask = 0n;
   return mask;
 }
+/* js213: externs present in the interpreter but absent
+   from the JS dispatch (any call threw unsupported
+   extern): sa_signal_pending_peek, sa_sigpending,
+   sa_setitimer/sa_getitimer, sa_umask, sa_unsetenv
+   (the last beside the env helpers). */
+function __signal_pending_peek() {
+  return __sig_pending_mask;
+}
+function __sigpending(out) {
+  out = $t(__num(out));
+  if (out === 0 || !__io_dest_ok(out, 8)) {
+    __last_errno = 14; return -14;
+  }
+  __dv.setBigInt64(out, __sig_pending_mask, true);
+  return 0;
+}
+const __itimers = [
+  { interval: 0, deadline: 0, timer: null, bit: 13n },
+  { interval: 0, deadline: 0, timer: null, bit: 25n },
+  { interval: 0, deadline: 0, timer: null, bit: 26n }];
+function __itimer_remaining_ns(st) {
+  if (!st.deadline) return 0;
+  return Math.max(0, Math.floor((st.deadline - Date.now()) * 1000000));
+}
+function __itimer_arm(st) {
+  if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+  if (!st.deadline) return;
+  const delay = Math.min(
+    Math.max(0, st.deadline - Date.now()), 2147483647);
+  st.timer = setTimeout(function () {
+    st.timer = null;
+    if (Date.now() < st.deadline) { __itimer_arm(st); return; }
+    __sig_pending_mask |= 1n << st.bit;
+    if (st.interval > 0) {
+      const step = st.interval / 1000000;
+      do { st.deadline += step; } while (st.deadline <= Date.now());
+      __itimer_arm(st);
+    } else {
+      st.deadline = 0;
+    }
+  }, delay);
+  if (st.timer.unref) st.timer.unref();
+}
+function __setitimer(which, intervalNs, valueNs, oldI, oldV) {
+  which = $t(__num(which));
+  intervalNs = $t(__num(intervalNs));
+  valueNs = $t(__num(valueNs));
+  oldI = $t(__num(oldI)); oldV = $t(__num(oldV));
+  if (which < 0 || which > 2 || intervalNs < 0 || valueNs < 0) {
+    __last_errno = 22; return -22;
+  }
+  if ((oldI !== 0 && !__io_dest_ok(oldI, 8))
+      || (oldV !== 0 && !__io_dest_ok(oldV, 8))) {
+    __last_errno = 14; return -14;
+  }
+  const st = __itimers[which];
+  if (oldI) __dv.setBigInt64(oldI, BigInt(st.interval), true);
+  if (oldV) {
+    __dv.setBigInt64(oldV, BigInt(__itimer_remaining_ns(st)), true);
+  }
+  st.interval = intervalNs;
+  st.deadline = valueNs > 0 ? Date.now() + valueNs / 1000000 : 0;
+  __itimer_arm(st);
+  return 0;
+}
+function __getitimer(which, outI, outV) {
+  which = $t(__num(which));
+  outI = $t(__num(outI)); outV = $t(__num(outV));
+  if (which < 0 || which > 2) {
+    __last_errno = 22; return -22;
+  }
+  if (outI === 0 || outV === 0
+      || !__io_dest_ok(outI, 8) || !__io_dest_ok(outV, 8)) {
+    __last_errno = 14; return -14;
+  }
+  const st = __itimers[which];
+  __dv.setBigInt64(outI, BigInt(st.interval), true);
+  __dv.setBigInt64(outV, BigInt(__itimer_remaining_ns(st)), true);
+  return 0;
+}
+let __umask_virtual = 0o022;
+function __umask(mask) {
+  mask = $t(__num(mask)) & 0o777;
+  if (typeof process !== "undefined" && process.umask) {
+    try { return process.umask(mask); } catch (e) {}
+  }
+  const prev = __umask_virtual;
+  __umask_virtual = mask;
+  return prev;
+}
 let __alarm_timer = null;
 let __alarm_deadline = 0;
 function __alarm(ms) {
@@ -4889,6 +4979,13 @@ function __env_remove_var(ptr, len) {
   const k = __env_str(ptr, len);
   if (!__env_key_ok(k)) return 1;
   __env_overrides.set(k, null);
+  return 0;
+}
+function __unsetenv(ptr, len) {
+  /* js213: interpreter answers 0 unconditionally; an
+     invalid or unreadable key is a silent no-op. */
+  const k = __env_str(ptr, len);
+  if (__env_key_ok(k)) __env_overrides.set(k, null);
   return 0;
 }
 function __env_current_dir() {
@@ -53562,6 +53659,8 @@ let call_js ctx dst func args =
                 (arg 1) (arg 2) (arg 3))
        | "sa_env_remove_var" ->
            assign (Printf.sprintf "__env_remove_var(%s, %s)" (arg 0) (arg 1))
+       | "sa_unsetenv" ->
+           assign (Printf.sprintf "__unsetenv(%s, %s)" (arg 0) (arg 1))
        | "sa_env_current_dir" -> assign "__env_current_dir()"
        | "sa_env_set_current_dir" ->
            assign
@@ -53636,6 +53735,20 @@ let call_js ctx dst func args =
              (Printf.sprintf "__sigprocmask(%s, %s, %s)" (arg 0)
                 (arg 1) (arg 2))
        | "sa_signal_pending" -> assign "__signal_pending()"
+       | "sa_signal_pending_peek" ->
+           assign "__signal_pending_peek()"
+       | "sa_sigpending" ->
+           assign (Printf.sprintf "__sigpending(%s)" (arg 0))
+       | "sa_setitimer" ->
+           assign
+             (Printf.sprintf "__setitimer(%s, %s, %s, %s, %s)"
+                (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
+       | "sa_getitimer" ->
+           assign
+             (Printf.sprintf "__getitimer(%s, %s, %s)"
+                (arg 0) (arg 1) (arg 2))
+       | "sa_umask" ->
+           assign (Printf.sprintf "__umask(%s)" (arg 0))
        | "sa_signal_watch" ->
            assign (Printf.sprintf "__signal_watch(%s)" (arg 0))
        | "sa_signal_ignore" ->
