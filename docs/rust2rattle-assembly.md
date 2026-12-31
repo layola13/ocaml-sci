@@ -170,3 +170,38 @@ match 模式残余、bvh 元组模式中段 `..`、proof:935
 info --json 依赖 machine.rs 转换；list-scenes 描述依赖
 scenes 两文件 + render Scene trait 转换；全命令面依赖
 main.rs 转换。
+
+## 6. 组装清零验收（2026-12-31）
+
+转换 66/70（剩 4 个排除面：gpu/soft_tissue 等 cfg 关
+树）；垫片 glam/rayon/png/crc32fast 五件套通；lib
+interface/codegen-interface/bodies/export/object 全通
+（bodies 错误 274→0）；bin build 通（129→0，产物
+约 1.6MB）。探针 27/27、reject 探针 9/9。
+
+运行验收（rattle --unproved + 预编译 std，串行）：
+- `info` exit 0（Worker threads: 1，rayon 串行垫片）；
+- `list-scenes` exit 0，两场景名+描述；
+- `render --width 64 --height 36 --threads 1` 两场景
+  均 exit 0，beauty/clay PNG 合法（python zlib 独立
+  解码 + 逐 chunk CRC + raw 长度核对通过）：
+  sunset geo_hash=1e8ebb1c70963b02，
+  beauty sha256=b068e844c2aa20c5a0f5125c160bce5174448dd1a08a3fc324d072cccf606a39，
+  clay sha256=810189788d222b3b6ffb5c702e5f3f1cdede6954cc07168c0de72d16c7c68ecd；
+  shore geo_hash=98f24a3cbbe1c627，
+  beauty sha256=9ec7f05c1b927631796f311a39fddd6dcc86eccbdb504da874c6eb5fb28ce132，
+  clay sha256=110ffde58d8263bac7853b78f1d78192214e1e22a9e6536b49cdd1330c8245e8。
+- 与原版 hash 对拍未做：无原版二进制、无 rustc；
+  且 png stored DEFLATE 与原版不字节等价（文首口径
+  待裁），像素等价需原版产物或像素级参照裁定。
+
+语义 stub/降级（如实登记）：
+- `std::process::Command`：RT-STUB panic 单点
+  （macOS sysctl 分支；Linux 走 /proc，不到达）；
+  extern C 声明单独存在即要求 --image，故未声明。
+- `io::Error::get_ref` downcast 分类丢失
+  （is_some_and 印 false，落 io_error 类）。
+- unix Metadata dev/ino 印 0u64（文件 identity 零值）。
+- rayon 串行语义；png stored DEFLATE。
+- Rattle 运行时同宽 unsigned->signed cast 后 shift
+  为逻辑移位，转换器以符号贡献修正恢复算术移位。
