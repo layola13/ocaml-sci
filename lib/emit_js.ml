@@ -1647,13 +1647,16 @@ function __sigprocmask(how, set, oldPtr) {
      invalid how wrote old before answering -22 (the
      interpreter writes old only on success). */
   if (how < 0 || how > 2
-      || (oldPtr !== 0 && !__io_dest_ok(oldPtr, 8)))
-    return -22;
+      || (oldPtr !== 0 && !__io_dest_ok(oldPtr, 8))) {
+    /* js212: negative returns write sa_last_errno
+       (interpreter contract). */
+    __last_errno = 22; return -22;
+  }
   if (oldPtr) __dv.setBigInt64(oldPtr, __sig_mask, true);
   if (how === 0) __sig_mask = __i64(__sig_mask | set);
   else if (how === 1) __sig_mask = __i64(__sig_mask & ~set);
   else if (how === 2) __sig_mask = set;
-  else return -22;
+  else { __last_errno = 22; return -22; }
   /* SIGKILL (9) and SIGSTOP (19) cannot be blocked; the kernel
      silently drops those bits from the resulting mask, and the
      generated bootstrap's block-all (~0) relies on reading back
@@ -2002,7 +2005,7 @@ function __sig_valid(sig) {
 }
 function __signal_watch(sig) {
   sig = $t(__num(sig));
-  if (!__sig_valid(sig)) return -22;
+  if (!__sig_valid(sig)) { __last_errno = 22; return -22; }
   const name = __sig_names[sig];
   if (name && typeof process !== "undefined" && process.on
       && !__sig_watched.has(sig)) {
@@ -2017,7 +2020,7 @@ function __signal_watch(sig) {
 }
 function __signal_ignore(sig) {
   sig = $t(__num(sig));
-  if (!__sig_valid(sig)) return -22;
+  if (!__sig_valid(sig)) { __last_errno = 22; return -22; }
   const name = __sig_names[sig];
   if (name && typeof process !== "undefined" && process.on) {
     try {
@@ -2030,7 +2033,7 @@ function __signal_ignore(sig) {
 }
 function __signal_default(sig) {
   sig = $t(__num(sig));
-  if (!__sig_valid(sig)) return -22;
+  if (!__sig_valid(sig)) { __last_errno = 22; return -22; }
   const name = __sig_names[sig];
   if (name && typeof process !== "undefined" && process.removeAllListeners) {
     try {
@@ -2053,7 +2056,7 @@ function __alarm(ms) {
      over-a-day ms answers -22 with the existing timer
      untouched (previously a negative ms cancelled the
      timer and answered the remaining time). */
-  if (ms < 0 || ms > 86400000) return -22;
+  if (ms < 0 || ms > 86400000) { __last_errno = 22; return -22; }
   const now = Date.now();
   const remaining = __alarm_timer
     ? Math.max(0, Math.ceil(__alarm_deadline - now)) : 0;
@@ -2133,19 +2136,34 @@ function __fstat(fd, out) {
 }
 function __unix_kill(pid, sig) {
   pid = $t(__num(pid)); sig = $t(__num(sig));
-  if (typeof process === "undefined" || !process.kill) return -38;
+  /* js212: validate the signal before the pid lookup (the
+     kernel answers EINVAL for a bad signal even when the
+     pid does not exist; node answered ESRCH), and write
+     sa_last_errno on every negative return. */
+  if (sig < 0 || sig > 64) { __last_errno = 22; return -22; }
+  if (typeof process === "undefined" || !process.kill) {
+    __last_errno = 38; return -38;
+  }
   try {
     process.kill(pid, sig === 0 ? 0 : (__sig_names[sig] || sig));
     return 0;
   } catch (e) {
-    if (e && e.code === "ESRCH") return -3;
-    if (e && e.code === "EPERM") return -1;
-    if (e && e.code === "EINVAL") return -22;
+    if (e && e.code === "ESRCH") { __last_errno = 3; return -3; }
+    if (e && e.code === "EPERM") { __last_errno = 1; return -1; }
+    if (e && e.code === "EINVAL") { __last_errno = 22; return -22; }
     return __errno_neg(e);
   }
 }
-function __unix_getpgid(pid) { return __py_session("getpgid", pid); }
-function __unix_getsid(pid) { return __py_session("getsid", pid); }
+function __unix_getpgid(pid) {
+  const r = __py_session("getpgid", pid);
+  if (r < 0) __last_errno = -r; /* js212: errno contract */
+  return r;
+}
+function __unix_getsid(pid) {
+  const r = __py_session("getsid", pid);
+  if (r < 0) __last_errno = -r;
+  return r;
+}
 function __py_session(what, pid) {
   const cp = __node_cp();
   if (!cp || !cp.spawnSync) return -38;
@@ -2172,9 +2190,28 @@ function __py_session(what, pid) {
 function __ioctl(fd, req, arg) {
   fd = $t(__num(fd)); req = $t(__num(req));
   arg = __num(arg);
+  /* js212: mirror the interpreter request whitelist (ptr
+     requests carry a 64-byte buffer, int requests a value;
+     anything else -22), validate the ptr arg by width
+     (-14) and the fd (-9) before spawning the helper, and
+     write sa_last_errno on every negative return.
+     Previously any request reached the kernel helper, a
+     null ptr arg was passed as the value 0, a bad fd
+     answered -38, and errno stayed stale. */
+  const ptrReq = req === 0x5401 || req === 0x5402
+    || req === 0x5403 || req === 0x5404 || req === 0x5413
+    || req === 0x5414 || req === 0x541b || req === 0x540f
+    || req === 0x5410 || req === 0x5429;
+  const intReq = req === 0x5409 || req === 0x540a
+    || req === 0x540b || req === 0x540e;
+  if (!ptrReq && !intReq) { __last_errno = 22; return -22; }
+  if (ptrReq && (arg === 0 || !__io_dest_ok(arg, 64))) {
+    __last_errno = 14; return -14;
+  }
+  if (!__fd_valid(fd)) { __last_errno = 9; return -9; }
   const cp = __node_cp();
-  if (!cp || !cp.spawnSync) return -38;
-  const isPtr = arg >= 4096 && arg + 64 <= __mem.length;
+  if (!cp || !cp.spawnSync) { __last_errno = 38; return -38; }
+  const isPtr = ptrReq;
   const bufB64 = isPtr
     ? Buffer.from(__mem.subarray(arg, arg + 64)).toString("base64")
     : "-";
@@ -2196,16 +2233,19 @@ function __ioctl(fd, req, arg) {
       ["-c", script, String(req), String(isPtr ? 0 : arg), bufB64],
       { stdio: [__fd_resolve(fd).fd, "pipe", "inherit"],
         encoding: "utf8", timeout: 60000 });
-    if (res.error || res.status !== 0 || !res.stdout) return -38;
+    if (res.error || res.status !== 0 || !res.stdout) {
+      __last_errno = 38; return -38;
+    }
     const lines = res.stdout.trim().split("\n");
     const rc = parseInt(lines[0], 10);
-    if (!Number.isFinite(rc)) return -38;
+    if (!Number.isFinite(rc)) { __last_errno = 38; return -38; }
     if (isPtr && rc >= 0 && lines[1]) {
       const back = Buffer.from(lines[1], "base64");
       __mem.set(back.subarray(0, 64), arg);
     }
+    if (rc < 0) __last_errno = -rc;
     return rc;
-  } catch (e) { return -38; }
+  } catch (e) { __last_errno = 38; return -38; }
 }
 let __term_restore_seq = null;
 let __term_restore_active = 0;
@@ -2237,8 +2277,16 @@ function __term_restore_set_active(active) {
    Failure to spawn answers the negated errno and the caller
    continues, as execve failure does. */
 function __unix_execve(pathPtr, pathLen, argv, argvLen, envp, envpLen) {
+  /* js212: mirror the interpreter shape check (empty path
+     or argv_len <= 0 answers -22 without spawning;
+     previously an empty path threw uncaught TypeError from
+     spawnSync and argv_len <= 0 spawned with no argv), and
+     write sa_last_errno on every negative return. */
+  if ($t(__num(pathLen)) <= 0 || $t(__num(argvLen)) <= 0) {
+    __last_errno = 22; return -22;
+  }
   const cp = __node_cp();
-  if (!cp || !cp.spawnSync) return -38;
+  if (!cp || !cp.spawnSync) { __last_errno = 38; return -38; }
   const readPairs = function (base, count) {
     const out = [];
     for (let i = 0; i < count; i++) {
@@ -2261,13 +2309,16 @@ function __unix_execve(pathPtr, pathLen, argv, argvLen, envp, envpLen) {
         if (eq > 0) env[kv.slice(0, eq)] = kv.slice(eq + 1);
       }
     }
-  } catch (e) { return -22; }
-  const res = cp.spawnSync(file, args.slice(1),
+  } catch (e) { __last_errno = 22; return -22; }
+  let res;
+  try {
+    res = cp.spawnSync(file, args.slice(1),
     { stdio: [__stdio_fd(0), __stdio_fd(1), __stdio_fd(2)],
-      env: env });
+        env: env });
+  } catch (e) { __last_errno = 22; return -22; }
   if (res.error) {
-    if (res.error.code === "ENOENT") return -2;
-    if (res.error.code === "EACCES") return -13;
+    if (res.error.code === "ENOENT") { __last_errno = 2; return -2; }
+    if (res.error.code === "EACCES") { __last_errno = 13; return -13; }
     return __errno_neg(res.error);
   }
   if (res.signal) {
