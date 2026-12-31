@@ -23294,7 +23294,14 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
            mark_place_moved ctx env arg.espan name
              "by the drop-only by-value call")
         local;
-      release_at ctx (operand_text opnd) ty;
+      (* Smart-pointer expressions return the handle word, not the
+         address of a slot holding it (including mem::replace/take).
+         Releasing it as a home reads the payload/count as a pointer. *)
+      (match ty with
+       | Rc_ty (kind, elem) -> rc_drop_base ctx kind (operand_text opnd) elem
+       | Box_ty elem | Refcell_ty elem ->
+           release_box_base ctx (operand_text opnd) elem
+       | _ -> release_at ctx (operand_text opnd) ty);
       drain_pending ctx;
       (Imm "0", Prim Sa_types.Void)
   | None ->

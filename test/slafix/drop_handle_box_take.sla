@@ -1,0 +1,4 @@
+@rattle_compat;
+fn gone<T:Drop>(x:T){let _=x;}
+fn swap_in<T:Drop>(place:&mut T,x:T){gone(std::mem::replace(place,x));}
+fn main()->i32{let p=Rc::new(3i32);{let mut a=Box::new(p.clone());gone(std::mem::take(&mut a));if p.strong_count()!=1{return 1;}if **a!=0{return 2;}}42}

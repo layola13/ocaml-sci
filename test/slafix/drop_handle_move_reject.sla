@@ -1,0 +1,3 @@
+@rattle_compat;
+fn gone<T:Drop>(x:T){let _=x;}
+fn main()->i32{let a=Rc::new(42i32);gone(a);*a}

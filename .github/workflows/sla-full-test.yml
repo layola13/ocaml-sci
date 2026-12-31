@@ -86,6 +86,11 @@ jobs:
           array_vec_native_scalar array_vec_native_vec
           vec_try_reserve_success vec_try_reserve_overflow vec_try_reserve_pressure
           drop_only_rc drop_only_use_after_move drop_only_copy_boundary drop_only_heap_pressure
+          drop_handle_rc_replace drop_handle_arc_replace drop_handle_box_replace
+          drop_handle_refcell_replace drop_handle_rc_fresh drop_handle_arc_box_fresh
+          drop_handle_box_fresh drop_handle_refcell_fresh drop_handle_rc_take drop_handle_box_take
+          drop_handle_bound_old drop_handle_computed_place drop_handle_pressure
+          drop_handle_native drop_handle_native_replace drop_handle_move_reject
           to_vec_large_packed to_vec_packed_snapshot
           rc_box_payload_transfer rc_refcell_payload_transfer rc_box_payload_moved
           array_map_growing_result array_map_widening_primitive

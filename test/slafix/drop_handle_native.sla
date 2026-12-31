@@ -1,0 +1,2 @@
+fn gone<T:Drop>(x:T){let _=x;}
+fn main()->i32{let p=Rc::new(3i32);gone(Box::new(p.clone()));if p.strong_count()!=1{return 1;}{let a=p.clone();gone(a);if p.strong_count()!=1{return 2;}}42}

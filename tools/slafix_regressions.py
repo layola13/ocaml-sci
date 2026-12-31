@@ -7,6 +7,22 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "drop_handle_rc_replace": (42, None),
+    "drop_handle_arc_replace": (42, None),
+    "drop_handle_box_replace": (42, None),
+    "drop_handle_refcell_replace": (42, None),
+    "drop_handle_rc_fresh": (42, None),
+    "drop_handle_arc_box_fresh": (42, None),
+    "drop_handle_box_fresh": (42, None),
+    "drop_handle_refcell_fresh": (42, None),
+    "drop_handle_rc_take": (42, None),
+    "drop_handle_box_take": (42, None),
+    "drop_handle_bound_old": (42, None),
+    "drop_handle_computed_place": (42, None),
+    "drop_handle_pressure": (42, None),
+    "drop_handle_native": (42, None),
+    "drop_handle_native_replace": (42, None),
+    "drop_handle_move_reject": (None, "UseAfterMove"),
     "array_vec_match_payload": (42, None),
     "array_vec_branch": (42, None),
     "array_vec_match_local": (42, None),
