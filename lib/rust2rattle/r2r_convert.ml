@@ -299,6 +299,7 @@ let split_top_commas s =
           in
           go (str (i + 1)) depth start acc
       | '(' | '[' | '<' -> go (i + 1) (depth + 1) start acc
+      | '>' when i > 0 && s.[i - 1] = '-' -> go (i + 1) depth start acc
       | ')' | ']' | '>' -> go (i + 1) (depth - 1) start acc
       | ',' when depth = 0 ->
           go (i + 1) depth (i + 1)
@@ -353,7 +354,31 @@ let prescan ~filename src =
          Hashtbl.replace reg.R2r_print.usize_cast_lines (idx + 1) u;
        let i_ = count_occ "as isize" in
        if i_ > 0 then
-         Hashtbl.replace reg.R2r_print.isize_cast_lines (idx + 1) i_)
+         Hashtbl.replace reg.R2r_print.isize_cast_lines (idx + 1) i_;
+       (* tuple field access [.0]..[.9] (not a float literal:
+          preceded by an identifier, [)] or []]) *)
+       let tup = ref 0 in
+       for pos = 1 to String.length line - 2 do
+         if
+           line.[pos] = '.'
+           && line.[pos + 1] >= '0' && line.[pos + 1] <= '9'
+           && (is_ident_char line.[pos - 1]
+               || line.[pos - 1] = ')' || line.[pos - 1] = ']')
+           && not
+                (pos + 2 < String.length line
+                 && is_ident_char line.[pos + 2])
+         then incr tup
+       done;
+       if !tup > 0 then
+         Hashtbl.replace reg.R2r_print.tuple_access_lines
+           (idx + 1) !tup;
+       let unit_ctors =
+         count_occ "Ok(())" + count_occ "Err(())"
+         + count_occ "Some(())"
+       in
+       if unit_ctors > 0 then
+         Hashtbl.replace reg.R2r_print.unit_ctor_lines
+           (idx + 1) unit_ctors)
     lines;
   (* cfg!(...) expression macro: fold to a boolean literal
      under the acceptance caliber.  The SLA parser evaluates
@@ -962,6 +987,752 @@ let prescan ~filename src =
       !edits
   in
   let thread_local_names = ref [] in
+  (* ---- trait/generic surface capture (batch 4) ----
+
+     The AST drops generic bounds, where clauses, associated
+     type bounds, impl heads and impl-Trait bindings.  The
+     pre-scan captures them verbatim from the source header
+     text and the printer re-emits them; the cleaned source
+     given to the parser has [?Sized] relaxed to [Sized] and
+     impl-Trait types replaced by placeholder type names. *)
+  let current_trait = ref None in
+  let impl_trait_counter = ref 0 in
+  (* Balanced [<...>] starting at [pos] in [s] (which points
+     at [<]); [->] does not close.  Returns end-exclusive. *)
+  let balanced_angle s pos =
+    let n = String.length s in
+    let rec go j depth =
+      if j >= n then None
+      else if s.[j] = '-' && j + 1 < n && s.[j + 1] = '>' then
+        go (j + 2) depth
+      else if s.[j] = '<' then go (j + 1) (depth + 1)
+      else if s.[j] = '>' then
+        if depth = 1 then Some (j + 1) else go (j + 1) (depth - 1)
+      else go (j + 1) depth
+    in
+    go pos 0
+  in
+  (* Declaration header starting at line [idx]: original
+     lines joined until the body [{] or terminating [;] at
+     paren/bracket/angle depth zero.  Returns (header text
+     without the terminator, terminator char option). *)
+  let decl_header idx =
+    let buf = Buffer.create 256 in
+    let paren = ref 0 in
+    let bracket = ref 0 in
+    let angle = ref 0 in
+    let term = ref None in
+    let j = ref idx in
+    while !j < n && !term = None && !j < idx + 12 do
+      let line = lines.(!j) in
+      let orig = orig_lines.(!j) in
+      let len = String.length line in
+      let col = ref 0 in
+      while !col < len && !term = None do
+        let c = line.[!col] in
+        (match c with
+         | '(' -> incr paren
+         | ')' -> decr paren
+         | '[' -> incr bracket
+         | ']' -> decr bracket
+         | '<' -> incr angle
+         | '>' ->
+             if !col > 0 && line.[!col - 1] = '-' then ()
+             else if !angle > 0 then decr angle
+         | '{' when !paren = 0 && !bracket = 0 && !angle = 0 ->
+             term := Some '{'
+         | ';' when !paren = 0 && !bracket = 0 && !angle = 0 ->
+             term := Some ';'
+         | _ -> ());
+        if !term = None then begin
+          Buffer.add_char buf orig.[!col];
+          incr col
+        end
+      done;
+      if !term = None then begin
+        Buffer.add_char buf ' ';
+        incr j
+      end
+    done;
+    (Buffer.contents buf, !term)
+  in
+  (* [where ...] clause of a header, at depth zero. *)
+  let where_of_header header =
+    let n = String.length header in
+    let paren = ref 0 in
+    let bracket = ref 0 in
+    let angle = ref 0 in
+    let found = ref None in
+    let j = ref 0 in
+    while !j < n && !found = None do
+      let c = header.[!j] in
+      (match c with
+       | '(' -> incr paren
+       | ')' -> decr paren
+       | '[' -> incr bracket
+       | ']' -> decr bracket
+       | '<' -> incr angle
+       | '>' ->
+           if !j > 0 && header.[!j - 1] = '-' then ()
+           else if !angle > 0 then decr angle
+       | _ -> ());
+      if
+        !paren = 0 && !bracket = 0 && !angle = 0
+        && !j + 6 <= n
+        && String.sub header !j 6 = "where "
+        && (!j = 0 || header.[!j - 1] = ' ')
+      then found := Some !j;
+      incr j
+    done;
+    match !found with
+    | Some k -> Some (trim (String.sub header k (n - k)))
+    | None -> None
+  in
+  (* Generic parameter list [<...>] right after position
+     [pos] in [header] (skipping spaces), verbatim. *)
+  let generics_after header pos =
+    let n = String.length header in
+    let rec skip j =
+      if j < n && header.[j] = ' ' then skip (j + 1) else j
+    in
+    let j = skip pos in
+    if j < n && header.[j] = '<' then
+      match balanced_angle header j with
+      | Some e -> Some (String.sub header j (e - j))
+      | None -> None
+    else None
+  in
+  (* Rattle types are all sized (?Sized is rejected there);
+     strip the relaxation from captured bound text. *)
+  let strip_sized_bound text =
+    let rec replace_all s needle repl =
+      let n = String.length s and m = String.length needle in
+      let rec find pos =
+        if pos + m > n then None
+        else if String.sub s pos m = needle then Some pos
+        else find (pos + 1)
+      in
+      match find 0 with
+      | None -> s
+      | Some k ->
+          replace_all
+            (String.sub s 0 k ^ repl
+             ^ String.sub s (k + m) (n - k - m))
+            needle repl
+    in
+    let t = replace_all text "+ ?Sized" "" in
+    let t = replace_all t "?Sized +" "" in
+    let t = replace_all t ": ?Sized" "" in
+    let t = replace_all t "?Sized" "Sized" in
+    trim t
+  in
+  (* Add a [Drop] bound to every type parameter in a
+     captured generic list: Rust parameters drop by
+     default, Rattle requires the bound explicitly. *)
+  let add_drop_bounds generics =
+    if generics = "" then generics
+    else
+      let inner =
+        String.sub generics 1 (String.length generics - 2)
+      in
+      let params =
+        List.map
+          (fun p ->
+             let p = trim p in
+             if
+               p = "" || p.[0] = '\''
+               || starts_with p "const "
+               || contains_sub p "Drop"
+             then p
+             else
+               (* split default [T: Bound = Default] *)
+               let base, default =
+                 let rec find_eq pos depth =
+                   if pos >= String.length p then None
+                   else if p.[pos] = '<' then find_eq (pos + 1) (depth + 1)
+                   else if p.[pos] = '>' then
+                     find_eq (pos + 1) (depth - 1)
+                   else if p.[pos] = '=' && depth = 0 then Some pos
+                   else find_eq (pos + 1) depth
+                 in
+                 match find_eq 0 0 with
+                 | Some k ->
+                     ( trim (String.sub p 0 k),
+                       " = "
+                       ^ trim
+                           (String.sub p (k + 1)
+                              (String.length p - k - 1)) )
+                 | None -> (p, "")
+               in
+               if contains_sub base ":" then base ^ " + Drop" ^ default
+               else base ^ ": Drop" ^ default)
+          (split_top_commas inner)
+      in
+      "<" ^ String.concat ", " params ^ ">"
+  in
+  (* [impl Trait] parameter/return types gain a Drop bound
+     (Rust values drop by default; Rattle requires it). *)
+  let impl_trait_drop text =
+    let t = trim text in
+    let t =
+      if starts_with t "impl " && not (contains_sub t "Drop") then
+        t ^ " + Drop"
+      else t
+    in
+    (* [dyn Trait] gains [+ Drop] (Box<dyn Trait> drops in
+       Rust by default; Rattle requires the bound) *)
+    let rec go s =
+      let n = String.length s in
+      let rec find pos =
+        if pos + 4 > n then None
+        else if String.sub s pos 4 = "dyn " then Some pos
+        else find (pos + 1)
+      in
+      match find 0 with
+      | None -> s
+      | Some pos ->
+          let p = ref (pos + 4) in
+          let rec path () =
+            let _, stop = ident_at s !p in
+            p := stop;
+            if !p + 2 <= n && String.sub s !p 2 = "::" then begin
+              p := !p + 2;
+              path ()
+            end
+          in
+          path ();
+          if !p < n && s.[!p] = '<' then
+            (match balanced_angle s !p with
+             | Some e -> p := e
+             | None -> ());
+          let has_drop = ref false in
+          let rec bounds () =
+            let q = ref !p in
+            while !q < n && s.[!q] = ' ' do
+              incr q
+            done;
+            if !q < n && s.[!q] = '+' then begin
+              q := !q + 1;
+              while !q < n && s.[!q] = ' ' do
+                incr q
+              done;
+              if !q < n && s.[!q] = '\'' then begin
+                let _, stop = ident_at s (!q + 1) in
+                p := stop
+              end else begin
+                p := !q;
+                let start = !p in
+                path ();
+                if String.sub s start (!p - start) = "Drop" then
+                  has_drop := true;
+                if !p < n && s.[!p] = '<' then
+                  match balanced_angle s !p with
+                  | Some e -> p := e
+                  | None -> ()
+              end;
+              bounds ()
+            end
+          in
+          bounds ();
+          if !has_drop then s
+          else
+            go
+              (String.sub s 0 !p ^ " + Drop"
+               ^ String.sub s !p (n - !p))
+    in
+    go t
+  in
+  (* Capture one declaration line's generic surface.
+     [t] is the trimmed code line, [depth] its brace depth. *)
+  let capture_decl ~line_no ~depth idx t =
+    let vis, body = strip_vis t in
+    let _ = vis in
+    let header, term = decl_header idx in
+    let register_where () =
+      match where_of_header header with
+      | Some w ->
+          let w = strip_sized_bound w in
+          let w =
+            if w <> "" && w.[String.length w - 1] = ',' then
+              trim (String.sub w 0 (String.length w - 1))
+            else w
+          in
+          Hashtbl.replace reg.R2r_print.decl_where line_no w
+      | None -> ()
+    in
+    let fn_name_pos =
+      (* position just after [fn <name>] in the header *)
+      let rec find_fn pos =
+        if pos + 3 > String.length header then None
+        else if String.sub header pos 3 = "fn " then
+          let name, stop = ident_at header (pos + 3) in
+          if name = "" then None else Some (name, stop)
+        else find_fn (pos + 1)
+      in
+      find_fn 0
+    in
+    if
+      starts_with body "fn " || starts_with body "const fn "
+      || starts_with body "async fn " || starts_with body "unsafe fn "
+    then begin
+      (match fn_name_pos with
+       | Some (_, stop) ->
+           (match generics_after header stop with
+            | Some g ->
+                Hashtbl.replace reg.R2r_print.fn_generics line_no (add_drop_bounds (strip_sized_bound g))
+            | None ->
+                Hashtbl.replace reg.R2r_print.fn_generics line_no "")
+       | None -> ());
+      register_where ();
+      (match term with
+       | Some ';' -> Hashtbl.replace reg.R2r_print.fn_proto line_no ()
+       | Some '{' -> Hashtbl.replace reg.R2r_print.fn_body line_no ()
+       | _ -> ());
+      (* mut parameters: [mut name: T] / [mut name] in the
+         parameter list *)
+      (match String.index_opt header '(' with
+       | Some open_paren ->
+           let rec close j depth =
+             if j >= String.length header then None
+             else if header.[j] = '(' then close (j + 1) (depth + 1)
+             else if header.[j] = ')' then
+               if depth = 1 then Some j else close (j + 1) (depth - 1)
+             else close (j + 1) depth
+           in
+           (match close open_paren 0 with
+            | Some close_paren ->
+                let params =
+                  String.sub header (open_paren + 1)
+                    (close_paren - open_paren - 1)
+                in
+                List.iter
+                  (fun p ->
+                     let p = trim p in
+                     let p =
+                       if starts_with p "mut " then begin
+                         let name, _ = ident_at p 4 in
+                         if name <> "" && name <> "self" then
+                           Hashtbl.replace
+                             reg.R2r_print.fn_mut_params
+                             (line_no, name) ();
+                         trim (String.sub p 4 (String.length p - 4))
+                       end else p
+                     in
+                     (* simple [name: Type] parameter: register
+                        the verbatim type text *)
+                     let name, stop = ident_at p 0 in
+                     if name <> "" && name <> "self" then begin
+                       let rest =
+                         trim
+                           (String.sub p stop
+                              (String.length p - stop))
+                       in
+                       if starts_with rest ":" then
+                         Hashtbl.replace
+                           reg.R2r_print.fn_param_types
+                           (line_no, name)
+                           (impl_trait_drop
+                              (strip_sized_bound
+                                 (trim
+                                    (String.sub rest 1
+                                       (String.length rest - 1)))))
+                     end)
+                  (split_top_commas params);
+                (* verbatim return type: after the parameter
+                   list, [-> Ret] up to the where clause *)
+                let after_params =
+                  String.sub header (close_paren + 1)
+                    (String.length header - close_paren - 1)
+                in
+                let after_params =
+                  (* cut at the top-level [where] keyword *)
+                  let n = String.length after_params in
+                  let rec find_where pos =
+                    if pos + 7 > n then None
+                    else if
+                      String.sub after_params pos 7 = " where "
+                      || String.sub after_params pos 6 = "where "
+                         && pos = 0
+                    then Some pos
+                    else find_where (pos + 1)
+                  in
+                  match find_where 0 with
+                  | Some k -> trim (String.sub after_params 0 k)
+                  | None -> trim after_params
+                in
+                if starts_with after_params "->" then
+                  Hashtbl.replace reg.R2r_print.fn_ret line_no
+                    (impl_trait_drop
+                       (strip_sized_bound
+                          (trim
+                             (String.sub after_params 2
+                                (String.length after_params - 2)))))
+            | None -> ())
+       | None -> ())
+    end else if
+      starts_with body "struct " || starts_with body "enum "
+      || starts_with body "trait " || starts_with body "union "
+    then begin
+      let kw_len =
+        if starts_with body "struct " then 7
+        else if starts_with body "enum " then 5
+        else if starts_with body "trait " then 6
+        else 6
+      in
+      let name, _ = ident_at body kw_len in
+      (* generics in the header: after the type name *)
+      let rec find_name pos =
+        if pos + String.length name > String.length header then None
+        else if String.sub header pos (String.length name) = name
+        then Some (pos + String.length name)
+        else find_name (pos + 1)
+      in
+      (match find_name 0 with
+       | Some stop ->
+           (match generics_after header stop with
+            | Some g ->
+                Hashtbl.replace reg.R2r_print.type_generics name (add_drop_bounds (strip_sized_bound g))
+            | None -> ())
+       | None -> ());
+      register_where ();
+      if starts_with body "trait " then
+        current_trait := Some (name, depth);
+      if starts_with body "struct " then begin
+        if term = Some ';' && not (contains_sub header "(") then
+          Hashtbl.replace reg.R2r_print.unit_structs name ();
+        (* tuple struct field visibility:
+           struct S(pub T, pub(crate) U); *)
+        match String.index_opt header '(' with
+        | Some open_paren when term = Some ';' ->
+            let rec close j depth =
+              if j >= String.length header then None
+              else if header.[j] = '(' then close (j + 1) (depth + 1)
+              else if header.[j] = ')' then
+                if depth = 1 then Some j else close (j + 1) (depth - 1)
+              else close (j + 1) depth
+            in
+            (match close open_paren 0 with
+             | Some close_paren ->
+                 let fields =
+                   String.sub header (open_paren + 1)
+                     (close_paren - open_paren - 1)
+                 in
+                 List.iteri
+                   (fun fi f ->
+                      let fvis, _ = strip_vis (trim f) in
+                      match fvis with
+                      | Some v ->
+                          register_field name (string_of_int fi) v
+                      | None -> ())
+                   (split_top_commas fields)
+             | None -> ())
+        | _ -> ()
+      end
+    end else if (starts_with body "impl " || starts_with body "impl<") then begin
+      (* impl[<generics>] [Trait for] Target [where ...] *)
+      let after_impl =
+        let rec find pos =
+          if pos + 4 > String.length header then 0
+          else if String.sub header pos 4 = "impl" then pos + 4
+          else find (pos + 1)
+        in
+        find 0
+      in
+      let generics, rest_start =
+        match generics_after header after_impl with
+        | Some g ->
+            let rec skip j =
+              if j < String.length header && header.[j] = ' '
+              then skip (j + 1)
+              else j
+            in
+            let j = skip after_impl in
+            (Some (add_drop_bounds (strip_sized_bound g)), j + String.length g)
+        | None -> (None, after_impl)
+      in
+      let rest =
+        trim
+          (String.sub header rest_start
+             (String.length header - rest_start))
+      in
+      (* strip where clause from rest *)
+      let rest =
+        match where_of_header rest with
+        | Some w ->
+            let k = String.length rest - String.length w in
+            trim (String.sub rest 0 k)
+        | None -> rest
+      in
+      register_where ();
+      (* split at top-level [ for ] *)
+      let split_for =
+        let n = String.length rest in
+        let angle = ref 0 in
+        let paren = ref 0 in
+        let bracket = ref 0 in
+        let found = ref None in
+        let j = ref 0 in
+        while !j + 5 <= n && !found = None do
+          let c = rest.[!j] in
+          (match c with
+           | '(' -> incr paren
+           | ')' -> decr paren
+           | '[' -> incr bracket
+           | ']' -> decr bracket
+           | '<' -> incr angle
+           | '>' ->
+               if !j > 0 && rest.[!j - 1] = '-' then ()
+               else if !angle > 0 then decr angle
+           | _ -> ());
+          if
+            !angle = 0 && !paren = 0 && !bracket = 0
+            && String.sub rest !j 5 = " for "
+          then found := Some !j;
+          incr j
+        done;
+        !found
+      in
+      let trait_opt, target =
+        match split_for with
+        | Some k ->
+            ( Some (trim (String.sub rest 0 k)),
+              trim (String.sub rest (k + 5) (String.length rest - k - 5)) )
+        | None -> (None, rest)
+      in
+      if target <> "" then
+        Hashtbl.replace reg.R2r_print.impl_head line_no
+          (generics, trait_opt, target)
+    end else if starts_with body "type " && depth >= 1 then begin
+      (* associated type declaration inside a trait *)
+      let name, _ = ident_at body 5 in
+      match !current_trait with
+      | Some (tname, _) ->
+          Hashtbl.replace reg.R2r_print.assoc_types (tname, name)
+            (trim orig_lines.(idx))
+      | None -> ()
+    end;
+    if starts_with body "let " then begin
+      (* let [mut] name: Type = ... : verbatim type text *)
+      let rest = trim (String.sub body 4 (String.length body - 4)) in
+      let rest =
+        if starts_with rest "mut " then
+          trim (String.sub rest 4 (String.length rest - 4))
+        else rest
+      in
+      let name, stop = ident_at rest 0 in
+      if name <> "" then begin
+        let after =
+          trim (String.sub rest stop (String.length rest - stop))
+        in
+        if starts_with after ":" then begin
+          let ty_text =
+            trim (String.sub after 1 (String.length after - 1))
+          in
+          (* cut at top-level [=] *)
+          let rec find_eq pos depth =
+            if pos >= String.length ty_text then None
+            else
+              match ty_text.[pos] with
+              | '(' | '[' | '<' -> find_eq (pos + 1) (depth + 1)
+              | ')' | ']' -> find_eq (pos + 1) (depth - 1)
+              | '>' ->
+                  if pos > 0 && ty_text.[pos - 1] = '-' then
+                    find_eq (pos + 1) depth
+                  else find_eq (pos + 1) (depth - 1)
+              | '=' when depth = 0 -> Some pos
+              | ';' when depth = 0 -> Some pos
+              | _ -> find_eq (pos + 1) depth
+          in
+          match find_eq 0 0 with
+          | Some k ->
+              Hashtbl.replace reg.R2r_print.let_types
+                (line_no, name)
+                (impl_trait_drop
+                   (strip_sized_bound
+                      (trim (String.sub ty_text 0 k))))
+          | None -> ()
+        end
+      end
+    end;
+    (* trait scope ends at its closing brace *)
+    (match !current_trait with
+     | Some (_, tdepth) when depth = tdepth + 1 && t = "}" ->
+         current_trait := None
+     | _ -> ())
+  in
+  (* [?Sized] -> [Sized] for the parser (verbatim generics
+     re-emit [?Sized]); impl-Trait types with bindings or
+     Fn shapes -> placeholder type names.  One kept line. *)
+  let rewrite_impl_trait ~line_no idx =
+    let code_line = lines.(idx) in
+    let orig = orig_lines.(idx) in
+    (* ?Sized relaxation *)
+    let rec relax pos =
+      if pos + 6 <= String.length code_line then
+        if String.sub code_line pos 6 = "?Sized" then begin
+          blank_cols idx pos (pos + 1);
+          note "%s:%d: ?Sized relaxed to Sized for the parser (verbatim generics re-emit ?Sized)"
+            filename line_no;
+          relax (pos + 6)
+        end else relax (pos + 1)
+    in
+    relax 0;
+    (* impl Trait in type position: preceded by [:], [->],
+       [&], [(] or [,] (parameter/return/field), not a decl *)
+    let edits = ref [] in
+    let len = String.length code_line in
+    let rec scan pos =
+      if pos + 5 <= len then begin
+        if
+          String.sub code_line pos 5 = "impl "
+          && (pos = 0
+              || (let c = code_line.[pos - 1] in
+                  c = ':' || c = '>' || c = '&' || c = '('
+                  || c = ',' || c = ' '))
+          && not (starts_with (trim code_line) "impl")
+        then begin
+          (* capture trait path *)
+          let start = pos in
+          let p = ref (pos + 5) in
+          let rec path () =
+            let _, stop = ident_at code_line !p in
+            p := stop;
+            if
+              !p + 2 <= len
+              && String.sub code_line !p 2 = "::"
+            then begin
+              p := !p + 2;
+              path ()
+            end
+          in
+          path ();
+          let trait_name =
+            let text = String.sub code_line (pos + 5) (!p - pos - 5) in
+            match String.rindex_opt text ':' with
+            | Some k ->
+                String.sub text (k + 1) (String.length text - k - 1)
+            | None -> text
+          in
+          let is_fn_trait =
+            List.mem trait_name [ "Fn"; "FnMut"; "FnOnce" ]
+          in
+          (* Fn traits: (args) [-> ret]; others: [<args>] *)
+          if is_fn_trait then begin
+            if !p < len && code_line.[!p] = '(' then begin
+              let rec close j depth =
+                if j >= len then None
+                else if code_line.[j] = '(' then
+                  close (j + 1) (depth + 1)
+                else if code_line.[j] = ')' then
+                  if depth = 1 then Some (j + 1)
+                  else close (j + 1) (depth - 1)
+                else close (j + 1) depth
+              in
+              match close !p 0 with
+              | Some e ->
+                  p := e;
+                  (* optional -> ret type until top-level
+                     [,] [)] [{] [+] [;] *)
+                  let q = ref !p in
+                  while !q < len && code_line.[!q] = ' ' do
+                    incr q
+                  done;
+                  if
+                    !q + 2 <= len
+                    && String.sub code_line !q 2 = "->"
+                  then begin
+                    q := !q + 2;
+                    let depth = ref 0 in
+                    let stop = ref false in
+                    while !q < len && not !stop do
+                      let c = code_line.[!q] in
+                      (match c with
+                       | '(' | '[' | '<' -> incr depth
+                       | ')' | ']' ->
+                           if !depth = 0 then stop := true
+                           else decr depth
+                       | '>' ->
+                           if !q > 0 && code_line.[!q - 1] = '-'
+                           then ()
+                           else if !depth > 0 then decr depth
+                       | ',' | '{' | ';' | '+' when !depth = 0 ->
+                           stop := true
+                       | _ -> ());
+                      if not !stop then incr q
+                    done;
+                    p := !q
+                  end
+              | None ->
+                  error line_no
+                    "multi-line impl Fn type is not supported (one line)"
+            end
+          end else if !p < len && code_line.[!p] = '<' then begin
+            match balanced_angle code_line !p with
+            | Some e -> p := e
+            | None ->
+                error line_no
+                  "multi-line impl Trait type is not supported (one line)"
+          end;
+          (* + bounds *)
+          let rec bounds () =
+            let q = ref !p in
+            while !q < len && code_line.[!q] = ' ' do
+              incr q
+            done;
+            if !q < len && code_line.[!q] = '+' then begin
+              q := !q + 1;
+              while !q < len && code_line.[!q] = ' ' do
+                incr q
+              done;
+              if !q < len && code_line.[!q] = '\'' then begin
+                (* lifetime bound *)
+                let _, stop = ident_at code_line (!q + 1) in
+                p := stop
+              end else begin
+                p := !q;
+                path ();
+                if !p < len && code_line.[!p] = '<' then
+                  match balanced_angle code_line !p with
+                  | Some e -> p := e
+                  | None ->
+                      error line_no
+                        "multi-line impl Trait bound is not supported (one line)"
+              end;
+              bounds ()
+            end
+          in
+          bounds ();
+          (* only placeholder-rewrite when the parser cannot
+             take it verbatim: Fn shapes, associated bindings
+             [<...=...>] or extra bounds.  Plain [impl Trait]
+             parses to __BtDyn_ and prints back as impl. *)
+          let text = trim (String.sub orig start (!p - start)) in
+          if
+            is_fn_trait || contains_sub text "=" || contains_sub text "+"
+          then begin
+            incr impl_trait_counter;
+            let placeholder =
+              Printf.sprintf "__R2rImplTrait%d" !impl_trait_counter
+            in
+            Hashtbl.replace reg.R2r_print.impl_trait_types
+              placeholder text;
+            note "%s:%d: %s registered as placeholder type %s for verbatim re-emit"
+              filename line_no text placeholder;
+            edits := (start, !p, placeholder) :: !edits
+          end;
+          scan !p
+        end else scan (pos + 1)
+      end
+    in
+    scan 0;
+    List.iter
+      (fun (a, b, text) ->
+         let s = cleaned.(idx) in
+         cleaned.(idx) <-
+           String.sub s 0 a ^ text
+           ^ String.sub s b (String.length s - b))
+      !edits
+  in
   let i = ref 0 in
   while !i < n do
     let line_no = !i + 1 in
@@ -1116,6 +1887,8 @@ let prescan ~filename src =
       attach_pending ~line_no t;
       transform_macros ~line_no !i;
       rewrite_vis_const ~line_no ~depth !i;
+      capture_decl ~line_no ~depth !i t;
+      rewrite_impl_trait ~line_no !i;
       let vis, body = strip_vis t in
       if depth = 0 && starts_with body "use " then begin
         let used_name, _ = ident_at body 4 in
@@ -1261,6 +2034,14 @@ let prescan ~filename src =
   if !pending_derive <> [] || !pending_attrs <> [] then
     error n "attribute(s) at end of file with no following item";
   let cleaned = String.concat "\n" (Array.to_list cleaned) in
+  let cleaned =
+    let placeholders =
+      Hashtbl.fold
+        (fun name _ acc -> ("struct " ^ name ^ "; ") :: acc)
+        reg.R2r_print.impl_trait_types []
+    in
+    String.concat "" placeholders ^ cleaned
+  in
   let cleaned =
     if uses_any_macro then begin
       note "%s: any! used but not defined in this file; injected the symplect3d math::any definition (x86_64 form: mask.any()) for parser expansion"

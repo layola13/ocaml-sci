@@ -57,6 +57,38 @@ type registry = {
   (* verbatim macro items hoisted to module level
      (thread_local! blocks), in source order *)
   macro_items : string list ref;
+  (* trait/generic surface the AST drops (batch 4), recovered
+     by the pre-scan from the source text:
+     fn signature-only lines, verbatim generic parameter
+     lists and where clauses by decl line, type generics by
+     name, impl heads by line, associated-type declaration
+     text by (trait, name), impl-Trait placeholder types,
+     unit struct names *)
+  fn_proto : (int, unit) Hashtbl.t;
+  fn_body : (int, unit) Hashtbl.t;
+  fn_generics : (int, string) Hashtbl.t;
+  decl_where : (int, string) Hashtbl.t;
+  type_generics : (string, string) Hashtbl.t;
+  impl_head : (int, string option * string option * string) Hashtbl.t;
+  assoc_types : (string * string, string) Hashtbl.t;
+  impl_trait_types : (string, string) Hashtbl.t;
+  unit_structs : (string, unit) Hashtbl.t;
+  (* [mut name: T] parameters by (fn line, name) *)
+  fn_mut_params : (int * string, unit) Hashtbl.t;
+  (* lines containing tuple field access [.0]/[.1]/...:
+     the AST records it as Index, like array indexing;
+     counted per line like the usize cast registry *)
+  tuple_access_lines : (int, int) Hashtbl.t;
+  (* verbatim fn return / parameter type text by line /
+     (line, param name): the AST erases &'static str to
+     String, () in Result<(), E> to i64, path types to
+     their last segment, etc. *)
+  fn_ret : (int, string) Hashtbl.t;
+  fn_param_types : (int * string, string) Hashtbl.t;
+  (* lines containing Ok(())/Err(())/Some(()) *)
+  unit_ctor_lines : (int, int) Hashtbl.t;
+  (* verbatim let type annotations by (line, name) *)
+  let_types : (int * string, string) Hashtbl.t;
   usize_cast_lines : (int, int) Hashtbl.t;
   isize_cast_lines : (int, int) Hashtbl.t;
 }
@@ -74,6 +106,21 @@ let make_registry () =
     pub_fields = Hashtbl.create 16;
     notes = ref [];
     macro_items = ref [];
+    fn_proto = Hashtbl.create 16;
+    fn_body = Hashtbl.create 16;
+    fn_generics = Hashtbl.create 16;
+    decl_where = Hashtbl.create 16;
+    type_generics = Hashtbl.create 16;
+    impl_head = Hashtbl.create 16;
+    assoc_types = Hashtbl.create 16;
+    impl_trait_types = Hashtbl.create 16;
+    unit_structs = Hashtbl.create 16;
+    fn_mut_params = Hashtbl.create 16;
+    tuple_access_lines = Hashtbl.create 16;
+    fn_ret = Hashtbl.create 16;
+    fn_param_types = Hashtbl.create 16;
+    unit_ctor_lines = Hashtbl.create 16;
+    let_types = Hashtbl.create 16;
     usize_cast_lines = Hashtbl.create 16;
     isize_cast_lines = Hashtbl.create 16 }
 
@@ -103,7 +150,17 @@ let prim_name = function
   | Sa_types.Blob_handle -> "u64"
   | Sa_types.V128 -> "u128"
 
-let rec ty_str span = function
+(* Type in a dyn position (Box<dyn X>, &dyn X): the parser
+   records both dyn and impl Trait as [__BtDyn_X]; the
+   position decides. *)
+let rec dyn_ty_str span = function
+  | Struct_ty name | Enum_ty name | Ty_var name
+    when String.length name > 8
+         && String.sub name 0 8 = "__BtDyn_" ->
+      "dyn " ^ String.sub name 8 (String.length name - 8) ^ " + Drop"
+  | t -> ty_str span t
+
+and ty_str span = function
   | Prim p -> prim_name p
   | Raw_ptr -> "*mut u8"
   | Array_ty (elem, n) -> Printf.sprintf "[%s; %d]" (ty_str span elem) n
@@ -111,15 +168,29 @@ let rec ty_str span = function
       (* the AST keeps only the last path segment of a type;
          [fmt::Arguments] (format_args! parameter type) has
          no prelude name in Rattle, restore its full path
-         unless the program declares its own [Arguments] *)
+         unless the program declares its own [Arguments].
+         [__BtDyn_X] is the parser's trait-object/impl-Trait
+         type: bare position is [impl X] (dyn positions are
+         handled at Box/Ref below).  [__R2rImplTraitN] is a
+         pre-scan placeholder for an impl-Trait type with
+         associated bindings/bounds. *)
       if name = "Arguments" && not (Hashtbl.mem declared_types name)
       then "std::fmt::Arguments"
-      else name
+      else if
+        String.length name > 8 && String.sub name 0 8 = "__BtDyn_"
+      then "impl " ^ String.sub name 8 (String.length name - 8)
+      else
+        (match !current_registry with
+         | Some reg ->
+             (match Hashtbl.find_opt reg.impl_trait_types name with
+              | Some text -> text
+              | None -> name)
+         | None -> name)
   | Vec_ty elem -> Printf.sprintf "Vec<%s>" (ty_str span elem)
   | Slice_ty elem -> Printf.sprintf "[%s]" (ty_str span elem)
-  | Ref_ty elem -> "&" ^ ty_str span elem
-  | Mut_ref_ty elem -> "&mut " ^ ty_str span elem
-  | Box_ty elem -> Printf.sprintf "Box<%s>" (ty_str span elem)
+  | Ref_ty elem -> "&" ^ dyn_ty_str span elem
+  | Mut_ref_ty elem -> "&mut " ^ dyn_ty_str span elem
+  | Box_ty elem -> Printf.sprintf "Box<%s>" (dyn_ty_str span elem)
   | Refcell_ty elem -> Printf.sprintf "RefCell<%s>" (ty_str span elem)
   | Rc_ty (kind, elem) ->
       Printf.sprintf "%s<%s>" (rc_kind_name kind) (ty_str span elem)
@@ -215,6 +286,14 @@ let rec expr_str ind prec (e : expr) : string =
   | Bool_lit b -> if b then "true" else "false"
   | Ident name -> name
   | Call ("__r2r_none_str", []) -> "None::<&str>"
+  | Call ("__sla_range", [ lo; hi ]) ->
+      (* range expression in value position *)
+      (match hi.edesc with
+       | Call ("__sla_range_end", []) ->
+           wrap 0 (expr_str ind 0 lo ^ "..")
+       | _ ->
+           wrap 0
+             (expr_str ind 0 lo ^ ".." ^ expr_str ind 0 hi))
   | Call (name, args) ->
       (* the parser lowers bang macros to plain calls; restore
          the [!] for the known std macro surface.  Macros the
@@ -266,8 +345,29 @@ let rec expr_str ind prec (e : expr) : string =
   | Array_repeat (v, n) ->
       Printf.sprintf "[%s; %d]" (expr_str ind 0 v) n
   | Index (target, idx) ->
-      Printf.sprintf "%s[%s]" (expr_str ind 11 target)
-        (expr_str ind 0 idx)
+      let tuple_field =
+        match idx.edesc with
+        | Int_lit (lexeme, None) ->
+            (match !current_registry with
+             | Some reg ->
+                 (match
+                    Hashtbl.find_opt reg.tuple_access_lines
+                      e.espan.line
+                  with
+                  | Some n when n > 0 ->
+                      Hashtbl.replace reg.tuple_access_lines
+                        e.espan.line (n - 1);
+                      Some lexeme
+                  | _ -> None)
+             | None -> None)
+        | _ -> None
+      in
+      (match tuple_field with
+       | Some lexeme ->
+           Printf.sprintf "%s.%s" (expr_str ind 11 target) lexeme
+       | None ->
+           Printf.sprintf "%s[%s]" (expr_str ind 11 target)
+             (expr_str ind 0 idx))
   | Struct_lit (name, fields, base) ->
       let fs =
         List.map
@@ -404,10 +504,10 @@ let rec expr_str ind prec (e : expr) : string =
         Printf.sprintf "%s(%s)" path
           (String.concat ", "
              (List.map (fun (_, fe) -> expr_str ind 0 fe) fields))
-  | Some_ctor a -> Printf.sprintf "Some(%s)" (expr_str ind 0 a)
+  | Some_ctor a -> Printf.sprintf "Some(%s)" (unit_arg_str ind e a)
   | None_ctor -> "None"
-  | Ok_ctor a -> Printf.sprintf "Ok(%s)" (expr_str ind 0 a)
-  | Err_ctor a -> Printf.sprintf "Err(%s)" (expr_str ind 0 a)
+  | Ok_ctor a -> Printf.sprintf "Ok(%s)" (unit_arg_str ind e a)
+  | Err_ctor a -> Printf.sprintf "Err(%s)" (unit_arg_str ind e a)
   | Unsafe_expr b -> "unsafe " ^ block_str ind b
   | Switch_expr _ ->
       unsupported e.espan "switch expression not supported in rust2rattle first batch"
@@ -419,6 +519,21 @@ let rec expr_str ind prec (e : expr) : string =
       unsupported e.espan "go spawn not supported in rust2rattle first batch"
   | Nullish _ ->
       unsupported e.espan "nullish ?? not supported in rust2rattle first batch"
+
+(* Ok(()) argument: the AST records unit as integer 0 *)
+and unit_arg_str ind (e : expr) (a : expr) : string =
+  match a.edesc with
+  | Int_lit ("0", None) ->
+      (match !current_registry with
+       | Some reg ->
+           (match Hashtbl.find_opt reg.unit_ctor_lines e.espan.line with
+            | Some n when n > 0 ->
+                Hashtbl.replace reg.unit_ctor_lines e.espan.line
+                  (n - 1);
+                "()"
+            | _ -> expr_str ind 0 a)
+       | None -> expr_str ind 0 a)
+  | _ -> expr_str ind 0 a
 
 and pattern_str (p : pattern) : string =
   match p.pdesc with
@@ -444,22 +559,30 @@ and pattern_str (p : pattern) : string =
         (String.concat ", " (List.map (ty_str p.pspan) targs))
         vname (String.concat ", " names)
 
+and let_ty_str (s : stmt) name ty =
+  match !current_registry with
+  | Some reg ->
+      (match Hashtbl.find_opt reg.let_types (s.sspan.line, name) with
+       | Some t -> ": " ^ t
+       | None ->
+           (match ty with
+            | Some t -> ": " ^ ty_str s.sspan t
+            | None -> ""))
+  | None ->
+      (match ty with
+       | Some t -> ": " ^ ty_str s.sspan t
+       | None -> "")
+
 and stmt_str ind (s : stmt) : string =
   let pad = indent_str ind in
   match s.sdesc with
   | Let (name, ty, init) ->
       (* AST Let = Rust [let mut] under rattle_compat *)
-      pad ^ "let mut " ^ name
-      ^ (match ty with
-         | Some t -> ": " ^ ty_str s.sspan t
-         | None -> "")
+      pad ^ "let mut " ^ name ^ let_ty_str s name ty
       ^ " = " ^ expr_str ind 0 init ^ ";"
   | Let_const (name, ty, init) ->
       (* AST Let_const = Rust immutable [let] *)
-      pad ^ "let " ^ name
-      ^ (match ty with
-         | Some t -> ": " ^ ty_str s.sspan t
-         | None -> "")
+      pad ^ "let " ^ name ^ let_ty_str s name ty
       ^ " = " ^ expr_str ind 0 init ^ ";"
   | Place_assign (place, None, value) ->
       pad ^ expr_str ind 0 place ^ " = " ^ expr_str ind 0 value ^ ";"
@@ -513,11 +636,30 @@ let tparams_str = function
   | [] -> ""
   | ps -> "<" ^ String.concat ", " ps ^ ">"
 
+(* Types with a manual [impl Drop] in this file: no
+   derive(Drop) may be added for them. *)
+let drop_impl_types : (string, unit) Hashtbl.t = Hashtbl.create 8
+
 let derive_line reg name =
-  match Hashtbl.find_opt reg.derives name with
-  | Some (_ :: _ as names) ->
-      Printf.sprintf "#[derive(%s)]\n" (String.concat ", " names)
-  | _ -> ""
+  (* Rust values drop by default; Rattle requires an
+     explicit Drop derive/bound.  Add [Drop] to every
+     struct/enum derive list that lacks Copy/Drop and has
+     no manual Drop impl (registered mapping, README). *)
+  let names =
+    match Hashtbl.find_opt reg.derives name with
+    | Some names -> names
+    | None -> []
+  in
+  let names =
+    if
+      List.mem "Copy" names || List.mem "Drop" names
+      || Hashtbl.mem drop_impl_types name
+    then names
+    else names @ [ "Drop" ]
+  in
+  match names with
+  | [] -> ""
+  | _ -> Printf.sprintf "#[derive(%s)]\n" (String.concat ", " names)
 
 let pub_prefix reg name =
   match Hashtbl.find_opt reg.vis_names name with
@@ -533,11 +675,12 @@ let attrs_line reg ind line =
         (List.map (fun a -> indent_str ind ^ a ^ "\n") attrs)
   | _ -> ""
 
-let func_str ind reg (f : func_decl) (self : self_kind) : string =
+let func_str_gen ind reg (f : func_decl) (self : self_kind)
+    (proto : bool) : string =
   if f.is_async then
     unsupported f.fspan "async fn not supported (async excluded)";
-  if f.is_extern || f.is_proto then
-    unsupported f.fspan "extern fn not supported in rust2rattle first batch";
+  if f.is_extern then
+    unsupported f.fspan "extern fn not supported in rust2rattle";
   let self_param =
     match self with
     | No_self -> []
@@ -549,16 +692,29 @@ let func_str ind reg (f : func_decl) (self : self_kind) : string =
     self_param
     @ List.map
         (fun (p : param) ->
-           Printf.sprintf "%s: %s" p.pname (param_ty_str f.fspan p))
+           Printf.sprintf "%s%s: %s"
+             (if Hashtbl.mem reg.fn_mut_params (f.fspan.line, p.pname)
+              then "mut "
+              else "")
+             p.pname
+             (match
+                Hashtbl.find_opt reg.fn_param_types
+                  (f.fspan.line, p.pname)
+              with
+              | Some t -> t
+              | None -> param_ty_str f.fspan p))
         f.params
   in
   let ret =
-    match f.ret_ty with
-    | Prim Sa_types.Void -> ""
-    | Mut_ref_ty _ ->
-        unsupported f.fspan
-          "&mut return not supported (frozen; symplect3d has none)"
-    | t -> " -> " ^ ty_str f.fspan t
+    match Hashtbl.find_opt reg.fn_ret f.fspan.line with
+    | Some t -> " -> " ^ t
+    | None ->
+        (match f.ret_ty with
+         | Prim Sa_types.Void -> ""
+         | Mut_ref_ty _ ->
+             unsupported f.fspan
+               "&mut return not supported (frozen; symplect3d has none)"
+         | t -> " -> " ^ ty_str f.fspan t)
   in
   let vis =
     match Hashtbl.find_opt reg.fn_vis f.fspan.line with
@@ -568,10 +724,27 @@ let func_str ind reg (f : func_decl) (self : self_kind) : string =
   let const_kw =
     if Hashtbl.mem reg.fn_const f.fspan.line then "const " else ""
   in
-  Printf.sprintf "%s%s%s%sfn %s%s(%s)%s %s"
-    (attrs_line reg ind f.fspan.line) (indent_str ind) vis const_kw
-    f.fname (tparams_str f.ftparams)
-    (String.concat ", " params) ret (block_str ind f.body)
+  let generics =
+    match Hashtbl.find_opt reg.fn_generics f.fspan.line with
+    | Some g -> g
+    | None -> tparams_str f.ftparams
+  in
+  let where_clause =
+    match Hashtbl.find_opt reg.decl_where f.fspan.line with
+    | Some w -> " " ^ w
+    | None -> ""
+  in
+  if proto then
+    Printf.sprintf "%s%s%s%sfn %s%s(%s)%s%s;"
+      (attrs_line reg ind f.fspan.line) (indent_str ind) vis const_kw
+      f.fname generics (String.concat ", " params) ret where_clause
+  else
+    Printf.sprintf "%s%s%s%sfn %s%s(%s)%s%s %s"
+      (attrs_line reg ind f.fspan.line) (indent_str ind) vis const_kw
+      f.fname generics (String.concat ", " params) ret where_clause
+      (block_str ind f.body)
+
+let func_str ind reg f self = func_str_gen ind reg f self false
 
 let is_derive_marker (i : impl_decl) =
   List.exists
@@ -583,31 +756,75 @@ let is_derive_marker (i : impl_decl) =
 let decl_str reg (d : decl) : string option =
   match d with
   | Func f -> Some (func_str 0 reg f No_self)
+  | Struct s
+    when String.length s.sname > 14
+         && String.sub s.sname 0 14 = "__R2rImplTrait" ->
+      (* pre-scan placeholder declaration for an impl-Trait
+         type; the verbatim text prints at use sites *)
+      None
   | Struct s ->
       if s.sunion then
-        unsupported s.sspan "union not supported in rust2rattle first batch";
-      if s.sopaque then
-        unsupported s.sspan "opaque struct not supported in rust2rattle first batch";
-      let pub_fields =
-        match Hashtbl.find_opt reg.pub_fields s.sname with
-        | Some t -> t
-        | None -> Hashtbl.create 1
+        unsupported s.sspan "union not supported in rust2rattle";
+      let generics =
+        match Hashtbl.find_opt reg.type_generics s.sname with
+        | Some g -> g
+        | None -> tparams_str s.stparams
       in
-      let fields =
-        List.map
-          (fun (fname, fty) ->
-             Printf.sprintf "    %s%s: %s,"
-               (match Hashtbl.find_opt pub_fields fname with
-                | Some vis -> vis ^ " "
-                | None -> "")
-               fname (ty_str s.sspan fty))
-          s.sfields
+      let where_clause =
+        match Hashtbl.find_opt reg.decl_where s.sspan.line with
+        | Some w -> " " ^ w
+        | None -> ""
       in
-      Some
-        (attrs_line reg 0 s.sspan.line ^ derive_line reg s.sname
-         ^ pub_prefix reg s.sname ^ "struct "
-         ^ s.sname ^ tparams_str s.stparams ^ " {\n"
-         ^ String.concat "\n" fields ^ "\n}")
+      let head =
+        attrs_line reg 0 s.sspan.line ^ derive_line reg s.sname
+        ^ pub_prefix reg s.sname ^ "struct " ^ s.sname ^ generics
+        ^ where_clause
+      in
+      if Hashtbl.mem reg.unit_structs s.sname then
+        Some (head ^ ";")
+      else if s.sopaque then
+        unsupported s.sspan
+          "opaque struct not supported in rust2rattle"
+      else
+        let pub_fields =
+          match Hashtbl.find_opt reg.pub_fields s.sname with
+          | Some t -> t
+          | None -> Hashtbl.create 1
+        in
+        let is_tuple =
+          s.sfields <> []
+          && List.for_all
+               (fun (fname, _) ->
+                  fname <> ""
+                  && String.for_all
+                       (fun c -> c >= '0' && c <= '9') fname)
+               s.sfields
+        in
+        if is_tuple then
+          Some
+            (head ^ "("
+             ^ String.concat ", "
+                 (List.map
+                    (fun (fname, fty) ->
+                       (match Hashtbl.find_opt pub_fields fname with
+                        | Some vis -> vis ^ " "
+                        | None -> "")
+                       ^ ty_str s.sspan fty)
+                    s.sfields)
+             ^ ");")
+        else
+          let fields =
+            List.map
+              (fun (fname, fty) ->
+                 Printf.sprintf "    %s%s: %s,"
+                   (match Hashtbl.find_opt pub_fields fname with
+                    | Some vis -> vis ^ " "
+                    | None -> "")
+                   fname (ty_str s.sspan fty))
+              s.sfields
+          in
+          Some
+            (head ^ " {\n" ^ String.concat "\n" fields ^ "\n}")
   | Enum e ->
       let variant_str (v : enum_variant) =
         (* explicit discriminants are semantic (repr(u8) enums
@@ -636,10 +853,20 @@ let decl_str reg (d : decl) : string option =
         in
         attrs_line reg 1 v.vspan.line ^ body
       in
+      let generics =
+        match Hashtbl.find_opt reg.type_generics e.ename with
+        | Some g -> g
+        | None -> tparams_str e.etparams
+      in
+      let where_clause =
+        match Hashtbl.find_opt reg.decl_where e.espan.line with
+        | Some w -> " " ^ w
+        | None -> ""
+      in
       Some
         (attrs_line reg 0 e.espan.line ^ derive_line reg e.ename
-         ^ pub_prefix reg e.ename ^ "enum "
-         ^ e.ename ^ tparams_str e.etparams ^ " {\n"
+         ^ pub_prefix reg e.ename ^ "enum " ^ e.ename ^ generics
+         ^ where_clause ^ " {\n"
          ^ String.concat "\n" (List.map variant_str e.evariants)
          ^ "\n}")
   | Impl i ->
@@ -648,54 +875,242 @@ let decl_str reg (d : decl) : string option =
            is re-registered from the pre-scan and re-emitted as
            #[derive(...)] on the type *)
         None
-      else
-        (* the parser mangles trait-impl methods as
-           [__bt_dyn_<Trait>_<method>] plus a [__marker] and
-           [__slabob_assoc_<Name>] associated-type stubs;
-           inherent impls keep plain names.  Only a mangled
-           impl consumes a trait registration. *)
-        let is_trait_impl =
-          List.exists
+      else if
+        (String.length i.itype > 10
+         && String.sub i.itype 0 10 = "__BtTrait_")
+        || (String.length i.itype > 14
+            && String.sub i.itype 0 14 = "__SlabobTrait_")
+      then begin
+        (* trait declaration: the parser desugars it to a
+           marker impl on [__BtTrait_<Name>] (generic trait:
+           [__SlabobTrait_<Name>]) with [__bt_super_<Super>]
+           supertrait markers, [__slabob_assoc_<Name>]
+           associated-type markers and plain method
+           signatures/default bodies. *)
+        let tname =
+          if String.sub i.itype 0 10 = "__BtTrait_" then
+            String.sub i.itype 10 (String.length i.itype - 10)
+          else String.sub i.itype 14 (String.length i.itype - 14)
+        in
+        let supers =
+          List.filter_map
             (fun (f, _) ->
-               String.length f.fname > 9
-               && String.sub f.fname 0 9 = "__bt_dyn_")
+               if
+                 String.length f.fname > 11
+                 && String.sub f.fname 0 11 = "__bt_super_"
+               then
+                 Some
+                   (String.sub f.fname 11
+                      (String.length f.fname - 11))
+               else None)
             i.imethods
         in
-        let trait_part =
-          if not is_trait_impl then ""
-          else
-          match
-            List.find_opt (fun (tname, _) -> tname = i.itype)
-              !(reg.trait_impls)
-          with
-          | Some (_, trait_path) ->
-              (* consume one registration per impl block *)
-              reg.trait_impls :=
-                (let rec drop = function
-                   | [] -> []
-                   | (t, p) :: rest when t = i.itype && p = trait_path ->
-                       rest
-                   | x :: rest -> x :: drop rest
+        let generics =
+          match Hashtbl.find_opt reg.type_generics tname with
+          | Some g -> g
+          | None -> ""
+        in
+        let where_clause =
+          match Hashtbl.find_opt reg.decl_where i.ispan.line with
+          | Some w -> " " ^ w
+          | None -> ""
+        in
+        let items =
+          List.filter_map
+            (fun (f, self) ->
+               let n = f.fname in
+               if
+                 String.length n > 11
+                 && String.sub n 0 11 = "__bt_super_"
+               then None
+               else if n = "__slabob_trait_params" then None
+               else if
+                 String.length n > 21
+                 && String.sub n 0 21 = "__slabob_assoc_const_"
+               then
+                 let cname = String.sub n 21 (String.length n - 21) in
+                 (match f.body.tail with
+                  | Some v ->
+                      Some
+                        (Printf.sprintf "    const %s: %s = %s;" cname
+                           (ty_str f.fspan f.ret_ty)
+                           (expr_str 1 0 v))
+                  | None ->
+                      Some
+                        (Printf.sprintf "    const %s: %s;" cname
+                           (ty_str f.fspan f.ret_ty)))
+               else if
+                 String.length n > 15
+                 && String.sub n 0 15 = "__slabob_assoc_"
+               then
+                 let aname = String.sub n 15 (String.length n - 15) in
+                 (match
+                    Hashtbl.find_opt reg.assoc_types (tname, aname)
+                  with
+                  | Some text -> Some ("    " ^ text)
+                  | None ->
+                      (match f.ret_ty with
+                       | Prim Sa_types.Void ->
+                           Some (Printf.sprintf "    type %s;" aname)
+                       | t ->
+                           Some
+                             (Printf.sprintf "    type %s = %s;" aname
+                                (ty_str f.fspan t))))
+               else
+                 (* signature-only (pre-scan registered, or an
+                    empty body the source wrote with [;]) vs
+                    default method body *)
+                 let proto =
+                   Hashtbl.mem reg.fn_proto f.fspan.line
+                   || (f.body.stmts = [] && f.body.tail = None
+                       && not (Hashtbl.mem reg.fn_body f.fspan.line))
                  in
-                 drop !(reg.trait_impls));
-              trait_path ^ " for "
+                 Some (func_str_gen 1 reg f self proto))
+            i.imethods
+        in
+        Some
+          (attrs_line reg 0 i.ispan.line ^ pub_prefix reg tname
+           ^ "trait " ^ tname ^ generics
+           ^ (match supers with
+              | [] -> ""
+              | _ -> ": " ^ String.concat " + " supers)
+           ^ where_clause ^ " {\n" ^ String.concat "\n\n" items
+           ^ "\n}")
+      end else
+        (* impl block.  The parser mangles trait-impl methods
+           as [__bt_dyn_<Trait>_<method>] (plain trait) or
+           [__slabob_trait_<Trait>__<method>] plus a
+           [__slabob_trait_<Trait>____args] marker (generic
+           trait: From<T>, Iterator, ...), with
+           [__slabob_assoc_<Name>] associated-type stubs;
+           inherent impls keep plain names. *)
+        let head = Hashtbl.find_opt reg.impl_head i.ispan.line in
+        let is_trait_impl =
+          match head with
+          | Some (_, Some _, _) -> true
+          | Some (_, None, _) -> false
           | None ->
-              unsupported i.ispan
-                "trait impl without pre-scan registration (impl head not at line start?)"
+              List.exists
+                (fun (f, _) ->
+                   (String.length f.fname > 9
+                    && String.sub f.fname 0 9 = "__bt_dyn_")
+                   || (String.length f.fname > 15
+                       && String.sub f.fname 0 15 = "__slabob_trait_"))
+                i.imethods
+        in
+        let trait_part, target, generics =
+          match head with
+          | Some (gen, trait_opt, tgt) ->
+              ( (match trait_opt with
+                 | Some t -> t ^ " for "
+                 | None -> ""),
+                tgt,
+                (match gen with Some g -> g | None -> "") )
+          | None ->
+              let trait_part =
+                if not is_trait_impl then ""
+                else
+                  match
+                    List.find_opt (fun (tname, _) -> tname = i.itype)
+                      !(reg.trait_impls)
+                  with
+                  | Some (_, trait_path) ->
+                      reg.trait_impls :=
+                        (let rec drop = function
+                           | [] -> []
+                           | (t, p) :: rest
+                             when t = i.itype && p = trait_path ->
+                               rest
+                           | x :: rest -> x :: drop rest
+                         in
+                         drop !(reg.trait_impls));
+                      trait_path ^ " for "
+                  | None ->
+                      unsupported i.ispan
+                        "trait impl without pre-scan registration (impl head not at line start?)"
+              in
+              let target =
+                i.itype
+                ^ (match i.itype_args with
+                   | [] -> ""
+                   | args ->
+                       "<"
+                       ^ String.concat ", "
+                           (List.map (ty_str i.ispan) args)
+                       ^ ">")
+              in
+              (trait_part, target, "")
+        in
+        let trait_name =
+          (* last path segment of the trait, sans generic args *)
+          let t = trim trait_part in
+          let t =
+            if
+              String.length t > 4
+              && String.sub t (String.length t - 4) 4 = " for"
+            then trim (String.sub t 0 (String.length t - 4))
+            else t
+          in
+          let t =
+            match String.index_opt t '<' with
+            | Some j -> trim (String.sub t 0 j)
+            | None -> t
+          in
+          match String.rindex_opt t ':' with
+          | Some idx ->
+              trim (String.sub t (idx + 1) (String.length t - idx - 1))
+          | None -> t
         in
         let methods =
           List.filter_map
             (fun (f, self) ->
                let n = f.fname in
                if
-                 String.length n > 16
+                 String.length n > 21
+                 && String.sub n 0 21 = "__slabob_assoc_const_"
+               then
+                 let cname = String.sub n 21 (String.length n - 21) in
+                 (match f.body.tail with
+                  | Some v ->
+                      Some
+                        (Printf.sprintf "    const %s: %s = %s;" cname
+                           (ty_str f.fspan f.ret_ty)
+                           (expr_str 1 0 v))
+                  | None ->
+                      unsupported f.fspan
+                        "associated const without a value in an impl block")
+               else if
+                 String.length n > 15
                  && String.sub n 0 15 = "__slabob_assoc_"
                then
-                 (* associated type stub: ret_ty carries the RHS *)
                  Some
                    (Printf.sprintf "    type %s = %s;"
                       (String.sub n 15 (String.length n - 15))
                       (ty_str f.fspan f.ret_ty))
+               else if
+                 String.length n > 15
+                 && String.sub n 0 15 = "__slabob_trait_"
+               then
+                 (* __slabob_trait_<Trait>__<method> / ____args *)
+                 let rest = String.sub n 15 (String.length n - 15) in
+                 let prefix = trait_name ^ "__" in
+                 if
+                   String.length rest > String.length prefix
+                   && String.sub rest 0 (String.length prefix) = prefix
+                 then
+                   let mname =
+                     String.sub rest (String.length prefix)
+                       (String.length rest - String.length prefix)
+                   in
+                   if mname = "__args" then None
+                   else
+                     Some
+                       (func_str 1 reg { f with fname = mname } self)
+                 else
+                   unsupported f.fspan
+                     (Printf.sprintf
+                        "generic trait impl method %s does not match trait %s"
+                        n trait_name)
                else if
                  String.length n > 9
                  && String.sub n 0 9 = "__bt_dyn_"
@@ -707,28 +1122,6 @@ let decl_str reg (d : decl) : string option =
                       = "___marker"
                  then None
                  else
-                   (* strip <Trait>_ prefix: trait name is the
-                      last path segment of the registered trait *)
-                   let trait_name =
-                     match String.rindex_opt trait_part ':' with
-                     | Some idx ->
-                         let seg =
-                           String.sub trait_part (idx + 1)
-                             (String.length trait_part - idx - 1)
-                         in
-                         trim seg
-                     | None -> trim trait_part
-                   in
-                   let trait_name =
-                     (* trait_part is "<path> for " *)
-                     let tn = trait_name in
-                     if
-                       String.length tn > 4
-                       && String.sub tn (String.length tn - 4) 4
-                          = " for"
-                     then String.sub tn 0 (String.length tn - 4)
-                     else tn
-                   in
                    let prefix = trait_name ^ "_" in
                    let mname =
                      if
@@ -745,15 +1138,16 @@ let decl_str reg (d : decl) : string option =
                else Some (func_str 1 reg f self))
             i.imethods
         in
+        let where_clause =
+          match Hashtbl.find_opt reg.decl_where i.ispan.line with
+          | Some w -> " " ^ w
+          | None -> ""
+        in
         Some
           (attrs_line reg 0 i.ispan.line
-           ^ Printf.sprintf "impl%s %s%s {\n%s\n}"
-             (tparams_str
-                (match i.imethods with
-                 | (f, _) :: _ -> f.ftparams
-                 | [] -> []))
-             trait_part i.itype
-             (String.concat "\n\n" methods))
+           ^ Printf.sprintf "impl%s %s%s%s {\n%s\n}" generics
+               trait_part target where_clause
+               (String.concat "\n\n" methods))
   | Const c ->
       Some
         (attrs_line reg 0 c.cspan.line
@@ -788,6 +1182,19 @@ let decl_str reg (d : decl) : string option =
 
 let print_program reg (prog : program) : string =
   current_registry := Some reg;
+  Hashtbl.clear drop_impl_types;
+  List.iter
+    (fun (tname, trait_path) ->
+       let last =
+         match String.rindex_opt trait_path ':' with
+         | Some k ->
+             String.sub trait_path (k + 1)
+               (String.length trait_path - k - 1)
+         | None -> trait_path
+       in
+       if trim last = "Drop" then
+         Hashtbl.replace drop_impl_types tname ())
+    !(reg.trait_impls);
   Hashtbl.clear declared_types;
   List.iter
     (fun d ->

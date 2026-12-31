@@ -1,4 +1,4 @@
-# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面，2026-12-31）
+# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明，2026-12-31）
 
 Rust 源码 → Rattle `.rt` 源码转换器。设计见
 `docs/rust2rattle-design.md`（OCaml 实现，复用 `lib/sla`
@@ -65,6 +65,22 @@ dune build lib/rust2rattle/rust2rattle.exe
    （CARGO_PKG_VERSION=0.5.0、GIT_* 的 option_env=None，
    未知变量响亮拒）；include_str!/include_bytes! 响亮拒
    （不内联文件，排除 feature 数据不进转换）。
+   **trait/泛型（批4）**：trait 声明（超界 Send/Sync/Scene、
+   关联类型带界 `type Cache: Default;`、关联常量、签名
+   方法与默认方法、泛型方法 + where Fn 界）从 parser 的
+   `__BtTrait_` 标记 impl 还原；泛型参数表/where 子句/
+   impl 头（泛型+trait+目标类型）/fn 返回与参数类型/
+   let 类型标注原文登记重发（AST 擦除 `&'static str`→
+   String、`Result<(),E>` 的 `()`→i64、路径类型末段等）；
+   `impl Trait` 参数/返回（plain 形经 `__BtDyn_` 还原，
+   带关联绑定/Fn 形占位类型原文重发）、`Box<dyn Trait>`/
+   `&dyn Trait` 还原；`?Sized` 界剥离（Rattle 全 sized，
+   拒绝 ?Sized，实测）；unit/tuple struct、mut 参数、
+   元组字段 `.0`、范围值 `a..b`、Ok(()) 还原。
+   **Drop 映射**：Rust 值默认可 drop，Rattle 要求显式
+   Drop——struct/enum derive 自动补 `Drop`（Copy/已有
+   Drop/手写 Drop impl 除外），泛型参数自动补 `Drop`
+   界，`impl Trait`/`dyn Trait` 自动补 `+ Drop`。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -109,25 +125,23 @@ derive 登记 + type alias + const。批2：20 cfg 求值/属性
 参数）+ pub(super)/pub(in) 仅转换校验走
 `probes/run_reject_probes.sh`。批3：22 宏面全形、
 23 thread_local/env/any 注入；负探针 reject24-25
-（include_str/未知 env）。
+（include_str/未知 env）。批4：24 trait 全形（超界/
+关联类型/泛型默认方法/impl Trait/?Sized/dyn）、
+25 unit/tuple struct/From impl/关联常量/mut 参数。
 
 ## 已知差距（symplect3d 首墙普查，2026-12-31）
 
 顶层 `src/*.rs` 51 文件逐个转换：首批 1 个整文件通过
-（camera.rs），批2 后 5/51、含子目录 9/70，批3 后 5/51、10/70（新增 device/
+（camera.rs），批2 后 5/51、含子目录 9/70，批3/4 后 5/51、10/70（批4 首墙继续后移：?Sized/trait/impl Trait 类清零）（新增 device/
 lib/material/refraction/scenes/mod + soft_tissue 三件）。
 首批首墙分类（每文件只记第一堵；批2 已清 cfg/属性/可见性
 三类，余墙见各批）：
 
-- parser 宏面：`write!`/`assert_eq!`/`debug_assert_eq!`/
-  `unreachable!` 未知宏（~8 文件）——预扫描改写或 parser
-  内建宏面扩展。
-- trait 声明：默认方法/关联项解析失败（~6）——dyn Scene
-  墙的前置。
-- `pub(crate)`/`pub(super)` 可见性解析（~5）。
-- 属性面：`#[repr]`/`#[non_exhaustive]` 未知属性（~4）。
-- cfg 求值：`cfg(feature=...)`/`cfg(unix)`（~3）——按默认
-  feature + unix 求值剥离是下一批。
+- （批2-4 已清）cfg 求值、属性面、可见性、宏面、trait
+  声明/?Sized/impl Trait 首墙。
+- 数值字面量下划线后缀 `1.0_f32`/`1_u32`（~9 文件首墙）、
+  `type _` 推断位（~7）、闭包元组参数（~5）、const
+  不可求值（~3）、inline mod（2）等 parser 缺口为当前首墙。
 - 未知 crate use：rayon（串行垫片待做）、pollster/wgpu
   （排除口径）、`symplect3d::` 自引用（bin 侧 crate 名映射）。
 - 数值字面量下划线后缀 `1.0_f32`、闭包元组参数、
