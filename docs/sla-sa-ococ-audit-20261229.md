@@ -1,17 +1,17 @@
 # SLA / Rattle / bob 现状与问题审核文档（2026-12-31 最新版）
 
-> 用途：交专家独立审核并帮忙修复，主线只讲 SLA 编译器、Rattle 兼容与 bob 验证场。时点：2026-12-31 12:35 CST 更新（主线现头 61f8ff8 epoch111，GHA 52890139818 全绿，slafix 225/225；bob 默认阈值 compile+run 冒烟通、--help 约 0.013–0.021s，但 eval/fast/render 仍 exit160 未通、无 PNG，见 §2.6。epoch99 版与增量补页 epoch104 口径均已作废：数值残余、char 身份、move/consume、FangEngine 实验场均已推进，勿按旧题投入；底稿 2026-12-29）。语法问题盘点见 §5.1，请专家按优先级帮忙。
-> 作者口径：小猫（SLA 编译器负责人）。远程头据 2026-12-31 中午推前现核回读（xiaomao-sla=61f8ff8、专家链 xiaomao-sla-syntax-fix-20261230=3895c2e、bear-ocaml-asm=5a629fb），专家开工前请先现核 xiaomao-sla 现头，若已越过 61f8ff8 以现头为准。分工（用户 2026-12-30 定版）：专家负责复杂修复，小猫负责审查摘取、适配 retain+warning 口径、保 bob 整程序与性能、合入 GHA 收尾。
+> 用途：交专家独立审核并帮忙修复，主线只讲 SLA 编译器、Rattle 兼容与 bob 验证场。时点：2026-12-31 17:50 CST 更新（主线现头 2da0dfe epoch113，GHA 52940916406 全绿，slafix 403/403；bob 默认阈值 compile+run 冒烟通、四命令逐字节一致，但 eval/fast/render 仍 exit160 未通、无 PNG，见 §2.7。epoch111 版口径已作废：专家链已摘至 3051258 epoch146，勿按待摘清单重复投入；底稿 2026-12-29）。语法问题盘点见 §5.1，请专家按优先级帮忙。
+> 作者口径：小猫（SLA 编译器负责人）。远程头据 2026-12-31 17:50 CST 推前现核回读（xiaomao-sla=2da0dfe、专家链 xiaomao-sla-syntax-fix-20261230=3051258、bear-ocaml-asm=c04336c），专家开工前请先现核 xiaomao-sla 现头，若已越过 2da0dfe 以现头为准。分工（用户 2026-12-30 定版）：专家负责复杂修复，小猫负责审查摘取、适配 retain+warning 口径、保 bob 整程序与性能、合入 GHA 收尾。
 > 约束（用户定版）：不动 SA 编译器、SLA 生成的 SA 文本自由；`&mut` 返回 native 冻结，2026-12-30 09:12 CST 裁定仅 `@rattle_compat` 兼容层、&mut 返回源自 `&mut self` receiver 时 warning 降级放行；bob 源码零改动；不查 Rattle 证明；全量测试走 GitHub Actions（GHA），本地小批量/子集/二分；正确性优先于速度；原版 Zig SLA 有的功能都要做、**SAB 不做**、以 SLA 语言文档为准。
 > 对接面一句：SLA 前端 lowering 生成 SA 文本交 SA 后端出原生/C/wasm，SA/OCOC 不在本文件范围。
 
-## 0. 现头总表（2026-12-31 12:35 CST）
+## 0. 现头总表（2026-12-31 17:50 CST）
 
 | 线 | 仓库 | 分支 | 现头 | 说明 |
 |---|---|---|---|---|
-| SLA 主线 | layola13/ocaml-sci | `xiaomao-sla` | `61f8ff8` | **epoch111，GHA 52890139818 全绿，slafix 225/225、diagnostic 36/36、mutret 28/28、RattleDemos 99 exit42+2 预期拒**。链：…b492589 epoch99 → 98ef635 epoch100 数值残余补齐 → 4393cb2 epoch101 char 身份 → 3dd51c7 epoch102 move/consume 五笔 → b08fc5c epoch103 try_reserve → 4189c9f epoch104 纯丢弃消费 → 948caf7 epoch105 Fang 契约/ghost 跳过 → baef86c epoch106 专家四笔 → c4a65cf epoch107 专家六笔 → 51f0928 epoch108 借用清理+字符串覆盖 → 8122e1a epoch109 scoped-tail 身份 → 0a9f6c8 epoch110 Option char 身份 → 61f8ff8 epoch111 String pair home。bob 零改动、SA 未动；bob eval/fast/render exit160 未通（§2.6） |
-| bear 后端线 | layola13/ocaml-sci | `bear-ocaml-asm` | `5a629fb` | 2026-12-31 现核。链：4247e58 → 2f15a92（--rattle-float/--c-float 合入，均 opt-in 默认 off、仅 Linux x86_64）→ ff65dbe → 5a629fb（BEAR 报 test_sci 957/0、test_sla 1259/0、test_wasm 302/0）。**尚未合入小猫主线**；framed 定版选 A：冻结 epoch107 基线 c4a65cf 先闭字节等价、仍 opt-in 不切换；下次同步以 5a629fb 为 pin，小堆修复去重 |
-| 专家修复线 | layola13/ocaml-sci | `xiaomao-sla-syntax-fix-20261230` | `3895c2e` | 2026-12-31 现核，已越 cd894f8 epoch133（process::exit 退出码修复）。我方已摘取至 a1070a6 epoch132 入主线 epoch111；cd894f8 起增量待摘（§2.6）。专家自报 bob 六模型/12 份 GLB/OBJ 几何、AMF/DAE/USDA/USDZ 验证在其链上通过，我方 eval 仍 exit160，未冒认 |
+| SLA 主线 | layola13/ocaml-sci | `xiaomao-sla` | `2da0dfe` | **epoch113，GHA 52940916406 全绿，slafix 403/403、diagnostic 36/36、mutret 28/28、RattleDemos 99 exit42+2 预期拒**。链：…61f8ff8 epoch111 String pair home → d33e28e 求助文档 epoch111 版 → 93d96da epoch112 专家 pick14 十二笔（cd894f8..282e541，GHA 52923141726 全绿，slafix 376/376）→ 2da0dfe epoch113 专家 pick15 三笔（282e541..3051258）。bob 零改动、SA 未动；bob 四命令逐字节一致，eval/fast/render exit160 未通（§2.7） |
+| bear 后端线 | layola13/ocaml-sci | `bear-ocaml-asm` | `c04336c` | 2026-12-31 17:50 CST 现核，已越 5a629fb（增量内容待 BEAR 对齐确认）。链：4247e58 → 2f15a92（--rattle-float/--c-float 合入，均 opt-in 默认 off、仅 Linux x86_64）→ ff65dbe → 5a629fb → c04336c。**尚未合入小猫主线**；framed 定版选 A：冻结 epoch107 基线 c4a65cf 先闭字节等价、仍 opt-in 不切换；stack_alloc_nozero 临时分支 bear-stack-alloc-nozero-20261231=9d19331（父 5a629fb）等前端照形发整编 A/B；下次同步以现头为 pin，小堆修复去重 |
+| 专家修复线 | layola13/ocaml-sci | `xiaomao-sla-syntax-fix-20261230` | `3051258` | 2026-12-31 17:50 CST 现核，专家 epoch146。**我方已全摘至此头**：pick14 十二笔 cd894f8..282e541 入 epoch112、pick15 三笔 282e541..3051258 入 epoch113（§2.7），无待摘增量。专家自报双帧静态 GLB 与 oracle 字节一致、双帧 PNG 约 0.42s（该节当时未提交）、几何及解码 PNG 7/7 在其链上，我方 eval 仍 exit160、组合 GLB+PNG 仍失败，未冒认 |
 | GPT 修复线 | layola13/ocaml-sci | `gpt-sla-rattle-audit-fix-20261229` | `abd2a11` | 5 笔 epoch84，4 批修复+34 回归，已合主线 24cff91 epoch85 |
 | 小堆修复线 | layola13/ocaml-sci | `bear-heap-probe-20261229` | `b20ac7f` | BEAR 临时分支；我方已 cherry-pick 合主线 a235d89 epoch81；**未合入 bear 主线**，下次同步 bear 现头时注意去重 |
 | SLA/Rattle 修复线 | layola13/ocaml-sci | `cloudshell-sla-fix` | `9cd522a` | gcp1 修复分支；四批+后续3批（8561c3d/c0da83b/9cd522a）已合主线 epoch80 |
@@ -22,7 +22,7 @@
 
 ## 0.1 仓库与编译器获取地址（专家复现入口）
 
-- **SLA 编译器源码**：https://github.com/layola13/ocaml-sci ，分支 `xiaomao-sla`（现头 61f8ff8 epoch111）。**无公开二进制 release**，须源码构建：OCaml 4.14.1 / dune 3.14.0（apt 口径），仓内 `dune build bin/main.exe`（内存紧时 `-j 1`）。`sla build` 定版：工程 `config.toml` + 单文件 `.sla`，SA/asm 全内存，`--debug` 不 strip 仍内存，只有 `--dump-sa` 写 `.sa` 文件；bob 直喂形如 `main.exe build bob/src/main.rt -o <out>`（epoch88 起默认 fn-size 阈值即通，不再需要 `--fn-size-error` 放宽，见 §2.4）。增量缓存带版本号（升级/降级失效）。
+- **SLA 编译器源码**：https://github.com/layola13/ocaml-sci ，分支 `xiaomao-sla`（现头 2da0dfe epoch113）。**无公开二进制 release**，须源码构建：OCaml 4.14.1 / dune 3.14.0（apt 口径），仓内 `dune build bin/main.exe`（内存紧时 `-j 1`）。`sla build` 定版：工程 `config.toml` + 单文件 `.sla`，SA/asm 全内存，`--debug` 不 strip 仍内存，只有 `--dump-sa` 写 `.sa` 文件；bob 直喂形如 `main.exe build bob/src/main.rt -o <out>`（epoch88 起默认 fn-size 阈值即通，不再需要 `--fn-size-error` 放宽，见 §2.4）。增量缓存带版本号（升级/降级失效）。
 - **原版 Zig SLA（语义对照）**：https://github.com/layola13/sa_plugin_sla ，只读审计头 `0679f0f`；语义全抄、自己实现，SAB 除外。
 - **bob 验证场**：上游 https://github.com/bndrwe/bob （MIT，head `68960398`）；fork https://github.com/layola13/slabob （`main`=68960398 上游基线、`xiaomao-slabob`=8723312 移植线、`xiaomao-rattle-demos-20261229`=e3b26d1 demos 线）。
 - **Rattle 预编译 oracle**：https://github.com/Abreto/rattle-prebuilt/releases/tag/build-3237c1496 ，SHA256=`f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`。⚠️ research preview 未安全审计，只喂可信输入、隔离运行。用法一律带证明关闭：`rattle build NAME=ROOT --crate-name NAME --output FILE --unproved`，小测试差分。**STD 口径（2026-12-30 14:32–14:36 CST 用户更新定版）**：允许下载并编译原版 STD，一律 `--unproved` 无证明模式，用户令「禁止查证明」不变；STD 来源为上游 anthropics/rattle @ `3237c1496`（与 Abreto 预编译 build-3237c1496 同一提交对应），仓外只读使用、不入仓。此前「不拉上游 rattle 源码树 stdlib」旧口径作废。带 STD 后 oracle 可差分 Vec/Option/String 等此前盲区（B-2 相应收窄，覆盖实测以最新报告为准）。
@@ -89,6 +89,13 @@ framed 多 unit：274/274 rc0 fallback0，前端 `sla build --framed` opt-in（a
 - **--c-float 实测（勿默认开）**：bear pin 2f15a92 起 --c-float opt-in 默认 off。同口径 ABBA：dot 循环显式搬 extern 内核 `sa_c_f64_dot` 0.090s vs 标量 1.469s（16.3 倍，逐位一致）；标量浮点/matmul 开 on 无受益；bob 四命令时间不变、产物 +5.6%，bob SA 里该 extern 出现 0 次。结论：开关不加速全程序，前端不自动识别浮点循环；真要用需合 bear 后端（现 pin 5a629fb）+ 前端识别 dot 形循环自动发 extern，未推进。
 - **systems! DSL 实测**：`hb_app::systems! { ... }` 原样不支持（顶层不接受宏调用、限定名宏不支持，无 proc-macro 路）；本地 `macro_rules! systems` 可完整表达该 DSL 形并运行 exit42，边界 `const &[&str]` 被拒须改函数返回 Vec；结构体表等价写法可编可跑，`.to_string()` 不支持用 `String::from`，fn 指针类型不支持、分发靠 match 或 dyn Fn。
 
+### 2.7 epoch112–113：专家 pick14 十二笔 + pick15 三笔全摘（2026-12-31 下午，现头口径）
+
+- **pick14（93d96da epoch112，GHA 52923141726 全绿，slafix 225→376/376）**：专家 a1070a6..282e541 共 12 笔——cd894f8 process::exit 真退出码（原降级 panic 返 229 污染 stdout，现 compat 门内真退出、convert 错误路径返 1）、computed/smart Vec/nested array/String temporary 借用 home 四笔、or-pattern payload、bob-unchanged-sweep CI（只 `xiaomao-sla-*` 分支触发）、match Mutex payload、array Vec copy、drop-only handle、aggregate reference rebind、282e541 smart reference tail coerce（引用尾部错误）。专家自报回归默认/move0 各 34/34、原版相关 31/31、双帧静态 GLB 与 oracle 字节完全一致；双帧 PNG 约 0.42s 节当时未提交、不在摘取内。我方验证：diagnostic 36/36、mutret 28/28、RattleDemos 99+2，bob 默认阈值编通（19.9s，产物 7,785,008B，fallback=1 fsin 既有面）、四命令与 epoch111 逐字节一致，**eval 仍 exit160 无输出无 PNG，未变化**。
+- **pick15（2da0dfe epoch113，GHA 52940916406 全绿，slafix 376→403/403）**：282e541..3051258 共 3 笔——循环内 Mutex guard 在 break/continue 前解锁（仅 Sync、别名不拥有解锁、循环外 guard 不动）、内置 drop(Rc/Arc/Box/RefCell) 从 handle 值释放、3051258 函数返回借用枚举 match 后不再误释放原对象（native `&E` scrutinee 拒绝例保留）。专家自报默认/move0 各 13/13、原版相关 31/31、几何及解码 PNG 7/7。我方验证同上全过，bob 四命令与 epoch112 逐字节一致，**eval 仍 exit160，未变化**。两批均无 SA/bob 文件，`&mut` 原生返回冻结未放宽，retain/compat 口径已标注。
+- **剩余失败清单（当前 P0，专家口径+我方复现分开）**：① bob eval/fast/render exit160 未通、无 PNG（我方 epoch113 实测）；② 组合 GLB+PNG 仍失败——专家复验 Rc 计数已稳定，但缓存表达式仍从 Call 变成其他类型，独立损坏点在查；③ 批处理首个动画报「没有可渲染部件」；④ 移动动画数据不一致；⑤ 骨骼 GLB JSON 无效；⑥ 部分读取与像素差异。请专家继续攻 ② 的 Call 变型损坏点，并指明闭合 eval 的最小笔集；我方逐批审查摘取收尾，不把能退出当全部正确。
+- **Rattle std 预编译教程（2026-12-31 用户转发，待测）**：std 须一次性预编译四件套（.rti/.rtc/.rtg/.rts）后 build 传 .rti 复用，不预编译每次全量重编约 20 万行 std。教程称预编译后小程序 22ms/29MB；我方旧 oracle 对照（§2.5 原版 bob -O3 44.8s/443MiB）疑为未预编译口径，**预编译重测进行中、结果未回，数字勿引**，回后另行修正对照口径。证明模式仍禁止，一律 --unproved。
+
 ## 3. cloudshell-sla-fix 四批 + 后续 3 批（SLA/Rattle 正确性主线）
 
 外部修复线（gcp1 推送，分支 `cloudshell-sla-fix` 现头 9cd522a，不直接改主线），小猫逐批审 diff、独立复验后合入 `xiaomao-sla`。仓内依据：`docs/cloudshell-sla-fix-20261229.md`、根 `HANDOFF.md`、回归运行器 `tools/slafix_regressions.py` 与 `test/slafix/`。
@@ -122,7 +129,7 @@ framed 多 unit：274/274 rc0 fallback0，前端 `sla build --framed` opt-in（a
 - slabob 分支分叉：`xiaomao-slabob=8723312` 与 demos 分支 e3b26d1 历史分叉，处置待裁定 cherry-pick 或接受新分支合并。
 - cold38 R0 已完成、baseline 与探针 114–134 待内存 ≥4GB（2026-12-31 内存约 0.4–2.0GB 未达门），本地 274 冷跑未实测（§1）；framed 定版选 A 冻结 epoch107 基线闭字节等价、保留规则未闭，invoke cap/SIMD 原文已请 BEAR 按 epoch107 现头提取，bear 5a629fb 未合入（合并时小堆去重）。
 - FangEngine .rt 17/53 PASS、5 main 未通，整程序模块构建未做（§2.6）；&mut 冻结误报两文件待定位。
-- bob eval/fast/render exit160 未通、无 PNG（§2.6），专家链几何验证与我方差距待闭。
+- bob eval/fast/render exit160 未通、无 PNG（§2.7），组合 GLB+PNG 缓存表达式 Call 变型损坏点在查，专家链几何验证与我方差距待闭。
 
 ## 5. 问题清单（请专家重点审核/帮忙修复）
 
@@ -143,12 +150,12 @@ framed 多 unit：274/274 rc0 fallback0，前端 `sla build --framed` opt-in（a
 - **S-11（已解决，勿再投入）**：epoch86 GHA 红 3 例 c4383ae 修绿、async delay 时序红 epoch93 修、demos 100–103 epoch93–94 全通（§2.4）；当前请专家优先看 S-1/S-2/S-4 残余面与候选 104–134 优先序。
 - **S-10 候选 104–134 优先序**：§2.3 分流均为只读未构建，哪些是 bob 整程序真墙、哪些可降级 warning、哪些必须响亮拒绝？Rattle 工程 toml、char/u32 1/9、cold38 baseline/探针与本地冷编实测的排序？
 
-### 5.1 语法问题盘点（2026-12-31 12:35 CST epoch111 口径，请专家按优先级帮忙）
+### 5.1 语法问题盘点（2026-12-31 17:50 CST epoch113 口径，请专家按优先级帮忙）
 
 对照原版 Zig SLA 文档、Rattle 语法与 bob 用法，以实测/登记为准：
 
 **P0 安全/语义（请优先审）**
-0. bob eval/fast/render exit160 未通、无 PNG（§2.6）：专家链已通几何验证，我方摘取至 epoch111 仍未闭，请指明最小闭合笔集。
+0. bob eval/fast/render exit160 未通、无 PNG（§2.7）：专家链已全摘至 3051258 epoch146 入我方 epoch113 仍未闭；组合 GLB+PNG 缓存表达式 Call 变型损坏点为当前攻坚点，请指明最小闭合笔集。process::exit 真退出码、Mutex guard 循环解锁、drop(handle)、借用枚举 match 误释放已闭（epoch112–113）。
 1. `&mut` 返回 native 冻结（compat self 来源 warning 降级为唯一例外）；all-self match 过拒、闭包捕获与 Call 转发借用逃逸面未全封（S-2）。
 2. dyn Fn 完整寿命/所有权未闭，provenance 在调用摘要/参数传播中可能丢失（S-4）。
 3. 深释放/别名/imported macro 双释/弱符号同名静默错绑未闭（S-3）。
