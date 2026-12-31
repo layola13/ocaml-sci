@@ -226,7 +226,8 @@ let () =
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n    q = alloc 8\n"
      ^ "    store p+0, 5 as i64\n    a = load q+0 as i64\n"
      ^ "    d = sub q, p\n    s = add a, d\n    return s\n")
-    "console.log(e.f().toString())" "16";
+    (* stride 24 = 8 header + 16 minimum heap block *)
+    "console.log(e.f().toString())" "24";
   check_run "widths sign/zero extend"
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
      ^ "    store p+0, -1 as i8\n    a = load p+0 as i8\n"
@@ -271,7 +272,7 @@ let () =
      ^ "    store p+2, 255 as u8\n    c = load p+2 as i8\n"
      ^ "    s = add a, b\n    t = add s, c\n    return t\n")
     "console.log(e.f().toString())" "128";
-  check_run "bump pages reading (release debt)"
+  check_run "alloc release reuse pages bounded"
     (let buf = Buffer.create 4096 in
      Buffer.add_string buf "@f() -> i64:\nL_ENTRY:\n";
      for i = 0 to 49 do
@@ -280,7 +281,8 @@ let () =
      done;
      Buffer.add_string buf "    return 0\n";
      Buffer.contents buf)
-    "e.f();console.log(e.memory.buffer.byteLength)" "262144";
+    (* 50x alloc 4096 + release reuses one block: one page *)
+    "e.f();console.log(e.memory.buffer.byteLength)" "65536";
   (* browser caliber (BEAR six nails): no WASI assumed,
      memory exported as "memory", non-shared; JS glue only
      marshals.  Verified via Node V8 WebAssembly +
@@ -295,7 +297,7 @@ let () =
      ^ "const r=e.f();const after=e.memory.buffer.byteLength;"
      ^ "const view=new DataView(e.memory.buffer);"
      ^ "console.log(before+','+after+','+r.toString()+','"
-     ^ "+view.getBigInt64(1032,true).toString())")
+     ^ "+view.getBigInt64(1224,true).toString())")
     "65536,262144,77,77";
   check_run "bigint untag large"
     ("@f(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n"
@@ -425,7 +427,8 @@ let () =
      ^ "    a = load p+0 as u8\n    b = load p+4 as u8\n"
      ^ "    q = alloc 8\n    d = sub q, p\n"
      ^ "    s = add a, b\n    t = add s, d\n    return t\n")
-    "console.log(e.f().toString())" "231";
+    (* heap after MSG + 192B mem-helper state const (size-class buckets) *)
+    "console.log(e.f().toString())" "423";
   check_run "large static const heap disjoint"
     (let big = String.make 5000 'A' in
      "@const BIG = utf8:\"" ^ big ^ "\"\n"
@@ -553,6 +556,38 @@ let () =
     "{}"
     "console.log(e.dup_a(1n).toString()+','+e.unused(1n).toString())"
     "2,3" [];
+  (* compile-memory slim: Dce structured body scan replaces the
+     raw-line token net (raw text no longer retained).  A helper
+     referenced only through forms the old structured match did
+     not model must stay live; an unreferenced one still dies. *)
+  let dce_is_dead src fname =
+    let m = Flattener.parse_string src in
+    let r = Dce.analyze m Dce.Full in
+    List.exists
+      (fun s -> s.Syntax.fname = fname
+                && Hashtbl.mem r.Dce.dead_fids s.Syntax.fid)
+      m.Syntax.sigs
+  in
+  let dce_live name src fname =
+    report name (not (dce_is_dead src fname)) (fname ^ " pruned, want live")
+  in
+  let dce_dead name src fname =
+    report name (dce_is_dead src fname) (fname ^ " live, want pruned")
+  in
+  dce_live "slim dce borrow-only ref keeps helper"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    p = borrow helper\n"
+     ^ "    return 42\n")
+    "helper";
+  dce_live "slim dce text-dispatch token keeps helper"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n"
+     ^ "    s = \"dispatch helper please\"\n    return 42\n")
+    "helper";
+  dce_dead "slim dce unreferenced helper still pruned"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    return 42\n")
+    "helper";
   (* cluster 5: ADT/closure layout, memory maximum, arena *)
   check_run "vtable call_indirect closure object"
     ("@const VT = vtable { call = @dbl }\n"
@@ -2074,8 +2109,12 @@ L_ENTRY:
     return 42
 |} in
   report "glue slim no-extern drops default host"
-    (* 6015 at cluster 27: exitCode() api line added *)
-    (String.length g0 < 6400
+    (* 6015 at cluster 27; names/glue-stream source-form
+       helpers (Module/streaming entry) add ~1.8k;
+       glue free-list api.memAlloc/memFree adds ~0.9k,
+       measured 9492; MIME arrayBuffer fallback
+       (octet-stream Response) adds ~0.5k *)
+    (String.length g0 < 10300
      && not (glue_has g0 "saDefaultHost")
      && not (glue_has g0 "saSha256")
      && glue_has g0 "defaultHostExterns = []")
@@ -2295,6 +2334,30 @@ L_DONE:
     "console.log(e.main())" "42";
   check_cf "irreducible counted dispatch" irreducible_src
     "s=0 d=1";
+  (* Code-section slim: mega function (600 diamonds, 1800+
+     blocks, >128 slots) must stay structured and coalesce
+     via interval coloring -- the old dominator matrix /
+     list-set interference made ococ-scale functions OOM
+     or skip both passes. *)
+  let mega_src =
+    let b = Buffer.create 65536 in
+    Buffer.add_string b
+      "@main() -> i32:\nL_ENTRY:\n    acc = add 0, 0\n";
+    for i = 0 to 599 do
+      Printf.bprintf b
+        "    ok%d = sgt acc, %d\n    br ok%d -> L_Y%d, L_N%d\n"
+        i (i mod 97) i i i;
+      Printf.bprintf b "L_Y%d:\n    a%d = add acc, 1\n    jmp L_J%d\n"
+        i i i;
+      Printf.bprintf b "L_N%d:\n    a%d = add acc, 1\n" i i;
+      Printf.bprintf b "L_J%d:\n    acc = add a%d, 0\n" i i
+    done;
+    Buffer.add_string b
+      "    r = sub acc, 558\n    !acc\n    return r\n";
+    Buffer.contents b in
+  check_run "mega structured interval-coalesce runs" mega_src
+    "console.log(e.main())" "42";
+  check_cf "mega counted structured" mega_src "s=1 d=0";
   (* Cluster 19: locals coalescing -- disjoint-lifetime temps
      share one slot (counted in sa.controlflow), simultaneously
      live names never merge. *)
@@ -2604,6 +2667,10 @@ L_NO:
      ^ "const r=b.instance.exports.read_it();"
      ^ "console.log(w1+','+w2+','+err+','+r)")
     "0,6,true,42";
+  (* flags 15 = read|write|create|truncate: the program
+     writes, seeks back and reads, so it needs the read bit
+     now that fd direction is enforced (write-only 14 +
+     sa_fd_read = EBADF, matching interp O_WRONLY). *)
   check_glue "web fs fd sa_fd sa_fs_file faces"
     {|
 @const P = utf8:"a.txt"
@@ -2620,7 +2687,7 @@ L_NO:
 @main() -> i32:
 L_ENTRY:
     buf = stack_alloc 16
-    fd = call @sa_fs_file_open(&P, 5, 14)
+    fd = call @sa_fs_file_open(&P, 5, 15)
     ok1 = sgt fd, 2
     fdw = zext fd as u64
     nw = call @sa_fd_write(fdw, &DATA, 5)
@@ -3341,8 +3408,9 @@ L_ENTRY:
   (* Cluster 28: GC reserve profile.  Canonical mmap is the
      builtin runtime face; emit-time SA_WASM_GC_RESERVE_MIB
      caps it (checked in evidence with a 1MiB profile).
-     Here: a 64MiB PROT_NONE-style reserve (prot=0) succeeds
-     as committed zeroed linear memory, tail write/read works,
+     Here: a 64MiB PROT_NONE reserve (prot=0) is lazy
+     (no grow until mprotect commits it), tail write/read
+     works after commit,
      memoryPages reports the grown size, and the glue option
      gcReserveMiB is readable.  Over-cap (8GiB) stays
      MAP_FAILED -- never a fake reserve base. *)
@@ -3356,6 +3424,8 @@ L_ENTRY:
     bad = slt p, 0
     br bad -> L_NO, L_OK
 L_OK:
+    pp = ptr_add p, 0
+    mp = call @mprotect(&pp, 67108864, 3)
     tail = add p, 67108856
     store tail+0, 4242 as i64
     v = load tail+0 as i64
@@ -3382,11 +3452,13 @@ L_NO:
   (* Cluster 29 (lion 98299 probes): mmap/munmap reuse via
      free list (memory cannot shrink; pages must not grow on
      remap), errno ENOMEM/EINVAL via sa_wasm_last_errno,
-     MAP_FIXED loud MAP_FAILED, PROT_NONE committed zeroed. *)
+     MAP_FIXED loud MAP_FAILED, PROT_NONE lazy reserve
+     committed via mprotect. *)
   check_glue "mmap munmap reuse errno fixed"
     {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
 @extern munmap(addr: ptr, len: u64) -> i32
+@extern mprotect(addr: ptr, len: u64, prot: i32) -> i32
 @extern sa_wasm_last_errno() -> i32
 @main() -> i32:
 L_ENTRY:
@@ -3394,6 +3466,7 @@ L_ENTRY:
     bad = slt p, 0
     br bad -> L_NO, L_W
 L_W:
+    mp = call @mprotect(p, 4096, 3)
     store p+0, 99 as i64
     u = call @munmap(p, 67108864)
     q = call @mmap(0, 67108864, 3, 34, -1, 0)
@@ -3463,8 +3536,9 @@ L_NO:
   Unix.putenv "SA_WASM_INLINE_MAX_BODY" "256";
 
   (* Cluster 30 (lion 98333 seven, muse 98360): PROT_NONE
-     protection NOT enforced (read/write succeed -- POSIX
-     divergence, guard pages do not guard), partial munmap +
+     reserve lazy-committed via mprotect before use (the
+     old committed-zeroed reading superseded by runtime-mem
+     lazy commit), partial munmap +
      split remainder + adjacent coalesce (incl. bridging),
      overlapping/double munmap EINVAL, zeroing at reuse not
      at munmap, errno preserved across successful calls
@@ -3479,6 +3553,7 @@ L_NO:
 L_ENTRY:
     e0 = call @sa_wasm_last_errno()
     p = call @mmap(0, 2097152, 0, 34, -1, 0)
+    mp0 = call @mprotect(p, 2097152, 3)
     store p+0, 11 as i64
     hi = add p, 1048576
     store hi+0, 22 as i64
@@ -3666,7 +3741,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 115000
+     && String.length e2e_glue < 480000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -6993,6 +7068,7 @@ L_ENTRY:
      ^ "'dst/x.txt')}catch(e){eis=e.code}"
      ^ "let eno='';try{api.fsCopyFile('proj/a.txt',"
      ^ "'ghost/x.txt')}catch(e){eno=e.code}"
+     ^ "api.fsMkdir('proj');"
      ^ "api.fsSymlink('a.txt','proj/link');"
      ^ "api.fsCopyFile('proj/link','dst/via.txt');"
      ^ "const via=new TextDecoder().decode("
@@ -7611,6 +7687,2357 @@ L_ENTRY:
      ^ "+em.hunks[0].rightStart+','"
      ^ "+em.unified.includes('@@ -0,0 +1,1 @@'))")
     "2,1,false,true,true,2,1,0,0,1,true";
+  (* Cluster 67: fsPatch apply face (local branch). *)
+  check_glue "patch67 roundtrip reverse object newline git"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'patch67a',"
+     ^ "webFsFiles:{'proj/a.txt':'one\\ntwo\\nthree\\n"
+     ^ "four\\n','proj/b.txt':'one\\nTWO\\nthree\\n"
+     ^ "four\\n'}});"
+     ^ "const A='one\\ntwo\\nthree\\nfour\\n';"
+     ^ "const B='one\\nTWO\\nthree\\nfour\\n';"
+     ^ "const d=api.fsDiff('proj/a.txt','proj/b.txt',"
+     ^ "{context:1});"
+     ^ "const r=api.fsPatch('proj/a.txt',d.unified);"
+     ^ "const after=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const rv=api.fsPatch('proj/a.txt',d.unified,"
+     ^ "{reverse:true});"
+     ^ "const back=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const obj=api.fsPatch({text:A},d).text;"
+     ^ "const objRv=api.fsPatch({text:B},d,"
+     ^ "{reverse:true}).text;"
+     ^ "const nl1=api.fsPatch({text:'x'},"
+     ^ "'--- a\\n+++ b\\n@@ -1 +1 @@\\n-x\\n"
+     ^ "\\\\ No newline at end of file\\n+x\\n').text;"
+     ^ "const nl2=api.fsPatch({text:'x\\n'},"
+     ^ "'--- a\\n+++ b\\n@@ -1 +1 @@\\n-x\\n+x\\n"
+     ^ "\\\\ No newline at end of file\\n').text;"
+     ^ "const dn=api.fsDiff({text:'x'},{text:'x\\n'});"
+     ^ "const nl3=api.fsPatch({text:'x'},dn.unified).text;"
+     ^ "const em=api.fsPatch({text:'x\\n'},'');"
+     ^ "const eq=api.fsPatch({text:A},"
+     ^ "api.fsDiff({text:A},{text:A}));"
+     ^ "const git=api.fsPatch({text:A},"
+     ^ "'diff --git a/f b/f\\nindex 111..222 100644\\n'"
+     ^ "+'--- a/f\\n+++ b/f\\n'"
+     ^ "+'@@ -1,3 +1,3 @@ heading\\r\\n one\\r\\n'"
+     ^ "+'-two\\r\\n+TWO\\r\\n three\\r\\n').text;"
+     ^ "console.log(r.applied+','+r.hunksApplied+','"
+     ^ "+r.added+','+r.removed+','+(after===B)+','"
+     ^ "+(back===A)+','+(obj===B)+','+(objRv===A)+','"
+     ^ "+JSON.stringify(nl1)+','+JSON.stringify(nl2)"
+     ^ "+','+dn.equal+','+JSON.stringify(nl3)+','"
+     ^ "+em.hunksApplied+','+JSON.stringify(em.text)"
+     ^ "+','+eq.hunksApplied+','+(git===B))")
+    ("true,1,1,1,true,true,true,true,\"x\\n\",\"x\","
+     ^ "false,\"x\\n\",0,\"x\\n\",0,true");
+  check_glue "patch67 mismatch fuzz offset caps dryrun watch"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'patch67b',"
+     ^ "webFsFiles:{'a.txt':'one\\ntwo\\nthree\\n'}});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code+':'+(e.hunkIndex??'')"
+     ^ "+':'+(e.expected??'')+':'+(e.actual??'')"
+     ^ "+':'+(e.line??'')}};"
+     ^ "const bad='--- a\\n+++ b\\n@@ -1,3 +1,3 @@\\n'"
+     ^ "+' one\\n-WRONG\\n+TWO\\n three\\n';"
+     ^ "const before=api.fsReadFile('a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type+':'"
+     ^ "+e.path),{storageEvents:false});"
+     ^ "const mis=err(()=>api.fsPatch('a.txt',bad));"
+     ^ "const unchanged=api.fsReadFile('a.txt',"
+     ^ "{encoding:'utf8'}).text===before;"
+     ^ "const good='--- a\\n+++ b\\n@@ -1,3 +1,3 @@\\n'"
+     ^ "+' one\\n-two\\n+TWO\\n three\\n';"
+     ^ "const dry=api.fsPatch('a.txt',good,"
+     ^ "{dryRun:true});"
+     ^ "const drySame=api.fsReadFile('a.txt',"
+     ^ "{encoding:'utf8'}).text===before;"
+     ^ "api.fsPatch('a.txt',good);"
+     ^ "const fz='@@ -1,4 +1,4 @@\\n head\\n-two\\n'"
+     ^ "+'+TWO\\n three\\n tail\\n';"
+     ^ "const fzT='HEADX\\ntwo\\nthree\\nTAILY\\n';"
+     ^ "const fz0=err(()=>api.fsPatch({text:fzT},fz));"
+     ^ "const fz1=api.fsPatch({text:fzT},fz,"
+     ^ "{fuzz:1}).text;"
+     ^ "const off=api.fsPatch({text:'p1\\np2\\np3\\n'"
+     ^ "+'p4\\np5\\n'+before},good).text;"
+     ^ "const multi=err(()=>api.fsPatch({text:before},"
+     ^ "good+'--- c\\n+++ d\\n@@ -1 +1 @@\\n-one\\n+ONE\\n'));"
+     ^ "const illegal=err(()=>api.fsPatch({text:before},"
+     ^ "'--- a\\n+++ b\\n@@ bogus @@\\n'));"
+     ^ "const capH=err(()=>api.fsPatch({text:before},"
+     ^ "good,{maxHunks:0}));"
+     ^ "const capL=err(()=>api.fsPatch({text:before},"
+     ^ "good,{maxLines:2}));"
+     ^ "console.log(mis+','+unchanged+','"
+     ^ "+JSON.stringify(dry.text)+','+drySame+','"
+     ^ "+ev.join('|')+','+fz0+','"
+     ^ "+JSON.stringify(fz1)+','"
+     ^ "+off.startsWith('p1\\np2\\np3\\np4\\np5\\none\\nTWO')"
+     ^ "+','+multi+','+illegal+','+capH+','+capL)")
+    ("EINVAL:0:WRONG:two:,true,"
+     ^ "\"one\\nTWO\\nthree\\n\",true,modify:a.txt,"
+     ^ "EINVAL:0:head:HEADX:,"
+     ^ "\"HEADX\\nTWO\\nthree\\nTAILY\\n\",true,"
+     ^ "EINVAL::::8,EINVAL::::3,EINVAL::::,EINVAL::::");
+  check_glue "patch67 symlink hardlink errors metadata"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'patch67c',"
+     ^ "webFsFiles:{'proj/a.txt':'one\\ntwo\\n'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsSymlink('loop','proj/loop');"
+     ^ "api.fsSymlink('gone.txt','proj/dangle');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsChmod('proj/a.txt',0o640);"
+     ^ "api.fsChown('proj/a.txt',1000,7);"
+     ^ "api.fsWriteFile('proj/bin.dat',"
+     ^ "new Uint8Array([120,0,10]));"
+     ^ "const p='@@ -1,2 +1,2 @@\\n one\\n-two\\n+TWO\\n';"
+     ^ "const r=api.fsPatch('proj/link',p);"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const st=api.fsStat('proj/a.txt');"
+     ^ "console.log(r.path+','"
+     ^ "+api.fsReadFile('proj/hard.txt',"
+     ^ "{encoding:'utf8'}).text.replace(/\\n/g,'|')+','"
+     ^ "+st.mode.toString(8)+','+st.uid+','+st.gid+','"
+     ^ "+err(()=>api.fsPatch('proj/dangle',p))+','"
+     ^ "+err(()=>api.fsPatch('proj',p))+','"
+     ^ "+err(()=>api.fsPatch('proj/loop',p))+','"
+     ^ "+err(()=>api.fsPatch('proj/bin.dat',p))+','"
+     ^ "+err(()=>api.fsPatch('nope',p))+','"
+     ^ "+err(()=>api.fsPatch({text:'x\\n'},'@@ -1 +1 @@\\n'"
+     ^ "+'-x\\0\\n+y\\n'))+','"
+     ^ "+err(()=>api.fsPatch({text:'x\\n'},p,"
+     ^ "{fuzz:4})))")
+    ("proj/link,one|TWO|,640,1000,7,ENOENT,EISDIR,"
+     ^ "ELOOP,EINVAL,ENOENT,EINVAL,EINVAL");
+  (* Cluster 68: fsReplace search-replace face. *)
+  check_glue "replace68 literal regex wholeword fn dryrun"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rep68a',"
+     ^ "webFsFiles:{'proj/a.txt':'foo bar Foo\\n"
+     ^ "foobar foo\\n','proj/b.txt':'id=42 id=7\\n',"
+     ^ "'notes/c.txt':'foo\\n'}});"
+     ^ "const dry=api.fsReplace('foo','baz',"
+     ^ "{path:'proj',dryRun:true});"
+     ^ "const drySame=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const r=api.fsReplace('foo','$x',"
+     ^ "{path:'proj/a.txt'});"
+     ^ "const a1=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const ww=api.fsReplace('Foo','qux',"
+     ^ "{path:'proj/a.txt',wholeWord:true,"
+     ^ "ignoreCase:true});"
+     ^ "const a2=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const rx=api.fsReplace(/id=(\\d+)/,'[$1]',"
+     ^ "{path:'proj'});"
+     ^ "const b1=api.fsReadFile('proj/b.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const fn=api.fsReplace('\\\\[(\\\\d+)\\\\]',"
+     ^ "(m,g)=>'<'+(+g+1)+'>',"
+     ^ "{path:'proj/b.txt',regex:true});"
+     ^ "const b2=api.fsReadFile('proj/b.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const none=api.fsReplace('zzz','q',{});"
+     ^ "console.log(dry.replacements+','"
+     ^ "+dry.filesChanged+','+dry.files.length+','"
+     ^ "+JSON.stringify(dry.files[0].text)+','"
+     ^ "+JSON.stringify(drySame)+','+r.replacements"
+     ^ "+','+JSON.stringify(a1)+','+ww.replacements"
+     ^ "+','+JSON.stringify(a2)+','+rx.replacements"
+     ^ "+','+JSON.stringify(b1)+','+fn.replacements"
+     ^ "+','+JSON.stringify(b2)+','+none.replacements"
+     ^ "+','+none.filesScanned)")
+    ("3,1,1,\"baz bar Foo\\nbazbar baz\\n\","
+     ^ "\"foo bar Foo\\nfoobar foo\\n\",3,"
+     ^ "\"$x bar Foo\\n$xbar $x\\n\",1,"
+     ^ "\"$x bar qux\\n$xbar $x\\n\",2,"
+     ^ "\"[42] [7]\\n\",2,\"<43> <8>\\n\",0,3");
+  check_glue "replace68 caps errors binary link hardlink"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rep68b',"
+     ^ "webFsFiles:{'proj/a.txt':'foo foo\\n',"
+     ^ "'proj/b.txt':'foo\\n'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsWriteFile('proj/bin.dat',"
+     ^ "new Uint8Array([102,0,10]));"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const before=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const cap=err(()=>api.fsReplace('foo','x',"
+     ^ "{path:'proj',maxReplacements:2}));"
+     ^ "const capSame=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text===before;"
+     ^ "const r=api.fsReplace('foo','bar',"
+     ^ "{path:'proj'});"
+     ^ "const hard=api.fsReadFile('proj/hard.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const linkT=api.fsReadFile('proj/link',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const fol=api.fsReplace('bar','baz',"
+     ^ "{path:'proj/link'});"
+     ^ "const a2=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "console.log(cap+','+capSame+','"
+     ^ "+r.replacements+','+r.filesChanged+','"
+     ^ "+r.skippedBinary+','+r.skippedLinks+','"
+     ^ "+JSON.stringify(hard)+','"
+     ^ "+JSON.stringify(linkT)+','+fol.replacements"
+     ^ "+','+JSON.stringify(a2)+','"
+     ^ "+err(()=>api.fsReplace('','x',{}))+','"
+     ^ "+err(()=>api.fsReplace('(','x',"
+     ^ "{regex:true}))+','"
+     ^ "+err(()=>api.fsReplace('foo','x',"
+     ^ "{path:'nope'}))+','"
+     ^ "+err(()=>api.fsReplace('foo','a\\0b',{}))+','"
+     ^ "+err(()=>api.fsReplace('foo',5,{})))")
+    ("EINVAL,true,3,2,1,1,\"bar bar\\n\","
+     ^ "\"bar bar\\n\",2,\"baz baz\\n\","
+     ^ "EINVAL,EINVAL,ENOENT,EINVAL,EINVAL");
+  check_glue "replace68 watch metadata multiline delete"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rep68c',"
+     ^ "webFsFiles:{'a.txt':'one\\ntwo\\nthree\\n',"
+     ^ "'b.txt':'keep\\n'}});"
+     ^ "api.fsChmod('a.txt',0o640);"
+     ^ "api.fsChown('a.txt',1000,7);"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type+':'"
+     ^ "+e.path),{storageEvents:false});"
+     ^ "const ml=api.fsReplace('one\\ntwo','ONE',"
+     ^ "{path:'a.txt'});"
+     ^ "const del=api.fsReplace('three\\n','',"
+     ^ "{path:'a.txt'});"
+     ^ "const same=api.fsReplace('ONE','ONE',"
+     ^ "{path:'a.txt'});"
+     ^ "const st=api.fsStat('a.txt');"
+     ^ "console.log(ml.replacements+','"
+     ^ "+del.replacements+','+same.filesChanged+','"
+     ^ "+JSON.stringify(api.fsReadFile('a.txt',"
+     ^ "{encoding:'utf8'}).text)+','+ev.join('|')+','"
+     ^ "+st.mode.toString(8)+','+st.uid+','+st.gid)")
+    "1,1,0,\"ONE\\n\",modify:a.txt|modify:a.txt,640,1000,7";
+  (* Cluster 69: fsHash integrity face. *)
+  check_glue "hash69 vectors encodings buffer"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'hash69a',"
+     ^ "webFsFiles:{'a.txt':'abc','e.txt':'',"
+     ^ "'h.txt':'hello\\n'}});"
+     ^ "const a=api.fsHash('a.txt');"
+     ^ "const e=api.fsHash('e.txt');"
+     ^ "const h=api.fsHash({text:'hello\\n'});"
+     ^ "const b64=api.fsHash('a.txt',"
+     ^ "{encoding:'base64'});"
+     ^ "const byt=api.fsHash({bytes:"
+     ^ "new Uint8Array([97,98,99])},"
+     ^ "{encoding:'bytes'});"
+     ^ "console.log(a.digest+','+a.size+','"
+     ^ "+a.algorithm+','+a.path+','+e.digest+','"
+     ^ "+h.digest+','+b64.digest+','"
+     ^ "+byt.digest.length+','+byt.digest[0]+','"
+     ^ "+byt.size)")
+    ("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad,3,sha256,a.txt,"
+     ^ "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,"
+     ^ "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03,"
+     ^ "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=,32,186,3");
+  check_glue "hash69 tree links hardlink binary"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'hash69b',"
+     ^ "webFsFiles:{'proj/a.txt':'abc',"
+     ^ "'proj/sub/b.txt':'abc'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsWriteFile('proj/bin.dat',"
+     ^ "new Uint8Array([0,1,2]));"
+     ^ "const t=api.fsHash('proj');"
+     ^ "const fol=api.fsHash('proj/link');"
+     ^ "const tf=api.fsHash('proj',"
+     ^ "{followSymlinks:true});"
+     ^ "console.log(t.filesHashed+','"
+     ^ "+t.skippedLinks+','"
+     ^ "+t.files.map(f=>f.path).join('|')+','"
+     ^ "+(t.files[0].digest===t.files[1].digest)+','"
+     ^ "+(fol.digest===t.files[0].digest)+','"
+     ^ "+tf.filesHashed+','+tf.skippedLinks)")
+    ("4,1,proj/a.txt|proj/bin.dat|proj/hard.txt|proj/sub/b.txt,"
+     ^ "false,true,5,0");
+  check_glue "hash69 caps errors readonly"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'hash69c',"
+     ^ "webFsFiles:{'a.txt':'abc','b.txt':'defg'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const t=api.fsHash('',{maxFileBytes:3});"
+     ^ "console.log(t.filesHashed+','"
+     ^ "+t.skippedLarge+','+ev.length+','"
+     ^ "+err(()=>api.fsHash('',{maxFiles:1}))+','"
+     ^ "+err(()=>api.fsHash('b.txt',"
+     ^ "{maxFileBytes:3}))+','"
+     ^ "+err(()=>api.fsHash('nope'))+','"
+     ^ "+err(()=>api.fsHash('dangle'))+','"
+     ^ "+err(()=>api.fsHash('loop'))+','"
+     ^ "+err(()=>api.fsHash('a.txt',"
+     ^ "{algorithm:'md5'}))+','"
+     ^ "+err(()=>api.fsHash('a.txt',"
+     ^ "{encoding:'rot13'}))+','"
+     ^ "+err(()=>api.fsHash(5)))")
+    "1,1,0,EINVAL,EINVAL,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL,EINVAL";
+  (* Cluster 70: fsDuplicates cleanup face. *)
+  check_glue "dup70 groups wasted order"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dup70a',"
+     ^ "webFsFiles:{'a.txt':'abc','sub/b.txt':'abc',"
+     ^ "'c.txt':'abc','x.bin':'12345','y.bin':'12345',"
+     ^ "'solo.txt':'unique','e1':'','e2':''}});"
+     ^ "const d=api.fsDuplicates();"
+     ^ "const d0=api.fsDuplicates('',{minSize:0});"
+     ^ "console.log(d.groupCount+','+d.duplicateFiles"
+     ^ "+','+d.totalWastedBytes+','+d.filesScanned+','"
+     ^ "+d.groups.map(g=>g.size+':'+g.count+':'"
+     ^ "+g.wastedBytes+':'+g.paths.join('|')).join(';')"
+     ^ "+','+d0.groupCount)")
+    ("2,5,11,8,3:3:6:a.txt|c.txt|sub/b.txt;5:2:5:x.bin|y.bin,3");
+  check_glue "dup70 hardlink link follow"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dup70b',"
+     ^ "webFsFiles:{'proj/a.txt':'abc',"
+     ^ "'proj/b.txt':'abc'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "const d=api.fsDuplicates('proj');"
+     ^ "const f=api.fsDuplicates('proj',"
+     ^ "{followSymlinks:true});"
+     ^ "const g=d.groups[0];"
+     ^ "console.log(d.groupCount+','+g.count+','"
+     ^ "+g.copies+','+g.wastedBytes+','+g.hardlinkOnly"
+     ^ "+','+d.skippedLinks+','+f.groups[0].count+','"
+     ^ "+f.skippedLinks+','+g.digest.slice(0,12))")
+    "1,3,2,3,false,1,4,0,ba7816bf8f01";
+  check_glue "dup70 caps errors readonly"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dup70c',"
+     ^ "webFsFiles:{'a.txt':'abc','b.txt':'abc',"
+     ^ "'big.bin':'123456','big2.bin':'123456'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const d=api.fsDuplicates('',{maxFileBytes:3});"
+     ^ "console.log(d.groupCount+','+d.skippedLarge+','"
+     ^ "+d.skippedLinks+','+ev.length+','"
+     ^ "+err(()=>api.fsDuplicates('',{maxGroups:1}))"
+     ^ "+','+err(()=>api.fsDuplicates('a.txt'))+','"
+     ^ "+err(()=>api.fsDuplicates('nope'))+','"
+     ^ "+err(()=>api.fsDuplicates('dangle'))+','"
+     ^ "+err(()=>api.fsDuplicates('loop'))+','"
+     ^ "+err(()=>api.fsDuplicates('',{minSize:-1}))"
+     ^ "+','+err(()=>api.fsDuplicates(5)))")
+    "1,2,2,0,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
+  (* Cluster 71: fsTree listing face. *)
+  check_glue "tree71 shape text counts"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'tree71a',"
+     ^ "webFsFiles:{'proj/a.txt':'abc','proj/sub/b.txt':'12345',"
+     ^ "'top.txt':'x'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "const t=api.fsTree('proj',{sizes:true});"
+     ^ "console.log(t.files+','+t.dirs+','+t.symlinks+','"
+     ^ "+t.totalBytes+','+t.entries.map(e=>e.depth+':'"
+     ^ "+e.path+':'+e.size).join('|')+';'"
+     ^ "+t.text.split('\\n').join('~'))")
+    ("2,1,1,8,1:proj/a.txt:3|1:proj/link:5|1:proj/sub:0|2:proj/sub/b.txt:5;proj~  a.txt (3 B)~  link -> a.txt~  sub/~    b.txt (5 B)");
+  check_glue "tree71 depth dirsOnly implicit"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'tree71b',"
+     ^ "webFsFiles:{'a/b/c.txt':'zz','a/d.txt':'q',"
+     ^ "'e.txt':'w'}});"
+     ^ "const t0=api.fsTree('',{maxDepth:0});"
+     ^ "const t1=api.fsTree('',{maxDepth:1});"
+     ^ "const td=api.fsTree('',{dirsOnly:true});"
+     ^ "console.log(t0.entries.length+','+t0.text+','"
+     ^ "+t1.entries.map(e=>e.path+(e.implicit?'!':'')).join('|')"
+     ^ "+','+td.entries.map(e=>e.path).join('|')+','"
+     ^ "+td.files+','+td.totalBytes)")
+    "0,.,a!|e.txt,a|a/b,0,4";
+  check_glue "tree71 caps errors readonly"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'tree71c',"
+     ^ "webFsFiles:{'a.txt':'abc','b.txt':'de'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const t=api.fsTree();"
+     ^ "console.log(t.entries.length+','+ev.length+','"
+     ^ "+err(()=>api.fsTree('',{maxEntries:2}))+','"
+     ^ "+err(()=>api.fsTree('a.txt'))+','"
+     ^ "+err(()=>api.fsTree('nope'))+','"
+     ^ "+err(()=>api.fsTree('dangle'))+','"
+     ^ "+err(()=>api.fsTree('loop'))+','"
+     ^ "+err(()=>api.fsTree('',{maxDepth:-1}))+','"
+     ^ "+err(()=>api.fsTree(5)))")
+    "4,0,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
+  (* Cluster 72: fsCompare directory face. *)
+  check_glue "cmp72 shape content kind target"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cmp72a',"
+     ^ "webFsFiles:{'l/same.txt':'abc','l/diff.txt':'abc',"
+     ^ "'l/only.txt':'x','l/sub/f.txt':'q','l/kind':'k',"
+     ^ "'r/same.txt':'abc','r/diff.txt':'abd','r/extra.txt':'yy',"
+     ^ "'r/sub/f.txt':'q','r/kind/inner.txt':'k'}});"
+     ^ "api.fsMkdir('l');api.fsMkdir('r');"
+     ^ "api.fsSymlink('same.txt','l/link');"
+     ^ "api.fsSymlink('diff.txt','r/link');"
+     ^ "const c=api.fsCompare('l','r',{includeSame:true});"
+     ^ "console.log(c.equal+','+c.same+','"
+     ^ "+c.samePaths.join('|')+';'"
+     ^ "+c.onlyLeft.map(e=>e.path+':'+e.kind).join('|')+';'"
+     ^ "+c.onlyRight.map(e=>e.path+':'+e.kind).join('|')+';'"
+     ^ "+c.different.map(e=>e.path+':'+e.reason).join('|'))")
+    ("false,3,same.txt|sub|sub/f.txt;"
+     ^ "only.txt:file;extra.txt:file|kind/inner.txt:file;"
+     ^ "diff.txt:content|kind:kind|link:target");
+  check_glue "cmp72 implicit linkroot hardlink equal"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cmp72b',"
+     ^ "webFsFiles:{'l/a/b.txt':'zz','r/a/b.txt':'zz'}});"
+     ^ "api.fsMkdir('l/a',{recursive:true});"
+     ^ "api.fsLink('l/a/b.txt','l/a/hard.txt');"
+     ^ "api.fsWriteFile('r/a/hard.txt','zz');"
+     ^ "api.fsSymlink('l','lroot');"
+     ^ "const c=api.fsCompare('lroot','r');"
+     ^ "const e=api.fsCompare('l','l');"
+     ^ "console.log(c.equal+','+c.same+','+e.equal+','"
+     ^ "+e.same+','+(c.samePaths===undefined))")
+    "true,3,true,3,true";
+  check_glue "cmp72 caps errors readonly"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cmp72c',"
+     ^ "webFsFiles:{'l/a.txt':'abc','r/a.txt':'abc'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const c=api.fsCompare('l','r');"
+     ^ "console.log(c.equal+','+ev.length+','"
+     ^ "+err(()=>api.fsCompare('l','r',{maxEntries:0}))+','"
+     ^ "+err(()=>api.fsCompare('l','r',{maxFileBytes:2}))+','"
+     ^ "+err(()=>api.fsCompare('l/a.txt','r'))+','"
+     ^ "+err(()=>api.fsCompare('nope','r'))+','"
+     ^ "+err(()=>api.fsCompare('dangle','r'))+','"
+     ^ "+err(()=>api.fsCompare('loop','r'))+','"
+     ^ "+err(()=>api.fsCompare('l','r',{maxEntries:-1}))+','"
+     ^ "+err(()=>api.fsCompare(5,'r')))")
+    "true,0,EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
+  (* Cluster 73: fsMirror sync face. *)
+  check_glue "mir73 basic deleteExtra idempotent"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mir73a',"
+     ^ "webFsFiles:{'s/same.txt':'abc','s/diff.txt':'new',"
+     ^ "'s/sub/f.txt':'q','d/same.txt':'abc',"
+     ^ "'d/diff.txt':'old','d/extra.txt':'yy'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('same.txt','s/link');"
+     ^ "const m=api.fsMirror('s','d');"
+     ^ "const kept=api.fsExists('d/extra.txt');"
+     ^ "const m2=api.fsMirror('s','d',{deleteExtra:true});"
+     ^ "const m3=api.fsMirror('s','d',{deleteExtra:true});"
+     ^ "const c=api.fsCompare('s','d');"
+     ^ "console.log(m.created.join('|')+';'"
+     ^ "+m.updated.join('|')+';'+m.keptExtra.join('|')+';'"
+     ^ "+kept+','+m2.deleted.join('|')+','"
+     ^ "+api.fsExists('d/extra.txt')+','"
+     ^ "+(m3.created.length+m3.updated.length"
+     ^ "+m3.deleted.length)+','+c.equal+','"
+     ^ "+api.fsReadlink('d/link')+','"
+     ^ "+api.fsReadFile('d/diff.txt',{encoding:'utf8'}).text)")
+    ("link|sub|sub/f.txt;diff.txt;extra.txt;"
+     ^ "true,extra.txt,false,0,true,same.txt,new");
+  check_glue "mir73 dryRun kind absent dst"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mir73b',"
+     ^ "webFsFiles:{'s/a.txt':'aa','s/kind/inner.txt':'k',"
+     ^ "'d/a.txt':'zz','d/kind':'file'}});"
+     ^ "api.fsMkdir('s');api.fsMkdir('d');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const dry=api.fsMirror('s','d',{dryRun:true});"
+     ^ "const untouched=api.fsReadFile('d/a.txt',{encoding:'utf8'}).text"
+     ^ "+','+api.fsReadFile('d/kind',{encoding:'utf8'}).text+','+ev.length;"
+     ^ "const m=api.fsMirror('s','new/deep');"
+     ^ "const m2=api.fsMirror('s','d');"
+     ^ "console.log(dry.dryRun+','+dry.updated.join('|')"
+     ^ "+';'+untouched+';'+m.created.join('|')+';'"
+     ^ "+api.fsCompare('s','new/deep').equal+','"
+     ^ "+api.fsCompare('s','d').equal+','"
+     ^ "+m2.updated.join('|'))")
+    ("true,a.txt|kind;zz,file,0;"
+     ^ "a.txt|kind|kind/inner.txt;true,true,a.txt|kind");
+  check_glue "mir73 caps errors overlap"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mir73c',"
+     ^ "webFsFiles:{'s/a.txt':'abc','d/a.txt':'xyz'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsMirror('s','d',"
+     ^ "{maxEntries:0}))+','"
+     ^ "+err(()=>api.fsMirror('s','d',{maxFileBytes:2}))"
+     ^ "+','+api.fsReadFile('d/a.txt',{encoding:'utf8'}).text+','"
+     ^ "+err(()=>api.fsMirror('s','s'))+','"
+     ^ "+err(()=>api.fsMirror('s','s/inner'))+','"
+     ^ "+err(()=>api.fsMirror('s/a.txt','d'))+','"
+     ^ "+err(()=>api.fsMirror('s','d/a.txt'))+','"
+     ^ "+err(()=>api.fsMirror('nope','d'))+','"
+     ^ "+err(()=>api.fsMirror('dangle','d'))+','"
+     ^ "+err(()=>api.fsMirror('loop','d'))+','"
+     ^ "+err(()=>api.fsMirror('s','d',{maxEntries:-1}))"
+     ^ "+','+err(()=>api.fsMirror(5,'d')))")
+    ("EINVAL,EINVAL,xyz,EINVAL,EINVAL,ENOTDIR,ENOTDIR,"
+     ^ "ENOENT,ENOENT,ELOOP,EINVAL,EINVAL");
+  (* Cluster 74: fsManifest/fsVerifyManifest. *)
+  check_glue "man74 basic digest verify drift"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'man74a',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/sub/f.txt':'q',"
+     ^ "'t/a.txt':'abc','t/sub/f.txt':'q'}});"
+     ^ "api.fsMkdir('s');api.fsMkdir('t');"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "api.fsSymlink('a.txt','t/link');"
+     ^ "const m=api.fsManifest('s');"
+     ^ "const m2=api.fsManifest('t');"
+     ^ "const kinds=m.entries.map(e=>e.path+':'+e.kind)"
+     ^ ".join('|');"
+     ^ "const ok=api.fsVerifyManifest('s',m);"
+     ^ "api.fsWriteFile('s/a.txt','abd');"
+     ^ "api.fsWriteFile('s/new.txt','n');"
+     ^ "api.fsRemove('s/sub/f.txt');"
+     ^ "const v=api.fsVerifyManifest('s',m);"
+     ^ "console.log(kinds+';'+m.files+','+m.dirs+','"
+     ^ "+m.symlinks+','+m.totalBytes+','"
+     ^ "+(m.digest===m2.digest)+','+ok.ok+';'"
+     ^ "+v.ok+','+v.missing.join('|')+','"
+     ^ "+v.extra.join('|')+','"
+     ^ "+v.changed.map(c=>c.path+':'+c.reason)"
+     ^ ".join('|'))")
+    (".:dir|a.txt:file|link:symlink|sub:dir|"
+     ^ "sub/f.txt:file;2,2,1,4,true,true;"
+     ^ "false,sub|sub/f.txt,new.txt,a.txt:content");
+  check_glue "man74 metadata json symlink implicit"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'man74b',"
+     ^ "webFsFiles:{'s/deep/f.txt':'xy'}});"
+     ^ "const m=api.fsManifest('s');"
+     ^ "const deep=m.entries.find(e=>e.path==='deep');"
+     ^ "api.fsChmod('s/deep/f.txt',0o600);"
+     ^ "const v=api.fsVerifyManifest('s',"
+     ^ "JSON.stringify(m));"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('deep/f.txt','s/ln');"
+     ^ "const m2=api.fsManifest('s');"
+     ^ "const ln=m2.entries.find(e=>e.path==='ln');"
+     ^ "console.log(deep.kind+','+deep.mode+','"
+     ^ "+v.ok+','+v.changed.map(c=>c.path+':'"
+     ^ "+c.reason).join('|')+','+ln.kind+','"
+     ^ "+ln.target+','+(m.digest!==m2.digest))")
+    "dir,null,false,deep/f.txt:metadata,symlink,deep/f.txt,true";
+  check_glue "man74 caps errors malformed"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'man74c',"
+     ^ "webFsFiles:{'s/a.txt':'abc'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const m=api.fsManifest('s');"
+     ^ "console.log(err(()=>api.fsManifest('s',"
+     ^ "{maxEntries:1}))+','"
+     ^ "+err(()=>api.fsManifest('s',"
+     ^ "{maxFileBytes:2}))+','"
+     ^ "+err(()=>api.fsManifest('s/a.txt'))+','"
+     ^ "+err(()=>api.fsManifest('nope'))+','"
+     ^ "+err(()=>api.fsManifest('dangle'))+','"
+     ^ "+err(()=>api.fsManifest('loop'))+','"
+     ^ "+err(()=>api.fsManifest(5))+','"
+     ^ "+err(()=>api.fsVerifyManifest('s','{bad'))+','"
+     ^ "+err(()=>api.fsVerifyManifest('s',{}))+','"
+     ^ "+err(()=>api.fsVerifyManifest('s',"
+     ^ "{entries:[{path:'../x',kind:'file',"
+     ^ "digest:'00'}]}))+','"
+     ^ "+err(()=>api.fsVerifyManifest('s',"
+     ^ "{entries:[{path:'a.txt',kind:'file'}]}))+','"
+     ^ "+api.fsVerifyManifest('s',m).ok)")
+    ("EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,true");
+  (* Cluster 75: fsSnapshot/fsRestoreSnapshot. *)
+  check_glue "snap75 roundtrip json binary symlink"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'snap75a',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/sub/f.txt':'q'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin',new Uint8Array([0,255,10]));"
+     ^ "api.fsChmod('s/a.txt',0o640);"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "const snap=api.fsSnapshot('s');"
+     ^ "const json=JSON.stringify(snap);"
+     ^ "const r=api.fsRestoreSnapshot('t',json);"
+     ^ "const bin=[...api.fsReadFile('t/bin').bytes]"
+     ^ ".join('-');"
+     ^ "const cmp=api.fsCompare('s','t');"
+     ^ "console.log(snap.version+','+snap.files+','"
+     ^ "+snap.symlinks+','+snap.totalBytes+','"
+     ^ "+(snap.digest===api.fsManifest('s').digest)"
+     ^ "+','+r.created.join('|')+','+bin+','"
+     ^ "+api.fsReadlink('t/link')+','"
+     ^ "+api.fsStat('t/a.txt').mode.toString(8)+','"
+     ^ "+cmp.equal+','"
+     ^ "+api.fsVerifyManifest('t',snap).ok)")
+    ("1,3,1,7,true,a.txt|bin|link|sub|sub/f.txt,"
+     ^ "0-255-10,a.txt,640,true,true");
+  check_glue "snap75 overwrite dryrun tamper"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'snap75b',"
+     ^ "webFsFiles:{'s/a.txt':'abc'}});"
+     ^ "const snap=api.fsSnapshot('s');"
+     ^ "api.fsRestoreSnapshot('t',snap);"
+     ^ "api.fsWriteFile('t/a.txt','xyz');"
+     ^ "api.fsWriteFile('t/extra.txt','e');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const refused=err(()=>"
+     ^ "api.fsRestoreSnapshot('t',snap));"
+     ^ "const kept=api.fsReadFile('t/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const dry=api.fsRestoreSnapshot('t',snap,"
+     ^ "{dryRun:true,deleteExtra:true});"
+     ^ "const still=api.fsExists('t/extra.txt');"
+     ^ "const r=api.fsRestoreSnapshot('t',snap,"
+     ^ "{overwrite:true,deleteExtra:true});"
+     ^ "const bad=JSON.parse(JSON.stringify(snap));"
+     ^ "bad.entries.find(e=>e.path==='a.txt')"
+     ^ ".content='AAAA';"
+     ^ "const tamper=err(()=>api.fsRestoreSnapshot("
+     ^ "'u',bad));"
+     ^ "console.log(refused+','+kept+','"
+     ^ "+dry.updated.join('|')+','+dry.deleted"
+     ^ ".join('|')+','+still+','"
+     ^ "+api.fsReadFile('t/a.txt',"
+     ^ "{encoding:'utf8'}).text+','"
+     ^ "+api.fsExists('t/extra.txt')+','"
+     ^ "+r.deleted.join('|')+','+tamper+','"
+     ^ "+api.fsExists('u'))")
+    ("EEXIST,xyz,a.txt,extra.txt,true,abc,false,"
+     ^ "extra.txt,EINVAL,false");
+  check_glue "snap75 caps errors malformed"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'snap75c',"
+     ^ "webFsFiles:{'s/a.txt':'abc'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const snap=api.fsSnapshot('s');"
+     ^ "const esc=JSON.parse(JSON.stringify(snap));"
+     ^ "esc.entries.push({path:'../x',kind:'dir'});"
+     ^ "const b64=JSON.parse(JSON.stringify(snap));"
+     ^ "b64.entries.find(e=>e.path==='a.txt')"
+     ^ ".content='!!!';"
+     ^ "console.log(err(()=>api.fsSnapshot('s',"
+     ^ "{maxEntries:1}))+','"
+     ^ "+err(()=>api.fsSnapshot('s',"
+     ^ "{maxTotalBytes:2}))+','"
+     ^ "+err(()=>api.fsSnapshot('s/a.txt'))+','"
+     ^ "+err(()=>api.fsSnapshot('nope'))+','"
+     ^ "+err(()=>api.fsSnapshot('dangle'))+','"
+     ^ "+err(()=>api.fsSnapshot('loop'))+','"
+     ^ "+err(()=>api.fsRestoreSnapshot('t','{bad'))"
+     ^ "+','+err(()=>api.fsRestoreSnapshot('t',"
+     ^ "{version:2,entries:[]}))+','"
+     ^ "+err(()=>api.fsRestoreSnapshot('t',esc))"
+     ^ "+','+err(()=>api.fsRestoreSnapshot('t',b64))"
+     ^ "+','+api.fsExists('t'))")
+    ("EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,false");
+  (* Cluster 76: fsFind criteria face. *)
+  check_glue "find76 criteria and sort"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'find76a',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/b.log':'12345',"
+     ^ "'s/sub/c.txt':'x'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/sub/big.bin',"
+     ^ "new Uint8Array(10));"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "const paths=(r)=>r.entries.map(e=>e.path)"
+     ^ ".join('|');"
+     ^ "console.log(paths(api.fsFind('s',"
+     ^ "{type:'file',extension:'txt'}))+','"
+     ^ "+paths(api.fsFind('s',{minSize:4}))+','"
+     ^ "+paths(api.fsFind('s',{name:'*.log'}))+','"
+     ^ "+paths(api.fsFind('s',{pattern:'sub/'}))+','"
+     ^ "+paths(api.fsFind('s',{type:'file',"
+     ^ "sort:'size'}))+','"
+     ^ "+api.fsFind('s').scanned+','"
+     ^ "+api.fsFind('s').totalBytes)")
+    ("s/a.txt|s/sub/c.txt,s/b.log|s/link|s/sub/big.bin,"
+     ^ "s/b.log,s/sub/big.bin|s/sub/c.txt,"
+     ^ "s/sub/big.bin|s/b.log|s/a.txt|s/sub/c.txt,6,19");
+  check_glue "find76 time type depth sort"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'find76b',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/b.log':'12345',"
+     ^ "'s/sub/c.txt':'x'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "api.fsUtimes('s/a.txt',1000);"
+     ^ "api.fsUtimes('s/b.log',3000);"
+     ^ "api.fsUtimes('s/sub/c.txt',2000);"
+     ^ "const paths=(r)=>r.entries.map(e=>e.path)"
+     ^ ".join('|');"
+     ^ "console.log(paths(api.fsFind('s',"
+     ^ "{modifiedAfter:1500,modifiedBefore:2500}))+','"
+     ^ "+paths(api.fsFind('s',{type:'dir'}))+','"
+     ^ "+paths(api.fsFind('s',{type:'symlink'}))+','"
+     ^ "+paths(api.fsFind('s',{maxDepth:1}))+','"
+     ^ "+paths(api.fsFind('s',{type:'file',"
+     ^ "sort:'mtime'}))+','"
+     ^ "+api.fsFind('s',{maxDepth:0}).scanned+','"
+     ^ "+api.fsFind('s',{name:'A.TXT',"
+     ^ "ignoreCase:true}).matches)")
+    ("s/sub/c.txt,s/sub,s/link,"
+     ^ "s/a.txt|s/b.log|s/link|s/sub,"
+     ^ "s/b.log|s/sub/c.txt|s/a.txt,0,1");
+  check_glue "find76 caps errors root"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'find76c',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/b.log':'12345'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsFind('s',"
+     ^ "{maxMatches:1}))+','"
+     ^ "+err(()=>api.fsFind('s',{maxEntries:1}))+','"
+     ^ "+err(()=>api.fsFind('s',{type:'fifo'}))+','"
+     ^ "+err(()=>api.fsFind('s',{sort:'bogus'}))+','"
+     ^ "+err(()=>api.fsFind('s',{pattern:'(',"
+     ^ "regex:true}))+','"
+     ^ "+err(()=>api.fsFind('s',{minSize:5,"
+     ^ "maxSize:2}))+','"
+     ^ "+err(()=>api.fsFind('s/a.txt'))+','"
+     ^ "+err(()=>api.fsFind('nope'))+','"
+     ^ "+err(()=>api.fsFind('dangle'))+','"
+     ^ "+err(()=>api.fsFind('loop'))+','"
+     ^ "+api.fsFind('s',{extension:'.txt'}).matches)")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "ENOTDIR,ENOENT,ENOENT,ELOOP,1");
+  (* Cluster 77: fsHead/fsTail text face. *)
+  check_glue "head77 lines numbers text"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'head77a',"
+     ^ "webFsFiles:{'s/log.txt':'one\\ntwo\\nthree\\nfour\\n',"
+     ^ "'s/noeol.txt':'a\\nb','s/empty.txt':''}});"
+     ^ "const h=api.fsHead('s/log.txt',{lines:2});"
+     ^ "const t=api.fsTail('s/log.txt',{lines:2});"
+     ^ "const all=api.fsTail('s/log.txt');"
+     ^ "const noeol=api.fsTail('s/noeol.txt',{lines:1});"
+     ^ "const empty=api.fsHead('s/empty.txt');"
+     ^ "const zero=api.fsTail('s/log.txt',{lines:0});"
+     ^ "console.log(h.fromLine+','+h.toLine+','"
+     ^ "+h.totalLines+','+h.truncated+','"
+     ^ "+JSON.stringify(h.text)+','"
+     ^ "+t.fromLine+','+t.toLine+','+t.truncated+','"
+     ^ "+JSON.stringify(t.text)+','"
+     ^ "+t.lines.map(l=>l.number+':'+l.text).join('|')+','"
+     ^ "+all.lines.length+','+all.truncated+','"
+     ^ "+JSON.stringify(noeol.text)+','+noeol.totalLines+','"
+     ^ "+empty.totalLines+','+empty.fromLine+','"
+     ^ "+JSON.stringify(empty.text)+','"
+     ^ "+zero.lines.length+','+zero.truncated+','"
+     ^ "+zero.fromLine)")
+    ("1,2,4,true,\"one\\ntwo\\n\",3,4,true,"
+     ^ "\"three\\nfour\\n\",3:three|4:four,4,false,"
+     ^ "\"b\",2,0,null,\"\",0,true,null");
+  check_glue "head77 byte mode binary"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'head77b',"
+     ^ "webFsFiles:{'s/a.txt':'abcdef'}});"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([0,1,2,3,255]));"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "const h=api.fsHead('s/a.txt',{bytes:2});"
+     ^ "const t=api.fsTail('s/link',{bytes:2});"
+     ^ "const bin=api.fsTail('s/bin.dat',{bytes:2});"
+     ^ "const whole=api.fsHead('s/a.txt',{bytes:99});"
+     ^ "console.log(h.offset+','+h.text+','"
+     ^ "+h.truncated+','+t.offset+','+t.text+','"
+     ^ "+t.truncated+','+bin.offset+','"
+     ^ "+Array.from(bin.bytes).join('-')+','"
+     ^ "+whole.bytes.length+','+whole.truncated)")
+    "0,ab,true,4,ef,true,3,3-255,6,false";
+  check_glue "head77 caps errors root"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'head77c',"
+     ^ "webFsFiles:{'s/a.txt':'one\\ntwo\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([65,0,66]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsHead('s/a.txt',"
+     ^ "{lines:5,maxLines:2}))+','"
+     ^ "+err(()=>api.fsHead('s/a.txt',{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsHead('s/a.txt',"
+     ^ "{lines:1,bytes:1}))+','"
+     ^ "+err(()=>api.fsHead('s/a.txt',{lines:-1}))+','"
+     ^ "+err(()=>api.fsTail('s/bin.dat'))+','"
+     ^ "+err(()=>api.fsHead('s'))+','"
+     ^ "+err(()=>api.fsHead('nope'))+','"
+     ^ "+err(()=>api.fsTail('dangle'))+','"
+     ^ "+err(()=>api.fsTail('loop'))+','"
+     ^ "+api.fsTail('s/a.txt',{lines:1}).text.trim())")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP,two");
+  (* Cluster 78: fsReadJson/fsWriteJson config face. *)
+  check_glue "json78 roundtrip indent reviver replacer"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'json78a',"
+     ^ "webFsFiles:{'cfg/app.json':'{\"name\":\"x\","
+     ^ "\"n\":2}'}});"
+     ^ "const r=api.fsReadJson('cfg/app.json',"
+     ^ "{reviver:(k,v)=>k==='n'?v*10:v});"
+     ^ "const w=api.fsWriteJson('cfg/out.json',"
+     ^ "{a:1,list:[true,null]},"
+     ^ "{replacer:(k,v)=>k==='a'?v+1:v});"
+     ^ "const w2=api.fsWriteJson('cfg/min.json',"
+     ^ "[1,2],{indent:0,newline:false});"
+     ^ "const back=api.fsReadJson('cfg/out.json');"
+     ^ "console.log(r.value.name+','+r.value.n+','"
+     ^ "+r.size+','+w.created+','+w.size+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+back.value.a+','+back.value.list.length+','"
+     ^ "+JSON.stringify(api.fsReadFile('cfg/min.json',"
+     ^ "{encoding:'utf8'}).text)+','+w2.size)")
+    ("x,20,18,true,49,"
+     ^ "\"{\\n  \\\"a\\\": 2,\\n  \\\"list\\\": [\\n"
+     ^ "    true,\\n    null\\n  ]\\n}\\n\",2,2,"
+     ^ "\"[1,2]\",5");
+  check_glue "json78 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'json78b',"
+     ^ "webFsFiles:{'s/cfg.json':"
+     ^ "'{\"v\":1}','keep.txt':'k'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('cfg.json','s/link.json');"
+     ^ "api.fsLink('s/cfg.json','s/hard.json');"
+     ^ "api.fsChmod('s/cfg.json',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteJson('s/link.json',{v:2});"
+     ^ "const w2=api.fsWriteJson('new/deep/cfg.json',"
+     ^ "{ok:true},{createParents:true});"
+     ^ "console.log(w.created+','"
+     ^ "+api.fsReadJson('s/cfg.json').value.v+','"
+     ^ "+api.fsReadJson('s/hard.json').value.v+','"
+     ^ "+api.fsStat('s/cfg.json').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadJson('new/deep/cfg.json').value.ok"
+     ^ "+','+seen.join('|'))")
+    "false,2,2,640,true,true,modify:s/cfg.json|modify:s/hard.json|create:new|create:new/deep|create:new/deep/cfg.json";
+  check_glue "json78 invalid circular caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'json78c',"
+     ^ "webFsFiles:{'s/ok.json':'{\"v\":1}',"
+     ^ "'s/bad.json':'{oops','s/empty.json':'  '}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([123,0,125]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={};circ.self=circ;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadJson('s/bad.json'))"
+     ^ "+','+err(()=>api.fsReadJson('s/empty.json'))"
+     ^ "+','+err(()=>api.fsReadJson('s/bin.dat'))"
+     ^ "+','+err(()=>api.fsReadJson('s/ok.json',"
+     ^ "{maxBytes:2}))"
+     ^ "+','+err(()=>api.fsReadJson('s/ok.json',"
+     ^ "{reviver:1}))"
+     ^ "+','+err(()=>api.fsWriteJson('s/ok.json',circ))"
+     ^ "+','+err(()=>api.fsWriteJson('s/ok.json',"
+     ^ "undefined))"
+     ^ "+','+err(()=>api.fsWriteJson('s/ok.json',"
+     ^ "{big:'xxxxxxxxxx'},{maxBytes:4}))"
+     ^ "+','+err(()=>api.fsWriteJson('s/ok.json',{},"
+     ^ "{indent:99}))"
+     ^ "+','+api.fsReadJson('s/ok.json').value.v+','"
+     ^ "+err(()=>api.fsReadJson('s'))+','"
+     ^ "+err(()=>api.fsReadJson('nope'))+','"
+     ^ "+err(()=>api.fsReadJson('dangle'))+','"
+     ^ "+err(()=>api.fsReadJson('loop')))")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,1,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 79: fsReadLines/fsWriteLines line-list face. *)
+  check_glue "lines79 read crlf bom skip trim write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'lines79a',"
+     ^ "webFsFiles:{'s/list.txt':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'one\\r\\ntwo\\rthree\\n\\n  four  \\n',"
+     ^ "'s/empty.txt':''}});"
+     ^ "const r=api.fsReadLines('s/list.txt');"
+     ^ "const f=api.fsReadLines('s/list.txt',"
+     ^ "{skipEmpty:true,trim:true});"
+     ^ "const w=api.fsWriteLines('s/out.txt',['a','b']);"
+     ^ "const w2=api.fsWriteLines('s/none.txt',[]);"
+     ^ "console.log(r.totalLines+','+r.lines.length+','"
+     ^ "+r.endsWithNewline+','+r.lines[0]+','"
+     ^ "+JSON.stringify(r.lines[3])+','"
+     ^ "+f.lines.join('|')+','+f.totalLines+','"
+     ^ "+w.created+','+w.count+','"
+     ^ "+JSON.stringify(w.text)+','+w.size+','"
+     ^ "+api.fsReadLines('s/out.txt').lines.join('|')"
+     ^ "+','+w2.size+','"
+     ^ "+api.fsReadLines('s/empty.txt').totalLines+','"
+     ^ "+api.fsReadLines('s/empty.txt')"
+     ^ ".endsWithNewline)")
+    ("5,5,true,one,\"\",one|two|three|four,5,"
+     ^ "true,2,\"a\\nb\\n\",4,a|b,0,0,false");
+  check_glue "lines79 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'lines79b',"
+     ^ "webFsFiles:{'s/list.txt':'x\\n','keep.txt':'k'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.txt','s/link.txt');"
+     ^ "api.fsLink('s/list.txt','s/hard.txt');"
+     ^ "api.fsChmod('s/list.txt',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteLines('s/link.txt',['y','z'],"
+     ^ "{newline:false});"
+     ^ "const w2=api.fsWriteLines('new/deep/list.txt',"
+     ^ "['ok'],{createParents:true});"
+     ^ "console.log(w.created+','"
+     ^ "+api.fsReadLines('s/list.txt').lines.join('|')"
+     ^ "+','+api.fsReadLines('s/hard.txt')"
+     ^ ".endsWithNewline+','"
+     ^ "+api.fsStat('s/list.txt').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadLines('new/deep/list.txt')"
+     ^ ".lines[0]+','+seen.join('|'))")
+    "false,y|z,false,640,true,ok,modify:s/list.txt|modify:s/hard.txt|create:new|create:new/deep|create:new/deep/list.txt";
+  check_glue "lines79 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'lines79c',"
+     ^ "webFsFiles:{'s/ok.txt':'a\\nb\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsWriteLines('s/ok.txt',"
+     ^ "['a\\nb']))+','"
+     ^ "+err(()=>api.fsWriteLines('s/ok.txt','nope'))"
+     ^ "+','+err(()=>api.fsWriteLines('s/ok.txt',[1]))"
+     ^ "+','+err(()=>api.fsWriteLines('s/ok.txt',"
+     ^ "['a','b'],{maxLines:1}))+','"
+     ^ "+err(()=>api.fsWriteLines('s/ok.txt',"
+     ^ "['abcdef'],{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadLines('s/ok.txt',"
+     ^ "{maxLines:1}))+','"
+     ^ "+err(()=>api.fsReadLines('s/ok.txt',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadLines('s/bin.dat'))+','"
+     ^ "+api.fsReadLines('s/ok.txt').lines.join('|')"
+     ^ "+','+err(()=>api.fsReadLines('s'))+','"
+     ^ "+err(()=>api.fsReadLines('nope'))+','"
+     ^ "+err(()=>api.fsReadLines('dangle'))+','"
+     ^ "+err(()=>api.fsReadLines('loop')))")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,a|b,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 80: fsReadCsv/fsWriteCsv CSV table face. *)
+  check_glue "csv80 read quoted header write roundtrip"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'csv80a',"
+     ^ "webFsFiles:{'s/t.csv':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'name,note,count\\r\\n'"
+     ^ "+'\"a,b\",\"say \"\"hi\"\"\\nline2\",3\\r\\n'"
+     ^ "+'plain, x ,4\\n','s/empty.csv':''}});"
+     ^ "const r=api.fsReadCsv('s/t.csv',{header:true});"
+     ^ "const p=api.fsReadCsv('s/t.csv');"
+     ^ "const w=api.fsWriteCsv('s/out.csv',"
+     ^ "[['a,b','q\"q',''],['multi\\nline','','']"
+     ^ ",[1,true,null]]);"
+     ^ "const back=api.fsReadCsv('s/out.csv');"
+     ^ "const w2=api.fsWriteCsv('s/semi.csv',"
+     ^ "[['a;b','c,d']],{delimiter:';',lineEnding:'\\n'});"
+     ^ "const semi=api.fsReadCsv('s/semi.csv',"
+     ^ "{delimiter:';'});"
+     ^ "console.log(r.header.join('|')+','+r.totalRows"
+     ^ "+','+r.rows[0].name+','"
+     ^ "+JSON.stringify(r.rows[0].note)+','"
+     ^ "+r.rows[1].note+','+p.header+','+p.rows.length"
+     ^ "+','+p.rows[0].join('|')+','+w.created+','"
+     ^ "+w.count+','+JSON.stringify(w.text)+','"
+     ^ "+JSON.stringify(back.rows)+','"
+     ^ "+JSON.stringify(w2.text)+','"
+     ^ "+semi.rows[0].join('|')+','"
+     ^ "+api.fsReadCsv('s/empty.csv').totalRows+','"
+     ^ "+api.fsReadCsv('s/empty.csv',{header:true})"
+     ^ ".header)")
+    ("name|note|count,2,a,b,"
+     ^ "\"say \\\"hi\\\"\\nline2\", x ,null,3,"
+     ^ "name|note|count,true,3,"
+     ^ "\"\\\"a,b\\\",\\\"q\\\"\\\"q\\\",\\r\\n"
+     ^ "\\\"multi\\nline\\\",,\\r\\n1,true,\\r\\n\","
+     ^ "[[\"a,b\",\"q\\\"q\",\"\"],"
+     ^ "[\"multi\\nline\",\"\",\"\"],"
+     ^ "[\"1\",\"true\",\"\"]],"
+     ^ "\"\\\"a;b\\\";c,d\\n\",a;b|c,d,0,null");
+  check_glue "csv80 symlink hardlink parents mode header"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'csv80b',"
+     ^ "webFsFiles:{'s/t.csv':'a,b\\n1,2\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('t.csv','s/link.csv');"
+     ^ "api.fsLink('s/t.csv','s/hard.csv');"
+     ^ "api.fsChmod('s/t.csv',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteCsv('s/link.csv',"
+     ^ "[{a:'x,y',b:2},{a:'z'}],{header:true});"
+     ^ "const w2=api.fsWriteCsv('new/deep/t.csv',"
+     ^ "[{a:1,b:2}],{header:['a','b'],"
+     ^ "createParents:true});"
+     ^ "console.log(w.created+','+w.header.join('|')"
+     ^ "+','+JSON.stringify(w.text)+','"
+     ^ "+api.fsReadCsv('s/t.csv',{header:true})"
+     ^ ".rows[0].a+','"
+     ^ "+api.fsReadCsv('s/hard.csv',{header:true})"
+     ^ ".rows[1].b+','"
+     ^ "+api.fsStat('s/t.csv').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadCsv('new/deep/t.csv',{header:true})"
+     ^ ".rows[0].b+','+seen.join('|'))")
+    ("false,a|b,"
+     ^ "\"a,b\\r\\n\\\"x,y\\\",2\\r\\nz,\\r\\n\",x,y,,"
+     ^ "640,true,2,"
+     ^ "modify:s/t.csv|modify:s/hard.csv"
+     ^ "|create:new|create:new/deep"
+     ^ "|create:new/deep/t.csv");
+  check_glue "csv80 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'csv80c',"
+     ^ "webFsFiles:{'s/ok.csv':'a,b\\n1,2\\n',"
+     ^ "'s/bad.csv':'\"unterminated',"
+     ^ "'s/rag.csv':'a,b\\n1\\n',"
+     ^ "'s/dup.csv':'a,a\\n1,2\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadCsv('s/bad.csv'))"
+     ^ "+','+err(()=>api.fsReadCsv('s/rag.csv'))+','"
+     ^ "+err(()=>api.fsReadCsv('s/dup.csv',"
+     ^ "{header:true}))+','"
+     ^ "+err(()=>api.fsReadCsv('s/ok.csv',"
+     ^ "{delimiter:'\"'}))+','"
+     ^ "+err(()=>api.fsWriteCsv('s/ok.csv',"
+     ^ "[['a'],['b','c']]))+','"
+     ^ "+err(()=>api.fsWriteCsv('s/ok.csv',"
+     ^ "[{a:1,c:2}],{header:['a','b']}))+','"
+     ^ "+err(()=>api.fsWriteCsv('s/ok.csv',[[undefined]]))"
+     ^ "+','+err(()=>api.fsWriteCsv('s/ok.csv','nope'))"
+     ^ "+','+err(()=>api.fsWriteCsv('s/ok.csv',"
+     ^ "[['a'],['b']],{maxRows:1}))+','"
+     ^ "+err(()=>api.fsReadCsv('s/ok.csv',{maxRows:1}))"
+     ^ "+','+err(()=>api.fsReadCsv('s/ok.csv',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadCsv('s/bin.dat'))+','"
+     ^ "+api.fsReadCsv('s/ok.csv').rows[1].join('|')"
+     ^ "+','+err(()=>api.fsReadCsv('s'))+','"
+     ^ "+err(()=>api.fsReadCsv('nope'))+','"
+     ^ "+err(()=>api.fsReadCsv('dangle'))+','"
+     ^ "+err(()=>api.fsReadCsv('loop')))")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,1|2,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 81: fsReadIni/fsWriteIni INI config face. *)
+  check_glue "ini81 read sections global quoted write roundtrip"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'ini81a',"
+     ^ "webFsFiles:{'s/app.ini':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'; comment\\ntitle = My App\\nflag\\n'"
+     ^ "+'[server]\\nhost=example.test\\n'"
+     ^ "+'port: 8080\\nnote=\"a;b #c\"\\nempty=\\n'"
+     ^ "+'[server]\\ndebug=true\\n'"
+     ^ "+'[ui]\\ntheme = dark ; kept\\n'}});"
+     ^ "const r=api.fsReadIni('s/app.ini');"
+     ^ "const w=api.fsWriteIni('s/out.ini',"
+     ^ "{global:{title:' x ',n:2},"
+     ^ "sections:{s:{a:';semi',b:true,c:null}}});"
+     ^ "const back=api.fsReadIni('s/out.ini');"
+     ^ "console.log(r.global.title+','+r.global.flag"
+     ^ "+','+r.sectionNames.join('|')+','+r.keyCount"
+     ^ "+','+r.sections.server.host+','"
+     ^ "+r.sections.server.port+','"
+     ^ "+r.sections.server.note+','"
+     ^ "+JSON.stringify(r.sections.server.empty)+','"
+     ^ "+r.sections.server.debug+','"
+     ^ "+r.sections.ui.theme+','+w.created+','"
+     ^ "+w.sectionCount+','+w.keyCount+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+JSON.stringify(back.global.title)+','"
+     ^ "+back.sections.s.a+','+back.sections.s.b)")
+    ("My App,true,server|ui,8,example.test,8080,"
+     ^ "a;b #c,\"\",true,dark ; kept,true,1,5,"
+     ^ "\"title=\\\" x \\\"\\nn=2\\n\\n[s]\\n"
+     ^ "a=\\\";semi\\\"\\nb=true\\nc=\\n\","
+     ^ "\" x \",;semi,true");
+  check_glue "ini81 symlink hardlink parents mode nested"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'ini81b',"
+     ^ "webFsFiles:{'s/app.ini':'[a]\\nx=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.ini','s/link.ini');"
+     ^ "api.fsLink('s/app.ini','s/hard.ini');"
+     ^ "api.fsChmod('s/app.ini',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteIni('s/link.ini',"
+     ^ "{title:'t',a:{x:'y z'}});"
+     ^ "const w2=api.fsWriteIni('new/deep/app.ini',"
+     ^ "{s:{k:'v'}},{createParents:true});"
+     ^ "console.log(w.created+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+api.fsReadIni('s/app.ini').sections.a.x+','"
+     ^ "+api.fsReadIni('s/hard.ini').global.title+','"
+     ^ "+api.fsStat('s/app.ini').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadIni('new/deep/app.ini')"
+     ^ ".sections.s.k+','+seen.join('|'))")
+    ("false,\"title=t\\n\\n[a]\\nx=y z\\n\",y z,t,640,"
+     ^ "true,v,modify:s/app.ini|modify:s/hard.ini"
+     ^ "|create:new|create:new/deep"
+     ^ "|create:new/deep/app.ini");
+  check_glue "ini81 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'ini81c',"
+     ^ "webFsFiles:{'s/ok.ini':'[a]\\nx=1\\n',"
+     ^ "'s/dup.ini':'[a]\\nx=1\\nx=2\\n',"
+     ^ "'s/bad.ini':'[a\\nx=1\\n',"
+     ^ "'s/quote.ini':'x=\"unterminated\\n',"
+     ^ "'s/key.ini':'=v\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadIni('s/dup.ini'))"
+     ^ "+','+api.fsReadIni('s/dup.ini',"
+     ^ "{duplicate:'last'}).sections.a.x+','"
+     ^ "+err(()=>api.fsReadIni('s/bad.ini'))+','"
+     ^ "+err(()=>api.fsReadIni('s/quote.ini'))+','"
+     ^ "+err(()=>api.fsReadIni('s/key.ini'))+','"
+     ^ "+err(()=>api.fsWriteIni('s/ok.ini',"
+     ^ "{a:{x:'bad\\nline'}}))+','"
+     ^ "+err(()=>api.fsWriteIni('s/ok.ini',"
+     ^ "{sections:{'bad]':{x:1}}}))+','"
+     ^ "+err(()=>api.fsWriteIni('s/ok.ini',"
+     ^ "{global:{},extra:1}))+','"
+     ^ "+err(()=>api.fsWriteIni('s/ok.ini',"
+     ^ "{a:{x:undefined}}))+','"
+     ^ "+err(()=>api.fsReadIni('s/ok.ini',"
+     ^ "{maxKeys:0}))+','"
+     ^ "+err(()=>api.fsReadIni('s/ok.ini',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadIni('s/bin.dat'))+','"
+     ^ "+api.fsReadIni('s/ok.ini').sections.a.x+','"
+     ^ "+err(()=>api.fsReadIni('s'))+','"
+     ^ "+err(()=>api.fsReadIni('nope'))+','"
+     ^ "+err(()=>api.fsReadIni('dangle'))+','"
+     ^ "+err(()=>api.fsReadIni('loop')))")
+    ("EINVAL,2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 82: fsReadEnv/fsWriteEnv dotenv face. *)
+  check_glue "env82 read export quotes comment expand roundtrip"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'env82a',"
+     ^ "webFsFiles:{'s/.env':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'# comment\\nexport HOST=example.test\\n'"
+     ^ "+'PORT=8080 # dev\\n'"
+     ^ "+'URL=https://${HOST}:${PORT}/x\\n'"
+     ^ "+'PLAIN=a#b\\n'"
+     ^ "+\"SINGLE='a $HOST \\\\n'\\n\""
+     ^ "+'DOUBLE=\"a\\\\nb $HOST\"\\n'"
+     ^ "+'EMPTY=\\nBARE\\n'"
+     ^ "+'MULTI=\"one\\ntwo\"\\n'}});"
+     ^ "const r=api.fsReadEnv('s/.env');"
+     ^ "const x=api.fsReadEnv('s/.env',{expand:true});"
+     ^ "const w=api.fsWriteEnv('s/out.env',"
+     ^ "{A:' x #y',B:'a$b',C:'line1\\nline2',"
+     ^ "D:2,E:null,F:'plain'});"
+     ^ "const back=api.fsReadEnv('s/out.env',"
+     ^ "{expand:true});"
+     ^ "console.log(r.keys.join('|')+','+r.keyCount"
+     ^ "+','+r.values.HOST+','+r.values.PORT"
+     ^ "+','+r.values.URL+','+x.values.URL"
+     ^ "+','+r.values.PLAIN+','+r.values.SINGLE"
+     ^ "+','+JSON.stringify(x.values.DOUBLE)"
+     ^ "+','+JSON.stringify(r.values.EMPTY)"
+     ^ "+','+JSON.stringify(r.values.BARE)"
+     ^ "+','+JSON.stringify(r.values.MULTI)"
+     ^ "+','+w.created+','+w.keyCount+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+JSON.stringify(back.values.A)+','"
+     ^ "+back.values.B+','"
+     ^ "+JSON.stringify(back.values.C)+','"
+     ^ "+back.values.D+','"
+     ^ "+JSON.stringify(back.values.E))")
+    ("HOST|PORT|URL|PLAIN|SINGLE|DOUBLE|EMPTY|BARE"
+     ^ "|MULTI,9,example.test,8080,"
+     ^ "https://${HOST}:${PORT}/x,"
+     ^ "https://example.test:8080/x,a#b,a $HOST \\n,"
+     ^ "\"a\\nb example.test\",\"\",\"\","
+     ^ "\"one\\ntwo\",true,6,"
+     ^ "\"A=\\\" x #y\\\"\\nB=\\\"a\\\\$b\\\"\\n"
+     ^ "C=\\\"line1\\\\nline2\\\"\\nD=2\\nE=\\n"
+     ^ "F=plain\\n\",\" x #y\",a$b,"
+     ^ "\"line1\\nline2\",2,\"\"");
+  check_glue "env82 symlink hardlink parents mode sort quote"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'env82b',"
+     ^ "webFsFiles:{'s/app.env':'A=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.env','s/link.env');"
+     ^ "api.fsLink('s/app.env','s/hard.env');"
+     ^ "api.fsChmod('s/app.env',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteEnv('s/link.env',"
+     ^ "{B:'y z',A:'x'},{sort:true,quote:'always'});"
+     ^ "const w2=api.fsWriteEnv('new/deep/app.env',"
+     ^ "{K:'v'},{createParents:true});"
+     ^ "console.log(w.created+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+api.fsReadEnv('s/app.env').values.A+','"
+     ^ "+api.fsReadEnv('s/hard.env').values.B+','"
+     ^ "+api.fsStat('s/app.env').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadEnv('new/deep/app.env')"
+     ^ ".values.K+','+seen.join('|'))")
+    ("false,\"A=\\\"x\\\"\\nB=\\\"y z\\\"\\n\",x,y z,640,"
+     ^ "true,v,modify:s/app.env|modify:s/hard.env"
+     ^ "|create:new|create:new/deep"
+     ^ "|create:new/deep/app.env");
+  check_glue "env82 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'env82c',"
+     ^ "webFsFiles:{'s/ok.env':'A=1\\n',"
+     ^ "'s/dup.env':'A=1\\nA=2\\n',"
+     ^ "'s/bad.env':'1A=x\\n',"
+     ^ "'s/quote.env':'A=\"unterminated\\n',"
+     ^ "'s/junk.env':'A=\"x\" junk\\n',"
+     ^ "'s/esc.env':'A=\"\\\\q\"\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadEnv('s/dup.env'))"
+     ^ "+','+api.fsReadEnv('s/dup.env',"
+     ^ "{duplicate:'last'}).values.A+','"
+     ^ "+err(()=>api.fsReadEnv('s/bad.env'))+','"
+     ^ "+err(()=>api.fsReadEnv('s/quote.env'))+','"
+     ^ "+err(()=>api.fsReadEnv('s/junk.env'))+','"
+     ^ "+err(()=>api.fsReadEnv('s/esc.env'))+','"
+     ^ "+err(()=>api.fsWriteEnv('s/ok.env',"
+     ^ "{'1A':1}))+','"
+     ^ "+err(()=>api.fsWriteEnv('s/ok.env',"
+     ^ "{A:'a b'},{quote:'never'}))+','"
+     ^ "+err(()=>api.fsWriteEnv('s/ok.env',"
+     ^ "{A:undefined}))+','"
+     ^ "+err(()=>api.fsReadEnv('s/ok.env',"
+     ^ "{maxKeys:0}))+','"
+     ^ "+err(()=>api.fsReadEnv('s/ok.env',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadEnv('s/bin.dat'))+','"
+     ^ "+api.fsReadEnv('s/ok.env').values.A+','"
+     ^ "+err(()=>api.fsReadEnv('s'))+','"
+     ^ "+err(()=>api.fsReadEnv('nope'))+','"
+     ^ "+err(()=>api.fsReadEnv('dangle'))+','"
+     ^ "+err(()=>api.fsReadEnv('loop')))")
+    ("EINVAL,2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 83: fsReadNdjson/fsWriteNdjson/
+     fsAppendNdjson NDJSON record face. *)
+  check_glue "ndjson83 read bom blank crlf reviver write append"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'nd83a',"
+     ^ "webFsFiles:{'s/log.ndjson':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'{\\\"id\\\":1,\\\"msg\\\":\\\"a\\\\nb\\\"}\\r\\n'"
+     ^ "+'\\n  [1,2]  \\n\\\"x\\\"\\r42'}});"
+     ^ "const r=api.fsReadNdjson('s/log.ndjson');"
+     ^ "const x=api.fsReadNdjson('s/log.ndjson',"
+     ^ "{reviver:(k,v)=>k==='id'?v+10:v});"
+     ^ "const w=api.fsWriteNdjson('s/out.ndjson',"
+     ^ "[{a:'x\\ny'},null,true,2.5]);"
+     ^ "const ap=api.fsAppendNdjson('s/out.ndjson',"
+     ^ "[{b:1}]);"
+     ^ "const back=api.fsReadNdjson('s/out.ndjson');"
+     ^ "const w2=api.fsWriteNdjson('s/nonl.ndjson',"
+     ^ "[{c:1},{c:2}],{newline:false});"
+     ^ "const ap2=api.fsAppendNdjson('s/nonl.ndjson',"
+     ^ "[{c:3}]);"
+     ^ "const raw=api.fsReadFile('s/nonl.ndjson',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "console.log(r.recordCount+','+r.totalLines"
+     ^ "+','+r.skippedEmpty+','+r.records[0].id+','"
+     ^ "+JSON.stringify(r.records[0].msg)+','"
+     ^ "+r.records[1].join('-')+','+r.records[2]"
+     ^ "+','+r.records[3]+','+x.records[0].id+','"
+     ^ "+w.created+','+w.recordCount+','"
+     ^ "+JSON.stringify(w.text)+','+ap.created+','"
+     ^ "+ap.recordCount+','+back.recordCount+','"
+     ^ "+back.records[4].b+','"
+     ^ "+JSON.stringify(w2.text)+','"
+     ^ "+JSON.stringify(ap2.text)+','"
+     ^ "+JSON.stringify(raw))")
+    ("4,5,1,1,\"a\\nb\",1-2,x,42,11,true,4,"
+     ^ "\"{\\\"a\\\":\\\"x\\\\ny\\\"}\\nnull\\ntrue\\n2.5\\n\","
+     ^ "false,1,5,1,\"{\\\"c\\\":1}\\n{\\\"c\\\":2}\","
+     ^ "\"\\n{\\\"c\\\":3}\\n\","
+     ^ "\"{\\\"c\\\":1}\\n{\\\"c\\\":2}\\n{\\\"c\\\":3}\\n\"");
+  check_glue "ndjson83 symlink hardlink parents mode append"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'nd83b',"
+     ^ "webFsFiles:{'s/app.ndjson':'{\\\"A\\\":1}\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.ndjson','s/link.ndjson');"
+     ^ "api.fsLink('s/app.ndjson','s/hard.ndjson');"
+     ^ "api.fsChmod('s/app.ndjson',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteNdjson('s/link.ndjson',"
+     ^ "[{B:'y'}]);"
+     ^ "const ap=api.fsAppendNdjson("
+     ^ "'new/deep/log.ndjson',[{K:'v'}],"
+     ^ "{createParents:true});"
+     ^ "const ap0=api.fsAppendNdjson("
+     ^ "'new/deep/log.ndjson',[]);"
+     ^ "console.log(w.created+','"
+     ^ "+api.fsReadNdjson('s/app.ndjson')"
+     ^ ".records[0].B+','"
+     ^ "+api.fsReadNdjson('s/hard.ndjson')"
+     ^ ".records[0].B+','"
+     ^ "+api.fsStat('s/app.ndjson').mode.toString(8)"
+     ^ "+','+ap.created+','+ap.recordCount+','"
+     ^ "+api.fsReadNdjson('new/deep/log.ndjson')"
+     ^ ".records[0].K+','+ap0.created+','"
+     ^ "+ap0.recordCount+','+seen.join('|'))")
+    ("false,y,y,640,true,1,v,false,0,"
+     ^ "modify:s/app.ndjson|modify:s/hard.ndjson"
+     ^ "|create:new|create:new/deep"
+     ^ "|create:new/deep/log.ndjson"
+     ^ "|modify:new/deep/log.ndjson");
+  check_glue "ndjson83 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'nd83c',"
+     ^ "webFsFiles:{'s/ok.ndjson':'{\\\"a\\\":1}\\n',"
+     ^ "'s/bad.ndjson':'{\\\"a\\\":1}\\n{bad}\\n',"
+     ^ "'s/blank.ndjson':"
+     ^ "'{\\\"a\\\":1}\\n\\n{\\\"b\\\":2}\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={};circ.self=circ;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadNdjson("
+     ^ "'s/bad.ndjson'))+','"
+     ^ "+err(()=>api.fsReadNdjson('s/blank.ndjson',"
+     ^ "{skipEmpty:false}))+','"
+     ^ "+api.fsReadNdjson('s/blank.ndjson')"
+     ^ ".recordCount+','"
+     ^ "+api.fsReadNdjson('s/blank.ndjson')"
+     ^ ".skippedEmpty+','"
+     ^ "+err(()=>api.fsWriteNdjson('s/ok.ndjson',"
+     ^ "[undefined]))+','"
+     ^ "+err(()=>api.fsWriteNdjson('s/ok.ndjson',"
+     ^ "[{a:1n}]))+','"
+     ^ "+err(()=>api.fsWriteNdjson('s/ok.ndjson',"
+     ^ "[circ]))+','"
+     ^ "+err(()=>api.fsWriteNdjson('s/ok.ndjson',"
+     ^ "{}))+','"
+     ^ "+err(()=>api.fsAppendNdjson('s/ok.ndjson',"
+     ^ "[undefined]))+','"
+     ^ "+err(()=>api.fsAppendNdjson('s/bin.dat',"
+     ^ "[{a:1}]))+','"
+     ^ "+err(()=>api.fsAppendNdjson('s/ok.ndjson',"
+     ^ "[{b:2}],{maxBytes:10}))+','"
+     ^ "+err(()=>api.fsReadNdjson('s/ok.ndjson',"
+     ^ "{maxRecords:0}))+','"
+     ^ "+err(()=>api.fsReadNdjson('s/ok.ndjson',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadNdjson('s/ok.ndjson',"
+     ^ "{reviver:1}))+','"
+     ^ "+err(()=>api.fsReadNdjson('s/bin.dat'))+','"
+     ^ "+api.fsReadNdjson('s/ok.ndjson')"
+     ^ ".records[0].a+','"
+     ^ "+err(()=>api.fsReadNdjson('s'))+','"
+     ^ "+err(()=>api.fsReadNdjson('nope'))+','"
+     ^ "+err(()=>api.fsReadNdjson('dangle'))+','"
+     ^ "+err(()=>api.fsReadNdjson('loop')))")
+    ("EINVAL:2,EINVAL,2,1,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 84: fsReadToml/fsWriteToml TOML
+     config face. *)
+  check_glue "toml84 read tables dotted arrays inline write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'tm84a',webFsFiles:{'s/app.toml':String.fromCharCode(0xfeff)+'# c\\ntitle = \"App #1\"\\ncount = 0x10\\nratio = 1.5e2\\nok = true\\nwhen = 2026-12-28T10:00:00Z\\nday = 2026-12-28\\ntags = [\"a\", \\'b\\', 3, # comment\\n 4,]\\npoint = {x = 1, y = 2}\\nowner.name = \"Tom\"\\nowner.age = 3\\n[server]\\nhost = \"example.test\"\\nport = 8080\\n[server.tls]\\nenabled = false\\n[[items]]\\nname = \"one\"\\n[[items]]\\nname = \"two\"\\nval = 2\\nnote = \"\"\"\\nline1\\nline2\"\"\"\\n'}});"
+     ^ "const r=api.fsReadToml('s/app.toml');"
+     ^ "const v=r.value;"
+     ^ "const w=api.fsWriteToml('s/out.toml',{name:'x\\ny',n:2,f:2.5,arr:[1,'a'],srv:{host:'h',opts:{tls:true}},empty:{},objs:[{a:1},{a:2}]});"
+     ^ "const back=api.fsReadToml('s/out.toml').value;"
+     ^ "console.log(v.title+','+v.count+','+v.ratio+','+v.ok+','+v.when+','+v.day+','+v.tags.join('-')+','+v.point.x+'/'+v.point.y+','+v.owner.name+'/'+v.owner.age+','+v.server.host+'/'+v.server.port+'/'+v.server.tls.enabled+','+v.items.length+'/'+v.items[0].name+'/'+v.items[1].name+'/'+v.items[1].val+','+JSON.stringify(v.items[1].note)+','+r.keyCount+','+w.created+','+JSON.stringify(w.text)+','+back.srv.opts.tls+','+back.objs[1].a+','+Object.keys(back.empty).length+','+JSON.stringify(back.name))")
+    "App #1,16,150,true,2026-12-28T10:00:00Z,2026-12-28,a-b-3-4,1/2,Tom/3,example.test/8080/false,2/one/two/2,\"line1\\nline2\",19,true,\"name = \\\"x\\\\ny\\\"\\nn = 2\\nf = 2.5\\narr = [1, \\\"a\\\"]\\nobjs = [{a = 1}, {a = 2}]\\n[srv]\\nhost = \\\"h\\\"\\n[srv.opts]\\ntls = true\\n[empty]\\n\",true,2,0,\"x\\ny\"";
+  check_glue "toml84 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'tm84b',webFsFiles:{'s/app.toml':'A = 1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.toml','s/link.toml');"
+     ^ "api.fsLink('s/app.toml','s/hard.toml');"
+     ^ "api.fsChmod('s/app.toml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteToml('s/link.toml',{B:'y',cfg:{z:2}});"
+     ^ "const w2=api.fsWriteToml('new/deep/cfg.toml',{K:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadToml('s/app.toml').value.B+','+api.fsReadToml('s/hard.toml').value.cfg.z+','+api.fsStat('s/app.toml').mode.toString(8)+','+w2.created+','+api.fsReadToml('new/deep/cfg.toml').value.K+','+seen.join('|'))")
+    "false,y,2,640,true,v,modify:s/app.toml|modify:s/hard.toml|create:new|create:new/deep|create:new/deep/cfg.toml";
+  check_glue "toml84 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'tm84c',webFsFiles:{'s/ok.toml':'a = 1\\n','s/dup.toml':'a = 1\\na = 2\\n','s/duptab.toml':'[t]\\nx = 1\\n[t]\\ny = 2\\n','s/conf.toml':'a = 1\\n[a]\\nb = 2\\n','s/bad.toml':'a = 01\\n','s/unterm.toml':'a = \"x\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={};circ.self=circ;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadToml('s/dup.toml'))+','+err(()=>api.fsReadToml('s/duptab.toml'))+','+err(()=>api.fsReadToml('s/conf.toml'))+','+err(()=>api.fsReadToml('s/bad.toml'))+','+err(()=>api.fsReadToml('s/unterm.toml'))+','+err(()=>api.fsWriteToml('s/ok.toml',{a:null}))+','+err(()=>api.fsWriteToml('s/ok.toml',{a:1n}))+','+err(()=>api.fsWriteToml('s/ok.toml',circ))+','+err(()=>api.fsWriteToml('s/ok.toml',[1]))+','+err(()=>api.fsReadToml('s/ok.toml',{maxKeys:0}))+','+err(()=>api.fsReadToml('s/ok.toml',{maxBytes:2}))+','+err(()=>api.fsReadToml('s/bin.dat'))+','+api.fsReadToml('s/ok.toml').value.a+','+err(()=>api.fsReadToml('s'))+','+err(()=>api.fsReadToml('nope'))+','+err(()=>api.fsReadToml('dangle'))+','+err(()=>api.fsReadToml('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 85: fsReadBase64/fsWriteBase64 +
+     fsReadHex/fsWriteHex binary encoding face. *)
+  check_glue "enc85 binary roundtrip wrap urlsafe hex"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'en85a',webFsFiles:{'s/empty.bin':''}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/a.bin',new Uint8Array([0,1,2,253,254,255,104,105]));"
+     ^ "const b=api.fsReadBase64('s/a.bin');"
+     ^ "const bw=api.fsReadBase64('s/a.bin',{wrap:8});"
+     ^ "const h=api.fsReadHex('s/a.bin',{uppercase:true,wrap:4});"
+     ^ "const w1=api.fsWriteBase64('s/b.bin',' AAEC\\n/f7/ aGk= ');"
+     ^ "const w2=api.fsWriteBase64('s/c.bin','AAEC_f7_aGk',{urlSafe:true});"
+     ^ "const w3=api.fsWriteHex('s/d.bin','0X000102FdFeFf6869');"
+     ^ "const join=(p)=>[...api.fsReadFile(p).bytes].join('-');"
+     ^ "console.log(b.text+','+JSON.stringify(bw.text)+','+JSON.stringify(h.text)+','+w1.created+'/'+w1.text+','+join('s/b.bin')+','+join('s/c.bin')+','+w3.text+'/'+join('s/d.bin')+','+JSON.stringify(api.fsReadBase64('s/empty.bin').text)+','+api.fsWriteHex('s/e.bin',' 0x ').size+','+api.fsReadHex('s/a.bin').text)")
+    "AAEC/f7/aGk=,\"AAEC/f7/\\naGk=\\n\",\"0001\\n02FD\\nFEFF\\n6869\\n\",true/AAEC/f7/aGk=,0-1-2-253-254-255-104-105,0-1-2-253-254-255-104-105,000102fdfeff6869/0-1-2-253-254-255-104-105,\"\",0,000102fdfeff6869";
+  check_glue "enc85 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'en85b',webFsFiles:{'s/a.bin':'hi'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('a.bin','s/link.bin');"
+     ^ "api.fsLink('s/a.bin','s/hard.bin');"
+     ^ "api.fsChmod('s/a.bin',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteBase64('s/link.bin','AAEC');"
+     ^ "const w2=api.fsWriteHex('new/deep/x.bin','ff00',{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadHex('s/a.bin').text+','+api.fsReadBase64('s/hard.bin').text+','+api.fsStat('s/a.bin').mode.toString(8)+','+w2.created+','+api.fsReadHex('new/deep/x.bin').text+','+seen.join('|'))")
+    "false,000102,AAEC,640,true,ff00,modify:s/a.bin|modify:s/hard.bin|create:new|create:new/deep|create:new/deep/x.bin";
+  check_glue "enc85 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'en85c',webFsFiles:{'s/ok.bin':'hi'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errP=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.position}};"
+     ^ "console.log(errP(()=>api.fsWriteBase64('s/ok.bin','AA*C'))+','+err(()=>api.fsWriteBase64('s/ok.bin','AAEC/f7/aGk'))+','+err(()=>api.fsWriteBase64('s/ok.bin','AB=='))+','+errP(()=>api.fsWriteBase64('s/ok.bin','AAEC_f7='))+','+err(()=>api.fsWriteBase64('s/ok.bin','AB+-',{urlSafe:true}))+','+err(()=>api.fsWriteBase64('s/ok.bin','A==='))+','+err(()=>api.fsWriteBase64('s/ok.bin',42))+','+err(()=>api.fsWriteHex('s/ok.bin','abc'))+','+errP(()=>api.fsWriteHex('s/ok.bin','0g'))+','+err(()=>api.fsReadBase64('s/ok.bin',{maxBytes:1}))+','+err(()=>api.fsWriteHex('s/ok.bin','aabbcc',{maxBytes:2}))+','+err(()=>api.fsReadBase64('s/ok.bin',{wrap:6}))+','+err(()=>api.fsReadHex('s/ok.bin',{wrap:3}))+','+api.fsReadFile('s/ok.bin',{encoding:'utf8'}).text+','+err(()=>api.fsReadHex('s'))+','+err(()=>api.fsReadBase64('nope'))+','+err(()=>api.fsReadHex('dangle'))+','+err(()=>api.fsReadBase64('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL:4,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,hi,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 86: fsReadYaml/fsWriteYaml YAML
+     config face. *)
+  check_glue "yaml86 read anchors merge block flow write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ym86a',webFsFiles:{'s/app.yaml':String.fromCharCode(0xfeff)+'---\\n# c\\ntitle: App #1\\ncount: 0x10\\nratio: 1.5e2\\nok: true\\nnothing: ~\\nwhen: 2026-12-28\\ntags: [a, \\'b\\', 3]\\npoint: {x: 1, y: 2}\\nbase: &base\\n  host: example.test\\n  port: 8080\\nserver:\\n  <<: *base\\n  port: 9090\\nitems:\\n  - name: one\\n  - name: two\\n    val: 2\\nnote: |\\n  line1\\n  line2\\nfold: >-\\n  a b\\n  c\\nquoted: \"x\\\\ny\"\\nsingle: \\'it\\'\\'s\\'\\nanchored: &n 42\\nagain: *n\\n'}});"
+     ^ "const r=api.fsReadYaml('s/app.yaml');"
+     ^ "const v=r.value;"
+     ^ "const w=api.fsWriteYaml('s/out.yaml',{name:'x\\ny',n:2,f:2.5,arr:[1,'a'],srv:{host:'h',opts:{tls:true}},empty:{},objs:[{a:1},{a:2}],nothing:null,plain:'yes'});"
+     ^ "const back=api.fsReadYaml('s/out.yaml').value;"
+     ^ "console.log(v.title+','+v.count+','+v.ratio+','+v.ok+','+v.nothing+','+v.when+','+v.tags.join('-')+','+v.point.x+'/'+v.point.y+','+v.server.host+'/'+v.server.port+','+v.items.length+'/'+v.items[0].name+'/'+v.items[1].name+'/'+v.items[1].val+','+JSON.stringify(v.note)+','+JSON.stringify(v.fold)+','+JSON.stringify(v.quoted)+','+v.single+','+v.again+','+r.keyCount+','+w.created+'/'+w.keyCount+','+JSON.stringify(w.text)+','+back.srv.opts.tls+','+back.objs[1].a+','+Object.keys(back.empty).length+','+JSON.stringify(back.name)+','+back.plain+','+back.nothing)")
+    "App,16,150,true,null,2026-12-28,a-b-3,1/2,example.test/9090,2/one/two/2,\"line1\\nline2\\n\",\"a b c\",\"x\\ny\",it's,42,26,true/14,\"name: \\\"x\\\\ny\\\"\\nn: 2\\nf: 2.5\\narr:\\n  - 1\\n  - a\\nsrv:\\n  host: h\\n  opts:\\n    tls: true\\nempty: {}\\nobjs:\\n  - a: 1\\n  - a: 2\\nnothing: null\\nplain: \\\"yes\\\"\\n\",true,2,0,\"x\\ny\",yes,null";
+  check_glue "yaml86 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ym86b',webFsFiles:{'s/app.yaml':'A: 1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.yaml','s/link.yaml');"
+     ^ "api.fsLink('s/app.yaml','s/hard.yaml');"
+     ^ "api.fsChmod('s/app.yaml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteYaml('s/link.yaml',{B:'y',cfg:{z:2}});"
+     ^ "const w2=api.fsWriteYaml('new/deep/cfg.yaml',{K:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadYaml('s/app.yaml').value.B+','+api.fsReadYaml('s/hard.yaml').value.cfg.z+','+api.fsStat('s/app.yaml').mode.toString(8)+','+w2.created+','+api.fsReadYaml('new/deep/cfg.yaml').value.K+','+seen.join('|'))")
+    "false,y,2,640,true,v,modify:s/app.yaml|modify:s/hard.yaml|create:new|create:new/deep|create:new/deep/cfg.yaml";
+  check_glue "yaml86 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ym86c',webFsFiles:{'s/ok.yaml':'a: 1\\n','s/dup.yaml':'a: 1\\na: 2\\n','s/tab.yaml':'a:\\n\\tb: 2\\n','s/alias.yaml':'a: *nope\\n','s/tag.yaml':'a: !!binary xyz\\n','s/multi.yaml':'a: 1\\n---\\nb: 2\\n','s/complex.yaml':'? [a, b]\\n: 1\\n','s/unterm.yaml':'a: \"x\\n','s/badindent.yaml':'a:\\n  b: 1\\n c: 2\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={};circ.self=circ;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadYaml('s/dup.yaml'))+','+err(()=>api.fsReadYaml('s/tab.yaml'))+','+err(()=>api.fsReadYaml('s/alias.yaml'))+','+err(()=>api.fsReadYaml('s/tag.yaml'))+','+err(()=>api.fsReadYaml('s/multi.yaml'))+','+err(()=>api.fsReadYaml('s/complex.yaml'))+','+err(()=>api.fsReadYaml('s/unterm.yaml'))+','+err(()=>api.fsReadYaml('s/badindent.yaml'))+','+err(()=>api.fsWriteYaml('s/ok.yaml',circ))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:1n}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:undefined}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:new Date(0)}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:1},{indent:0}))+','+err(()=>api.fsReadYaml('s/ok.yaml',{maxKeys:0}))+','+err(()=>api.fsReadYaml('s/ok.yaml',{maxBytes:2}))+','+err(()=>api.fsReadYaml('s/bin.dat'))+','+api.fsReadYaml('s/ok.yaml').value.a+','+err(()=>api.fsReadYaml('s'))+','+err(()=>api.fsReadYaml('nope'))+','+err(()=>api.fsReadYaml('dangle'))+','+err(()=>api.fsReadYaml('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 87: fsReadXml/fsWriteXml XML
+     config face. *)
+  check_glue "xml87 read attrs repeated cdata entities write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'xml87a',webFsFiles:{'s/app.xml':String.fromCharCode(0xfeff)+'<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n<!-- c --><?pi data?>\\n<cfg ver=\"1\" name=\"a&amp;b\"><host>example.test</host><port>8080</port><item>one</item><item id=\"2\">two</item><empty/><note><![CDATA[x < y & z]]></note><esc>&lt;tag&gt; &#65;&#x42; &quot;q&quot; &apos;s&apos;</esc><mix>pre <b>bold</b> post</mix><ns:item xmlns:ns=\"urn:x\">nsv</ns:item></cfg>\\n'}});"
+     ^ "const r=api.fsReadXml('s/app.xml');const v=r.value.cfg;"
+     ^ "const w=api.fsWriteXml('s/out.xml',{cfg:{'@ver':'2',host:'h',item:['a',{'@id':'3','#text':'b'}],empty:'',nothing:null,n:42,ok:true,esc:'<x> & \"q\"'}});"
+     ^ "const back=api.fsReadXml('s/out.xml').value.cfg;"
+     ^ "console.log(r.root+','+v['@ver']+','+v['@name']+','+v.host+'/'+v.port+','+v.item.length+'/'+v.item[0]+'/'+v.item[1]['@id']+'/'+v.item[1]['#text']+','+JSON.stringify(v.empty)+','+v.note+','+v.esc+','+v.mix['#text']+'/'+v.mix.b+','+v['ns:item']['@xmlns:ns']+'/'+v['ns:item']['#text']+','+r.elementCount+','+w.created+'/'+w.elementCount+','+JSON.stringify(w.text)+','+back['@ver']+'/'+back.host+'/'+back.item[1]['#text']+'/'+JSON.stringify(back.empty)+'/'+JSON.stringify(back.nothing)+'/'+back.n+'/'+back.ok+'/'+back.esc)")
+    "cfg,1,a&b,example.test/8080,2/one/2/two,\"\",x < y & z,<tag> AB \"q\" 's',pre post/bold,urn:x/nsv,11,true/9,\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<cfg ver=\\\"2\\\">\\n  <host>h</host>\\n  <item>a</item>\\n  <item id=\\\"3\\\">b</item>\\n  <empty/>\\n  <nothing/>\\n  <n>42</n>\\n  <ok>true</ok>\\n  <esc>&lt;x&gt; &amp; \\\"q\\\"</esc>\\n</cfg>\\n\",2/h/b/\"\"/\"\"/42/true/<x> & \"q\"";
+  check_glue "xml87 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'xml87b',webFsFiles:{'s/app.xml':'<cfg><a>1</a></cfg>\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.xml','s/link.xml');"
+     ^ "api.fsLink('s/app.xml','s/hard.xml');"
+     ^ "api.fsChmod('s/app.xml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteXml('s/link.xml',{cfg:{b:'y',sub:{z:2}}});"
+     ^ "const w2=api.fsWriteXml('new/deep/cfg.xml',{cfg:{k:'v'}},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadXml('s/app.xml').value.cfg.b+','+api.fsReadXml('s/hard.xml').value.cfg.sub.z+','+api.fsStat('s/app.xml').mode.toString(8)+','+w2.created+','+api.fsReadXml('new/deep/cfg.xml').value.cfg.k+','+seen.join('|'))")
+    "false,y,2,640,true,v,modify:s/app.xml|modify:s/hard.xml|create:new|create:new/deep|create:new/deep/cfg.xml";
+  check_glue "xml87 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'xml87c',webFsFiles:{'s/ok.xml':'<cfg><a>1</a></cfg>\\n','s/doctype.xml':'<!DOCTYPE cfg [<!ENTITY x \"y\">]><cfg>&x;</cfg>\\n','s/mismatch.xml':'<cfg><a>1</b></cfg>\\n','s/dupattr.xml':'<cfg a=\"1\" a=\"2\"/>\\n','s/entity.xml':'<cfg>&nope;</cfg>\\n','s/tworoots.xml':'<a/><b/>\\n','s/unclosed.xml':'<cfg><a>1\\n','s/badname.xml':'<1cfg/>\\n','s/outside.xml':'junk<cfg/>\\n','s/bare.xml':'<cfg>a & b</cfg>\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={cfg:{}};circ.cfg.self=circ.cfg;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadXml('s/mismatch.xml'))+','+err(()=>api.fsReadXml('s/doctype.xml'))+','+err(()=>api.fsReadXml('s/dupattr.xml'))+','+err(()=>api.fsReadXml('s/entity.xml'))+','+err(()=>api.fsReadXml('s/tworoots.xml'))+','+err(()=>api.fsReadXml('s/unclosed.xml'))+','+err(()=>api.fsReadXml('s/badname.xml'))+','+err(()=>api.fsReadXml('s/outside.xml'))+','+err(()=>api.fsReadXml('s/bare.xml'))+','+err(()=>api.fsWriteXml('s/ok.xml',circ))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:1n}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:undefined}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:new Date(0)}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{a:1,b:2}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:[1,2]}))+','+err(()=>api.fsWriteXml('s/ok.xml',{'1bad':1}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{'@a':{}}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:1}},{indent:9}))+','+err(()=>api.fsReadXml('s/ok.xml',{maxElements:1}))+','+err(()=>api.fsReadXml('s/ok.xml',{maxBytes:2}))+','+err(()=>api.fsReadXml('s/bin.dat'))+','+api.fsReadXml('s/ok.xml').value.cfg.a+','+err(()=>api.fsReadXml('s'))+','+err(()=>api.fsReadXml('nope'))+','+err(()=>api.fsReadXml('dangle'))+','+err(()=>api.fsReadXml('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 88: fsReadProperties/fsWriteProperties
+     Java properties config face. *)
+  check_glue "props88 read separators continuation escapes write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'props88a',webFsFiles:{'s/app.properties':String.fromCharCode(0xfeff)+'# comment\\n! bang\\napp.name = demo\\napp\\\\ host: example.test\\nport 8080\\nempty=\\nbare\\nesc=tab\\\\there nl\\\\nhere uni\\\\u0041\\\\uu00e9\\ncont=one \\\\\\n   two three\\nspaced\\\\ key = v\\\\ with\\\\ spaces\\nlead=\\\\  padded\\ntrail=keep  \\n=emptykey\\n'}});"
+     ^ "const r=api.fsReadProperties('s/app.properties');const v=r.values;"
+     ^ "const w=api.fsWriteProperties('s/out.properties',{host:'h','a b':'x=y:z',lead:' padded',uni:'é',n:42,ok:true,empty:'',nothing:null});"
+     ^ "const back=api.fsReadProperties('s/out.properties').values;"
+     ^ "console.log(v['app.name']+','+v['app host']+','+v.port+','+JSON.stringify(v.empty)+','+JSON.stringify(v.bare)+','+JSON.stringify(v.esc)+','+v.cont+','+v['spaced key']+','+JSON.stringify(v.lead)+','+JSON.stringify(v.trail)+','+v['']+','+r.keyCount+','+w.created+'/'+w.keyCount+','+JSON.stringify(w.text)+','+back.host+'/'+back['a b']+'/'+JSON.stringify(back.lead)+'/'+back.uni+'/'+back.n+'/'+back.ok+'/'+JSON.stringify(back.nothing))")
+    "demo,example.test,8080,\"\",\"\",\"tab\\there nl\\nhere uniAé\",one two three,v with spaces,\"  padded\",\"keep  \",emptykey,11,true/8,\"host=h\\na\\\\ b=x\\\\=y\\\\:z\\nlead=\\\\ padded\\nuni=\\\\u00e9\\nn=42\\nok=true\\nempty=\\nnothing=\\n\",h/x=y:z/\" padded\"/é/42/true/\"\"";
+  check_glue "props88 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'props88b',webFsFiles:{'s/app.properties':'a=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.properties','s/link.properties');"
+     ^ "api.fsLink('s/app.properties','s/hard.properties');"
+     ^ "api.fsChmod('s/app.properties',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteProperties('s/link.properties',{b:'y'});"
+     ^ "const w2=api.fsWriteProperties('new/deep/cfg.properties',{k:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadProperties('s/app.properties').values.b+','+api.fsReadProperties('s/hard.properties').values.b+','+api.fsStat('s/app.properties').mode.toString(8)+','+w2.created+','+api.fsReadProperties('new/deep/cfg.properties').values.k+','+seen.join('|'))")
+    "false,y,y,640,true,v,modify:s/app.properties|modify:s/hard.properties|create:new|create:new/deep|create:new/deep/cfg.properties";
+  check_glue "props88 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'props88c',webFsFiles:{'s/ok.properties':'a=1\\n','s/dup.properties':'a=1\\na=2\\n','s/baduni.properties':'a=\\\\u12xz\\n','s/shortuni.properties':'a=\\\\u12\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsWriteFile('s/ctrl.properties','a=x\\x01y\\n');"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadProperties('s/dup.properties'))+','+api.fsReadProperties('s/dup.properties',{duplicate:'last'}).values.a+','+err(()=>api.fsReadProperties('s/baduni.properties'))+','+err(()=>api.fsReadProperties('s/shortuni.properties'))+','+err(()=>api.fsReadProperties('s/ctrl.properties'))+','+err(()=>api.fsReadProperties('s/ok.properties',{duplicate:'x'}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:{}}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:[1]}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:1n}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:undefined}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:new Date(0)}))+','+err(()=>api.fsWriteProperties('s/ok.properties',[1]))+','+api.fsWriteProperties('s/uni.properties',{a:'é'},{ascii:false}).text.trim()+','+err(()=>api.fsReadProperties('s/ok.properties',{maxKeys:0}))+','+err(()=>api.fsReadProperties('s/ok.properties',{maxBytes:2}))+','+err(()=>api.fsReadProperties('s/bin.dat'))+','+api.fsReadProperties('s/ok.properties').values.a+','+err(()=>api.fsReadProperties('s'))+','+err(()=>api.fsReadProperties('nope'))+','+err(()=>api.fsReadProperties('dangle'))+','+err(()=>api.fsReadProperties('loop')))")
+    "EINVAL:2,2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,a=é,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 89: fsReadQuery/fsWriteQuery
+     URL query string config face. *)
+  check_glue "query89 read decode dup bare write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'query89a',webFsFiles:{'s/app.query':'?host=example.test&port=8080&tag=a&tag=b+c&bare&empty=&eq=a%3Db%26c&uni=%C3%A9&plus=%2B&semi=a;b&hash=a%23b&hash2=a#b&&=emptykey&\\n'}});"
+     ^ "const r=api.fsReadQuery('s/app.query');const v=r.values;"
+     ^ "const w=api.fsWriteQuery('s/out.query',{host:'h','a b':'x=y&z',uni:'é',n:42,ok:true,empty:'',nothing:null,tag:['one','two words'],sym:\"!'()*\"});"
+     ^ "const back=api.fsReadQuery('s/out.query').values;"
+     ^ "console.log(v.host+','+v.port+','+v.tag.join('/')+','+JSON.stringify(v.bare)+','+JSON.stringify(v.empty)+','+v.eq+','+v.uni+','+v.plus+','+v.semi+','+v.hash+','+v.hash2+','+v['']+','+r.keyCount+'/'+r.pairCount+','+w.created+'/'+w.keyCount+'/'+w.pairCount+','+JSON.stringify(w.text)+','+back.host+'/'+back['a b']+'/'+back.uni+'/'+back.tag.join('/')+'/'+back.sym+'/'+JSON.stringify(back.nothing))")
+    "example.test,8080,a/b c,\"\",\"\",a=b&c,é,+,a;b,a#b,a#b,emptykey,12/13,true/9/10,\"host=h&a+b=x%3Dy%26z&uni=%C3%A9&n=42&ok=true&empty=&nothing=&tag=one&tag=two+words&sym=%21%27%28%29%2A\\n\",h/x=y&z/é/one/two words/!'()*/\"\"";
+  check_glue "query89 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'query89b',webFsFiles:{'s/app.query':'a=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.query','s/link.query');"
+     ^ "api.fsLink('s/app.query','s/hard.query');"
+     ^ "api.fsChmod('s/app.query',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteQuery('s/link.query',{b:'y'});"
+     ^ "const w2=api.fsWriteQuery('new/deep/cfg.query',{k:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadQuery('s/app.query').values.b+','+api.fsReadQuery('s/hard.query').values.b+','+api.fsStat('s/app.query').mode.toString(8)+','+w2.created+','+api.fsReadQuery('new/deep/cfg.query').values.k+','+seen.join('|'))")
+    "false,y,y,640,true,v,modify:s/app.query|modify:s/hard.query|create:new|create:new/deep|create:new/deep/cfg.query";
+  check_glue "query89 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'query89c',webFsFiles:{'s/ok.query':'a=1\\n','s/badpct.query':'a=%zz\\n','s/shortpct.query':'a=%2\\n','s/badutf.query':'a=%ff\\n','s/interior.query':'a=1 b=2\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsWriteFile('s/ctrl.query','a=x\\x01y\\n');"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errS=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.segment}};"
+     ^ "console.log(errS(()=>api.fsReadQuery('s/badpct.query'))+','+err(()=>api.fsReadQuery('s/shortpct.query'))+','+err(()=>api.fsReadQuery('s/badutf.query'))+','+err(()=>api.fsReadQuery('s/interior.query'))+','+err(()=>api.fsReadQuery('s/ctrl.query'))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:{}}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:[{}]}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:1n}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:undefined}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:new Date(0)}))+','+err(()=>api.fsWriteQuery('s/ok.query',[1]))+','+api.fsWriteQuery('s/prefix.query',{a:'1'},{prefix:true}).text.trim()+','+err(()=>api.fsReadQuery('s/ok.query',{maxPairs:0}))+','+err(()=>api.fsReadQuery('s/ok.query',{maxBytes:2}))+','+err(()=>api.fsReadQuery('s/bin.dat'))+','+api.fsReadQuery('s/ok.query').values.a+','+err(()=>api.fsReadQuery('s'))+','+err(()=>api.fsReadQuery('nope'))+','+err(()=>api.fsReadQuery('dangle'))+','+err(()=>api.fsReadQuery('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,?a=1,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 90: fsReadCookie/fsWriteCookie
+     Cookie header config face. *)
+  check_glue "cookie90 read attrs dup quoted write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'cookie90a',webFsFiles:{'s/app.cookie':'Set-Cookie: sid=abc; Path=/app; Domain=example.test; Max-Age=3600; Secure; HttpOnly; SameSite=Lax; tag=one; tag=\"two words; x=y\"; bare; empty=; uni=\"é\"\\n'}});"
+     ^ "const r=api.fsReadCookie('s/app.cookie');const v=r.values;const a=r.cookies[0].attributes;"
+     ^ "const w=api.fsWriteCookie('s/out.cookie',[{name:'sid',value:'h/1',attributes:{path:'/app',maxAge:60,secure:true,sameSite:'strict'}},{name:'note',value:'a; b=\"c\"'}],{header:'set-cookie'});"
+     ^ "const back=api.fsReadCookie('s/out.cookie');"
+     ^ "console.log(v.sid+','+a.path+'/'+a.domain+'/'+a.maxAge+'/'+a.secure+'/'+a.httpOnly+'/'+a.sameSite+','+v.tag.join('/')+','+JSON.stringify(v.bare)+','+JSON.stringify(v.empty)+','+v.uni+','+r.keyCount+'/'+r.cookieCount+','+w.created+'/'+w.keyCount+'/'+w.cookieCount+','+JSON.stringify(w.text)+','+back.values.sid+'/'+back.cookies[0].attributes.sameSite+'/'+back.values.note)")
+    "abc,/app/example.test/3600/true/true/Lax,one/two words; x=y,\"\",\"\",é,5/6,true/2/2,\"Set-Cookie: sid=h/1; Path=/app; Max-Age=60; Secure; SameSite=Strict; note=\\\"a; b=\\\\\\\"c\\\\\\\"\\\"\\n\",h/1/Strict/a; b=\"c\"";
+  check_glue "cookie90 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'cookie90b',webFsFiles:{'s/app.cookie':'a=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.cookie','s/link.cookie');"
+     ^ "api.fsLink('s/app.cookie','s/hard.cookie');"
+     ^ "api.fsChmod('s/app.cookie',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteCookie('s/link.cookie',{b:'y'});"
+     ^ "const w2=api.fsWriteCookie('new/deep/cfg.cookie',{k:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadCookie('s/app.cookie').values.b+','+api.fsReadCookie('s/hard.cookie').values.b+','+api.fsStat('s/app.cookie').mode.toString(8)+','+w2.created+','+api.fsReadCookie('new/deep/cfg.cookie').values.k+','+seen.join('|'))")
+    "false,y,y,640,true,v,modify:s/app.cookie|modify:s/hard.cookie|create:new|create:new/deep|create:new/deep/cfg.cookie";
+  check_glue "cookie90 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'cookie90c',webFsFiles:{'s/ok.cookie':'a=1\\n','s/attrfirst.cookie':'Path=/; a=1\\n','s/badname.cookie':'a b=1\\n','s/unterm.cookie':'a=\"x\\n','s/badage.cookie':'a=1; Max-Age=x\\n','s/badss.cookie':'a=1; SameSite=Bad\\n','s/flagval.cookie':'a=1; Secure=yes\\n','s/dupattr.cookie':'a=1; Path=/; Path=/x\\n','s/badexp.cookie':'a=1; Expires=notdate\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errS=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.segment}};"
+     ^ "console.log(errS(()=>api.fsReadCookie('s/attrfirst.cookie'))+','+err(()=>api.fsReadCookie('s/badname.cookie'))+','+err(()=>api.fsReadCookie('s/unterm.cookie'))+','+err(()=>api.fsReadCookie('s/badage.cookie'))+','+err(()=>api.fsReadCookie('s/badss.cookie'))+','+err(()=>api.fsReadCookie('s/flagval.cookie'))+','+err(()=>api.fsReadCookie('s/dupattr.cookie'))+','+err(()=>api.fsReadCookie('s/badexp.cookie'))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{Path:'/x'}))+','+err(()=>api.fsWriteCookie('s/ok.cookie',[{name:'a',value:'1',attributes:{bogus:1}}]))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{a:1n}))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{a:undefined}))+','+api.fsWriteCookie('s/hdr.cookie',{a:'1'},{header:'cookie'}).text.trim()+','+err(()=>api.fsReadCookie('s/ok.cookie',{maxCookies:0}))+','+err(()=>api.fsReadCookie('s/ok.cookie',{maxBytes:2}))+','+err(()=>api.fsReadCookie('s/bin.dat'))+','+api.fsReadCookie('s/ok.cookie').values.a+','+err(()=>api.fsReadCookie('s'))+','+err(()=>api.fsReadCookie('nope'))+','+err(()=>api.fsReadCookie('dangle'))+','+err(()=>api.fsReadCookie('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,Cookie: a=1,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 91: fsReadHeaders/fsWriteHeaders
+     HTTP headers config face. *)
+  check_glue "headers91 read fold dup case write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'headers91a',webFsFiles:{'s/app.headers':'X-Host: h/1\\r\\nContent-Type: text/plain;\\r\\n\\tcharset=utf-8\\r\\nX-Tag: one\\nx-tag: two words\\nEmpty:\\nUni: é\\n'}});"
+     ^ "const r=api.fsReadHeaders('s/app.headers');const v=r.values;"
+     ^ "const w=api.fsWriteHeaders('s/out.headers',[{name:'X-Host',value:'h2'},{name:'X-Note',value:'a: b'}],{sort:true});"
+     ^ "const back=api.fsReadHeaders('s/out.headers');"
+     ^ "console.log(v['x-host']+','+v['content-type']+','+v['x-tag'].join('/')+','+JSON.stringify(v.empty)+','+v.uni+','+r.headers[0].name+'/'+r.headers[3].name+','+r.keyCount+'/'+r.headerCount+','+w.created+'/'+w.keyCount+'/'+w.headerCount+','+JSON.stringify(w.text)+','+back.values['x-host']+'/'+back.values['x-note'])")
+    "h/1,text/plain; charset=utf-8,one/two words,\"\",é,X-Host/x-tag,5/6,true/2/2,\"X-Host: h2\\r\\nX-Note: a: b\\r\\n\",h2/a: b";
+  check_glue "headers91 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'headers91b',webFsFiles:{'s/app.headers':'A: 1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.headers','s/link.headers');"
+     ^ "api.fsLink('s/app.headers','s/hard.headers');"
+     ^ "api.fsChmod('s/app.headers',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteHeaders('s/link.headers',{B:'y'});"
+     ^ "const w2=api.fsWriteHeaders('new/deep/cfg.headers',{K:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadHeaders('s/app.headers').values.b+','+api.fsReadHeaders('s/hard.headers').values.b+','+api.fsStat('s/app.headers').mode.toString(8)+','+w2.created+','+api.fsReadHeaders('new/deep/cfg.headers').values.k+','+seen.join('|'))")
+    "false,y,y,640,true,v,modify:s/app.headers|modify:s/hard.headers|create:new|create:new/deep|create:new/deep/cfg.headers";
+  check_glue "headers91 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'headers91c',webFsFiles:{'s/ok.headers':'A: 1\\n','s/foldfirst.headers':' cont\\nA: 1\\n','s/nocolon.headers':'HTTP/1.1 200 OK\\n','s/badname.headers':'A B: 1\\n','s/spacecolon.headers':'A : 1\\n','s/emptyname.headers':': 1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsWriteFile('s/ctrl.headers','A: x\\x01y\\n');"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadHeaders('s/foldfirst.headers'))+','+err(()=>api.fsReadHeaders('s/nocolon.headers'))+','+err(()=>api.fsReadHeaders('s/badname.headers'))+','+err(()=>api.fsReadHeaders('s/spacecolon.headers'))+','+err(()=>api.fsReadHeaders('s/emptyname.headers'))+','+err(()=>api.fsReadHeaders('s/ctrl.headers'))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{'A B':'1'}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:'x\\ny'}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:1n}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:undefined}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:{}}))+','+JSON.stringify(api.fsWriteHeaders('s/lf.headers',{A:'1'},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:'1'},{lineEnding:'x'}))+','+err(()=>api.fsReadHeaders('s/ok.headers',{maxHeaders:0}))+','+err(()=>api.fsReadHeaders('s/ok.headers',{maxBytes:2}))+','+err(()=>api.fsReadHeaders('s/bin.dat'))+','+api.fsReadHeaders('s/ok.headers').values.a+','+err(()=>api.fsReadHeaders('s'))+','+err(()=>api.fsReadHeaders('nope'))+','+err(()=>api.fsReadHeaders('dangle'))+','+err(()=>api.fsReadHeaders('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"A: 1\\n\",EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 92: fsReadIcs/fsWriteIcs
+     iCalendar config face. *)
+  check_glue "ics92 read fold params dup write"
+    lk55_src
+    (shim_js
+     ^ "const ICS='BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nPRODID:-//x//y//EN\\r\\nBEGIN:VEVENT\\r\\nUID:u1\\r\\nDTSTART;TZID=\"A:B;C\":20261229T010000\\r\\nSUMMARY:Meet\\\\, greet\\\\; plan\\r\\n long summary tail\\r\\nX-TAG:one\\r\\nx-tag:two\\r\\nEND:VEVENT\\r\\nEND:VCALENDAR\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ics92a',webFsFiles:{'s/app.ics':ICS}});"
+     ^ "const r=api.fsReadIcs('s/app.ics');const ev=r.events[0];"
+     ^ "const w=api.fsWriteIcs('s/out.ics',{properties:{VERSION:'2.0'},components:[{name:'VEVENT',properties:[{name:'UID',value:'u2'},{name:'SUMMARY',value:'a,b;c\\nd'}]}]});"
+     ^ "const back=api.fsReadIcs('s/out.ics');"
+     ^ "console.log(r.calendar.values.version+','+ev.values.uid+','+ev.values.dtstart+','+ev.properties[1].params.TZID+','+ev.values.summary+','+ev.values['x-tag'].join('/')+','+r.componentCount+'/'+r.eventCount+','+w.created+'/'+w.propertyCount+'/'+w.componentCount+'/'+w.eventCount+','+JSON.stringify(w.text)+','+back.events[0].values.summary.replace(/\\n/g,'|'))")
+    "2.0,u1,20261229T010000,A:B;C,Meet, greet; planlong summary tail,one/two,2/1,true/3/2/1,\"BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nBEGIN:VEVENT\\r\\nUID:u2\\r\\nSUMMARY:a\\\\,b\\\\;c\\\\nd\\r\\nEND:VEVENT\\r\\nEND:VCALENDAR\\r\\n\",a,b;c|d";
+  check_glue "ics92 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const ICS='BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nBEGIN:VEVENT\\r\\nUID:u1\\r\\nEND:VEVENT\\r\\nEND:VCALENDAR\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ics92b',webFsFiles:{'s/app.ics':ICS}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.ics','s/link.ics');"
+     ^ "api.fsLink('s/app.ics','s/hard.ics');"
+     ^ "api.fsChmod('s/app.ics',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteIcs('s/link.ics',{properties:{VERSION:'2.0'},components:[{name:'VEVENT',properties:{UID:'u9'}}]});"
+     ^ "const w2=api.fsWriteIcs('new/deep/cfg.ics',{properties:{VERSION:'2.0'}},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadIcs('s/app.ics').events[0].values.uid+','+api.fsReadIcs('s/hard.ics').events[0].values.uid+','+api.fsStat('s/app.ics').mode.toString(8)+','+w2.created+','+api.fsReadIcs('new/deep/cfg.ics').calendar.values.version+','+seen.join('|'))")
+    "false,u9,u9,640,true,2.0,modify:s/app.ics|modify:s/hard.ics|create:new|create:new/deep|create:new/deep/cfg.ics";
+  check_glue "ics92 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const ICS='BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nEND:VCALENDAR\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ics92c',webFsFiles:{'s/ok.ics':ICS,'s/foldfirst.ics':' cont\\r\\nBEGIN:VCALENDAR\\r\\nEND:VCALENDAR\\r\\n','s/noroot.ics':'VERSION:2.0\\r\\n','s/mismatch.ics':'BEGIN:VCALENDAR\\r\\nBEGIN:VEVENT\\r\\nEND:VTODO\\r\\nEND:VCALENDAR\\r\\n','s/unclosed.ics':'BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\n','s/badesc.ics':'BEGIN:VCALENDAR\\r\\nSUMMARY:a\\\\qb\\r\\nEND:VCALENDAR\\r\\n','s/badname.ics':'BEGIN:VCALENDAR\\r\\nA B:1\\r\\nEND:VCALENDAR\\r\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadIcs('s/foldfirst.ics'))+','+err(()=>api.fsReadIcs('s/noroot.ics'))+','+err(()=>api.fsReadIcs('s/mismatch.ics'))+','+err(()=>api.fsReadIcs('s/unclosed.ics'))+','+err(()=>api.fsReadIcs('s/badesc.ics'))+','+err(()=>api.fsReadIcs('s/badname.ics'))+','+err(()=>api.fsWriteIcs('s/ok.ics',{name:'VEVENT'}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{'A B':'1'}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{A:1n}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{A:undefined}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{BEGIN:'x'}}))+','+JSON.stringify(api.fsWriteIcs('s/lf.ics',{properties:{VERSION:'2.0'}},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{VERSION:'2.0'}},{lineEnding:'x'}))+','+err(()=>api.fsReadIcs('s/ok.ics',{maxProperties:0}))+','+err(()=>api.fsReadIcs('s/ok.ics',{maxBytes:2}))+','+err(()=>api.fsReadIcs('s/bin.dat'))+','+api.fsReadIcs('s/ok.ics').calendar.values.version+','+err(()=>api.fsReadIcs('s'))+','+err(()=>api.fsReadIcs('nope'))+','+err(()=>api.fsReadIcs('dangle'))+','+err(()=>api.fsReadIcs('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"BEGIN:VCALENDAR\\nVERSION:2.0\\nEND:VCALENDAR\\n\",EINVAL,EINVAL,EINVAL,EINVAL,2.0,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 93: fsReadVcard/fsWriteVcard
+     vCard contact face. *)
+  check_glue "vcard93 read fold params group dup multi write"
+    lk55_src
+    (shim_js
+     ^ "const VCF='BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nFN:Doe\\\\, Jane\\r\\nN:Doe;Jane;;;\\r\\nTEL;HOME;VOICE:+1-555\\r\\nitem1.EMAIL;TYPE=\"a:b;c\":j@x.test\\r\\nX-TAG:one\\r\\nx-tag:two\\r\\nNOTE:long\\r\\n folded tail\\r\\nEND:VCARD\\r\\nBEGIN:VCARD\\r\\nVERSION:3.0\\r\\nFN:Bob\\r\\nEND:VCARD\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vcard93a',webFsFiles:{'s/app.vcf':VCF,'s/empty.vcf':''}});"
+     ^ "const r=api.fsReadVcard('s/app.vcf');const c=r.cards[0];"
+     ^ "const w=api.fsWriteVcard('s/out.vcf',[{properties:{VERSION:'4.0',FN:'A,B;C\\nd','item1.EMAIL':'a@x'}},{properties:[{name:'VERSION',value:'3.0'},{name:'FN',value:'Bob'}]}]);"
+     ^ "const back=api.fsReadVcard('s/out.vcf');"
+     ^ "console.log(r.cardCount+'/'+r.propertyCount+','+c.values.fn+','+c.values.n+','+c.values.tel+','+c.properties[3].params.TYPE.join('/')+','+c.properties[4].group+','+c.properties[4].params.TYPE+','+c.values.email+','+c.values['x-tag'].join('/')+','+c.values.note+','+r.cards[1].values.fn+','+api.fsReadVcard('s/empty.vcf').cardCount+','+w.created+'/'+w.cardCount+'/'+w.propertyCount+','+JSON.stringify(w.text)+','+back.cards[0].values.fn.replace(/\\n/g,'|')+','+back.cards[0].properties[2].group+','+back.cards[1].values.fn)")
+    "2/10,Doe, Jane,Doe;Jane;;;,+1-555,HOME/VOICE,item1,a:b;c,j@x.test,one/two,longfolded tail,Bob,0,true/2/5,\"BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nFN:A\\\\,B\\\\;C\\\\nd\\r\\nitem1.EMAIL:a@x\\r\\nEND:VCARD\\r\\nBEGIN:VCARD\\r\\nVERSION:3.0\\r\\nFN:Bob\\r\\nEND:VCARD\\r\\n\",A,B;C|d,item1,Bob";
+  check_glue "vcard93 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const VCF='BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nFN:A\\r\\nEND:VCARD\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vcard93b',webFsFiles:{'s/app.vcf':VCF}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.vcf','s/link.vcf');"
+     ^ "api.fsLink('s/app.vcf','s/hard.vcf');"
+     ^ "api.fsChmod('s/app.vcf',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteVcard('s/link.vcf',{properties:{VERSION:'4.0',FN:'B'}});"
+     ^ "const w2=api.fsWriteVcard('new/deep/cfg.vcf',{properties:{VERSION:'4.0',FN:'C'}},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadVcard('s/app.vcf').cards[0].values.fn+','+api.fsReadVcard('s/hard.vcf').cards[0].values.fn+','+api.fsStat('s/app.vcf').mode.toString(8)+','+w2.created+','+api.fsReadVcard('new/deep/cfg.vcf').cards[0].values.fn+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/app.vcf|modify:s/hard.vcf|create:new|create:new/deep|create:new/deep/cfg.vcf";
+  check_glue "vcard93 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const VCF='BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nFN:A\\r\\nEND:VCARD\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vcard93c',webFsFiles:{'s/ok.vcf':VCF,'s/foldfirst.vcf':' cont\\r\\nBEGIN:VCARD\\r\\nEND:VCARD\\r\\n','s/outside.vcf':'FN:x\\r\\n','s/nested.vcf':'BEGIN:VCARD\\r\\nBEGIN:VCARD\\r\\nEND:VCARD\\r\\nEND:VCARD\\r\\n','s/unclosed.vcf':'BEGIN:VCARD\\r\\nFN:x\\r\\n','s/badesc.vcf':'BEGIN:VCARD\\r\\nFN:a\\\\qb\\r\\nEND:VCARD\\r\\n','s/badname.vcf':'BEGIN:VCARD\\r\\nA B:1\\r\\nEND:VCARD\\r\\n','s/wrong.vcf':'BEGIN:VEVENT\\r\\nEND:VEVENT\\r\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadVcard('s/foldfirst.vcf'))+','+err(()=>api.fsReadVcard('s/outside.vcf'))+','+err(()=>api.fsReadVcard('s/nested.vcf'))+','+err(()=>api.fsReadVcard('s/unclosed.vcf'))+','+err(()=>api.fsReadVcard('s/badesc.vcf'))+','+err(()=>api.fsReadVcard('s/badname.vcf'))+','+err(()=>api.fsReadVcard('s/wrong.vcf'))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{BEGIN:'x'}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{'A B':'1'}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{A:1n}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{A:undefined}}))+','+JSON.stringify(api.fsWriteVcard('s/lf.vcf',{properties:{VERSION:'4.0',FN:'A'}},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{FN:'A'}},{lineEnding:'x'}))+','+err(()=>api.fsReadVcard('s/ok.vcf',{maxCards:0}))+','+err(()=>api.fsReadVcard('s/ok.vcf',{maxBytes:2}))+','+err(()=>api.fsReadVcard('s/bin.dat'))+','+api.fsReadVcard('s/ok.vcf').cards[0].values.fn+','+err(()=>api.fsReadVcard('s'))+','+err(()=>api.fsReadVcard('nope'))+','+err(()=>api.fsReadVcard('dangle'))+','+err(()=>api.fsReadVcard('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"BEGIN:VCARD\\nVERSION:4.0\\nFN:A\\nEND:VCARD\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 94: fsReadM3u/fsWriteM3u
+     M3U playlist face. *)
+  check_glue "m3u94 read extinf attrs directives write"
+    lk55_src
+    (shim_js
+     ^ "const M3U='#EXTM3U x-tvg-url=\"http://epg.test/x.xml\" url-tvg=alt\\n#EXTGRP:News\\n#EXTINF:-1 tvg-id=\"ch1\" group-title=\"News, World\",Chan One\\nhttp://x.test/a.m3u8\\n# a comment\\n#EXTINF:183.5,Movie, Part 2\\nmovies/b.mp4\\nplain/c.mp3\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'m3u94a',webFsFiles:{'s/list.m3u':M3U,'s/empty.m3u':''}});"
+     ^ "const r=api.fsReadM3u('s/list.m3u');const e=r.entries;"
+     ^ "const w=api.fsWriteM3u('s/out.m3u',r);"
+     ^ "const back=api.fsReadM3u('s/out.m3u');"
+     ^ "const w2=api.fsWriteM3u('s/plain.m3u',['a.mp3',{location:'b.mp3'}],{extended:false});"
+     ^ "console.log([r.extended,r.headerAttributes['x-tvg-url'],r.headerAttributes['url-tvg'],r.entryCount,e[0].duration,e[0].title,e[0].attributes['tvg-id'],e[0].attributes['group-title'],e[0].directives[0],e[0].relative,e[1].duration,e[1].title,e[1].relative,e[2].duration,e[2].title,api.fsReadM3u('s/empty.m3u').entryCount,api.fsReadM3u('s/empty.m3u').extended,w.created+'/'+w.entryCount,JSON.stringify(w.text),back.entries[0].title,back.entries[1].duration,JSON.stringify(w2.text),api.fsReadM3u('s/plain.m3u').extended].join('|'))")
+    "true|http://epg.test/x.xml|alt|3|-1|Chan One|ch1|News, World|#EXTGRP:News|false|183.5|Movie, Part 2|true|||0|false|true/3|\"#EXTM3U x-tvg-url=\\\"http://epg.test/x.xml\\\" url-tvg=\\\"alt\\\"\\n#EXTGRP:News\\n#EXTINF:-1 tvg-id=\\\"ch1\\\" group-title=\\\"News, World\\\",Chan One\\nhttp://x.test/a.m3u8\\n#EXTINF:183.5,Movie, Part 2\\nmovies/b.mp4\\nplain/c.mp3\\n\"|Chan One|183.5|\"a.mp3\\nb.mp3\\n\"|false";
+  check_glue "m3u94 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const M3U='#EXTM3U\\n#EXTINF:-1,A\\na.mp3\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'m3u94b',webFsFiles:{'s/list.m3u':M3U}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.m3u','s/link.m3u');"
+     ^ "api.fsLink('s/list.m3u','s/hard.m3u');"
+     ^ "api.fsChmod('s/list.m3u',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteM3u('s/link.m3u',[{location:'b.mp3',title:'B'}]);"
+     ^ "const w2=api.fsWriteM3u('new/deep/cfg.m3u',[{location:'c.mp3',title:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadM3u('s/list.m3u').entries[0].title+','+api.fsReadM3u('s/hard.m3u').entries[0].title+','+api.fsStat('s/list.m3u').mode.toString(8)+','+w2.created+','+api.fsReadM3u('new/deep/cfg.m3u').entries[0].title+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.m3u|modify:s/hard.m3u|create:new|create:new/deep|create:new/deep/cfg.m3u";
+  check_glue "m3u94 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const M3U='#EXTM3U\\n#EXTINF:-1,A\\na.mp3\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'m3u94c',webFsFiles:{'s/ok.m3u':M3U,'s/dangle.m3u':'#EXTM3U\\n#EXTINF:-1,X\\n','s/late.m3u':'a.mp3\\n#EXTM3U\\n','s/baddur.m3u':'#EXTINF:-2,X\\na.mp3\\n','s/dupattr.m3u':'#EXTINF:-1 a=\"1\" a=\"2\",X\\na.mp3\\n','s/nocomma.m3u':'#EXTINF:-1\\na.mp3\\n','s/dangdir.m3u':'#EXTGRP:News\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadM3u('s/dangle.m3u'))+','+err(()=>api.fsReadM3u('s/late.m3u'))+','+err(()=>api.fsReadM3u('s/baddur.m3u'))+','+err(()=>api.fsReadM3u('s/dupattr.m3u'))+','+err(()=>api.fsReadM3u('s/nocomma.m3u'))+','+err(()=>api.fsReadM3u('s/dangdir.m3u'))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'#x'}]))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',title:'t'}],{extended:false}))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',duration:-2}]))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',attributes:{x:'a\"b'}}]))+','+JSON.stringify(api.fsWriteM3u('s/crlf.m3u',[{location:'a.mp3',title:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a'}],{lineEnding:'x'}))+','+err(()=>api.fsReadM3u('s/ok.m3u',{maxEntries:0}))+','+err(()=>api.fsReadM3u('s/ok.m3u',{maxBytes:2}))+','+err(()=>api.fsReadM3u('s/bin.dat'))+','+api.fsReadM3u('s/ok.m3u').entries[0].title+','+err(()=>api.fsReadM3u('s'))+','+err(()=>api.fsReadM3u('nope'))+','+err(()=>api.fsReadM3u('dangle'))+','+err(()=>api.fsReadM3u('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"#EXTM3U\\r\\n#EXTINF:-1,A\\r\\na.mp3\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 95: fsReadSrt/fsWriteSrt
+     SRT subtitle face. *)
+  check_glue "srt95 read timing coordinates write"
+    lk55_src
+    (shim_js
+     ^ "const SRT='1\\r\\n00:00:01,000 --> 00:00:02,500 X1:10 X2:600 Y1:20 Y2:50\\r\\n<i>Hello</i>, world\\r\\nsecond line\\r\\n\\r\\n00:01:03.250 --> 01:02:03,000 align:start\\r\\nNo index cue\\n\\n7\\n100:00:00,000 --> 100:00:01,001\\nFar future\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'srt95a',webFsFiles:{'s/a.srt':SRT,'s/empty.srt':''}});"
+     ^ "const r=api.fsReadSrt('s/a.srt');const c=r.cues;"
+     ^ "const w=api.fsWriteSrt('s/out.srt',r);"
+     ^ "const back=api.fsReadSrt('s/out.srt');"
+     ^ "const w2=api.fsWriteSrt('s/lf.srt',[{startMs:0,end:'00:00:01,500',text:'One\\nTwo'}],{lineEnding:'\\n'});"
+     ^ "console.log([r.cueCount,c[0].index,c[0].startMs,c[0].endMs,c[0].start,c[0].end,c[0].settings,c[0].coordinates.x1,c[0].coordinates.y2,JSON.stringify(c[0].text),c[1].index,c[1].settings,c[1].coordinates,c[1].start,c[2].index,c[2].start,api.fsReadSrt('s/empty.srt').cueCount,w.created+'/'+w.cueCount,JSON.stringify(w.text),back.cues[2].index,back.cues[0].coordinates.x2,JSON.stringify(w2.text)].join('|'))")
+    "3|1|1000|2500|00:00:01,000|00:00:02,500|X1:10 X2:600 Y1:20 Y2:50|10|50|\"<i>Hello</i>, world\\nsecond line\"|2|align:start||00:01:03,250|7|100:00:00,000|0|true/3|\"1\\r\\n00:00:01,000 --> 00:00:02,500 X1:10 X2:600 Y1:20 Y2:50\\r\\n<i>Hello</i>, world\\r\\nsecond line\\r\\n\\r\\n2\\r\\n00:01:03,250 --> 01:02:03,000 align:start\\r\\nNo index cue\\r\\n\\r\\n3\\r\\n100:00:00,000 --> 100:00:01,001\\r\\nFar future\\r\\n\\r\\n\"|3|600|\"1\\n00:00:00,000 --> 00:00:01,500\\nOne\\nTwo\\n\\n\"";
+  check_glue "srt95 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const SRT='1\\n00:00:01,000 --> 00:00:02,000\\nA\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'srt95b',webFsFiles:{'s/list.srt':SRT}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.srt','s/link.srt');"
+     ^ "api.fsLink('s/list.srt','s/hard.srt');"
+     ^ "api.fsChmod('s/list.srt',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteSrt('s/link.srt',[{startMs:0,endMs:1000,text:'B'}]);"
+     ^ "const w2=api.fsWriteSrt('new/deep/cfg.srt',[{startMs:0,endMs:1000,text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadSrt('s/list.srt').cues[0].text+','+api.fsReadSrt('s/hard.srt').cues[0].text+','+api.fsStat('s/list.srt').mode.toString(8)+','+w2.created+','+api.fsReadSrt('new/deep/cfg.srt').cues[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.srt|modify:s/hard.srt|create:new|create:new/deep|create:new/deep/cfg.srt";
+  check_glue "srt95 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const SRT='1\\n00:00:01,000 --> 00:00:02,000\\nA\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'srt95c',webFsFiles:{'s/ok.srt':SRT,'s/badtime.srt':'1\\n00:00:61,000 --> 00:01:00,000\\nX\\n','s/rev.srt':'1\\n00:00:02,000 --> 00:00:02,000\\nX\\n','s/notext.srt':'1\\n00:00:01,000 --> 00:00:02,000\\n','s/badcoord.srt':'1\\n00:00:01,000 --> 00:00:02,000 X1:10\\nX\\n','s/noidx.srt':'hello\\n','s/idxonly.srt':'3\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadSrt('s/badtime.srt'))+','+err(()=>api.fsReadSrt('s/rev.srt'))+','+err(()=>api.fsReadSrt('s/notext.srt'))+','+err(()=>api.fsReadSrt('s/badcoord.srt'))+','+err(()=>api.fsReadSrt('s/noidx.srt'))+','+err(()=>api.fsReadSrt('s/idxonly.srt'))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,start:'00:00:01,000',endMs:2000,text:'x'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1000,text:'a\\n\\nb'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1000,text:'x',coordinates:{x1:-1,x2:2,y1:3,y2:4}}]))+','+JSON.stringify(api.fsWriteSrt('s/lf.srt',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadSrt('s/ok.srt',{maxCues:0}))+','+err(()=>api.fsReadSrt('s/ok.srt',{maxBytes:2}))+','+err(()=>api.fsReadSrt('s/bin.dat'))+','+api.fsReadSrt('s/ok.srt').cues[0].text+','+err(()=>api.fsReadSrt('s'))+','+err(()=>api.fsReadSrt('nope'))+','+err(()=>api.fsReadSrt('dangle'))+','+err(()=>api.fsReadSrt('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"1\\n00:00:00,000 --> 00:00:01,500\\nA\\n\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 96: fsReadVtt/fsWriteVtt
+     WebVTT subtitle face. *)
+  check_glue "vtt96 read header blocks write"
+    lk55_src
+    (shim_js
+     ^ "const VTT='WEBVTT - title\\n\\nNOTE comment\\nmore\\n\\nSTYLE\\n::cue { color: lime }\\n\\nREGION\\nid:fred\\n\\ncue-1\\n00:01.000 --> 00:02.500 align:start\\n<v Bob>Hello</v>\\nsecond\\n\\n01:02:03.250 --> 01:02:04.000\\nNo id\\n\\n90:00.000 --> 90:01.500\\nLong minutes\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vtt96a',webFsFiles:{'s/a.vtt':VTT,'s/empty.vtt':'WEBVTT\\n'}});"
+     ^ "const r=api.fsReadVtt('s/a.vtt');const c=r.cues;"
+     ^ "const w=api.fsWriteVtt('s/out.vtt',r);"
+     ^ "const back=api.fsReadVtt('s/out.vtt');"
+     ^ "const w2=api.fsWriteVtt('s/crlf.vtt',[{id:'x',startMs:0,end:'00:01.500',text:'One\\nTwo'}],{lineEnding:'\\r\\n'});"
+     ^ "console.log([r.header,r.notes.length,JSON.stringify(r.notes[0]),r.styles[0],r.regions[0],r.cueCount,r.blockCount,c[0].id,c[0].startMs,c[0].endMs,c[0].settings,JSON.stringify(c[0].text),c[1].id,c[1].start,c[2].start,api.fsReadVtt('s/empty.vtt').cueCount,api.fsReadVtt('s/empty.vtt').header,w.created+'/'+w.cueCount+'/'+w.blockCount,JSON.stringify(w.text),back.cues[0].id,back.cues[2].start,JSON.stringify(w2.text)].join('|'))")
+    "- title|1|\"NOTE comment\\nmore\"|::cue { color: lime }|id:fred|3|6|cue-1|1000|2500|align:start|\"<v Bob>Hello</v>\\nsecond\"||01:02:03.250|01:30:00.000|0||true/3/6|\"WEBVTT - title\\n\\nNOTE comment\\nmore\\n\\nSTYLE\\n::cue { color: lime }\\n\\nREGION\\nid:fred\\n\\ncue-1\\n00:01.000 --> 00:02.500 align:start\\n<v Bob>Hello</v>\\nsecond\\n\\n01:02:03.250 --> 01:02:04.000\\nNo id\\n\\n01:30:00.000 --> 01:30:01.500\\nLong minutes\\n\"|cue-1|01:30:00.000|\"WEBVTT\\r\\n\\r\\nx\\r\\n00:00.000 --> 00:01.500\\r\\nOne\\r\\nTwo\\r\\n\"";
+  check_glue "vtt96 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const VTT='WEBVTT\\n\\n00:01.000 --> 00:02.000\\nA\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vtt96b',webFsFiles:{'s/list.vtt':VTT}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.vtt','s/link.vtt');"
+     ^ "api.fsLink('s/list.vtt','s/hard.vtt');"
+     ^ "api.fsChmod('s/list.vtt',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteVtt('s/link.vtt',[{startMs:0,endMs:1000,text:'B'}]);"
+     ^ "const w2=api.fsWriteVtt('new/deep/cfg.vtt',[{startMs:0,endMs:1000,text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadVtt('s/list.vtt').cues[0].text+','+api.fsReadVtt('s/hard.vtt').cues[0].text+','+api.fsStat('s/list.vtt').mode.toString(8)+','+w2.created+','+api.fsReadVtt('new/deep/cfg.vtt').cues[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.vtt|modify:s/hard.vtt|create:new|create:new/deep|create:new/deep/cfg.vtt";
+  check_glue "vtt96 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const VTT='WEBVTT\\n\\n00:01.000 --> 00:02.000\\nA\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vtt96c',webFsFiles:{'s/ok.vtt':VTT,'s/nohead.vtt':'00:01.000 --> 00:02.000\\nX\\n','s/badtime.vtt':'WEBVTT\\n\\n00:61.000 --> 01:02.000\\nX\\n','s/rev.vtt':'WEBVTT\\n\\n00:02.000 --> 00:02.000\\nX\\n','s/notext.vtt':'WEBVTT\\n\\n00:01.000 --> 00:02.000\\n','s/idonly.vtt':'WEBVTT\\n\\nonly-id\\n','s/blank.vtt':''}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadVtt('s/nohead.vtt'))+','+err(()=>api.fsReadVtt('s/badtime.vtt'))+','+err(()=>api.fsReadVtt('s/rev.vtt'))+','+err(()=>api.fsReadVtt('s/notext.vtt'))+','+err(()=>api.fsReadVtt('s/idonly.vtt'))+','+err(()=>api.fsReadVtt('s/blank.vtt'))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{id:'a --> b',startMs:0,endMs:1000,text:'x'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:0,endMs:1000,text:'a\\n\\nb'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',{cues:[],notes:['hello']}))+','+JSON.stringify(api.fsWriteVtt('s/crlf.vtt',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:0,endMs:1,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxCues:0}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxBlocks:0}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxBytes:2}))+','+err(()=>api.fsReadVtt('s/bin.dat'))+','+api.fsReadVtt('s/ok.vtt').cues[0].text+','+err(()=>api.fsReadVtt('s'))+','+err(()=>api.fsReadVtt('nope'))+','+err(()=>api.fsReadVtt('dangle'))+','+err(()=>api.fsReadVtt('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"WEBVTT\\r\\n\\r\\n00:00.000 --> 00:01.500\\r\\nA\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 97: fsReadAss/fsWriteAss
+     ASS/SSA subtitle face. *)
+  check_glue "ass97 read sections write"
+    lk55_src
+    (shim_js
+     ^ "const ASS='[Script Info]\\nTitle: My Show\\nScriptType: v4.00+\\n\\n[V4+ Styles]\\nFormat: Name, Fontname, Fontsize\\nStyle: Default,Arial,20\\nStyle: Alt,Georgia,24\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:01.00,0:00:02.50,Default,Bob,0,0,0,,Hello, world\\nComment: 0,0:00:03.00,0:00:04.25,Alt,,0,0,0,,note\\n\\n[Custom]\\nRaw: keep\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ass97a',webFsFiles:{'s/a.ass':ASS}});"
+     ^ "const r=api.fsReadAss('s/a.ass');const e=r.events;"
+     ^ "const w=api.fsWriteAss('s/out.ass',r);"
+     ^ "const back=api.fsReadAss('s/out.ass');"
+     ^ "const w2=api.fsWriteAss('s/lf.ass',[{startMs:0,end:'0:00:01.50',text:'One, two'}],{lineEnding:'\\n'});"
+     ^ "console.log([r.info.title,r.info.scripttype,r.styleFormat.join('/'),r.styles[1].name+'/'+r.styles[1].fontsize,r.styleCount,r.eventCount,r.sectionCount,e[0].kind,e[0].startMs,e[0].endMs,e[0].name,JSON.stringify(e[0].text),e[1].kind,e[1].end,r.extraSections[0].name+'/'+r.extraSections[0].lines[0],w.created+'/'+w.styleCount+'/'+w.eventCount+'/'+w.sectionCount,JSON.stringify(w.text),back.events[0].text,back.extraSections[0].lines[0],JSON.stringify(w2.text)].join('|'))")
+    "My Show|v4.00+|Name/Fontname/Fontsize|Alt/24|2|2|4|Dialogue|1000|2500|Bob|\"Hello, world\"|Comment|0:00:04.25|Custom/Raw: keep|true/2/2/4|\"[Script Info]\\r\\nTitle: My Show\\r\\nScriptType: v4.00+\\r\\n\\r\\n[V4+ Styles]\\r\\nFormat: Name, Fontname, Fontsize\\r\\nStyle: Default,Arial,20\\r\\nStyle: Alt,Georgia,24\\r\\n\\r\\n[Events]\\r\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\r\\nDialogue: 0,0:00:01.00,0:00:02.50,Default,Bob,0,0,0,,Hello, world\\r\\nComment: 0,0:00:03.00,0:00:04.25,Alt,,0,0,0,,note\\r\\n\\r\\n[Custom]\\r\\nRaw: keep\\r\\n\"|Hello, world|Raw: keep|\"[Script Info]\\nScriptType: v4.00+\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:00.00,0:00:01.50,Default,,0,0,0,,One, two\\n\"";
+  check_glue "ass97 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const ASS='[Events]\\nFormat: Start, End, Text\\nDialogue: 0:00:00.00,0:00:01.00,A\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ass97b',webFsFiles:{'s/list.ass':ASS}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.ass','s/link.ass');"
+     ^ "api.fsLink('s/list.ass','s/hard.ass');"
+     ^ "api.fsChmod('s/list.ass',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteAss('s/link.ass',[{startMs:0,endMs:1000,text:'B'}]);"
+     ^ "const w2=api.fsWriteAss('new/deep/cfg.ass',[{startMs:0,endMs:1000,text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadAss('s/list.ass').events[0].text+','+api.fsReadAss('s/hard.ass').events[0].text+','+api.fsStat('s/list.ass').mode.toString(8)+','+w2.created+','+api.fsReadAss('new/deep/cfg.ass').events[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.ass|modify:s/hard.ass|create:new|create:new/deep|create:new/deep/cfg.ass";
+  check_glue "ass97 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const ASS='[Events]\\nFormat: Start, End, Text\\nDialogue: 0:00:00.00,0:00:01.00,A\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ass97c',webFsFiles:{'s/ok.ass':ASS,'s/nosec.ass':'Title: x\\n','s/blank.ass':'','s/dup.ass':'[Events]\\nFormat: Start, End, Text\\n[Events]\\n','s/noformat.ass':'[Events]\\nDialogue: 0,0:00:01.00,0:00:02.00,X\\n','s/badtime.ass':'[Events]\\nFormat: Start, End, Text\\nDialogue: 0:00:61.00,0:01:00.00,X\\n','s/rev.ass':'[Events]\\nFormat: Start, End, Text\\nDialogue: 0:00:02.00,0:00:02.00,X\\n','s/few.ass':'[Events]\\nFormat: Layer, Start, End, Text\\nDialogue: 0,0:00:01.00\\n','s/badinfo.ass':'[Script Info]\\nNoColon\\n','s/badstyle.ass':'[V4+ Styles]\\nFormat: Name, Fontname\\nStyle: Only\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadAss('s/nosec.ass'))+','+err(()=>api.fsReadAss('s/blank.ass'))+','+err(()=>api.fsReadAss('s/dup.ass'))+','+err(()=>api.fsReadAss('s/noformat.ass'))+','+err(()=>api.fsReadAss('s/badtime.ass'))+','+err(()=>api.fsReadAss('s/rev.ass'))+','+err(()=>api.fsReadAss('s/few.ass'))+','+err(()=>api.fsReadAss('s/badinfo.ass'))+','+err(()=>api.fsReadAss('s/badstyle.ass'))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:1,endMs:1000,text:'x'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:0,endMs:1000,text:'a\\nb'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',{events:[],extraSections:[{name:'Events',lines:[]}]}))+','+JSON.stringify(api.fsWriteAss('s/lf.ass',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:0,endMs:1000,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadAss('s/ok.ass',{maxEvents:0}))+','+err(()=>api.fsReadAss('s/ok.ass',{maxBytes:2}))+','+err(()=>api.fsReadAss('s/bin.dat'))+','+api.fsReadAss('s/ok.ass').events[0].text+','+err(()=>api.fsReadAss('s'))+','+err(()=>api.fsReadAss('nope'))+','+err(()=>api.fsReadAss('dangle'))+','+err(()=>api.fsReadAss('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"[Script Info]\\nScriptType: v4.00+\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:00.00,0:00:01.50,Default,,0,0,0,,A\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 98: fsReadLrc/fsWriteLrc
+     LRC lyrics face. *)
+  check_glue "lrc98 read metadata write"
+    lk55_src
+    (shim_js
+     ^ "const LRC='[ti:My Song]\\n[ar:The Artist]\\n[offset:+250]\\n[00:01.00][00:05.50]Hello, world\\n[01:02.345]Second\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'lrc98a',webFsFiles:{'s/a.lrc':LRC}});"
+     ^ "const r=api.fsReadLrc('s/a.lrc');"
+     ^ "const w=api.fsWriteLrc('s/out.lrc',r);"
+     ^ "const back=api.fsReadLrc('s/out.lrc');"
+     ^ "const w2=api.fsWriteLrc('s/crlf.lrc',{metadata:{ti:'T'},offsetMs:-100,lines:[{times:[0,'00:10.00'],text:'Chorus'}]},{lineEnding:'\\r\\n'});"
+     ^ "console.log([r.info.ti,r.info.ar,r.offsetMs,r.metadata.length,r.lineCount,r.lines[1].time,r.lines[2].timeMs,r.lines[2].time,JSON.stringify(w.text),back.lines[0].text,JSON.stringify(w2.text)].join('|'))")
+    "My Song|The Artist|250|3|3|00:05.50|62345|01:02.345|\"[ti:My Song]\\n[ar:The Artist]\\n[offset:+250]\\n[00:01.00]Hello, world\\n[00:05.50]Hello, world\\n[01:02.345]Second\\n\"|Hello, world|\"[ti:T]\\r\\n[offset:-100]\\r\\n[00:00.00][00:10.00]Chorus\\r\\n\"";
+  check_glue "lrc98 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const LRC='[00:00.00]A\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'lrc98b',webFsFiles:{'s/list.lrc':LRC}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.lrc','s/link.lrc');"
+     ^ "api.fsLink('s/list.lrc','s/hard.lrc');"
+     ^ "api.fsChmod('s/list.lrc',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteLrc('s/link.lrc',[{timeMs:0,text:'B'}]);"
+     ^ "const w2=api.fsWriteLrc('new/deep/cfg.lrc',[{timeMs:0,text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadLrc('s/list.lrc').lines[0].text+','+api.fsReadLrc('s/hard.lrc').lines[0].text+','+api.fsStat('s/list.lrc').mode.toString(8)+','+w2.created+','+api.fsReadLrc('new/deep/cfg.lrc').lines[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.lrc|modify:s/hard.lrc|create:new|create:new/deep|create:new/deep/cfg.lrc";
+  check_glue "lrc98 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const LRC='[00:00.00]A\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'lrc98c',webFsFiles:{'s/ok.lrc':LRC,'s/untimed.lrc':'Hello\\n','s/badsec.lrc':'[00:61.00]X\\n','s/nocolon.lrc':'[ti]\\n','s/metatext.lrc':'[ti:T]words\\n','s/badoffset.lrc':'[offset:soon]\\n','s/dupoffset.lrc':'[offset:1]\\n[offset:2]\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadLrc('s/untimed.lrc'))+','+err(()=>api.fsReadLrc('s/badsec.lrc'))+','+err(()=>api.fsReadLrc('s/nocolon.lrc'))+','+err(()=>api.fsReadLrc('s/metatext.lrc'))+','+err(()=>api.fsReadLrc('s/badoffset.lrc'))+','+err(()=>api.fsReadLrc('s/dupoffset.lrc'))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:-1,text:'x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,time:'00:01.00',text:'x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,text:'[tag]x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',{metadata:[{key:'offset',value:'5'}],offsetMs:6,lines:[]}))+'/'+JSON.stringify(api.fsWriteLrc('s/crlf.lrc',[{timeMs:1500,text:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadLrc('s/ok.lrc',{maxLines:0}))+','+err(()=>api.fsReadLrc('s/ok.lrc',{maxBytes:2}))+','+err(()=>api.fsReadLrc('s/bin.dat'))+','+api.fsReadLrc('s/ok.lrc').lines[0].text+','+err(()=>api.fsReadLrc('s'))+','+err(()=>api.fsReadLrc('nope'))+','+err(()=>api.fsReadLrc('dangle'))+','+err(()=>api.fsReadLrc('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"[00:01.50]A\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 99: fsReadOpml/fsWriteOpml
+     OPML outline/feed face. *)
+  check_glue "opml99 read head write"
+    lk55_src
+    (shim_js
+     ^ "const OPML='<?xml version=\"1.0\"?>\\n<opml version=\"2.0\">\\n<head><title>Subs &amp; More</title><ownerName>Jane</ownerName></head>\\n<body><outline text=\"News\"><outline text=\"Feed\" type=\"rss\" xmlUrl=\"http://x.test/feed?a=1&amp;b=2\"/></outline><outline text=\"Solo\"/></body>\\n</opml>\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'opml99a',webFsFiles:{'s/a.opml':OPML}});"
+     ^ "const r=api.fsReadOpml('s/a.opml');"
+     ^ "const w=api.fsWriteOpml('s/out.opml',r);"
+     ^ "const back=api.fsReadOpml('s/out.opml');"
+     ^ "const w2=api.fsWriteOpml('s/flat.opml',[{text:'A',type:'rss',xmlUrl:'http://a.test/f',children:[{text:'B'}]}],{indent:0,declaration:false});"
+     ^ "console.log([r.version,r.headValues.title,r.headValues.ownerName,r.outlineCount,r.outlines[0].children[0].attributes.xmlUrl,JSON.stringify(w.text),back.outlines[1].text,JSON.stringify(w2.text)].join('|'))")
+    "2.0|Subs & More|Jane|3|http://x.test/feed?a=1&b=2|\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<opml version=\\\"2.0\\\">\\n  <head>\\n    <title>Subs &amp; More</title>\\n    <ownerName>Jane</ownerName>\\n  </head>\\n  <body>\\n    <outline text=\\\"News\\\">\\n      <outline text=\\\"Feed\\\" type=\\\"rss\\\" xmlUrl=\\\"http://x.test/feed?a=1&amp;b=2\\\"/>\\n    </outline>\\n    <outline text=\\\"Solo\\\"/>\\n  </body>\\n</opml>\\n\"|Solo|\"<opml version=\\\"2.0\\\">\\n<head/>\\n<body>\\n<outline text=\\\"A\\\" type=\\\"rss\\\" xmlUrl=\\\"http://a.test/f\\\">\\n<outline text=\\\"B\\\"/>\\n</outline>\\n</body>\\n</opml>\\n\"";
+  check_glue "opml99 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const OPML='<opml version=\"2.0\"><body><outline text=\"A\"/></body></opml>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'opml99b',webFsFiles:{'s/list.opml':OPML}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.opml','s/link.opml');"
+     ^ "api.fsLink('s/list.opml','s/hard.opml');"
+     ^ "api.fsChmod('s/list.opml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteOpml('s/link.opml',[{text:'B'}]);"
+     ^ "const w2=api.fsWriteOpml('new/deep/cfg.opml',[{text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadOpml('s/list.opml').outlines[0].text+','+api.fsReadOpml('s/hard.opml').outlines[0].text+','+api.fsStat('s/list.opml').mode.toString(8)+','+w2.created+','+api.fsReadOpml('new/deep/cfg.opml').outlines[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.opml|modify:s/hard.opml|create:new|create:new/deep|create:new/deep/cfg.opml";
+  check_glue "opml99 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const OPML='<opml version=\"2.0\"><body><outline text=\"A\"><outline text=\"B\"/></outline></body></opml>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'opml99c',webFsFiles:{'s/ok.opml':OPML,'s/root.opml':'<rss><body/></rss>','s/nobody.opml':'<opml><head/></opml>','s/order.opml':'<opml><body/><head/></opml>','s/notext.opml':'<opml><body><outline type=\"rss\"/></body></opml>','s/badchild.opml':'<opml><body><feed text=\"x\"/></body></opml>','s/doctype.opml':'<!DOCTYPE opml><opml><body/></opml>'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadOpml('s/doctype.opml'))+','+err(()=>api.fsReadOpml('s/root.opml'))+','+err(()=>api.fsReadOpml('s/nobody.opml'))+','+err(()=>api.fsReadOpml('s/order.opml'))+','+err(()=>api.fsReadOpml('s/notext.opml'))+','+err(()=>api.fsReadOpml('s/badchild.opml'))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{type:'rss'}]))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A',attributes:{text:'B'}}]))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A',xmlUrl:'u',attributes:{xmlUrl:'v'}}]))+'/'+JSON.stringify(api.fsWriteOpml('s/flat.opml',[{text:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A'}],{indent:9}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxOutlines:1}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxDepth:1}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxBytes:2}))+','+err(()=>api.fsReadOpml('s/bin.dat'))+','+api.fsReadOpml('s/ok.opml').outlines[0].text+','+err(()=>api.fsReadOpml('s'))+','+err(()=>api.fsReadOpml('nope'))+','+err(()=>api.fsReadOpml('dangle'))+','+err(()=>api.fsReadOpml('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<opml version=\\\"2.0\\\">\\n<head/>\\n<body>\\n<outline text=\\\"A\\\"/>\\n</body>\\n</opml>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 100: fsReadRss/fsWriteRss RSS feed face. *)
+  check_glue "rss100 read channel write"
+    lk55_src
+    (shim_js
+     ^ "const RSS='<?xml version=\"1.0\"?>\\n<rss version=\"2.0\"><channel><title>News &amp; More</title><category>Tech</category><category>World</category><image><url>http://x.test/i.png</url></image><item><title>Post</title><guid isPermaLink=\"false\">id-1</guid></item><item><title>Two</title></item></channel></rss>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rss100a',webFsFiles:{'s/a.rss':RSS}});"
+     ^ "const r=api.fsReadRss('s/a.rss');"
+     ^ "const w=api.fsWriteRss('s/out.rss',r);"
+     ^ "const back=api.fsReadRss('s/out.rss');"
+     ^ "const w2=api.fsWriteRss('s/flat.rss',{channel:{title:'T'},items:[{title:'A',guid:{attributes:{isPermaLink:false},text:'g1'},category:['X','Y']}]},{indent:0,declaration:false});"
+     ^ "console.log([r.version,r.channel.values.title,r.channel.values.category.join('+'),r.channel.elements.find(e=>e.name==='image').children[0].text,r.itemCount,r.items[0].elements[1].attributes.isPermaLink,JSON.stringify(w.text),back.items[1].values.title,JSON.stringify(w2.text)].join('|'))")
+    "2.0|News & More|Tech+World|http://x.test/i.png|2|false|\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<rss version=\\\"2.0\\\">\\n  <channel>\\n    <title>News &amp; More</title>\\n    <category>Tech</category>\\n    <category>World</category>\\n    <image>\\n      <url>http://x.test/i.png</url>\\n    </image>\\n    <item>\\n      <title>Post</title>\\n      <guid isPermaLink=\\\"false\\\">id-1</guid>\\n    </item>\\n    <item>\\n      <title>Two</title>\\n    </item>\\n  </channel>\\n</rss>\\n\"|Two|\"<rss version=\\\"2.0\\\">\\n<channel>\\n<title>T</title>\\n<item>\\n<title>A</title>\\n<guid isPermaLink=\\\"false\\\">g1</guid>\\n<category>X</category>\\n<category>Y</category>\\n</item>\\n</channel>\\n</rss>\\n\"";
+  check_glue "rss100 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const RSS='<rss version=\"2.0\"><channel><title>A</title><item><title>I</title></item></channel></rss>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rss100b',webFsFiles:{'s/feed.rss':RSS}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('feed.rss','s/link.rss');"
+     ^ "api.fsLink('s/feed.rss','s/hard.rss');"
+     ^ "api.fsChmod('s/feed.rss',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteRss('s/link.rss',[{title:'B'}]);"
+     ^ "const w2=api.fsWriteRss('new/deep/cfg.rss',[{title:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadRss('s/feed.rss').items[0].values.title+','+api.fsReadRss('s/hard.rss').items[0].values.title+','+api.fsStat('s/feed.rss').mode.toString(8)+','+w2.created+','+api.fsReadRss('new/deep/cfg.rss').items[0].values.title+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/feed.rss|modify:s/hard.rss|create:new|create:new/deep|create:new/deep/cfg.rss";
+  check_glue "rss100 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const RSS='<rss version=\"2.0\"><channel><title>A</title><image><url>u</url></image><item><title>I</title></item><item><title>J</title></item></channel></rss>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rss100c',webFsFiles:{'s/ok.rss':RSS,'s/root.rss':'<feed><channel/></feed>','s/nochan.rss':'<rss version=\"2.0\"></rss>','s/twochan.rss':'<rss><channel/><channel/></rss>','s/chantext.rss':'<rss><channel>hi</channel></rss>','s/itemtext.rss':'<rss><channel><item>hi</item></channel></rss>','s/doctype.rss':'<!DOCTYPE rss><rss><channel/></rss>'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadRss('s/doctype.rss'))+','+err(()=>api.fsReadRss('s/root.rss'))+','+err(()=>api.fsReadRss('s/nochan.rss'))+','+err(()=>api.fsReadRss('s/twochan.rss'))+','+err(()=>api.fsReadRss('s/chantext.rss'))+','+err(()=>api.fsReadRss('s/itemtext.rss'))+','+err(()=>api.fsWriteRss('s/ok.rss',{attributes:{version:'1.0'},items:[]}))+','+err(()=>api.fsWriteRss('s/ok.rss',{channel:{elements:[{name:'title',text:'A'}],values:{title:'B'}},items:[]}))+'/'+JSON.stringify(api.fsWriteRss('s/flat.rss',[{title:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteRss('s/ok.rss',[{title:'A'}],{indent:9}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxItems:1}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxDepth:1}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxBytes:2}))+','+err(()=>api.fsReadRss('s/bin.dat'))+','+api.fsReadRss('s/ok.rss').channel.values.title+','+err(()=>api.fsReadRss('s'))+','+err(()=>api.fsReadRss('nope'))+','+err(()=>api.fsReadRss('dangle'))+','+err(()=>api.fsReadRss('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<rss version=\\\"2.0\\\">\\n<channel>\\n<item>\\n<title>A</title>\\n</item>\\n</channel>\\n</rss>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 101: fsReadAtom/fsWriteAtom Atom feed face. *)
+  check_glue "atom101 read feed write"
+    lk55_src
+    (shim_js
+     ^ "const ATOM='<?xml version=\"1.0\"?>\\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>News &amp; More</title><link href=\"http://x.test/\" rel=\"self\"/><category term=\"Tech\"/><category term=\"World\"/><author><name>Ann</name></author><entry><title>Post</title><link href=\"http://x.test/1\"/></entry><entry><title>Two</title></entry></feed>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'atom101a',webFsFiles:{'s/a.atom':ATOM}});"
+     ^ "const r=api.fsReadAtom('s/a.atom');"
+     ^ "const w=api.fsWriteAtom('s/out.atom',r);"
+     ^ "const back=api.fsReadAtom('s/out.atom');"
+     ^ "const w2=api.fsWriteAtom('s/flat.atom',{feed:{title:'T',links:[{href:'http://t.test/',rel:'self'}]},entries:[{title:'A',link:{attributes:{href:'http://t.test/1'}}}]},{indent:0,declaration:false});"
+     ^ "console.log([r.attributes.xmlns,r.feed.values.title,r.feed.links[0].href+'/'+r.feed.links[0].rel,r.feed.elements.find(e=>e.name==='author').children[0].text,r.entryCount,r.entries[0].links[0].href,JSON.stringify(w.text),back.entries[1].values.title,JSON.stringify(w2.text)].join('|'))")
+    "http://www.w3.org/2005/Atom|News & More|http://x.test//self|Ann|2|http://x.test/1|\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<feed xmlns=\\\"http://www.w3.org/2005/Atom\\\">\\n  <title>News &amp; More</title>\\n  <link href=\\\"http://x.test/\\\" rel=\\\"self\\\"/>\\n  <category term=\\\"Tech\\\"/>\\n  <category term=\\\"World\\\"/>\\n  <author>\\n    <name>Ann</name>\\n  </author>\\n  <entry>\\n    <title>Post</title>\\n    <link href=\\\"http://x.test/1\\\"/>\\n  </entry>\\n  <entry>\\n    <title>Two</title>\\n  </entry>\\n</feed>\\n\"|Two|\"<feed xmlns=\\\"http://www.w3.org/2005/Atom\\\">\\n<title>T</title>\\n<link href=\\\"http://t.test/\\\" rel=\\\"self\\\"/>\\n<entry>\\n<title>A</title>\\n<link href=\\\"http://t.test/1\\\"/>\\n</entry>\\n</feed>\\n\"";
+  check_glue "atom101 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const ATOM='<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>A</title><entry><title>I</title></entry></feed>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'atom101b',webFsFiles:{'s/feed.atom':ATOM}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('feed.atom','s/link.atom');"
+     ^ "api.fsLink('s/feed.atom','s/hard.atom');"
+     ^ "api.fsChmod('s/feed.atom',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteAtom('s/link.atom',[{title:'B'}]);"
+     ^ "const w2=api.fsWriteAtom('new/deep/cfg.atom',[{title:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadAtom('s/feed.atom').entries[0].values.title+','+api.fsReadAtom('s/hard.atom').entries[0].values.title+','+api.fsStat('s/feed.atom').mode.toString(8)+','+w2.created+','+api.fsReadAtom('new/deep/cfg.atom').entries[0].values.title+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/feed.atom|modify:s/hard.atom|create:new|create:new/deep|create:new/deep/cfg.atom";
+  check_glue "atom101 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const ATOM='<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>A</title><author><name>Ann</name></author><entry><title>I</title></entry><entry><title>J</title></entry></feed>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'atom101c',webFsFiles:{'s/ok.atom':ATOM,'s/root.atom':'<rss><channel/></rss>','s/feedtext.atom':'<feed>hi<title>T</title></feed>','s/entrytext.atom':'<feed><entry>hi</entry></feed>','s/doctype.atom':'<!DOCTYPE feed><feed><title>T</title></feed>'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadAtom('s/doctype.atom'))+','+err(()=>api.fsReadAtom('s/root.atom'))+','+err(()=>api.fsReadAtom('s/feedtext.atom'))+','+err(()=>api.fsReadAtom('s/entrytext.atom'))+','+err(()=>api.fsWriteAtom('s/ok.atom',{attributes:{xmlns:'a'},feed:{attributes:{xmlns:'b'}},entries:[]}))+','+err(()=>api.fsWriteAtom('s/ok.atom',{feed:{elements:[{name:'title',text:'A'}],values:{title:'B'}},entries:[]}))+','+err(()=>api.fsWriteAtom('s/ok.atom',{feed:{elements:[{name:'link',attributes:{href:'u'}}],links:[{href:'v'}]},entries:[]}))+'/'+JSON.stringify(api.fsWriteAtom('s/flat.atom',[{title:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteAtom('s/ok.atom',[{title:'A'}],{indent:9}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxEntries:1}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxDepth:1}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxBytes:2}))+','+err(()=>api.fsReadAtom('s/bin.dat'))+','+api.fsReadAtom('s/ok.atom').feed.values.title+','+err(()=>api.fsReadAtom('s'))+','+err(()=>api.fsReadAtom('nope'))+','+err(()=>api.fsReadAtom('dangle'))+','+err(()=>api.fsReadAtom('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<feed xmlns=\\\"http://www.w3.org/2005/Atom\\\">\\n<entry>\\n<title>A</title>\\n</entry>\\n</feed>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 102: fsReadJsonFeed/fsWriteJsonFeed JSON Feed face. *)
+  check_glue "jsonfeed102 read feed write"
+    lk55_src
+    (shim_js
+     ^ "const FEED=JSON.stringify({version:'https://jsonfeed.org/version/1.1',title:'News',home_page_url:'http://x.test/',authors:[{name:'Ann'}],_ext:{a:1},items:[{id:'1',title:'Post',content_text:'hi',tags:['Tech','World'],date_published:'2026-12-29T01:02:03+08:00'},{id:2,content_html:'<p>two</p>'}]});"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'jf102a',webFsFiles:{'s/a.json':FEED}});"
+     ^ "const r=api.fsReadJsonFeed('s/a.json');"
+     ^ "const w=api.fsWriteJsonFeed('s/out.json',r,{indent:0});"
+     ^ "const back=api.fsReadJsonFeed('s/out.json');"
+     ^ "const w2=api.fsWriteJsonFeed('s/arr.json',[{id:'x',content_text:'Solo'}],{title:'Arr',indent:0});"
+     ^ "console.log([r.version,r.title,r.items[0].tags.join('/'),r.feed._ext.a,r.itemCount,JSON.stringify(w.text),back.items[1].id,JSON.stringify(w2.text)].join('|'))")
+    "https://jsonfeed.org/version/1.1|News|Tech/World|1|2|\"{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"News\\\",\\\"home_page_url\\\":\\\"http://x.test/\\\",\\\"authors\\\":[{\\\"name\\\":\\\"Ann\\\"}],\\\"_ext\\\":{\\\"a\\\":1},\\\"items\\\":[{\\\"id\\\":\\\"1\\\",\\\"title\\\":\\\"Post\\\",\\\"content_text\\\":\\\"hi\\\",\\\"tags\\\":[\\\"Tech\\\",\\\"World\\\"],\\\"date_published\\\":\\\"2026-12-29T01:02:03+08:00\\\"},{\\\"id\\\":2,\\\"content_html\\\":\\\"<p>two</p>\\\"}]}\\n\"|2|\"{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"Arr\\\",\\\"items\\\":[{\\\"id\\\":\\\"x\\\",\\\"content_text\\\":\\\"Solo\\\"}]}\\n\"";
+  check_glue "jsonfeed102 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const FEED=JSON.stringify({version:'https://jsonfeed.org/version/1.1',title:'A',items:[{id:'1',content_text:'I'}]});"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'jf102b',webFsFiles:{'s/feed.json':FEED}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('feed.json','s/link.json');"
+     ^ "api.fsLink('s/feed.json','s/hard.json');"
+     ^ "api.fsChmod('s/feed.json',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteJsonFeed('s/link.json',[{id:'b',content_text:'B'}],{title:'B'});"
+     ^ "const w2=api.fsWriteJsonFeed('new/deep/cfg.json',[{id:'c',content_text:'C'}],{title:'C',createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadJsonFeed('s/feed.json').title+','+api.fsReadJsonFeed('s/hard.json').title+','+api.fsStat('s/feed.json').mode.toString(8)+','+w2.created+','+api.fsReadJsonFeed('new/deep/cfg.json').title+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/feed.json|modify:s/hard.json|create:new|create:new/deep|create:new/deep/cfg.json";
+  check_glue "jsonfeed102 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const FEED=JSON.stringify({version:'https://jsonfeed.org/version/1.1',title:'A',_ext:{a:{b:1}},items:[{id:'1',content_text:'I'},{id:'2',content_text:'J'}]});"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'jf102c',webFsFiles:{'s/ok.json':FEED,'s/badver.json':'{\\\"version\\\":\\\"1.1\\\",\\\"title\\\":\\\"T\\\",\\\"items\\\":[]}','s/noid.json':'{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"T\\\",\\\"items\\\":[{\\\"content_text\\\":\\\"x\\\"}]}','s/nocontent.json':'{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"T\\\",\\\"items\\\":[{\\\"id\\\":\\\"1\\\"}]}','s/baddate.json':'{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"T\\\",\\\"items\\\":[{\\\"id\\\":\\\"1\\\",\\\"content_text\\\":\\\"x\\\",\\\"date_published\\\":\\\"yesterday\\\"}]}','s/syntax.json':'{oops'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadJsonFeed('s/badver.json'))+','+err(()=>api.fsReadJsonFeed('s/noid.json'))+','+err(()=>api.fsReadJsonFeed('s/nocontent.json'))+','+err(()=>api.fsReadJsonFeed('s/baddate.json'))+','+err(()=>api.fsReadJsonFeed('s/syntax.json'))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'T',items:[{id:'1'}]}))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',[{id:'1',content_text:'x'}]))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'A',items:[]},{title:'B'}))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{feed:{title:'T',items:[{id:'1',content_text:'a'}]},items:[{id:'2',content_text:'b'}]}))+'/'+JSON.stringify(api.fsWriteJsonFeed('s/arr.json',[{id:'x',content_text:'Solo'}],{title:'Arr',indent:0}).text)+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'T',items:[]},{indent:11}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxItems:1}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxDepth:2}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxBytes:2}))+','+err(()=>api.fsReadJsonFeed('s/bin.dat'))+','+api.fsReadJsonFeed('s/ok.json').title+','+err(()=>api.fsReadJsonFeed('s'))+','+err(()=>api.fsReadJsonFeed('nope'))+','+err(()=>api.fsReadJsonFeed('dangle'))+','+err(()=>api.fsReadJsonFeed('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"Arr\\\",\\\"items\\\":[{\\\"id\\\":\\\"x\\\",\\\"content_text\\\":\\\"Solo\\\"}]}\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 103: fsReadSitemap/fsWriteSitemap sitemap XML face. *)
+  check_glue "sitemap103 read urlset index write"
+    lk55_src
+    (shim_js
+     ^ "const SM='<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\"><url><loc>http://x.test/?a=1&amp;b=2</loc><lastmod>2026-12-29</lastmod><changefreq>daily</changefreq><priority>0.8</priority><image:image><image:loc>http://x.test/i.png</image:loc></image:image></url><url><loc>https://x.test/two</loc></url></urlset>';"
+     ^ "const IDX='<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><sitemap><loc>http://x.test/s1.xml</loc><lastmod>2026-12-29T01:02:03+08:00</lastmod></sitemap></sitemapindex>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'sm103a',webFsFiles:{'s/a.xml':SM,'s/idx.xml':IDX}});"
+     ^ "const r=api.fsReadSitemap('s/a.xml');"
+     ^ "const w=api.fsWriteSitemap('s/out.xml',r);"
+     ^ "const back=api.fsReadSitemap('s/out.xml');"
+     ^ "const idx=api.fsReadSitemap('s/idx.xml');"
+     ^ "const w2=api.fsWriteSitemap('s/arr.xml',['http://x.test/',{loc:'http://x.test/a',priority:'0.5'}],{indent:0,declaration:false});"
+     ^ "console.log([r.kind,r.entries[0].loc,r.entries[0].lastmod,r.entries[0].changefreq,r.entries[0].priority,r.entries[0].extensions[0].name,r.entries[0].extensions[0].children[0].text,r.entryCount,w.created,w.kind,back.entries[1].loc,back.entries[1].priority,idx.kind,idx.entries[0].loc,idx.entries[0].changefreq,JSON.stringify(w2.text)].join('|'))")
+    "urlset|http://x.test/?a=1&b=2|2026-12-29|daily|0.8|image:image|http://x.test/i.png|2|true|urlset|https://x.test/two||sitemapindex|http://x.test/s1.xml||\"<urlset xmlns=\\\"http://www.sitemaps.org/schemas/sitemap/0.9\\\">\\n<url>\\n<loc>http://x.test/</loc>\\n</url>\\n<url>\\n<loc>http://x.test/a</loc>\\n<priority>0.5</priority>\\n</url>\\n</urlset>\\n\"";
+  check_glue "sitemap103 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const SM='<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>http://x.test/</loc></url></urlset>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'sm103b',webFsFiles:{'s/map.xml':SM}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('map.xml','s/link.xml');"
+     ^ "api.fsLink('s/map.xml','s/hard.xml');"
+     ^ "api.fsChmod('s/map.xml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteSitemap('s/link.xml',[{loc:'http://x.test/b'}]);"
+     ^ "const w2=api.fsWriteSitemap('new/deep/map.xml',[{loc:'http://x.test/c'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadSitemap('s/map.xml').entries[0].loc+','+api.fsReadSitemap('s/hard.xml').entries[0].loc+','+api.fsStat('s/map.xml').mode.toString(8)+','+w2.created+','+api.fsReadSitemap('new/deep/map.xml').entries[0].loc+','+seen.join('|'))")
+    "false,http://x.test/b,http://x.test/b,640,true,http://x.test/c,modify:s/map.xml|modify:s/hard.xml|create:new|create:new/deep|create:new/deep/map.xml";
+  check_glue "sitemap103 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const SM='<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>http://x.test/</loc></url><url><loc>http://x.test/2</loc></url></urlset>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'sm103c',webFsFiles:{'s/ok.xml':SM,'s/root.xml':'<feed></feed>','s/noloc.xml':'<urlset><url><priority>0.5</priority></url></urlset>','s/rel.xml':'<urlset><url><loc>/rel</loc></url></urlset>','s/freq.xml':'<urlset><url><loc>http://x.test/</loc><changefreq>sometimes</changefreq></url></urlset>','s/prio.xml':'<urlset><url><loc>http://x.test/</loc><priority>1.5</priority></url></urlset>','s/idxfreq.xml':'<sitemapindex><sitemap><loc>http://x.test/s.xml</loc><changefreq>daily</changefreq></sitemap></sitemapindex>','s/syntax.xml':'<urlset><url>'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadSitemap('s/root.xml'))+','+err(()=>api.fsReadSitemap('s/noloc.xml'))+','+err(()=>api.fsReadSitemap('s/rel.xml'))+','+err(()=>api.fsReadSitemap('s/freq.xml'))+','+err(()=>api.fsReadSitemap('s/prio.xml'))+','+err(()=>api.fsReadSitemap('s/idxfreq.xml'))+','+err(()=>api.fsReadSitemap('s/syntax.xml'))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[{loc:'/rel'}]))+','+err(()=>api.fsWriteSitemap('s/ok.xml',{kind:'sitemapindex',urls:[{loc:'http://x.test/'}]}))+','+err(()=>api.fsWriteSitemap('s/ok.xml',{entries:[{loc:'http://x.test/'}],urls:[{loc:'http://x.test/2'}]}))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[{loc:'http://x.test/',bogus:1}]))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[],{indent:9}))+','+err(()=>api.fsReadSitemap('s/ok.xml',{maxUrls:1}))+','+err(()=>api.fsReadSitemap('s/ok.xml',{maxBytes:2}))+','+err(()=>api.fsReadSitemap('s/bin.dat'))+','+api.fsReadSitemap('s/ok.xml').entryCount+','+err(()=>api.fsReadSitemap('s'))+','+err(()=>api.fsReadSitemap('nope'))+','+err(()=>api.fsReadSitemap('dangle'))+','+err(()=>api.fsReadSitemap('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -7670,7 +10097,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 105000)
+     && String.length g_fs < 470000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
@@ -7690,6 +10117,1231 @@ L_ENTRY:
      && not (glue_has g_mmap "function httpSend")
      && String.length g_mmap < 15000)
     (Printf.sprintf "mmap glue %d bytes" (String.length g_mmap));
+
+  (* Komodo FS extern batch (2026-12-28): 22 FS/stat/fd
+     faces + sa_md5 + sa_last_errno/is_terminal, 112
+     in-program checks, same program web + Node. *)
+  let fsx86_src = {|@const D = utf8:"proj"
+@const F = utf8:"proj/a.txt"
+@const G = utf8:"proj/b.txt"
+@const L = utf8:"proj/link"
+@const TGT = utf8:"a.txt"
+@const MISS = utf8:"proj/nope.txt"
+@const DATA = utf8:"hello"
+@const ABC = utf8:"abc"
+@extern sa_fs_create_dir_mode(&path: ptr, path_len: u64, mode: u32) -> i64
+@extern sa_fs_set_times_ms(&path: ptr, path_len: u64, accessed_ms: i64, modified_ms: i64) -> i64
+@extern sa_fs_dir_entries_len(entries: u64) -> i64
+@extern sa_fs_dir_entries_entry(entries: u64, index: u64, &out_name_ptr: ptr, &out_name_len: ptr, &out_kind: ptr) -> i64
+@extern sa_std_fd_dup_raw(fd: i32, &out_handle: ptr) -> i64
+@extern sa_std_fd_is_terminal(handle: u64, &out: ptr) -> i64
+@extern sa_std_fs_canonicalize(&path: ptr, path_len: u64, &out_handle: ptr) -> i64
+@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: u32, create_mode: u32, custom_flags: u32, &out_handle: ptr) -> i64
+@extern sa_std_fs_read_dir_entries(&path: ptr, path_len: u64, max_entries: u64, &out_handle: ptr) -> i64
+@extern sa_std_fs_read_link(&path: ptr, path_len: u64, &out_handle: ptr) -> i64
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i64
+@extern sa_std_fs_exists(&path: ptr, path_len: u64) -> i64
+@extern sa_access(&path: ptr, path_len: u64, mode: i32) -> i32
+@extern sa_chmod(&path: ptr, path_len: u64, mode: i32) -> i32
+@extern sa_dup2(oldfd: i32, newfd: i32, flags: i32) -> i32
+@extern sa_fchmod(fd: i32, mode: i32) -> i32
+@extern sa_fcntl(fd: i32, cmd: i32, arg: i64) -> i32
+@extern sa_fstat(fd: i32, &out: ptr) -> i32
+@extern sa_ioctl(fd: i64, request: i64, arg: i64) -> i64
+@extern sa_lstat(&path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_pipe(&out: ptr, flags: i32) -> i32
+@extern sa_stat(&path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_md5(&data: ptr, len: u64, &out: ptr) -> i64
+@extern sa_last_errno() -> i32
+@extern sa_fd_read(fd: i64, &buf: ptr, cap: u64) -> i64
+@extern sa_fd_write(fd: i64, &buf: ptr, len: u64) -> i64
+@extern sa_fd_close(fd: i64) -> i64
+@extern sa_fs_file_seek(file: u64, whence: u32, offset: i64) -> i32
+@extern sa_fs_symlink(&target_path: ptr, target_len: u64, &link_path: ptr, link_len: u64) -> i64
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 256
+    slot = stack_alloc 64
+    bo = ptr_add buf, 0
+    so = ptr_add slot, 0
+    r = call @sa_fs_create_dir_mode(&D, 4, 493)
+    ok1 = eq r, 0
+    r = call @sa_fs_create_dir_mode(&D, 4, 493)
+    ok2 = sgt r, 0
+    en = call @sa_last_errno()
+    ok3 = eq en, 17
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&F, 10, 7, 420, 0, &so)
+    ok4 = eq r, 0
+    h = load slot+0 as u64
+    ok5 = sgt h, 999999
+    fd = sub h, 1000000
+    nw = call @sa_fd_write(fd, &DATA, 5)
+    ok6 = eq nw, 5
+    store slot+0, 0 as u64
+    fdi = trunc fd as i32
+    r = call @sa_std_fd_dup_raw(fdi, &so)
+    ok7 = eq r, 0
+    h2 = load slot+0 as u64
+    fd2 = sub h2, 1000000
+    ok8 = sgt fd2, 2
+    fd2i = trunc fd2 as i32
+    fc = call @sa_fcntl(fd2i, 2, 1)
+    ok9 = eq fc, 0
+    fc = call @sa_fcntl(fd2i, 1, 0)
+    ok10 = eq fc, 1
+    sk = call @sa_fs_file_seek(fd, 0, 0)
+    ok11 = eq sk, 0
+    nr = call @sa_fd_read(fd2, &bo, 16)
+    ok12 = eq nr, 5
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok13 = eq w0, 104
+    sr = call @sa_stat(&F, 10, &bo)
+    ok14 = eq sr, 0
+    mode = load buf+24 as i32
+    mt = and mode, 61440
+    ok15 = eq mt, 32768
+    sz = load buf+48 as u64
+    ok16 = eq sz, 5
+    nl = load buf+16 as u64
+    ok17 = sgt nl, 0
+    sr = call @sa_lstat(&F, 10, &bo)
+    ok18 = eq sr, 0
+    sr = call @sa_fstat(fdi, &bo)
+    ok19 = eq sr, 0
+    sz = load buf+48 as u64
+    ok20 = eq sz, 5
+    r = call @sa_std_fs_exists(&F, 10)
+    ok21 = eq r, 0
+    r = call @sa_std_fs_exists(&MISS, 13)
+    ok22 = sgt r, 0
+    ac = call @sa_access(&F, 10, 6)
+    ok23 = eq ac, 0
+    ac = call @sa_access(&MISS, 13, 0)
+    ok24 = eq ac, -2
+    en = call @sa_last_errno()
+    ok25 = eq en, 2
+    r = call @sa_std_fs_exists(&F, 10)
+    en = call @sa_last_errno()
+    ok26 = eq en, 2
+    cm = call @sa_chmod(&F, 10, 384)
+    ok27 = eq cm, 0
+    sr = call @sa_stat(&F, 10, &bo)
+    mode = load buf+24 as i32
+    pm = and mode, 511
+    ok28 = eq pm, 384
+    cm = call @sa_fchmod(fdi, 420)
+    ok29 = eq cm, 0
+    r = call @sa_fs_set_times_ms(&F, 10, 1000000, 2000000)
+    ok30 = eq r, 0
+    sr = call @sa_stat(&F, 10, &bo)
+    mts = load buf+88 as u64
+    ok31 = eq mts, 2000
+    r = call @sa_fs_symlink(&TGT, 5, &L, 9)
+    ok32 = eq r, 0
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_read_link(&L, 9, &so)
+    ok33 = eq r, 0
+    desc = load slot+0 as u64
+    dl = load desc+0 as u64
+    ok34 = eq dl, 5
+    b0 = load desc+16 as u8
+    w0 = zext b0 as u64
+    ok35 = eq w0, 97
+    sr = call @sa_lstat(&L, 9, &bo)
+    ok36 = eq sr, 0
+    mode = load buf+24 as i32
+    mt = and mode, 61440
+    ok37 = eq mt, 40960
+    sr = call @sa_stat(&L, 9, &bo)
+    sz = load buf+48 as u64
+    ok38 = eq sz, 5
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_canonicalize(&L, 9, &so)
+    ok39 = eq r, 0
+    desc = load slot+0 as u64
+    dl = load desc+0 as u64
+    ok40 = sgt dl, 5
+    lp = add desc, dl
+    lp = add lp, 15
+    b0 = load lp+0 as u8
+    w0 = zext b0 as u64
+    ok41 = eq w0, 116
+    r = call @sa_std_fs_canonicalize(&MISS, 13, &so)
+    ok42 = sgt r, 0
+    en = call @sa_last_errno()
+    ok43 = eq en, 2
+    r = call @sa_std_fs_read_link(&F, 10, &so)
+    ok44 = sgt r, 0
+    en = call @sa_last_errno()
+    ok45 = eq en, 22
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_read_dir_entries(&D, 4, 10, &so)
+    ok46 = eq r, 0
+    ent = load slot+0 as u64
+    cnt = call @sa_fs_dir_entries_len(ent)
+    ok47 = eq cnt, 2
+    s8 = ptr_add slot, 8
+    s16 = ptr_add slot, 16
+    s24 = ptr_add slot, 24
+    r = call @sa_fs_dir_entries_entry(ent, 0, &s8, &s16, &s24)
+    ok48 = eq r, 0
+    nl2 = load slot+16 as u64
+    ok49 = sgt nl2, 0
+    kind = load slot+24 as u64
+    ok50 = sgt kind, 0
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&L, 9, 1, 420, 0, &so)
+    ok51 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    nr = call @sa_fd_read(fd3, &bo, 16)
+    ok52 = eq nr, 5
+    cl = call @sa_fd_close(fd3)
+    ok53 = eq cl, 0
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&D, 4, 1, 420, 65536, &so)
+    ok54 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    nr = call @sa_fd_read(fd3, &bo, 16)
+    ok55 = eq nr, -1
+    en = call @sa_last_errno()
+    ok56 = eq en, 21
+    fd3i = trunc fd3 as i32
+    sr = call @sa_fstat(fd3i, &bo)
+    ok57 = eq sr, 0
+    mode = load buf+24 as i32
+    mt = and mode, 61440
+    ok58 = eq mt, 16384
+    cl = call @sa_fd_close(fd3)
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&F, 10, 0, 420, 2097152, &so)
+    ok59 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    nr = call @sa_fd_read(fd3, &bo, 16)
+    ok60 = eq nr, -1
+    en = call @sa_last_errno()
+    ok61 = eq en, 9
+    fd3i = trunc fd3 as i32
+    sr = call @sa_fstat(fd3i, &bo)
+    ok62 = eq sr, 0
+    cl = call @sa_fd_close(fd3)
+    r = call @sa_std_fs_open_options(&MISS, 13, 0, 420, 2097152, &so)
+    ok63 = sgt r, 0
+    en = call @sa_last_errno()
+    ok64 = eq en, 2
+    r = call @sa_std_fs_open_options(&F, 10, 7, 420, 192, &so)
+    ok65 = sgt r, 0
+    en = call @sa_last_errno()
+    ok66 = eq en, 17
+    r = call @sa_std_fs_open_options(&F, 10, 1, 420, 2048, &so)
+    ok67 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    cl = call @sa_fd_close(fd3)
+    r = call @sa_std_fs_open_options(&F, 10, 1, 420, 1073741824, &so)
+    ok68 = sgt r, 0
+    en = call @sa_last_errno()
+    ok69 = eq en, 22
+    pr = call @sa_pipe(&so, 524288)
+    ok70 = eq pr, 0
+    rfdi = load slot+0 as i32
+    wfdi = load slot+4 as i32
+    rfd = zext rfdi as u64
+    wfd = zext wfdi as u64
+    fc = call @sa_fcntl(rfdi, 1, 0)
+    ok71 = eq fc, 1
+    nw = call @sa_fd_write(wfd, &DATA, 5)
+    ok72 = eq nw, 5
+    store slot+8, 0 as u64
+    io = call @sa_ioctl(rfd, 21531, s8)
+    ok73 = eq io, 0
+    avail = load slot+8 as i32
+    ok74 = eq avail, 5
+    nr = call @sa_fd_read(rfd, &bo, 16)
+    ok75 = eq nr, 5
+    nw = call @sa_fd_write(rfd, &DATA, 5)
+    ok76 = eq nw, -1
+    en = call @sa_last_errno()
+    ok77 = eq en, 9
+    nr = call @sa_fd_read(wfd, &bo, 16)
+    ok78 = eq nr, -1
+    cl = call @sa_fd_close(wfd)
+    ok79 = eq cl, 0
+    nr = call @sa_fd_read(rfd, &bo, 16)
+    ok80 = eq nr, 0
+    cl = call @sa_fd_close(rfd)
+    pr = call @sa_pipe(&so, 0)
+    ok81 = eq pr, 0
+    rfdi = load slot+0 as i32
+    wfdi = load slot+4 as i32
+    rfd = zext rfdi as u64
+    wfd = zext wfdi as u64
+    cl = call @sa_fd_close(rfd)
+    nw = call @sa_fd_write(wfd, &DATA, 5)
+    ok82 = eq nw, -1
+    en = call @sa_last_errno()
+    ok83 = eq en, 32
+    cl = call @sa_fd_close(wfd)
+    d2 = call @sa_dup2(fdi, 40, 0)
+    ok84 = eq d2, 40
+    sk = call @sa_fs_file_seek(fd, 0, 0)
+    nr = call @sa_fd_read(40, &bo, 16)
+    ok85 = eq nr, 5
+    d2 = call @sa_dup2(9999, 41, 0)
+    ok86 = eq d2, -9
+    d2 = call @sa_dup2(9999, 9999, 0)
+    ok87 = eq d2, 9999
+    d2 = call @sa_dup2(9999, 9999, 524288)
+    ok88 = eq d2, -9
+    cl = call @sa_fd_close(40)
+    fc = call @sa_fcntl(fdi, 1030, 50)
+    ok89 = sgt fc, 49
+    fci = add fc, 0
+    fc2 = call @sa_fcntl(fci, 1, 0)
+    ok90 = eq fc2, 1
+    fcw = zext fci as u64
+    cl = call @sa_fd_close(fcw)
+    io = call @sa_ioctl(fd, 21505, s8)
+    ok91 = eq io, -25
+    io = call @sa_ioctl(9999, 21531, s8)
+    ok92 = eq io, -9
+    io = call @sa_ioctl(fd, 12345, 0)
+    ok93 = eq io, -22
+    store slot+8, 9 as u64
+    r = call @sa_std_fd_is_terminal(h, &s8)
+    ok94 = eq r, 0
+    tv = load slot+8 as u64
+    ok95 = eq tv, 0
+    store buf+16, 171 as u8
+    b16 = ptr_add buf, 16
+    r = call @sa_md5(&ABC, 3, &bo)
+    ok96 = eq r, 0
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok97 = eq w0, 144
+    b0 = load buf+15 as u8
+    w0 = zext b0 as u64
+    ok98 = eq w0, 114
+    b0 = load buf+16 as u8
+    w0 = zext b0 as u64
+    ok99 = eq w0, 171
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&G, 10, 7, 420, 0, &so)
+    ok100 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    cl = call @sa_fd_close(fd3)
+    r = call @sa_std_fs_remove(&G, 10)
+    ok101 = eq r, 0
+    r = call @sa_std_fs_exists(&G, 10)
+    ok102 = sgt r, 0
+    r = call @sa_std_fs_remove(&D, 4)
+    ok103 = sgt r, 0
+    en = call @sa_last_errno()
+    ok104 = eq en, 21
+    r = call @sa_std_fs_remove(&MISS, 13)
+    ok105 = sgt r, 0
+    en = call @sa_last_errno()
+    ok106 = eq en, 2
+    sr = call @sa_stat(&MISS, 13, &bo)
+    ok107 = eq sr, -2
+    cm = call @sa_chmod(&MISS, 13, 420)
+    ok108 = eq cm, -2
+    cl = call @sa_fd_close(fd2)
+    ok109 = eq cl, 0
+    cl = call @sa_fd_close(fd)
+    ok110 = eq cl, 0
+    nr = call @sa_fd_read(fd, &bo, 16)
+    ok111 = eq nr, -1
+    en = call @sa_last_errno()
+    ok112 = eq en, 9
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    sum = add sum, ok9
+    sum = add sum, ok10
+    sum = add sum, ok11
+    sum = add sum, ok12
+    sum = add sum, ok13
+    sum = add sum, ok14
+    sum = add sum, ok15
+    sum = add sum, ok16
+    sum = add sum, ok17
+    sum = add sum, ok18
+    sum = add sum, ok19
+    sum = add sum, ok20
+    sum = add sum, ok21
+    sum = add sum, ok22
+    sum = add sum, ok23
+    sum = add sum, ok24
+    sum = add sum, ok25
+    sum = add sum, ok26
+    sum = add sum, ok27
+    sum = add sum, ok28
+    sum = add sum, ok29
+    sum = add sum, ok30
+    sum = add sum, ok31
+    sum = add sum, ok32
+    sum = add sum, ok33
+    sum = add sum, ok34
+    sum = add sum, ok35
+    sum = add sum, ok36
+    sum = add sum, ok37
+    sum = add sum, ok38
+    sum = add sum, ok39
+    sum = add sum, ok40
+    sum = add sum, ok41
+    sum = add sum, ok42
+    sum = add sum, ok43
+    sum = add sum, ok44
+    sum = add sum, ok45
+    sum = add sum, ok46
+    sum = add sum, ok47
+    sum = add sum, ok48
+    sum = add sum, ok49
+    sum = add sum, ok50
+    sum = add sum, ok51
+    sum = add sum, ok52
+    sum = add sum, ok53
+    sum = add sum, ok54
+    sum = add sum, ok55
+    sum = add sum, ok56
+    sum = add sum, ok57
+    sum = add sum, ok58
+    sum = add sum, ok59
+    sum = add sum, ok60
+    sum = add sum, ok61
+    sum = add sum, ok62
+    sum = add sum, ok63
+    sum = add sum, ok64
+    sum = add sum, ok65
+    sum = add sum, ok66
+    sum = add sum, ok67
+    sum = add sum, ok68
+    sum = add sum, ok69
+    sum = add sum, ok70
+    sum = add sum, ok71
+    sum = add sum, ok72
+    sum = add sum, ok73
+    sum = add sum, ok74
+    sum = add sum, ok75
+    sum = add sum, ok76
+    sum = add sum, ok77
+    sum = add sum, ok78
+    sum = add sum, ok79
+    sum = add sum, ok80
+    sum = add sum, ok81
+    sum = add sum, ok82
+    sum = add sum, ok83
+    sum = add sum, ok84
+    sum = add sum, ok85
+    sum = add sum, ok86
+    sum = add sum, ok87
+    sum = add sum, ok88
+    sum = add sum, ok89
+    sum = add sum, ok90
+    sum = add sum, ok91
+    sum = add sum, ok92
+    sum = add sum, ok93
+    sum = add sum, ok94
+    sum = add sum, ok95
+    sum = add sum, ok96
+    sum = add sum, ok97
+    sum = add sum, ok98
+    sum = add sum, ok99
+    sum = add sum, ok100
+    sum = add sum, ok101
+    sum = add sum, ok102
+    sum = add sum, ok103
+    sum = add sum, ok104
+    sum = add sum, ok105
+    sum = add sum, ok106
+    sum = add sum, ok107
+    sum = add sum, ok108
+    sum = add sum, ok109
+    sum = add sum, ok110
+    sum = add sum, ok111
+    sum = add sum, ok112
+    ok = eq sum, 112
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    rsum = trunc sum as i32
+    return rsum
+|} in
+  check_glue "fsx86 komodo fs extern web"
+    fsx86_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'fsx86'});"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+Object.keys(api.webFsFiles()).sort().join('|'))")
+    "42,proj/a.txt|proj/link";
+  check_glue "fsx86 komodo fs extern node"
+    fsx86_src
+    ("import {mkdtempSync,readdirSync} from 'node:fs';"
+     ^ "import {tmpdir} from 'node:os';"
+     ^ "import {join} from 'node:path';"
+     ^ "const root=mkdtempSync(join(tmpdir(),"
+     ^ "'sa-wasm-fsx86-'));"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{fsRoot:root});"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+readdirSync(join(root,'proj')).sort().join('|'))")
+    "42,a.txt|link";
+  check_glue "fsx86 ungranted cap_fs loud"
+    fsx86_src
+    (shim_js
+     ^ "try{await instantiateSaWasm(bytes,{},[],"
+     ^ "{localStorage:shim,fsRoot:'fsx86u'});"
+     ^ "console.log('no-throw')}"
+     ^ "catch(e){console.log(e.message.includes("
+     ^ "'capability not granted: cap_fs'))}")
+    "true";
+  let g_md5 = glue_of {|
+@const ABC = utf8:"abc"
+@extern sa_md5(&data: ptr, len: u64, &out: ptr) -> i64
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 16
+    bo = ptr_add buf, 0
+    r = call @sa_md5(&ABC, 3, &bo)
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok = eq w0, 144
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|} in
+  report "glue slim md5-only no fs segment"
+    (glue_has g_md5 "function saMd5"
+     && glue_has g_md5 "sa_md5:"
+     && not (glue_has g_md5 "komodoFs")
+     && not (glue_has g_md5 "authOverlay")
+     && not (glue_has g_md5 "saSha256")
+     && String.length g_md5 < 14000)
+    (Printf.sprintf "md5 glue %d bytes"
+       (String.length g_md5));
+  (* runtime-mem slim: sa_mem_free/realloc free-list reuse.
+     byteLength is the server metric: churn must not grow
+     linear memory once a block is freed. *)
+  check_glue "mem free reuse zeroed split"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 1048576)
+    store p+0, 99 as u64
+    call @sa_mem_free(p)
+    q = call @realloc(0, 524288)
+    same = eq q, p
+    z = load q+0 as u64
+    okz = eq z, 0
+    r = call @realloc(0, 262144)
+    store r+0, 5 as u64
+    v = load r+0 as u64
+    okv = eq v, 5
+    total = add same, okz
+    total = add total, okv
+    ok = eq total, 3
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 1.0625";
+  check_glue "mem churn byteLength bounded"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 1048576)
+    store p+0, 7 as u64
+    n = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    q = call @realloc(0, 1048576)
+    store q+0, n as u64
+    call @sa_mem_free(q)
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    v = load p+0 as u64
+    r = trunc v as i32
+    return r
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "7 2.0625";
+  check_glue "mem realloc inplace move doublefree"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 4096)
+    store p+0, 11 as u64
+    q = call @realloc(p, 1024)
+    same = eq q, p
+    v = load q+0 as u64
+    okv = eq v, 11
+    big = call @realloc(q, 1048576)
+    moved = ne big, q
+    w = load big+0 as u64
+    okw = eq w, 11
+    t = load big+1048568 as u64
+    okt = eq t, 0
+    call @sa_mem_free(big)
+    call @sa_mem_free(big)
+    a = call @realloc(0, 1048576)
+    b = call @realloc(0, 1048576)
+    diff = ne a, b
+    total = add same, okv
+    total = add total, moved
+    total = add total, okw
+    total = add total, okt
+    total = add total, diff
+    ok = eq total, 6
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  (* runtime-mem slim 2: SA alloc/release reuse.  Boundary is
+     Release_prov (shared ASM/interp): single-def heap Alloc
+     roots + home-slot loads, multi-release alias groups
+     pruned; stack/arena/borrow/assign/call-result release
+     stays a no-op.  Churn must not grow byteLength. *)
+  check_glue "mem alloc release churn bounded"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 1048576
+    store p+0, 7 as u64
+    n = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    q = alloc 1048576
+    store q+0, n as u64
+    !q
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    v = load p+0 as u64
+    r = trunc v as i32
+    return r
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "7 2.0625";
+  check_glue "mem alloc release reuse zeroed homeslot"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 8
+    store p+0, 99 as u64
+    !p
+    q = alloc 8
+    same1 = eq q, p
+    z1 = load q+0 as u64
+    okz1 = eq z1, 0
+    buf = alloc 65536
+    store buf+0, 5 as u64
+    home = alloc 24
+    store home+0, buf as ptr
+    old = load home+0 as ptr
+    !old
+    r = alloc 65536
+    same2 = eq r, buf
+    z2 = load r+0 as u64
+    okz2 = eq z2, 0
+    total = add same1, okz1
+    total = add total, same2
+    total = add total, okz2
+    ok = eq total, 4
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  check_glue "mem release nonroot noop"
+    {|
+@mk() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 13 as u64
+    return p
+@main() -> i32:
+L_ENTRY:
+    s = stack_alloc 64
+    store s+0, 11 as u64
+    !s
+    a = alloc 64
+    store a+0, 3 as u64
+    vs = load s+0 as u64
+    oks = eq vs, 11
+    d = alloc 4096
+    store d+0, 7 as u64
+    !d
+    !d
+    b = alloc 4096
+    store b+0, 9 as u64
+    vd = load d+0 as u64
+    okd = eq vd, 7
+    c = call @mk()
+    !c
+    e = alloc 4096
+    store e+0, 4 as u64
+    vc = load c+0 as u64
+    okc = eq vc, 13
+    total = add oks, okd
+    total = add total, okc
+    ok = eq total, 3
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  (* runtime-mem slim 3: free-list size classes.  A small
+     request must take the exact-class bucket, not split a
+     large block that happens to head the list; the large
+     block then still serves a large request without
+     growing byteLength.  Double-free stays rejected in
+     the small buckets too. *)
+  check_glue "mem sizeclass exact bucket preserves large"
+    {|
+@main() -> i32:
+L_ENTRY:
+    big = alloc 1048576
+    store big+0, 7 as u64
+    guard = alloc 4096
+    store guard+0, 5 as u64
+    small = alloc 4096
+    store small+0, 9 as u64
+    !small
+    !big
+    a = alloc 4096
+    samea = eq a, small
+    b = alloc 1048576
+    sameb = eq b, big
+    total = add samea, sameb
+    ok = eq total, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 1.0625";
+  check_glue "mem sizeclass doublefree small rejected"
+    {|
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 11 as u64
+    call @sa_mem_free(p)
+    call @sa_mem_free(p)
+    a = alloc 4096
+    samea = eq a, p
+    b = alloc 4096
+    diff = ne a, b
+    total = add samea, diff
+    ok = eq total, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  (* runtime-mem mmap lazy commit: a PROT_NONE reserve
+     advances the VA frontier without growing linear
+     memory; mprotect commits segments (grow to segment
+     end).  Boundary: linear memory is contiguous, so a
+     later allocation past an interior reserve grows over
+     it and byteLength then covers the reserve (RSS stays
+     page-lazy); only tail/prefix-commit shapes save
+     byteLength. *)
+  check_glue "mem mmap prot-none reserve lazy no grow"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    bad = slt p, 0
+    br bad -> L_NO, L_YES
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 0.0625";
+  check_glue "mem mprotect commit segments grow prefix"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern mprotect(addr: ptr, len: u64, prot: i32) -> i32
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    c1 = call @mprotect(p, 8388608, 3)
+    store p+0, 11 as u64
+    hi = add p, 8388600
+    store hi+0, 22 as u64
+    mid = add p, 8388608
+    c2 = call @mprotect(mid, 8388608, 3)
+    store mid+0, 33 as u64
+    v1 = load p+0 as u64
+    v2 = load hi+0 as u64
+    v3 = load mid+0 as u64
+    sum = add v1, v2
+    sum = add sum, v3
+    sum = add sum, c1
+    sum = add sum, c2
+    ok = eq sum, 66
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 16.0625";
+  check_glue "mem mmap interior reserve covered by later alloc"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    q = alloc 4096
+    store q+0, 7 as u64
+    v = load q+0 as u64
+    !q
+    ok = eq v, 7
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 64.0625";
+  (* names/glue-stream: glue accepts a compiled Module,
+     a Response (instantiateStreaming), a ReadableStream
+     and a Blob without the caller retaining the whole
+     wasm Buffer; bytes entry stays compatible.  The
+     compiled module is exposed for instance reuse. *)
+  check_glue "glue module streaming source forms"
+    {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|}
+    ("const g=await import('./glue.mjs');"
+     ^ "const mod=await g.compileSaWasmModule(bytes);"
+     ^ "const a=await instantiateSaWasm(mod,{},[],{});"
+     ^ "const resp=new Response(bytes,{headers:"
+     ^ "{'Content-Type':'application/wasm'}});"
+     ^ "const b=await instantiateSaWasm(resp,{},[],{});"
+     ^ "const stream=new Response(bytes).body;"
+     ^ "const c=await instantiateSaWasm(stream,{},[],{});"
+     ^ "const blob=new Blob([bytes],"
+     ^ "{type:'application/wasm'});"
+     ^ "const d=await instantiateSaWasm(blob,{},[],{});"
+     ^ "const e=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "let bad='none';"
+     ^ "try{await instantiateSaWasm(42,{},[],{})}"
+     ^ "catch(err){bad=err.message.includes('source')?'loud':err.message}"
+     ^ "console.log([a,b,c,d,e].map(x=>"
+     ^ "x.instance.exports.main()).join(',')+','"
+     ^ "+(a.module===mod)+','"
+     ^ "+(b.module instanceof WebAssembly.Module)+','+bad)")
+    "42,42,42,42,42,true,true,loud";
+  (* MIME fallback: a Response served as octet-stream
+     (static server without application/wasm) must not
+     die in compileStreaming/instantiateStreaming;
+     glue falls back to arrayBuffer bytes on both
+     compile and instantiate paths. *)
+  check_glue "glue octet-stream response mime fallback"
+    {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|}
+    ("const g=await import('./glue.mjs');"
+     ^ "const ct={headers:{'Content-Type':"
+     ^ "'application/octet-stream'}};"
+     ^ "const mod=await g.compileSaWasmModule("
+     ^ "new Response(bytes,ct));"
+     ^ "const a=await instantiateSaWasm(mod,{},[],{});"
+     ^ "const b=await instantiateSaWasm("
+     ^ "new Response(bytes,ct),{},[],{});"
+     ^ "const c=await instantiateSaWasm("
+     ^ "new Response(bytes),{},[],{});"
+     ^ "console.log([a,b,c].map(x=>"
+     ^ "x.instance.exports.main()).join(','))")
+    "42,42,42";
+  check_glue "glue module reuse two instances"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 8
+    v = load p+0 as u64
+    n = add v, 1
+    store p+0, n as u64
+    r = add n, 41
+    return r
+|}
+    ("const mod=await WebAssembly.compile(bytes);"
+     ^ "const a=await instantiateSaWasm(mod,{},[],{});"
+     ^ "const b=await instantiateSaWasm(mod,{},[],{});"
+     ^ "new Uint8Array(a.instance.exports.memory.buffer)[2048]=7;"
+     ^ "console.log(a.instance.exports.main()+','"
+     ^ "+new Uint8Array(a.instance.exports.memory.buffer)[2048]+','"
+     ^ "+new Uint8Array(b.instance.exports.memory.buffer)[2048]+','"
+     ^ "+b.instance.exports.main())")
+    "42,7,0,42";
+  (* name section strip: default keeps names for traces,
+     SA_WASM_NAMES=0 strips, stripped module still
+     instantiates and runs identically, unknown env
+     value fails loudly instead of silently keeping. *)
+  let names_src = {|
+@helper() -> i32:
+L_ENTRY:
+    return 42
+@main() -> i32:
+L_ENTRY:
+    r = call @helper()
+    return r
+|} in
+  Unix.putenv "SA_WASM_NAMES" "1";
+  let named_ns =
+    Emit_wasm.emit_wasm (Flattener.parse_string names_src) in
+  Unix.putenv "SA_WASM_NAMES" "0";
+  let stripped_ns =
+    Emit_wasm.emit_wasm (Flattener.parse_string names_src) in
+  Unix.putenv "SA_WASM_NAMES" "bogus";
+  let bogus_ns =
+    try
+      ignore (Emit_wasm.emit_wasm
+                (Flattener.parse_string names_src));
+      "emitted"
+    with Emit_wasm.Emit_error _ -> "loud" in
+  Unix.putenv "SA_WASM_NAMES" "1";
+  let ns_status, ns_out =
+    run_node stripped_ns "console.log(e.main())" in
+  report "names strip runs identical invalid loud"
+    (contains named_ns "helper"
+     && not (contains stripped_ns "helper")
+     && String.length named_ns > String.length stripped_ns
+     && ns_status = Unix.WEXITED 0 && ns_out = "42"
+     && bogus_ns = "loud")
+    (Printf.sprintf "named=%d stripped=%d out=%S bogus=%s"
+       (String.length named_ns)
+       (String.length stripped_ns) ns_out bogus_ns);
+  (* glue free-list: host-side allocations (descriptor /
+     allocBytes / makeClosure) take the same free list as
+     sa_mem_free / alloc-release, so host churn does not
+     grow byteLength.  sa_env_buffer_free returns the
+     descriptor block to the pool (double-free rejected
+     by the give header mark). *)
+  check_glue "glue host descriptor churn bounded"
+    {|
+@const KEY = utf8:"V"
+@extern sa_env_get(&key: ptr, klen: u64) -> ptr
+@extern sa_env_buffer_len(buf: ptr) -> u64
+@extern sa_env_buffer_free(buf: ptr) -> i32
+@main() -> i32:
+L_ENTRY:
+    n = add 0, 0
+    ok = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    buf = call @sa_env_get(&KEY, 1)
+    len = call @sa_env_buffer_len(buf)
+    good = eq len, 1048576
+    ok = add ok, good
+    st = call @sa_env_buffer_free(buf)
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    all = eq ok, 64
+    br all -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{env:{V:'x'.repeat(1048576)}});"
+     ^ "console.log(api.instance.exports.main()+' '"
+     ^ "+(api.instance.exports.memory.buffer.byteLength/1048576))")
+    "42 1.0625";
+  check_glue "glue memAlloc takes program freed doublefree"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 65536
+    store p+0, 99 as u64
+    !p
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const p=api.instance.exports.main();"
+     ^ "const q=api.memAlloc(65536);"
+     ^ "const same=q===p;"
+     ^ "const z=new DataView(api.instance.exports.memory.buffer)"
+     ^ ".getBigUint64(Number(q),true);"
+     ^ "api.memFree(q);api.memFree(q);"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "console.log((same&&z===0n&&a===q&&b!==a)?42:0)")
+    "42";
+  check_glue "glue makeClosure reuses freed block"
+    {|
+@export addcap(&self: ptr) -> i64:
+L_ENTRY:
+    n = load self+8 as i64
+    a = load self+16 as i64
+    b = load self+24 as i64
+    s = add a, b
+    t = add s, n
+    return t
+@export apply(f: ptr) -> i64:
+L_ENTRY:
+    v = call_indirect f(&f)
+    return v
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 7 as u64
+    !p
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const p=api.instance.exports.main();"
+     ^ "const c=api.makeClosure('addcap',[40n,0n]);"
+     ^ "const r=api.instance.exports.apply(c);"
+     ^ "console.log((c===p&&r===42n)?42:0)")
+    "42";
+  (* arenaRestore stale-node debt: a free-list node freed
+     above the checkpoint must not survive the rewind --
+     bump reallocation would alias the stale block.  A
+     node entirely below the restore point stays reusable. *)
+  check_glue "arena restore drops stale free node keeps below"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const x=api.memAlloc(64);api.memFree(x);"
+     ^ "const guard=api.memAlloc(128);"
+     ^ "const cp=api.arenaCheckpoint();"
+     ^ "const a=api.memAlloc(65536);api.memFree(a);"
+     ^ "api.arenaRestore(cp);"
+     ^ "const b=api.memAlloc(65536);"
+     ^ "const c=api.memAlloc(65536);"
+     ^ "const y=api.memAlloc(64);"
+     ^ "console.log((b!==c&&y===x)?42:0)")
+    "42";
+  check_glue "arena restore drops stale munmap node"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map1m() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 1048576, 3, 34, -1, 0)
+    return p
+@export unmap1m(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 1048576)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const cp=api.arenaCheckpoint();"
+     ^ "const p=api.instance.exports.map1m();"
+     ^ "api.instance.exports.unmap1m(p);"
+     ^ "api.arenaRestore(cp);"
+     ^ "const a=api.memAlloc(1048576);"
+     ^ "const q=api.instance.exports.map1m();"
+     ^ "console.log((q>=a+1048576n)?42:0)")
+    "42";
+  check_glue "arena restore drops straddling free node"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);api.memFree(a);"
+     ^ "api.arenaRestore(Number(a)+32768);"
+     ^ "const b=api.memAlloc(65536);"
+     ^ "const c=api.memAlloc(65536);"
+     ^ "console.log((c>=b+65536n)?42:0)")
+    "42";
+  (* free-list adjacent coalescing: two physically adjacent
+     freed blocks must merge (reclaiming the interior header)
+     so a larger alloc reuses them instead of bumping. *)
+  check_glue "mem coalesce adjacent pair serves large"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "const c=api.memAlloc(131072);"
+     ^ "console.log((c===a)?42:0)")
+    "42";
+  check_glue "mem coalesce bridge three blocks"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(32768);const b=api.memAlloc(32768);"
+     ^ "const c=api.memAlloc(32768);"
+     ^ "api.memFree(a);api.memFree(c);api.memFree(b);"
+     ^ "const d=api.memAlloc(98304);"
+     ^ "console.log((d===a)?42:0)")
+    "42";
+  check_glue "mem coalesce doublefree merged rejected"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "const c=api.memAlloc(131072);const d=api.memAlloc(131072);"
+     ^ "console.log((c===a&&d!==a)?42:0)")
+    "42";
+  (* cross-pool coalescing: a munmap-pool node physically
+     adjacent to a free-list bucket block must merge across
+     pools, so a larger alloc (or mmap) reuses the combined
+     span instead of bumping.  mmap obj is followed directly
+     by the next bump header, so map-then-alloc are adjacent. *)
+  check_glue "mem crosspool munmap alloc merge serves large alloc"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.instance.exports.unmap64k(m);api.memFree(a);"
+     ^ "const c=api.memAlloc(131072);"
+     ^ "console.log((c===m+8n)?42:0)")
+    "42";
+  check_glue "mem crosspool alloc munmap merge serves large mmap"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@export map128k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 131072, 3, 34, -1, 0)
+    return p
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.instance.exports.unmap64k(m);"
+     ^ "const c=api.instance.exports.map128k();"
+     ^ "console.log((c===m)?42:0)")
+    "42";
+  check_glue "mem crosspool merged doublefree doubleunmap rejected"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.instance.exports.unmap64k(m);api.memFree(a);"
+     ^ "api.memFree(a);"
+     ^ "const u2=api.instance.exports.unmap64k(m);"
+     ^ "const c=api.memAlloc(131072);const d=api.memAlloc(131072);"
+     ^ "console.log((u2===-1&&c===m+8n&&d!==c)?42:0)")
+    "42";
   (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
      form -- depth 1 there targets a 0-operand construct,
      so instantiation itself CompileErrors in
@@ -7718,4 +11370,5 @@ L_ENTRY:
     "console.log(e.main().toString())" "42";
   Unix.putenv "SA_WASM_NO_STRUCTURED" "";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
+
   if !failed > 0 then exit 1
