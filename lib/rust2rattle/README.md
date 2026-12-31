@@ -245,6 +245,42 @@ dune build lib/rust2rattle/rust2rattle.exe
    赋值（output 转换通、编译未通）；`vec![(a, b)]`
    元组登记同类启发式缺口（machine 的
    `vec![(name, detected)]`）。
+   **批9B 墙面**：开区间 `for i in first..` 括号化
+   （audio/layered，打印器还原开尾）；切片包含区间
+   `v[lo..=hi]` 改 `v[lo..(hi) + 1]`（heightmap/
+   sunset，hi=MAX 本就越界）；`??` 双 try 空格化、
+   `expr?[i]`/`expr??[i]` 括号化 try 表达式
+   （proof/json、envmap）；`let edge @ [a, b] = e;`
+   拆两 let（layered，Copy 数组精确，非 Copy 会
+   move 而非引用绑定——登记残差）、match 臂
+   `c @ ('"' | '\\' | '/')` 改 binder + 等值 guard
+   （json，char 字面量仍走既有 char→u32 残差）；
+   闭包 `&&T` 参数类型占位回收（contact/sunset）、
+   `&[x, y]: &[Vec4; 2]` 闭包参数（closure 参数表
+   识别此前被类型内 `;` 误杀，portable simd）；
+   嵌套 struct/enum/impl 提升（sea Wave、film
+   Leave + impl Drop，stub 声明供 parser、合成
+   AtomicUsize 去重、手工 Drop 不补 derive）；
+   数组模式参数 `[a, b]: [usize; 2]` 的 fn 体此前
+   被 hoist 段分类误判为普通块（cloth springs 嵌套
+   fn 不提升的真根因）；`&'static [(f32, f32); N]`
+   返回类型占位回收（material/tables）；fn 生命周期
+   泛型 `fn row<'b>` 从 cleaned 剥离、verbatim 重发
+   （film：parser 把同名参数比较 `row < self.rows`
+   误读为泛型应用）；const 泛型花括号实参
+   `Batch<{ Frame::OCT }>` 占位回收（snow_shore）；
+   const 块语句 `const { assert!(..) };` 去尾分号
+   （math）；导入泛型 fn 的 turbofish 调用
+   `from_fn::<f32, 3, _>(..)` stub 声明（leaf）；
+   fn 内浮点 const `1.0 / (1 << 27) as f32` 改 let
+   （clouds，纯表达式等值）；模块 const 块 while+
+   浮点算术按错误行定位包围 const 并 verbatim
+   重试（shishi STATIONS）；闭包 `&mut _` 推断位
+   占位（sunset）；unit 变体/Ordering/ErrorKind
+   裸路径打印（此前印 `Ordering::Release()`）；
+   元组访问登记排除浮点字面量 `9.0` 误登记；
+   带生命周期元组结构体 verbatim 重发（Leave/
+   OnTable 字段生命周期 AST 丢失）。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。

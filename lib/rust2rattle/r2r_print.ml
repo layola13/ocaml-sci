@@ -116,6 +116,23 @@ type registry = {
      knows the name is a function (turbofish calls),
      and the printer skips the stub *)
   hoisted_fn_names : (string, string) Hashtbl.t;
+  (* nested struct/enum declarations hoisted out of a
+     function body (batch 9B): the renamed declaration text
+     is prepended to the cleaned source as a stub so the
+     parser knows the type (struct literals, patterns);
+     the printer skips the stub and the recursively
+     converted declaration prints from macro_items *)
+  hoisted_type_stubs : string list ref;
+  (* renamed nested struct/enum names whose stub declaration
+     the printer skips (the recursive conversion of the
+     hoisted declaration has an empty list, so the real
+     declaration prints) *)
+  hoisted_type_names : string list ref;
+  (* verbatim tuple-struct declarations with lifetime
+     generics by name (batch 9B): the AST drops field
+     lifetimes ([struct Leave<'a>(&'a AtomicUsize);] prints
+     [&AtomicUsize], which Rattle rejects) *)
+  struct_verbatim : (string, string) Hashtbl.t;
   (* lines holding a tuple-pattern destructure: generated
      [__sla_destr]/[__sla_pat_bind] index expressions on
      these lines are tuple field accesses [.0]/[.1] in
@@ -195,6 +212,9 @@ let make_registry () =
     inline_mods = ref [];
     hoisted_fns = ref [];
     hoisted_fn_names = Hashtbl.create 8;
+    hoisted_type_stubs = ref [];
+    hoisted_type_names = ref [];
+    struct_verbatim = Hashtbl.create 8;
     tuple_destr_lines = Hashtbl.create 16;
     turbo_ctor_lines = Hashtbl.create 8;
     tuple_lit_lines = Hashtbl.create 16;
@@ -208,6 +228,12 @@ let make_registry () =
    carries binding names only, so the printer needs the decl
    to choose [Rect { w, h }] over [Rect(w, h)]. *)
 let variant_struct : (string * string, bool) Hashtbl.t =
+  Hashtbl.create 32
+
+(* unit variants of declared enums: [Kind::Spray] parses as
+   a zero-arg assoc call like an associated constant, and
+   must print as the bare path (batch 9B) *)
+let variant_unit : (string * string, unit) Hashtbl.t =
   Hashtbl.create 32
 
 (* struct-variant field names, for filling pattern fields
@@ -934,7 +960,15 @@ let rec expr_str ind prec (e : expr) : string =
                 || c = '_')
              fname
       in
-      if is_const_name then tname ^ "::" ^ fname
+      let is_unit_variant =
+        args = []
+        && String.length fname > 0
+        && fname.[0] >= 'A' && fname.[0] <= 'Z'
+        && (Hashtbl.mem variant_unit (tname, fname)
+            || tname = "Ordering" || tname = "ErrorKind")
+      in
+      if is_const_name || is_unit_variant then
+        tname ^ "::" ^ fname
       else
         Printf.sprintf "%s::%s(%s)" tname fname
           (String.concat ", " (List.map (expr_str ind 0) args))
@@ -1221,9 +1255,17 @@ and stmt_str ind (s : stmt) : string =
       pad ^ "while " ^ expr_str ind 0 cond ^ " " ^ block_str ind body
   | For (var, start, stop, body) ->
       (* AST For is the exclusive range form; the parser
-         desugars other iterables before this node *)
+         desugars other iterables before this node.  An
+         open-ended range ([for i in first..], batch 9B:
+         parenthesized by the pre-scan so the parser takes
+         it) carries the [__sla_range_end] marker as stop. *)
+      let stop_str =
+        match stop.edesc with
+        | Call ("__sla_range_end", []) -> ""
+        | _ -> expr_str ind 0 stop
+      in
       pad ^ "for " ^ restore_ident var ^ " in " ^ expr_str ind 0 start ^ ".."
-      ^ expr_str ind 0 stop ^ " " ^ block_str ind body
+      ^ stop_str ^ " " ^ block_str ind body
   | Break -> pad ^ "break;"
   | Continue -> pad ^ "continue;"
   | Defer _ ->
@@ -1383,6 +1425,27 @@ let decl_str reg (d : decl) : string option =
              && String.sub s.sname 0 10 = "__R2rConst")
          || (String.length s.sname > 11
              && String.sub s.sname 0 11 = "__R2rFnType")
+         || (String.length s.sname > 14
+             && String.sub s.sname 0 14 = "__R2rClosureTy")
+         || (String.length s.sname > 9
+             && String.sub s.sname 0 9 = "__R2rType")
+         || List.mem s.sname !(reg.hoisted_type_names)
+         (* parser-synthesized atomic slot struct (batch 9B):
+            when the source imports the real type, the
+            synthesized declaration collides with the use *)
+         || (List.mem s.sname
+               [ "AtomicUsize"; "AtomicU64"; "AtomicIsize";
+                 "AtomicI64"; "AtomicU32"; "AtomicI32";
+                 "AtomicBool" ]
+             && List.exists
+                  (fun u ->
+                     let m = String.length s.sname in
+                     let rec go j =
+                       j + m <= String.length u
+                       && (String.sub u j m = s.sname || go (j + 1))
+                     in
+                     go 0)
+                  !(reg.use_lines))
          || List.mem s.sname
               [ "__R2rUsize"; "__R2rIsize"; "__R2rInfer" ] ->
       (* pre-scan placeholder declaration for an impl-Trait
@@ -1393,6 +1456,12 @@ let decl_str reg (d : decl) : string option =
   | Struct s ->
       if s.sunion then
         unsupported s.sspan "union not supported in rust2rattle";
+      (match Hashtbl.find_opt reg.struct_verbatim s.sname with
+       | Some text ->
+           Some
+             (attrs_line reg 0 s.sspan.line
+              ^ derive_line reg s.sname ^ text ^ ";")
+       | None ->
       let generics =
         match Hashtbl.find_opt reg.type_generics s.sname with
         | Some g -> g
@@ -1453,7 +1522,11 @@ let decl_str reg (d : decl) : string option =
               s.sfields
           in
           Some
-            (head ^ " {\n" ^ String.concat "\n" fields ^ "\n}")
+            (head ^ " {\n" ^ String.concat "\n" fields ^ "\n}"))
+  | Enum e when List.mem e.ename !(reg.hoisted_type_names) ->
+      (* hoisted nested enum stub (batch 9B); the converted
+         declaration prints from macro_items *)
+      None
   | Enum e ->
       let variant_str (v : enum_variant) =
         (* explicit discriminants are semantic (repr(u8) enums
@@ -1851,12 +1924,16 @@ let print_program reg (prog : program) : string =
     prog.decls;
   Hashtbl.clear variant_struct;
   Hashtbl.clear variant_fields;
+  Hashtbl.clear variant_unit;
   List.iter
     (fun d ->
        match d with
        | Enum e ->
            List.iter
              (fun v ->
+                if v.vfields = [] then
+                  Hashtbl.replace variant_unit (e.ename, v.vname)
+                    ();
                 Hashtbl.replace variant_struct (e.ename, v.vname)
                   (v.vfields <> [] && not v.vtuple);
                 if v.vfields <> [] && not v.vtuple then
