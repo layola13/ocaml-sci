@@ -152,6 +152,13 @@ type registry = {
      sentinel literal near the parser limit and the
      printer restores the written expression *)
   array_len_expr : (int, string) Hashtbl.t;
+  (* verbatim let patterns by dummy binder name (batch
+     9A): a tuple pattern with a middle [..]
+     ([((at, lane), .., branch)], bvh:808) has an arity
+     the text does not carry, so the parser sees a dummy
+     binder and the printer re-emits the written pattern
+     (Rattle accepts middle [..], probed) *)
+  verbatim_let_patterns : (string, string) Hashtbl.t;
 }
 
 let make_registry () =
@@ -193,7 +200,8 @@ let make_registry () =
     tuple_lit_lines = Hashtbl.create 16;
     const_turbo = Hashtbl.create 16;
     closure_ret_lines = Hashtbl.create 8;
-    array_len_expr = Hashtbl.create 16 }
+    array_len_expr = Hashtbl.create 16;
+    verbatim_let_patterns = Hashtbl.create 8 }
 
 (* enum variant shapes from the program being printed:
    (enum, variant) -> is_struct_variant.  The AST pattern node
@@ -1154,9 +1162,25 @@ and let_ty_str (s : stmt) name ty =
        | Some t -> ": " ^ ty_str s.sspan t
        | None -> "")
 
+and verbatim_let_pattern name =
+  match !current_registry with
+  | Some reg -> Hashtbl.find_opt reg.verbatim_let_patterns name
+  | None -> None
+
 and stmt_str ind (s : stmt) : string =
   let pad = indent_str ind in
   match s.sdesc with
+  | Let (name, ty, init) | Let_const (name, ty, init)
+    when verbatim_let_pattern name <> None ->
+      (* dummy binder for a middle-[..] tuple pattern:
+         re-emit the written pattern (batch 9A) *)
+      let pat =
+        match verbatim_let_pattern name with
+        | Some p -> p
+        | None -> name
+      in
+      pad ^ "let " ^ pat ^ let_ty_str s name ty ^ " = "
+      ^ expr_str ind 0 init ^ ";"
   | Let (name, ty, init) ->
       (* AST Let = Rust [let mut] under rattle_compat;
          [__sla_uninit()] is the parser's uninitialized-let

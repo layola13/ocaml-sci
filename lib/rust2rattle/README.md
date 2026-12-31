@@ -212,6 +212,39 @@ dune build lib/rust2rattle/rust2rattle.exe
    路径 parser 本就收、不改；union 类型声明、
    无本地 binder 的裸调用（自由 fn 名 union）
    响亮拒。
+   **路径形 impl Trait（批9A）**：`impl fmt::Display`
+   参数/返回占位类型回收 + `+ Drop` 重发
+   （main:213/proof:935；无 Drop 时 Rattle 拒丢弃
+   该参数，实测）。
+   **feature 检测垫片（批9A）**：`std::arch::
+   is_x86_feature_detected!`/`is_aarch64_feature_
+   detected!`（含 check! 式 macro_rules 体内
+   `std::arch::$detected!`，machine:197）——Rattle
+   std 无 arch 模块/此宏（实测），注入 macro_rules
+   展开到运行时垫片读 `/proc/cpuinfo` flags
+   （Linux 口径，flags 已被 OS 掩码；未知 feature
+   名响亮 panic）。文件自带同名 macro 时不注入。
+   **break 值臂/if-let 误改（批9A）**：match 臂
+   `Ok(file) => break (temp, file),`（output:109）
+   包块改语句形（`return 值,`/裸 break 本就通）；
+   元组字面量登记补 `break (a, b)`/`=> (a, b)`
+   前置形。let 模式改写此前误吃 `if let`/`while
+   let`（丢条件 + `.unwrap()` 拼到后续语句，
+   mesh:377 的真根因），现按前置词跳过，if-let
+   元组尾 `..` 走既有 `, _)` 提取路。
+   **推断切片元素（批9A）**：`&mut [_]`/`&[_]`/
+   `<[_]>`/`[_; N]` 的 `_` 占位回收（render:1409）；
+   `[_] =>` 一元数组模式不碰。
+   **元组模式中段 `..`（批9A）**：`for ((at, lane),
+   .., branch)`/`let (a, .., z)`（bvh:808）arity
+   不在文本内，parser 见 dummy binder、打印器
+   verbatim 重发原模式（Rattle 收中段 `..`，实测）；
+   match 臂/if-let/闭包中段 `..` 仍响亮拒。
+   组装阶段残差：loop 元组 break 值的 parser
+   脱糖把 loop 值槽初始化为 `0`，Rattle 拒元组
+   赋值（output 转换通、编译未通）；`vec![(a, b)]`
+   元组登记同类启发式缺口（machine 的
+   `vec![(name, detected)]`）。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -281,7 +314,14 @@ derive 登记 + type alias + const。批2：20 cfg 求值/属性
 嵌套 fn/static 提升/const 块/match 模式残余。批8B：40
 fn 指针类型/字符串续行/未初始化元组 let/裸 union、
 41 png/crc32 垫片（direct .rt）；负探针 reject26-27
-（union 声明/无 binder 裸 union）。
+（union 声明/无 binder 裸 union）。批9A：50 路径形
+impl Trait/feature 检测垫片/break 值臂/if-let 元组
+尾 `..`/`&mut [_]`/元组模式中段 `..`。批9B：60
+开区间 for/包含切片/?? 与 ?[/@ 模式/闭包 && 类型
+与数组模式参数/嵌套 struct+impl/&'static 元组数组
+返回/生命周期泛型方法/const 泛型花括号/const 块
+语句/导入 turbofish/浮点 const/const 块 while/
+&mut _ 推断。
 探针 24/24 + 负探针 9/9（2026-12-31，批8B 口径，
 rattle --unproved + 预编译 std .rti 全对拍）。
 

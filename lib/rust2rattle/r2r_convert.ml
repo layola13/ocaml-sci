@@ -1965,19 +1965,25 @@ let prescan ~filename ?(verbatim_consts = []) src =
           bounds ();
           (* only placeholder-rewrite when the parser cannot
              take it verbatim: Fn shapes, associated bindings
-             [<...=...>] or extra bounds.  Plain [impl Trait]
-             parses to __BtDyn_ and prints back as impl. *)
+             [<...=...>], extra bounds or a trait path
+             ([impl fmt::Display], batch 9A: the parser stops
+             at [::]).  Plain [impl Trait] parses to __BtDyn_
+             and prints back as impl.  The path form gains
+             [+ Drop] (a dropped impl-Trait parameter needs
+             the bound in Rattle, probed). *)
           let text = trim (String.sub orig start (!p - start)) in
           if
             is_fn_trait || contains_sub text "=" || contains_sub text "+"
-            || contains_sub text "<"
+            || contains_sub text "<" || contains_sub text "::"
           then begin
             incr impl_trait_counter;
             let placeholder =
               Printf.sprintf "__R2rImplTrait%d" !impl_trait_counter
             in
             Hashtbl.replace reg.R2r_print.impl_trait_types
-              placeholder text;
+              placeholder
+              (if contains_sub text "::" then impl_trait_drop text
+               else text);
             note "%s:%d: %s registered as placeholder type %s for verbatim re-emit"
               filename line_no text placeholder;
             edits := (start, !p, placeholder) :: !edits
@@ -2252,6 +2258,11 @@ let prescan ~filename ?(verbatim_consts = []) src =
   let placeholder_usize = ref false in
   let placeholder_isize = ref false in
   let placeholder_infer = ref false in
+  (* batch 9A: std::arch feature detection used in this
+     file (machine:197); the post-pass sets this and the
+     prescan injects the shim at the head of the cleaned
+     source, like the any! injection *)
+  let feature_detected_used = ref false in
   let post_pass (cleaned : string) : string =
     let s = blank_noncode cleaned in
     let n = String.length s in
@@ -2774,6 +2785,47 @@ let prescan ~filename ?(verbatim_consts = []) src =
          in
          go 0)
       infer_patterns;
+    (* inferred slice/array element ([&mut [_]],
+       render:1409, batch 9A).  [[_; N]] is always a type
+       (no repeat pattern in Rust); [[_]] is a type only
+       after [&]/[<]/[mut]/[ref] -- after [{]/[,] it is
+       the one-element array pattern ([[_] => ..]) and
+       must stay. *)
+    let rec scan_infer_slice i =
+      if i + 2 < n then begin
+        if s.[i] = '[' && s.[i + 1] = '_'
+           && (s.[i + 2] = ']' || s.[i + 2] = ';')
+        then begin
+          let type_pos =
+            if s.[i + 2] = ';' then true
+            else begin
+              let rec back j =
+                if j < 0 then None
+                else if s.[j] = ' ' || s.[j] = '\t' then back (j - 1)
+                else Some j
+              in
+              match back (i - 1) with
+              | Some p when s.[p] = '&' || s.[p] = '<' -> true
+              | Some p when is_ident_char s.[p] ->
+                  let rec start k =
+                    if k >= 0 && is_ident_char s.[k] then start (k - 1)
+                    else k + 1
+                  in
+                  let w = String.sub s (start p) (p - start p + 1) in
+                  w = "mut" || w = "ref"
+              | _ -> false
+            end
+          in
+          if type_pos then begin
+            placeholder_infer := true;
+            add "type _ slice position" (i + 1) (i + 2)
+              "__R2rInfer"
+          end;
+          scan_infer_slice (i + 2)
+        end else scan_infer_slice (i + 1)
+      end
+    in
+    scan_infer_slice 0;
     (* 9. tuple literals [(a, b)]: register per line for the
        printer (the AST records them as array literals).
        A parenthesized group with a top-level comma counts
@@ -2840,10 +2892,16 @@ let prescan ~filename ?(verbatim_consts = []) src =
                            String.sub s ws (j - ws + 1)
                          in
                          List.mem word
-                           [ "return"; "match"; "if"; "while" ]
-                       end else
-                         not
-                           (List.mem s.[j] [ ':'; '<'; '>'; '.' ])
+                           [ "return"; "match"; "if"; "while";
+                             (* [break (temp, file)] arm value,
+                                output:109 batch 9A *)
+                             "break" ]
+                       end else if s.[j] = '>' then
+                         (* [=> (a, b)] arm value registers;
+                            [-> (A, B)] return type does not *)
+                         j >= 1 && s.[j - 1] = '='
+                       else
+                         not (List.mem s.[j] [ ':'; '<'; '.' ])
                  in
                  let after =
                    let rec skip j =
@@ -3569,6 +3627,58 @@ let prescan ~filename ?(verbatim_consts = []) src =
             add "assignment expression block" e e "; }"
       end
     in
+    (* [break <value>] as a match arm expression
+       ([Ok(file) => break (temp, file),], output:109,
+       batch 9A): the parser takes a break value only in
+       statement position, so wrap the arm in a block the
+       same way.  [return <value>,] and bare [break,] /
+       [continue,] arms already parse. *)
+    let try_break_wrap pos =
+      let lhs = skip_ws_from pos in
+      let word, stop = word_at lhs in
+      if word = "break" then begin
+        let vstart = skip_ws_from stop in
+        let vstart =
+          (* optional label: [break 'outer <value>] *)
+          if vstart < n && s.[vstart] = '\'' then begin
+            let _, lstop = word_at (vstart + 1) in
+            skip_ws_from lstop
+          end else vstart
+        in
+        if
+          vstart < n && s.[vstart] <> ',' && s.[vstart] <> ';'
+          && s.[vstart] <> '}' && s.[vstart] <> '|'
+        then begin
+          let rec value_end j depth =
+            if j >= n then j
+            else
+              match s.[j] with
+              | '(' | '[' | '{' -> value_end (j + 1) (depth + 1)
+              | ')' | ']' ->
+                  if depth = 0 then j
+                  else value_end (j + 1) (depth - 1)
+              | '}' ->
+                  if depth = 0 then j
+                  else value_end (j + 1) (depth - 1)
+              | ',' | ';' when depth = 0 -> j
+              | _ -> value_end (j + 1) depth
+          in
+          let e = value_end vstart 0 in
+          let e =
+            let rec back k =
+              if k > vstart && (s.[k - 1] = ' ' || s.[k - 1] = '\t')
+              then back (k - 1)
+              else k
+            in
+            back e
+          in
+          if e > vstart then begin
+            add "break value arm block" lhs lhs "{ ";
+            add "break value arm block" e e "; }"
+          end
+        end
+      end
+    in
     let rec scan_assign_expr i =
       if i < n then begin
         if s.[i] = '|' && (i = 0 || s.[i - 1] <> '|') then begin
@@ -3580,6 +3690,7 @@ let prescan ~filename ?(verbatim_consts = []) src =
           s.[i] = '=' && i + 1 < n && s.[i + 1] = '>'
         then begin
           try_assign_wrap (i + 2);
+          try_break_wrap (i + 2);
           scan_assign_expr (i + 2)
         end else scan_assign_expr (i + 1)
       end
@@ -3644,7 +3755,29 @@ let prescan ~filename ?(verbatim_consts = []) src =
     let let_counter = ref 0 in
     let rec scan_let_pat i =
       if i < n then begin
-        if is_word_start i && fst (word_at i) = "let" then begin
+        (* [if let] / [while let] are not let statements:
+           rewriting them as refutable lets drops the
+           condition and splices [.unwrap()] onto a later
+           statement (mesh:377, batch 9A) *)
+        let prev_word =
+          let rec back j =
+            if j < 0 then ""
+            else if s.[j] = ' ' || s.[j] = '\t' || s.[j] = '\n'
+            then back (j - 1)
+            else if is_ident_char s.[j] then begin
+              let rec start k =
+                if k >= 0 && is_ident_char s.[k] then start (k - 1)
+                else k + 1
+              in
+              String.sub s (start j) (j - start j + 1)
+            end else ""
+          in
+          back (i - 1)
+        in
+        if
+          is_word_start i && fst (word_at i) = "let"
+          && prev_word <> "if" && prev_word <> "while"
+        then begin
           let _, let_stop = word_at i in
           let pstart0 = skip_ws_from let_stop in
           let mut_kw, pstart =
@@ -5836,6 +5969,191 @@ let prescan ~filename ?(verbatim_consts = []) src =
       end
     in
     scan_if_let 0;
+    (* 25. tuple pattern with a middle [..] in [for]/[let]
+       ([for ((at, lane), .., branch) in jobs], bvh:808,
+       batch 9A): the arity is not in the text, so no
+       [_]-fill or index extraction can be right.  The
+       parser sees a dummy binder; the printer re-emits
+       the written pattern verbatim (Rattle accepts
+       middle [..]).  Trailing [..] stays on the batch-5
+       [, _)] extraction path.  Match-arm / if-let /
+       closure middle [..] keeps the parser's loud error. *)
+    let rest_counter = ref 0 in
+    let fresh_rest_name prefix =
+      let rec go () =
+        incr rest_counter;
+        let name =
+          Printf.sprintf "__r2rx_%s%d" prefix !rest_counter
+        in
+        if contains_sub s name then go () else name
+      in
+      go ()
+    in
+    let middle_rest pat_text =
+      let elems =
+        List.filter
+          (fun (_, e) -> trim e <> "")
+          (split_pat_commas pat_text)
+      in
+      let rec go = function
+        | [] -> false
+        | [ _ ] -> false
+        | (_, e) :: rest -> trim e = ".." || go rest
+      in
+      go elems
+    in
+    let rec scan_middle_rest i =
+      if i < n then begin
+        if is_word_start i && not (in_hoisted i) then begin
+          let word, stop = word_at i in
+          let prev_word =
+            let rec back j =
+              if j < 0 then ""
+              else if s.[j] = ' ' || s.[j] = '\t' || s.[j] = '\n'
+              then back (j - 1)
+              else if is_ident_char s.[j] then begin
+                let rec start k =
+                  if k >= 0 && is_ident_char s.[k] then start (k - 1)
+                  else k + 1
+                in
+                String.sub s (start j) (j - start j + 1)
+              end else ""
+            in
+            back (i - 1)
+          in
+          if
+            (word = "for"
+             || (word = "let" && prev_word <> "if"
+                 && prev_word <> "while"))
+          then begin
+            let pstart = skip_ws_from stop in
+            if pstart < n && s.[pstart] = '(' then begin
+              match paren_match s pstart with
+              | Some close ->
+                  let inner =
+                    String.sub s (pstart + 1) (close - pstart - 1)
+                  in
+                  if middle_rest inner then begin
+                    let pat_text =
+                      restore_placeholders
+                        (trim
+                           (String.sub cleaned pstart
+                              (close - pstart + 1)))
+                    in
+                    let dummy = fresh_rest_name "rest_dummy" in
+                    Hashtbl.replace
+                      reg.R2r_print.verbatim_let_patterns dummy
+                      pat_text;
+                    if word = "let" then
+                      add "tuple pattern middle .. verbatim"
+                        pstart (close + 1) dummy
+                    else begin
+                      (* [for PAT in EXPR { .. }]: rename the
+                         pattern to a temp and put the dummy
+                         let at the body head.  The body
+                         brace is the first top-level [{]
+                         after [in]; a match/if/unsafe
+                         iterable head would make that brace
+                         ambiguous, so those stay loud. *)
+                      let in_pos = skip_ws_from (close + 1) in
+                      let in_word, in_stop = word_at in_pos in
+                      if in_word <> "in" then
+                        error (line_of i)
+                          "for tuple pattern with middle [..] without [in] is not supported";
+                      let rec find_brace j paren bracket =
+                        if j >= n then None
+                        else
+                          match s.[j] with
+                          | '(' ->
+                              find_brace (j + 1) (paren + 1) bracket
+                          | ')' ->
+                              find_brace (j + 1) (paren - 1) bracket
+                          | '[' ->
+                              find_brace (j + 1) paren (bracket + 1)
+                          | ']' ->
+                              find_brace (j + 1) paren (bracket - 1)
+                          | '{' when paren = 0 && bracket = 0 ->
+                              Some j
+                          | ';' when paren = 0 && bracket = 0 -> None
+                          | _ -> find_brace (j + 1) paren bracket
+                      in
+                      (match find_brace in_stop 0 0 with
+                       | None ->
+                           error (line_of i)
+                             "for tuple pattern with middle [..]: no body brace found"
+                       | Some brace ->
+                           let head =
+                             String.sub s in_stop (brace - in_stop)
+                           in
+                           if
+                             starts_with (trim head) "{"
+                             || List.exists
+                                  (fun w ->
+                                     contains_sub head (" " ^ w ^ " ")
+                                     || contains_sub head (" " ^ w ^ "(")
+                                     || contains_sub head (" " ^ w ^ "{"))
+                                  [ "match"; "if"; "unsafe"; "loop";
+                                    "while" ]
+                           then
+                             error (line_of i)
+                               "for tuple pattern with middle [..] over a match/if/unsafe iterable is not supported (body brace ambiguous)";
+                           let temp = fresh_rest_name "rest_pat" in
+                           add "tuple pattern middle .. verbatim"
+                             pstart (close + 1) temp;
+                           add "tuple pattern middle .. verbatim"
+                             (brace + 1) (brace + 1)
+                             (Printf.sprintf " let %s = %s; " dummy
+                                temp))
+                    end
+                  end;
+                  scan_middle_rest (close + 1)
+              | None -> scan_middle_rest stop
+            end else scan_middle_rest stop
+          end else scan_middle_rest stop
+        end else scan_middle_rest (i + 1)
+      end
+    in
+    scan_middle_rest 0;
+    (* 26. [std::arch::is_x86_feature_detected!] /
+       [is_aarch64_feature_detected!] (machine:197, batch
+       9A): Rattle's std has no arch module and no such
+       macro (probed), so the prescan injects macro_rules
+       definitions expanding to a runtime shim that reads
+       [/proc/cpuinfo] flags (Linux acceptance caliber;
+       the flags word is already OS-masked).  Here the
+       path prefix is stripped so the injected macro
+       resolves, including the [std::arch::$detected!]
+       form inside a check!-style macro_rules body.  A
+       file defining its own macro of either name keeps
+       it and gets no shim. *)
+    if
+      (contains_sub s "is_x86_feature_detected"
+       || contains_sub s "is_aarch64_feature_detected")
+      && not (List.mem "is_x86_feature_detected" local_macros)
+      && not (List.mem "is_aarch64_feature_detected" local_macros)
+      && not (contains_sub s "__r2rx_is_x86_feature_detected")
+    then begin
+      feature_detected_used := true;
+      replace_all "feature detected path"
+        "std::arch::is_x86_feature_detected!"
+        "is_x86_feature_detected!";
+      replace_all "feature detected path"
+        "std::arch::is_aarch64_feature_detected!"
+        "is_aarch64_feature_detected!";
+      let needle = "std::arch::$" in
+      let m = String.length needle in
+      let rec go pos =
+        if pos + m <= n then begin
+          if String.sub s pos m = needle then begin
+            let _, stop = ident_at s (pos + m) in
+            if stop < n && s.[stop] = '!' then
+              add "feature detected path" pos (pos + m - 1) ""
+          end;
+          go (pos + 1)
+        end
+      in
+      go 0
+    end;
     (* ---- batch 8B: fn pointer types, uninitialized
        tuple let, bare [union] identifier ----
 
@@ -6841,6 +7159,21 @@ let prescan ~filename ?(verbatim_consts = []) src =
       note "%s: any! used but not defined in this file; injected the symplect3d math::any definition (x86_64 form: mask.any()) for parser expansion"
         filename;
       "macro_rules! any { ($mask:expr) => {{ let mask = $mask; mask.any() }}; } "
+      ^ cleaned
+    end else cleaned
+  in
+  let cleaned =
+    if !feature_detected_used then begin
+      note "%s: is_x86_feature_detected!/is_aarch64_feature_detected! mapped to an injected runtime shim reading /proc/cpuinfo flags (Rattle std has no arch module; unknown feature names panic loudly)"
+        filename;
+      (* one line, like the any! injection, so source
+         line numbers (and every line-keyed registry)
+         stay aligned *)
+      "macro_rules! is_x86_feature_detected { ($name:expr) => { __r2rx_is_x86_feature_detected($name) }; } "
+      ^ "macro_rules! is_aarch64_feature_detected { ($name:expr) => { __r2rx_is_aarch64_feature_detected($name) }; } "
+      ^ "fn __r2rx_cpuinfo_flag(flag: &str) -> bool { match std::fs::read_to_string(\"/proc/cpuinfo\") { Ok(text) => text.split_whitespace().any(|word| word == flag), Err(_) => false, } } "
+      ^ "fn __r2rx_is_x86_feature_detected(name: &str) -> bool { let flag = if name == \"sse\" { \"sse\" } else if name == \"sse2\" { \"sse2\" } else if name == \"sse3\" { \"pni\" } else if name == \"ssse3\" { \"ssse3\" } else if name == \"sse4.1\" { \"sse4_1\" } else if name == \"sse4.2\" { \"sse4_2\" } else if name == \"avx\" { \"avx\" } else if name == \"avx2\" { \"avx2\" } else if name == \"fma\" { \"fma\" } else if name == \"avx512f\" { \"avx512f\" } else if name == \"avx512bw\" { \"avx512bw\" } else if name == \"avx512dq\" { \"avx512dq\" } else if name == \"avx512vl\" { \"avx512vl\" } else if name == \"bmi1\" { \"bmi1\" } else if name == \"bmi2\" { \"bmi2\" } else if name == \"popcnt\" { \"popcnt\" } else if name == \"aes\" { \"aes\" } else if name == \"pclmulqdq\" { \"pclmulqdq\" } else if name == \"f16c\" { \"f16c\" } else if name == \"rdrand\" { \"rdrand\" } else if name == \"rdseed\" { \"rdseed\" } else if name == \"adx\" { \"adx\" } else if name == \"lzcnt\" { \"abm\" } else if name == \"movbe\" { \"movbe\" } else if name == \"xsave\" { \"xsave\" } else if name == \"sha\" { \"sha_ni\" } else { __r2r_panic(\"unknown x86 feature for the rust2rattle detection shim\") }; __r2rx_cpuinfo_flag(flag) } "
+      ^ "fn __r2rx_is_aarch64_feature_detected(name: &str) -> bool { let flag = if name == \"neon\" { \"asimd\" } else if name == \"fp16\" { \"fphp\" } else if name == \"dotprod\" { \"asimddp\" } else if name == \"i8mm\" { \"i8mm\" } else if name == \"bf16\" { \"bf16\" } else if name == \"sve\" { \"sve\" } else if name == \"sve2\" { \"sve2\" } else { __r2r_panic(\"unknown aarch64 feature for the rust2rattle detection shim\") }; __r2rx_cpuinfo_flag(flag) } "
       ^ cleaned
     end else cleaned
   in
