@@ -15923,6 +15923,35 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_st_trim_start" ], false)
       | "sa_str_trim_ascii_end_len" when n >= 2 ->
           Some ([ "sa_cx_st_trim_end" ], false)
+      (* segment176 (user release 2026-12-31 18:30):
+         the sa_thread_* whole family (7 names),
+         the segment164-175 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value (yield_now the
+         constant "0", empty helper list), no
+         prelude, no status arm (sa_thread via
+         the matching sa_cx_tk_local_supported/
+         local_slot/current_id/pthread_t/
+         raw_join helper, arity guards mirror
+         emit_core; yield_now's emit_core arm is
+         shared with sa_task_deadlock_guard_arm/
+         sa_task_yield/sa_coop_finish and is not
+         split, registration only) *)
+      | "sa_thread_local_supported" when n >= 1 ->
+          Some ([ "sa_cx_tk_local_supported" ], false)
+      | "sa_thread_local_slot" when n >= 1 ->
+          Some ([ "sa_cx_tk_local_slot" ], false)
+      | "sa_thread_current_id" when n >= 0 ->
+          Some ([ "sa_cx_tk_current_id" ], false)
+      | "sa_thread_yield_now" when n >= 0 ->
+          Some ([], false)
+      | "sa_thread_as_pthread_t" when n >= 2 ->
+          Some ([ "sa_cx_tk_pthread_t" ], false)
+      | "sa_thread_into_pthread_t" when n >= 2 ->
+          Some ([ "sa_cx_tk_pthread_t" ], false)
+      | "sa_thread_raw_pthread_join" when n >= 2 ->
+          Some ([ "sa_cx_tk_raw_join" ], false)
       | _ -> None
     in
     match arm with
