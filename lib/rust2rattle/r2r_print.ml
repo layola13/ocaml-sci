@@ -165,6 +165,7 @@ type registry = {
   closure_param_tys : (int, string list ref) Hashtbl.t;
   for_ref_binders : (int, string list) Hashtbl.t;
   for_pattern_binders : (int, string list) Hashtbl.t;
+  for_pattern_slots : (int, string list) Hashtbl.t;
   destr_arity : (int, int list) Hashtbl.t;
   letelse_ref_lines : (int, string) Hashtbl.t;
   for_iter_text : (int, string list ref) Hashtbl.t;
@@ -279,6 +280,7 @@ let make_registry () =
     closure_param_tys = Hashtbl.create 16;
     for_ref_binders = Hashtbl.create 16;
     for_pattern_binders = Hashtbl.create 16;
+    for_pattern_slots = Hashtbl.create 16;
     destr_arity = Hashtbl.create 16;
     letelse_ref_lines = Hashtbl.create 16;
     for_iter_text = Hashtbl.create 16;
@@ -2836,9 +2838,81 @@ and block_str ind (b : block) : string =
                 else expr_str (ind + 1) 0 init
             | _ -> expr_str (ind + 1) 0 init
           in
-          (indent_str (ind + 1) ^ "let " ^ pat_text
-           ^ " = " ^ init_text ^ ";")
-          :: shadows @ process rest2
+          let init_text =
+            (* nested for-pattern destructure slot
+               ([for (&(place, ray), sky) in ..]: the
+               destructure is item.0, not item.1) *)
+            let m = String.length init_text in
+            if
+              m > 13
+              && String.sub init_text 0 11 = "__r2r_item_"
+              && init_text.[m - 2] = '.'
+              && init_text.[m - 1] >= '0'
+              && init_text.[m - 1] <= '9'
+            then
+              match !current_registry with
+              | Some reg ->
+                  let slots =
+                    List.fold_left
+                      (fun acc line ->
+                         match acc with
+                         | Some _ -> acc
+                         | None ->
+                             Hashtbl.find_opt
+                               reg.for_pattern_slots line)
+                      None
+                      [ destr_span.line; destr_span.line - 1;
+                        destr_span.line + 1 ]
+                  in
+                  (match slots with
+                   | Some slots ->
+                       let descs =
+                         List.sort
+                           (fun (_, a, _) (_, b, _) ->
+                              compare a b)
+                           (List.filter
+                              (fun (dd, _, _) -> dd = destr)
+                              entries)
+                         |> List.map (fun (_, _, name) -> name)
+                         |> String.concat "+"
+                       in
+                       let rec pos_of idx = function
+                         | [] -> None
+                         | n :: rest ->
+                             if n = descs then Some idx
+                             else pos_of (idx + 1) rest
+                       in
+                       (match pos_of 0 slots with
+                        | Some pos ->
+                            String.sub init_text 0 (m - 1)
+                            ^ string_of_int pos
+                        | None -> init_text)
+                   | None -> init_text)
+              | None -> init_text
+            else init_text
+          in
+          if
+            String.length pat_text > 0
+            && pat_text.[0] = '['
+            && String.length init_text > 13
+            && String.sub init_text 0 13 = "__sla_letelse"
+          then
+            (* slice array pattern ([let [a, b] = words[..]
+               else]): index binds, the pattern may not
+               match a slice in Rattle *)
+            List.map
+              (fun (_, k, name) ->
+                 indent_str (ind + 1) ^ "let mut " ^ name
+                 ^ " = " ^ init_text ^ "["
+                 ^ string_of_int k ^ "];")
+              (List.sort
+                 (fun (_, a, _) (_, b, _) -> compare a b)
+                 entries)
+            @ process rest2
+          else
+            (indent_str (ind + 1) ^ "let " ^ pat_text
+             ^ " = " ^ init_text ^ ";")
+            :: shadows @ process rest2
         end
     | { sdesc = Let (coll, _, init); _ } :: rest
       when starts "__for_coll_" coll

@@ -3540,6 +3540,45 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                      reg.R2r_print.for_pattern_binders (idx + 2)
                      top_binders
                  end;
+                 (* top-level element descriptors for nested
+                    destructure slot correction
+                    ([for (&(place, ray), sky) in ..]) *)
+                 let pat_t = trim pat in
+                 if
+                   String.length pat_t >= 2
+                   && (pat_t.[0] = '(' || pat_t.[0] = '[')
+                 then begin
+                   let inner =
+                     String.sub pat_t 1
+                       (String.length pat_t - 2)
+                   in
+                   let slot_descriptor elem =
+                     let names = ref [] in
+                     let rec scan pos =
+                       if pos < String.length elem then begin
+                         let name, stop = ident_at elem pos in
+                         if
+                           name <> "" && name <> "mut"
+                           && name.[0] >= 'a'
+                           && name.[0] <= 'z'
+                         then names := name :: !names;
+                         scan (max (pos + 1) stop)
+                       end
+                     in
+                     scan 0;
+                     String.concat "+" (List.rev !names)
+                   in
+                   let slots =
+                     List.map slot_descriptor
+                       (split_top_commas_brace inner)
+                   in
+                   Hashtbl.replace
+                     reg.R2r_print.for_pattern_slots (idx + 1)
+                     slots;
+                   Hashtbl.replace
+                     reg.R2r_print.for_pattern_slots (idx + 2)
+                     slots
+                 end;
                  let names =
                    if
                      contains_sub pat "&("
@@ -3621,6 +3660,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                              | None -> None))
                      None
                      [ "|["; "| ["; "|&["; "| &["; "|&("; "| &(";
+                       "|("; "| (";
                        ", ("; ", ["; ", &("; ", &["; "@ (";
                        "@ ["; "@("; "@["; "for &["; "for &(";
                        "let &["; "let &(" ]
