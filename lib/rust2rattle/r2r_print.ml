@@ -1268,8 +1268,16 @@ let rec expr_str ind prec (e : expr) : string =
                          vs [let ([ax, ..], [ay, ..])]) *)
                       let kind =
                         match
-                          Hashtbl.find_opt reg.destr_kinds
-                            e.espan.line, target.edesc
+                          (* match scrutinee accesses carry
+                             the scrutinee line, pattern kinds
+                             sit on the arm lines below it *)
+                          List.find_map
+                            (fun dl ->
+                               Hashtbl.find_opt reg.destr_kinds
+                                 (e.espan.line + dl))
+                            [ 0; 1; 2; 3; 4; 5; 6; 7; 8; 9;
+                              10; 12; 15; 20; -1; -2; -3 ],
+                          target.edesc
                         with
                         | Some kinds, Ident name ->
                             let m = String.length name in

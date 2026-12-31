@@ -731,6 +731,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                || (line.[pos - 1] >= 'A' && line.[pos - 1] <= 'Z')
                || line.[pos - 1] = '_'
                || line.[pos - 1] = ')' || line.[pos - 1] = ']'
+               || line.[pos - 1] = '?'
                || (line.[pos - 1] >= '0'
                    && line.[pos - 1] <= '9'
                    && begin
@@ -4211,7 +4212,23 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
             "u16"; "u32"; "u64"; "u128"; "usize"; "f32"; "f64";
             "bool"; "char"; "str"; "()" ]
       then true
-      else if e.[0] = '&' || e.[0] = '[' then true
+      else if e.[0] = '&' then
+        (* [&aovs] / [&mut rows] are reference expressions,
+           not types; [&[T]] / [&Type] / [&mut Type] are *)
+        let rest = trim (String.sub e 1 (String.length e - 1)) in
+        let rest =
+          if starts_with rest "mut " then
+            trim (String.sub rest 4 (String.length rest - 4))
+          else rest
+        in
+        rest <> ""
+        && (rest.[0] = '['
+            || (rest.[0] >= 'A' && rest.[0] <= 'Z')
+            || List.mem rest
+                 [ "str"; "bool"; "char"; "usize"; "isize" ])
+      else if e.[0] = '[' then
+        (* [[f32; 3]] array type vs [[a, b]] array literal *)
+        contains_sub e ";" 
       else
         let name, stop = ident_at e 0 in
         name <> ""
