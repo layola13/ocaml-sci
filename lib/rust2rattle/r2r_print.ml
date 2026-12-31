@@ -2085,7 +2085,13 @@ and stmt_str ind (s : stmt) : string =
       pad ^ expr_str ind 0 e ^ (if needs_semi then ";" else "")
   | Block_stmt b -> pad ^ block_str ind b
   | While (cond, body) ->
-      pad ^ "while " ^ expr_str ind 0 cond ^ " " ^ block_str ind body
+      (* [while true] is the parser's [loop] desugar;
+         printing [loop] restores divergence typing *)
+      if cond.edesc = Bool_lit true then
+        pad ^ "loop " ^ block_str ind body
+      else
+        pad ^ "while " ^ expr_str ind 0 cond ^ " "
+        ^ block_str ind body
   | For (var, start, stop, body) ->
       (* AST For is the exclusive range form; the parser
          desugars other iterables before this node.  An
@@ -2151,6 +2157,15 @@ and block_str ind (b : block) : string =
   in
   let rec process stmts =
     match List.filter (fun st -> not (is_destr_discard st)) stmts with
+    | { sdesc =
+          Place_assign ({ edesc = Ident lv; _ }, None, value);
+        _ }
+      :: { sdesc = Break; _ } :: rest
+      when starts "__sla_loop_val" lv ->
+        (* loop break-value desugar *)
+        (indent_str (ind + 1) ^ "break "
+         ^ expr_str (ind + 1) 0 value ^ ";")
+        :: process rest
     | { sdesc = Let (n_name, _, n_expr); _ }
       :: { sdesc = While (_, wbody); _ }
          :: { sdesc = Expr_stmt _; _ } :: rest
@@ -2980,11 +2995,21 @@ and block_str ind (b : block) : string =
     | s :: rest -> stmt_str (ind + 1) s :: process rest
     | [] -> []
   in
-  let lines = process b.stmts in
   let lines =
-    match b.tail with
-    | Some e -> lines @ [ indent_str (ind + 1) ^ expr_str (ind + 1) 0 e ]
-    | None -> lines
+    match b.stmts, b.tail with
+    | [ { sdesc = Let (lv, _, _); _ };
+        { sdesc = While ({ edesc = Bool_lit true; _ }, body); _ } ],
+      Some { edesc = Ident tail; _ }
+      when starts "__sla_loop_val" lv && tail = lv ->
+        [ indent_str (ind + 1) ^ "loop "
+          ^ block_str (ind + 1) body ]
+    | _ ->
+        let lines = process b.stmts in
+        (match b.tail with
+         | Some e ->
+             lines
+             @ [ indent_str (ind + 1) ^ expr_str (ind + 1) 0 e ]
+         | None -> lines)
   in
   if lines = [] then "{}"
   else
