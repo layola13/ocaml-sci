@@ -3133,17 +3133,24 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
             && not (j + 1 < n && s.[j + 1] = '|')
           then begin
             (* closing pipe: next [|] not part of [||] *)
-            let rec find_close k =
+            let rec find_close k depth =
               if k >= n || k > j + 400 then None
               else if
-                s.[k] = '|'
+                s.[k] = '|' && depth = 0
                 && not (k + 1 < n && s.[k + 1] = '|')
                 && not (s.[k - 1] = '|')
               then Some k
-              else if s.[k] = ';' then None
-              else find_close (k + 1)
+              else if s.[k] = ';' && depth = 0 then None
+              else
+                let depth =
+                  match s.[k] with
+                  | '(' | '[' | '{' -> depth + 1
+                  | ')' | ']' | '}' -> max 0 (depth - 1)
+                  | _ -> depth
+                in
+                find_close (k + 1) depth
             in
-            match find_close (j + 1) with
+            match find_close (j + 1) 0 with
             | Some close ->
                 parse_param_list (j + 1) close;
                 scan (close + 1)
@@ -4456,10 +4463,25 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                   && not (contains_sub seg "=")
                   && not (contains_sub seg " in ")
                 in
+                let expr_prev =
+                  (* [(IDLE, Vec3::ZERO)] after [return]/[(]/
+                     [=] is a tuple literal even though every
+                     element is type-shaped; the type-shaped
+                     filter only disambiguates [,]/[:]/[<]
+                     contexts *)
+                  match prev with
+                  | None -> false
+                  | Some j ->
+                      if is_ident_char s.[j] then true
+                      else
+                        not
+                          (List.mem s.[j] [ ','; ':'; '<' ])
+                in
                 if
                    prev_ok && after_ok && not in_closure_params
                    && not in_let_pattern
-                   && not (List.for_all type_shaped elems)
+                   && (expr_prev
+                       || not (List.for_all type_shaped elems))
                  then begin
                    let line = line_of i in
                    let queue =
