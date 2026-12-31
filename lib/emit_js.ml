@@ -1738,19 +1738,76 @@ function __thr_run_queue(untilHandle) {
     if (untilHandle !== undefined && t.handle === untilHandle) break;
   }
 }
-function __thr_cond_wait(timeoutMs) {
-  timeoutMs = $t(__num(timeoutMs));
-  if (__thr_queue.length > 0) {
-    __thr_run_queue();
-    return 0;
-  }
-  if (timeoutMs < 0) {
-    if (__thr_tid !== __thr_main_tid) throw new __ThrBlocked();
-    throw new Error("sa-js: sa_thr_cond_wait infinite wait in single-threaded JS");
-  }
-  if (timeoutMs > 0)
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, timeoutMs);
+/* js215: mutex/cond state words per the interpreter
+   contract.  sa_thr_mutex_init/sa_thr_cond_init,
+   sa_thr_cond_signal, sa_thr_mutex_try_lock and
+   sa_thr_mutex_owner were absent from the JS dispatch
+   (unsupported extern), and lock/unlock/broadcast were
+   stateless no-ops.  A mutex is two i64 words (state,
+   owner tid); lock and try_lock are identical in the
+   interpreter, answering -16 when held; cond signal and
+   broadcast bump the seq word.  Bad pointers answer -22
+   before any write (the interpreter raises). */
+function __thr_sync_init(p) {
+  if (!__out_ok(p, 16)) return -22;
+  p = $t(__num(p));
+  __dv.setBigInt64(p, 0n, true);
+  __dv.setBigInt64(p + 8, 0n, true);
   return 0;
+}
+function __thr_mutex_lock(p) {
+  if (!__out_ok(p, 16)) return -22;
+  p = $t(__num(p));
+  if (__dv.getBigInt64(p, true) !== 0n) return -16;
+  __dv.setBigInt64(p, 1n, true);
+  __dv.setBigInt64(p + 8, BigInt(__thr_tid), true);
+  return 0;
+}
+function __thr_mutex_unlock(p) {
+  if (!__out_ok(p, 16)) return -22;
+  p = $t(__num(p));
+  __dv.setBigInt64(p, 0n, true);
+  __dv.setBigInt64(p + 8, 0n, true);
+  return 0;
+}
+function __thr_mutex_owner(p) {
+  if (!__out_ok(p, 16)) return -22;
+  p = $t(__num(p));
+  if (__dv.getBigInt64(p, true) === 0n) return 0;
+  return __dv.getBigInt64(p + 8, true);
+}
+function __thr_cond_signal(p) {
+  if (!__out_ok(p, 8)) return -22;
+  p = $t(__num(p));
+  __dv.setBigInt64(p, __dv.getBigInt64(p, true) + 1n, true);
+  return 0;
+}
+function __thr_cond_wait(cond, mutex, timeoutMs) {
+  timeoutMs = $t(__num(timeoutMs));
+  /* Release the mutex while waiting and re-acquire it
+     after, mirroring the interpreter; a bad mutex pointer
+     is left alone (the wait itself is the observable). */
+  const relock = __out_ok(mutex, 16);
+  if (relock) __thr_mutex_unlock(mutex);
+  try {
+    if (__thr_queue.length > 0) {
+      __thr_run_queue();
+      return 0;
+    }
+    if (timeoutMs < 0) {
+      if (__thr_tid !== __thr_main_tid) throw new __ThrBlocked();
+      throw new Error("sa-js: sa_thr_cond_wait infinite wait in single-threaded JS");
+    }
+    if (timeoutMs > 0)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, timeoutMs);
+    return 0;
+  } finally {
+    if (relock) {
+      const p = $t(__num(mutex));
+      __dv.setBigInt64(p, 1n, true);
+      __dv.setBigInt64(p + 8, BigInt(__thr_tid), true);
+    }
+  }
 }
 function __thr_create(entry, arg, stackBytes, outPtr) {
   const f = __fns[$t(__num(entry)) - 1];
@@ -15176,13 +15233,35 @@ function __coop_run_main(entry, arg) {
   if (f) f(arg);
   return 0;
 }
+/* js215: modstate values live in stable 8-byte cells so
+   sa_modstate_slot (absent from the JS dispatch before)
+   can hand out the cell pointer, shared with get/set as
+   in the interpreter.  The 64-key cap mirrors the
+   interpreter: a new key past the cap answers 5 from set
+   and null from slot; existing keys keep working. */
+function __modstate_cell(key, create) {
+  key = $t(key);
+  let p = __modstate.get(key);
+  if (p === undefined && create) {
+    if (__modstate.size >= 64) return 0;
+    p = $m(8);
+    __mem.fill(0, p, p + 8);
+    __modstate.set(key, p);
+  }
+  return p === undefined ? 0 : p;
+}
 function __modstate_get(key) {
-  const v = __modstate.get($t(key));
-  return v === undefined ? 0 : v;
+  const p = __modstate_cell(key, false);
+  return p === 0 ? 0 : __dv.getBigInt64(p, true);
 }
 function __modstate_set(key, v) {
-  __modstate.set($t(key), __i64(v));
+  const p = __modstate_cell(key, true);
+  if (p === 0) return 5;
+  __dv.setBigInt64(p, __i64(v), true);
   return 0;
+}
+function __modstate_slot(key) {
+  return __modstate_cell(key, true);
 }
 function __test_debug_i64(ptr, len, v) {
   try {
@@ -53412,7 +53491,7 @@ let call_js ctx dst func args =
              (arg 0) (arg 1)
              (value_js ctx (Text_lit "\n"))
              (assign "0")
-       | "sys_exit" | "sa_sys_exit" ->
+       | "sys_exit" | "sa_sys_exit" | "sa_unix_exit" ->
            Printf.sprintf "__exit(%s);" (arg 0)
        | "sys_argc" -> assign "__argv().length"
        | "sys_argv" -> assign (Printf.sprintf "__sys_argv(%s)" (arg 0))
@@ -53764,10 +53843,20 @@ let call_js ctx dst func args =
        | "sa_thr_tls_get" -> assign "__thr_tls_get()"
        | "sa_thr_tls_set" ->
            assign (Printf.sprintf "__thr_tls_set(%s)" (arg 0))
-       | "sa_thr_mutex_lock" | "sa_thr_mutex_unlock"
-       | "sa_thr_cond_broadcast" -> assign "0"
+       | "sa_thr_mutex_init" | "sa_thr_cond_init" ->
+           assign (Printf.sprintf "__thr_sync_init(%s)" (arg 0))
+       | "sa_thr_mutex_lock" | "sa_thr_mutex_try_lock" ->
+           assign (Printf.sprintf "__thr_mutex_lock(%s)" (arg 0))
+       | "sa_thr_mutex_unlock" ->
+           assign (Printf.sprintf "__thr_mutex_unlock(%s)" (arg 0))
+       | "sa_thr_mutex_owner" ->
+           assign (Printf.sprintf "__thr_mutex_owner(%s)" (arg 0))
+       | "sa_thr_cond_signal" | "sa_thr_cond_broadcast" ->
+           assign (Printf.sprintf "__thr_cond_signal(%s)" (arg 0))
        | "sa_thr_cond_wait" ->
-           assign (Printf.sprintf "__thr_cond_wait(%s)" (arg 2))
+           assign
+             (Printf.sprintf "__thr_cond_wait(%s, %s, %s)" (arg 0)
+                (arg 1) (arg 2))
        | "sa_thr_create" ->
            assign
              (Printf.sprintf "__thr_create(%s, %s, %s, %s)" (arg 0)
@@ -55710,6 +55799,8 @@ let call_js ctx dst func args =
            assign
              (Printf.sprintf "__modstate_set(%s, %s)"
                 (arg 0) (arg 1))
+       | "sa_modstate_slot" ->
+           assign (Printf.sprintf "__modstate_slot(%s)" (arg 0))
        | "sa_test_debug_i64" ->
            assign
              (Printf.sprintf "__test_debug_i64(%s, %s, %s)"
