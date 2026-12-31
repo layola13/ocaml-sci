@@ -18409,8 +18409,8 @@ function __format_ipv6(bytes16) {
 }
 function __net_ascii_parse(kind, ptr, len, out) {
   out = $t(out);
-  if (out === 0) return 0;
   const size = kind === 0 ? 4 : kind === 1 ? 16 : kind === 2 ? 8 : 32;
+  if (out === 0 || !__io_dest_ok(out, size)) return 0;
   __mem.fill(0, out, out + size);
   ptr = $t(ptr);
   len = $t(len);
@@ -18466,13 +18466,14 @@ function __net_ascii_parse(kind, ptr, len, out) {
 }
 function __net_ascii_format(kind, addr, buf, cap, outLen) {
   outLen = $t(outLen);
-  if (outLen === 0) return 0;
+  if (outLen === 0 || !__io_dest_ok(outLen, 8)) return 0;
   $w(outLen, "u64", 0);
   addr = $t(addr);
   buf = $t(buf);
   if (addr === 0 || buf === 0) return 0;
   const need = kind === 0 ? 4 : kind === 2 ? 6 : 16;
-  const bytes = __bytes(addr, need);
+  let bytes;
+  try { bytes = __bytes(addr, need); } catch (e) { return 0; }
   let text;
   if (kind === 0) {
     text = bytes[0] + "." + bytes[1] + "." + bytes[2] + "." + bytes[3];
@@ -18483,8 +18484,11 @@ function __net_ascii_format(kind, addr, buf, cap, outLen) {
     text = bytes[0] + "." + bytes[1] + "." + bytes[2] + "."
       + bytes[3] + ":" + port;
   } else {
-    const portB = __bytes(addr + 16, 2);
-    const scopeB = __bytes(addr + 24, 4);
+    let portB, scopeB;
+    try {
+      portB = __bytes(addr + 16, 2);
+      scopeB = __bytes(addr + 24, 4);
+    } catch (e) { return 0; }
     const port = portB[0] | (portB[1] << 8);
     const scope = (scopeB[0] | (scopeB[1] << 8) | (scopeB[2] << 16)
       | (scopeB[3] << 24)) >>> 0;
@@ -18494,9 +18498,11 @@ function __net_ascii_format(kind, addr, buf, cap, outLen) {
   const capN = $t(cap) < 0 ? Infinity : $t(cap);
   const enc = __encoder.encode(text);
   if (enc.length > capN) {
-    if (capN > 0) __mem.set(enc.subarray(0, capN), buf);
+    if (capN > 0 && __io_dest_ok(buf, capN))
+      __mem.set(enc.subarray(0, capN), buf);
     return 0;
   }
+  if (!__io_dest_ok(buf, enc.length)) return 0;
   __mem.set(enc, buf);
   $w(outLen, "u64", enc.length);
   return 1;
@@ -18620,7 +18626,7 @@ function __net_addr_free(h) {
 }
 function __net_addr_format(h, buf, cap, outLen) {
   outLen = $t(outLen);
-  if (outLen === 0) return __finish(1);
+  if (outLen === 0 || !__io_dest_ok(outLen, 8)) return __finish(1);
   $w(outLen, "u64", 0);
   buf = $t(buf);
   cap = $t(cap);
@@ -18632,19 +18638,20 @@ function __net_addr_format(h, buf, cap, outLen) {
     : __net_host_text(na) + ":" + na.port;
   const enc = __encoder.encode(text);
   if (enc.length > cap) return __finish(9);
+  if (!__io_dest_ok(buf, enc.length)) return __finish(1);
   __mem.set(enc, buf);
   $w(outLen, "u64", enc.length);
   return __finish(0);
 }
 function __net_to_addr(hostPtr, hostLen, port, out, list) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   port = $t(port);
   if (port < 0 || port > 65535) return 1;
   hostPtr = $t(hostPtr);
   hostLen = $t(hostLen);
-  if (hostPtr === 0 && hostLen > 0) return 6;
+  if (hostLen < 0 || (hostPtr === 0 && hostLen > 0)) return 6;
   let hostBytes;
   try { hostBytes = __bytes(hostPtr, hostLen); }
   catch (e) { return 6; }
@@ -18678,8 +18685,9 @@ function __net_addr_list_next(lh, outHas, outHandle) {
   if (!lst) return 2;
   outHas = $t(outHas);
   outHandle = $t(outHandle);
-  if (outHas === 0 || outHandle === 0)
-    throw new Error("sa-js: store to non-pointer");
+  if (outHas === 0 || outHandle === 0
+      || !__io_dest_ok(outHas, 8) || !__io_dest_ok(outHandle, 8))
+    return 1;
   if (lst.idx >= lst.addrs.length) {
     $w(outHas, "u64", 0);
     $w(outHandle, "u64", 0);
@@ -18694,7 +18702,7 @@ function __net_addr_list_remaining(lh, out) {
   const lst = __net_addr_lists.get($t(lh));
   if (!lst) return 2;
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", lst.addrs.length - lst.idx);
   return 0;
 }
@@ -18723,7 +18731,7 @@ function __net_addr_list_free(lh) {
 const __net_unix_addrs = new Map();
 function __net_unix_from(ptr, len, out, abstract) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   ptr = $t(ptr);
   len = $t(len);
