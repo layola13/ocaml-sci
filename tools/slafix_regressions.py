@@ -7,6 +7,11 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "match_borrow_call_compat": (42, None),
+    "match_borrow_call_native": (None, "match scrutinee must be an enum value, got &E"),
+    "match_borrow_call_pressure": (42, None),
+    "match_borrow_call_owned_control": (42, None),
+
     "drop_builtin_cached_one": (42, None),
     "drop_builtin_cached_stmt_scalar": (42, None),
     "drop_builtin_cached_repeat_implicit": (42, None),

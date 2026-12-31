@@ -1,0 +1,3 @@
+#[derive(Drop)] enum E{Item(i32),Empty}
+#[inline(never)] fn view(e:&E)->&E{e}
+fn main()->i32{let e=E::Item(21i32);match view(&e){E::Item(v)=>{if v!=21{return 1;}},E::Empty=>return 2};match &e{E::Item(v)=>{if v!=21{return 3;}},E::Empty=>return 4};42}

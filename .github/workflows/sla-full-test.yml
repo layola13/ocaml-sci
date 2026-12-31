@@ -96,6 +96,7 @@ jobs:
           ref_rebind_branch ref_rebind_loop ref_rebind_explicit ref_rebind_owned_control
           ref_rebind_deref_control ref_rebind_enum ref_rebind_rc_cleanup
           ref_rebind_smart_coercion ref_rebind_conflict ref_rebind_alias_conflict
+          match_borrow_call_compat match_borrow_call_native match_borrow_call_pressure match_borrow_call_owned_control
           drop_builtin_cached_one drop_builtin_cached_stmt_scalar drop_builtin_cached_repeat_implicit drop_builtin_rc drop_builtin_arc drop_builtin_box drop_builtin_refcell
           guard_loop_break_compat guard_loop_break_native guard_loop_continue_compat guard_loop_continue_native
           guard_loop_outer_compat guard_loop_outer_native guard_loop_nested_compat guard_loop_nested_native

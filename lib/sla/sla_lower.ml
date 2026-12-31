@@ -39777,9 +39777,10 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
        released at the join (binders/result copied+retained
        out of it); place scrutinees stay owned by their
        binding. *)
-    (match scrut.edesc with
-     | Ident _ | Field _ | Index _ -> ()
-     | _ -> release_at ctx home sty)
+    if not scrut_borrowed then
+      (match scrut.edesc with
+       | Ident _ | Field _ | Index _ -> ()
+       | _ -> release_at ctx home sty)
   end;
   result_operand result
 
