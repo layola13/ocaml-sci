@@ -94,6 +94,8 @@ jobs:
           string_ref_overwrite_pressure string_ref_overwrite_pressure_compat
           string_ref_push_pressure string_field_overwrite_pressure string_index_overwrite_pressure
           string_overwrite_alias string_overwrite_rhs_effect string_overwrite_view_reject
+          char_match_piece char_match_piece_native scoped_tail_identity scoped_tail_identity_compat
+          scoped_tail_borrow_reject scoped_tail_borrow_reject_compat scoped_tail_dyn_escape
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

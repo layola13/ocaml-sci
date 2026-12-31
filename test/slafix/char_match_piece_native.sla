@@ -1,0 +1,29 @@
+trait Piece { fn put_to(self, out: &mut String); }
+impl Piece for char { fn put_to(self, out: &mut String) { out.push(self); } }
+impl Piece for u32 { fn put_to(self, out: &mut String) { *out = format!("{}{}", *out, self); } }
+macro_rules! put { ($out:expr, $value:expr) => { $value.put_to(&mut $out) }; }
+fn xml() -> String {
+    let mut out = String::new();
+    for i in 0..3 {
+        let c = if i == 0 { 'é' } else { if i == 1 { '中' } else { '<' } };
+        let t = match c { '&' => "&amp;", '<' => "&lt;", '"' => "&quot;", '\u{0}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => "_", _ => "" };
+        if t.is_empty() { put!(out, c); } else { out.push_str(t); }
+    }
+    out
+}
+fn xml_direct() -> String {
+    let mut out = String::new();
+    for i in 0..3 {
+        let c = if i == 0 { 'é' } else { if i == 1 { '中' } else { '<' } };
+        let t = match c { '&' => "&amp;", '<' => "&lt;", '"' => "&quot;", '\u{0}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => "_", _ => "" };
+        if t.is_empty() { c.put_to(&mut out); } else { out.push_str(t); }
+    }
+    out
+}
+fn main() -> i32 {
+    if !str_eq(xml(), "é中&lt;") { return 1; }
+    if !str_eq(xml_direct(), "é中&lt;") { return 2; }
+    let mut out = String::new();
+    65u32.put_to(&mut out);
+    if str_eq(out, "65") { 42 } else { 3 }
+}

@@ -1,0 +1,30 @@
+@rattle_compat;
+trait Piece { fn put_to(self, out: &mut String); }
+impl Piece for char { fn put_to(self, out: &mut String) { out.push(self); } }
+impl Piece for u32 { fn put_to(self, out: &mut String) { *out = format!("{}{}", *out, self); } }
+macro_rules! put { ($out:expr, $value:expr) => { $value.put_to(&mut $out) }; }
+fn xml(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        let t = match c { '&' => "&amp;", '<' => "&lt;", '"' => "&quot;", '\u{0}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => "_", _ => "" };
+        if t.is_empty() { put!(out, c); } else { out.push_str(t); }
+    }
+    out
+}
+fn xml_direct(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        let t = match c { '&' => "&amp;", '<' => "&lt;", '"' => "&quot;", '\u{0}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => "_", _ => "" };
+        if t.is_empty() { c.put_to(&mut out); } else { out.push_str(t); }
+    }
+    out
+}
+fn main() -> i32 {
+    if !str_eq(xml("plate"), "plate") { return 1; }
+    if !str_eq(xml("<&\"é中😀\u{1}"), "&lt;&amp;&quot;é中😀_") { return 2; }
+    if !str_eq(xml_direct("plate"), "plate") { return 4; }
+    if !str_eq(xml_direct("<&\"é中😀\u{1}"), "&lt;&amp;&quot;é中😀_") { return 5; }
+    let mut out = String::new();
+    65u32.put_to(&mut out);
+    if str_eq(out, "65") { 42 } else { 3 }
+}
