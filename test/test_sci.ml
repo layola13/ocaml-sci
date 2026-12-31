@@ -249267,6 +249267,454 @@ L_ENTRY:
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* stream185 (user release 2026-12-31 18:30):
+     merged small families sa_std_url_parse/
+     os_user_info/pthread_spawn_detached/ee_*/
+     fd_* (10 names) registration arms.  5
+     single-helper value, ee_emit helper plus
+     conditional sa_f64 ref (float_p 3 body,
+     segment181 hypot/log2 shape), ee_max_listeners
+     (constant "10" body) and fd trio (interpreter
+     constants 0/3/3) empty-ref arms, no status
+     arm, guards mirror emit_core: per-name minim
+     uncovered 1 -> 0, combined minim aligned
+     566 -> 576, generated C bytes unchanged
+     (md5 pinned in RESULT). *)
+  let blocklist185_src =
+    {|@extern sa_std_url_parse(p0: u64, p1: u64, p2: u64, p3: u64, p4: u64, p5: u64, p6: u64, p7: u64, p8: u64, p9: u64, p10: u64, p11: u64) -> i32
+@extern os_user_info() -> i32
+@extern pthread_spawn_detached(p0: u64, p1: u64) -> i32
+@extern ee_emit(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@extern ee_max_listeners() -> i32
+@extern ee_new() -> i32
+@extern ee_on(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@extern fd_close() -> i32
+@extern fd_open() -> i32
+@extern fd_read() -> i32
+@main() -> i32:
+L_ENTRY:
+    v0 = call @sa_std_url_parse(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    !v0
+    v1 = call @os_user_info()
+    !v1
+    v2 = call @pthread_spawn_detached(0, 0)
+    !v2
+    v3 = call @ee_emit(0, 0, 0, 0)
+    !v3
+    v4 = call @ee_max_listeners()
+    !v4
+    v5 = call @ee_new()
+    !v5
+    v6 = call @ee_on(0, 0, 0, 0)
+    !v6
+    v7 = call @fd_close()
+    !v7
+    v8 = call @fd_open()
+    !v8
+    v9 = call @fd_read()
+    !v9
+    return 0
+|}
+  in
+  check "blocklist185 merged10_family_covers"
+    (let m = shrink76_load blocklist185_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.for_all (fun f -> f.Emit_c.fs_cut) families
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           List.mem n
+                             [ "sa_std_url_parse"; "os_user_info"; "pthread_spawn_detached"; "ee_emit"; "ee_max_listeners"; "ee_new"; "ee_on"; "fd_close"; "fd_open"; "fd_read" ])
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [
+            ( [ "ee_emit" ], [], false,
+              [ ( "ee_emit",
+                  [ "SA_CORE_LINK";
+                    "ee_emit";
+                    "sa_cx_js_ee_emit";
+                    "sa_f64";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "ee_max_listeners" ], [], false,
+              [ ( "ee_max_listeners",
+                  [ "SA_CORE_LINK";
+                    "ee_max_listeners" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "ee_new" ], [], false,
+              [ ( "ee_new",
+                  [ "SA_CORE_LINK";
+                    "ee_new";
+                    "sa_cx_js_ee_new" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "ee_on" ], [], false,
+              [ ( "ee_on",
+                  [ "SA_CORE_LINK";
+                    "ee_on";
+                    "sa_cx_js_ee_on";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "fd_close" ], [], false,
+              [ ( "fd_close",
+                  [ "SA_CORE_LINK";
+                    "fd_close" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "fd_open" ], [], false,
+              [ ( "fd_open",
+                  [ "SA_CORE_LINK";
+                    "fd_open" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "fd_read" ], [], false,
+              [ ( "fd_read",
+                  [ "SA_CORE_LINK";
+                    "fd_read" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "os_user_info" ], [], false,
+              [ ( "os_user_info",
+                  [ "SA_CORE_LINK";
+                    "os_user_info";
+                    "sa_cx_os_user_info" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "pthread_spawn_detached" ], [], false,
+              [ ( "pthread_spawn_detached",
+                  [ "SA_CORE_LINK";
+                    "pthread_spawn_detached";
+                    "sa_cx_tk_pthread_detached";
+                    "sa_p0";
+                    "sa_p1" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_url_parse" ], [], false,
+              [ ( "sa_std_url_parse",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_url_parse";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p10";
+                    "sa_p11";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_p4";
+                    "sa_p5";
+                    "sa_p6";
+                    "sa_p7";
+                    "sa_p8";
+                    "sa_p9";
+                    "sa_std_url_parse" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 576
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_uncovered_list = []
+     && fam.Emit_c.fr_named_aligned = 401
+     && fam.Emit_c.fr_unnamed_aligned = 175
+     && fam.Emit_c.fr_families = 25
+     && fam.Emit_c.fr_declared_names = 357
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 576
+     && a.Emit_c.bla_span_exact = 576
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 576
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist185 merged10_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+               then
+                 List.filter
+                   (fun n ->
+                      List.mem n
+                        [ "sa_std_url_parse";
+                          "os_user_info";
+                          "pthread_spawn_detached";
+                          "ee_emit";
+                          "ee_max_listeners";
+                          "ee_new";
+                          "ee_on";
+                          "fd_close";
+                          "fd_open";
+                          "fd_read"])
+                   d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     let decl name params =
+       "@extern " ^ name ^ "(" ^ params ^ ") -> i32\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots (decl "sa_std_url_parse" "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64")
+        = []
+     && roots (decl "sa_std_url_parse" "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64")
+        = [ "sa_std_url_parse" ]
+     && roots (decl "os_user_info" "")
+        = [ "os_user_info" ]
+     && roots (decl "os_user_info" "a: u64")
+        = [ "os_user_info" ]
+     && roots (decl "pthread_spawn_detached" "a: u64")
+        = []
+     && roots (decl "pthread_spawn_detached" "a: u64, b: u64")
+        = [ "pthread_spawn_detached" ]
+     && roots (decl "ee_emit" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "ee_emit" "a: u64, b: u64, c: u64, d: u64")
+        = [ "ee_emit" ]
+     && roots (decl "ee_max_listeners" "")
+        = [ "ee_max_listeners" ]
+     && roots (decl "ee_max_listeners" "a: u64")
+        = [ "ee_max_listeners" ]
+     && roots (decl "ee_new" "")
+        = [ "ee_new" ]
+     && roots (decl "ee_new" "a: u64")
+        = [ "ee_new" ]
+     && roots (decl "ee_on" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "ee_on" "a: u64, b: u64, c: u64, d: u64")
+        = [ "ee_on" ]
+     && roots (decl "fd_close" "")
+        = [ "fd_close" ]
+     && roots (decl "fd_close" "a: u64")
+        = [ "fd_close" ]
+     && roots (decl "fd_open" "")
+        = [ "fd_open" ]
+     && roots (decl "fd_open" "a: u64")
+        = [ "fd_open" ]
+     && roots (decl "fd_read" "")
+        = [ "fd_read" ]
+     && roots (decl "fd_read" "a: u64")
+        = [ "fd_read" ]
+     && roots
+          (decl "sa_std_url_parse"
+             "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64, m: u64")
+        = [ "sa_std_url_parse" ]
+     && roots blocklist185_src
+        = [ "ee_emit";
+            "ee_max_listeners";
+            "ee_new";
+            "ee_on";
+            "fd_close";
+            "fd_open";
+            "fd_read";
+            "os_user_info";
+            "pthread_spawn_detached";
+            "sa_std_url_parse"]);
+  check "blocklist185 synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_std_url_parse(uint64_t sa_p0) {\n"
+       ^ "  return (uint64_t)(sa_cx_url_parse((void *)(uintptr_t)sa_p0));\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_std_url_parse";
+         bnames = [ "sa_std_url_parse" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_std_url_parse" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_std_url_parse",
+                     [ "SA_CORE_LINK";
+                       "sa_cx_url_parse";
+                       "sa_std_url_parse";
+                       "sa_p0" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist185 verdict_registration_only"
+    (let m = shrink76_load blocklist185_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist185 accounting_identities"
+    (let m = shrink76_load blocklist185_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist185 escapes_independent"
+    (let m = shrink76_load blocklist185_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_escape =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_default = by_escape
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist185 report_fields_byte_eq"
+    (let m = shrink76_load blocklist185_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist185_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":576"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":576"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* stream130 (103535): streaming read-in over a
      separate-units chunk directory, cap not raised.
      Foreign colon-less @export declarations reference
