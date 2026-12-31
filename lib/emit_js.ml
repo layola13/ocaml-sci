@@ -15773,14 +15773,13 @@ function __tui_leave(s) {
   return rc;
 }
 function __tui_supported(out) {
-  out = $t(out);
-  if (out === 0) return 1;
-  $w(out, "u32", 15);
+  if (!__out_ok(out, 4)) return 1;
+  $w($t(out), "u32", 15);
   return 0;
 }
 function __tui_create(cols, rows, out) {
+  if (!__out_ok(out, 8)) return 1;
   out = $t(out);
-  if (out === 0) return 1;
   $w(out, "u64", 0);
   cols = $t(cols); rows = $t(rows);
   if (!__tui_valid_size(cols, rows)) return 1;
@@ -15842,10 +15841,9 @@ function __tui_resize(h, cols, rows) {
 function __tui_size(h, outCols, outRows) {
   const s = __tui_session(h);
   if (!s) return 2;
-  outCols = $t(outCols); outRows = $t(outRows);
-  if (outCols === 0 || outRows === 0) return 1;
-  $w(outCols, "u64", s.cols);
-  $w(outRows, "u64", s.rows);
+  if (!__out_ok(outCols, 8) || !__out_ok(outRows, 8)) return 1;
+  $w($t(outCols), "u64", s.cols);
+  $w($t(outRows), "u64", s.rows);
   return 0;
 }
 function __tui_clear(h) {
@@ -15894,8 +15892,8 @@ function __tui_utf8_decode(bytes, i) {
 function __tui_write_text(h, x, y, text, len, fg, bg, attrs, outWritten) {
   const s = __tui_session(h);
   if (!s) return 2;
+  if (!__out_ok(outWritten, 8)) return 1;
   outWritten = $t(outWritten);
-  if (outWritten === 0) return 1;
   $w(outWritten, "u64", 0);
   x = $t(x); y = $t(y); len = $t(len);
   if (x < 0 || x >= s.cols || y < 0 || y >= s.rows) return 3;
@@ -15971,13 +15969,13 @@ function __tui_render_bytes(s, commit) {
 function __tui_render(h, out, cap, outLen) {
   const s = __tui_session(h);
   if (!s) return 2;
+  if (!__out_ok(outLen, 8)) return 1;
   outLen = $t(outLen);
-  if (outLen === 0) return 1;
   const bytes = __tui_render_bytes(s, false);
   $w(outLen, "u64", bytes.length);
   cap = $t(cap);
   if (cap < 0 || cap < bytes.length) return 9;
-  if (bytes.length > 0 && $t(out) === 0) return 1;
+  if (bytes.length > 0 && !__out_ok(out, bytes.length)) return 1;
   __tui_render_bytes(s, true);
   if (bytes.length > 0) __mem.set(bytes, $t(out));
   return 0;
@@ -16121,8 +16119,8 @@ function __tui_parse_queue(s) {
 function __tui_poll_event(h, timeoutMs, out) {
   const s = __tui_session(h);
   if (!s) return 2;
+  if (!__out_ok(out, 32)) return 1;
   out = $t(out);
-  if (out === 0) return 1;
   let timeout = $t(timeoutMs);
   if (timeout > 2147483647) timeout = 2147483647;
   else if (timeout < -2147483648) timeout = -1;
