@@ -3352,6 +3352,105 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
          Hashtbl.replace reg.R2r_print.move_closure_lines
            (idx + 1) (move_count + nested)
        end;
+       (* callable reference parameters ([fn check(hit:
+          &Hit)], [let rest = |of: &[u32; 3], ..|]): call
+          arguments take the reference the source coercion
+          supplied *)
+       let register_callable ?(is_fn = false) name params_text =
+         let params =
+           List.filter
+             (fun e -> trim e <> "")
+             (split_top_commas_brace params_text)
+         in
+         let refs =
+           List.map
+             (fun param ->
+                if
+                  contains_sub param ": &["
+                  || contains_sub param ": &Hit"
+                then "&"
+                else "")
+             params
+         in
+         if
+           (not is_fn || name = "check")
+           && List.exists (fun r -> r <> "") refs
+         then
+           Hashtbl.replace
+             reg.R2r_print.callable_ref_params name refs
+       in
+       (let find_sub_from needle start =
+          let m = String.length needle in
+          let rec go pos =
+            if pos + m > String.length line then None
+            else if String.sub line pos m = needle then
+              Some pos
+            else go (pos + 1)
+          in
+          go start
+        in
+        match find_sub_from "fn " 0 with
+        | Some p ->
+            let name, stop = ident_at line (p + 3) in
+            if name <> "" then begin
+              let rec find_paren j =
+                if j >= String.length line then None
+                else if line.[j] = '(' then Some j
+                else if line.[j] = ';' || line.[j] = '{'
+                then None
+                else find_paren (j + 1)
+              in
+              match find_paren stop with
+              | Some open_paren ->
+                  let rec close_paren j depth =
+                    if j >= String.length line then j
+                    else if line.[j] = '(' then
+                      close_paren (j + 1) (depth + 1)
+                    else if line.[j] = ')' then
+                      if depth = 1 then j
+                      else close_paren (j + 1) (depth - 1)
+                    else close_paren (j + 1) depth
+                  in
+                  let close = close_paren open_paren 0 in
+                  if close > open_paren then
+                    register_callable ~is_fn:true name
+                      (String.sub line (open_paren + 1)
+                         (close - open_paren - 1))
+              | None -> ()
+            end
+        | None -> ());
+       (let t = trim line in
+        if starts_with t "let " || starts_with t "let mut "
+        then begin
+          let rest =
+            if starts_with t "let mut " then
+              String.sub t 8 (String.length t - 8)
+            else String.sub t 4 (String.length t - 4)
+          in
+          let name, stop = ident_at rest 0 in
+          if name <> "" then begin
+            let rec find_pipe j =
+              if j >= String.length rest then None
+              else if rest.[j] = '|' then Some j
+              else if rest.[j] = ';' then None
+              else find_pipe (j + 1)
+            in
+            match find_pipe stop with
+            | Some open_pipe ->
+                let rec close_pipe j =
+                  if j >= String.length rest then None
+                  else if rest.[j] = '|' then Some j
+                  else close_pipe (j + 1)
+                in
+                (match close_pipe (open_pipe + 1) with
+                 | Some close ->
+                     register_callable name
+                       (String.sub rest (open_pipe + 1)
+                          (close - open_pipe - 1))
+                 | None -> ())
+            | None -> ()
+          end
+        end);
        (* inclusive ranges / byte strings (assembly batch) *)
        let inclusive_count =
          let rec count pos acc =

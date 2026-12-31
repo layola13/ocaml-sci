@@ -166,6 +166,7 @@ type registry = {
   for_ref_binders : (int, string list) Hashtbl.t;
   for_pattern_binders : (int, string list) Hashtbl.t;
   for_pattern_slots : (int, string list) Hashtbl.t;
+  callable_ref_params : (string, string list) Hashtbl.t;
   destr_arity : (int, int list) Hashtbl.t;
   letelse_ref_lines : (int, string) Hashtbl.t;
   for_iter_text : (int, string list ref) Hashtbl.t;
@@ -281,6 +282,7 @@ let make_registry () =
     for_ref_binders = Hashtbl.create 16;
     for_pattern_binders = Hashtbl.create 16;
     for_pattern_slots = Hashtbl.create 16;
+    callable_ref_params = Hashtbl.create 16;
     destr_arity = Hashtbl.create 16;
     letelse_ref_lines = Hashtbl.create 16;
     for_iter_text = Hashtbl.create 16;
@@ -1026,8 +1028,35 @@ let rec expr_str ind prec (e : expr) : string =
         then (name, "!")
         else (name, "")
       in
+      let arg_strs =
+        let refs =
+          match !current_registry with
+          | Some reg ->
+              (match
+                 Hashtbl.find_opt reg.callable_ref_params name
+               with
+               | Some refs -> refs
+               | None -> [])
+          | None -> []
+        in
+        List.mapi
+          (fun k arg ->
+             let text = expr_str ind 0 arg in
+             match List.nth_opt refs k with
+             | Some kw
+               when kw <> ""
+                    && (match arg.edesc with
+                        | Ident _ -> true
+                        | _ -> false)
+                    && not
+                         (String.length text > 0
+                          && text.[0] = '&') ->
+                 kw ^ text
+             | _ -> text)
+          args
+      in
       Printf.sprintf "%s%s(%s)" name bang
-        (String.concat ", " (List.map (expr_str ind 0) args))
+        (String.concat ", " arg_strs)
   | Binary (op, a, b) ->
       let p = binop_prec op in
       let left_prec =
@@ -1266,6 +1295,12 @@ let rec expr_str ind prec (e : expr) : string =
            from_fn evaluates per element (assembly batch) *)
         Printf.sprintf "std::array::from_fn(|_| %s)"
           (expr_str ind 0 v)
+  | Index ({ edesc = Ident "self"; _ }, idx)
+    when (match idx.edesc with
+          | Int_lit _ -> true
+          | _ -> false) ->
+      (* tuple-struct field ([self[0]] on [struct Stream(u64)]) *)
+      "self." ^ expr_str ind 0 idx
   | Index (target, idx) ->
       let chunk_subst =
         List.find_opt
@@ -1589,8 +1624,24 @@ let rec expr_str ind prec (e : expr) : string =
             base ^ "::<" ^ demangle_mangled mangled ^ ">"
         | _ -> mname
       in
+      let arg_strs =
+        List.map
+          (fun arg ->
+             let text = expr_str ind 0 arg in
+             (* [advance(&mut state)] on a MutexGuard:
+                DerefMut coercion to [&mut (usize, u64)] *)
+             if
+               mname = "advance"
+               && String.length text > 5
+               && String.sub text 0 5 = "&mut "
+             then
+               "&mut *"
+               ^ String.sub text 5 (String.length text - 5)
+             else text)
+          args
+      in
       Printf.sprintf "%s.%s(%s)" (expr_str ind 11 recv) mname
-        (String.concat ", " (List.map (expr_str ind 0) args))
+        (String.concat ", " arg_strs)
   | Assoc_call (tname, fname, args) ->
       let fname =
         if fname = "__r2r_select" then "select"
