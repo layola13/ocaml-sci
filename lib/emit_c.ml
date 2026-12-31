@@ -15863,6 +15863,34 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_st_idmap_len" ], false)
       | "sa_idmap_clear" when n >= 1 ->
           Some ([ "sa_cx_st_idmap_clear" ], false)
+      (* segment174 (user release 2026-12-31 18:30):
+         the sa_growvec_* whole family (9 names),
+         the segment164-173 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (sa_growvec via the matching
+         sa_cx_st_gv_new/len/reserved/capacity/
+         is_empty/data_ptr/push/extend/free
+         helper, arity guards mirror emit_core) *)
+      | "sa_growvec_new" when n >= 2 ->
+          Some ([ "sa_cx_st_gv_new" ], false)
+      | "sa_growvec_len" when n >= 1 ->
+          Some ([ "sa_cx_st_gv_len" ], false)
+      | "sa_growvec_reserved" when n >= 1 ->
+          Some ([ "sa_cx_st_gv_reserved" ], false)
+      | "sa_growvec_capacity" when n >= 1 ->
+          Some ([ "sa_cx_st_gv_capacity" ], false)
+      | "sa_growvec_is_empty" when n >= 1 ->
+          Some ([ "sa_cx_st_gv_is_empty" ], false)
+      | "sa_growvec_data_ptr" when n >= 1 ->
+          Some ([ "sa_cx_st_gv_data_ptr" ], false)
+      | "sa_growvec_push" when n >= 3 ->
+          Some ([ "sa_cx_st_gv_push" ], false)
+      | "sa_growvec_extend_from_slice" when n >= 3 ->
+          Some ([ "sa_cx_st_gv_extend" ], false)
+      | "sa_growvec_free" when n >= 1 ->
+          Some ([ "sa_cx_st_gv_free" ], false)
       | _ -> None
     in
     match arm with
