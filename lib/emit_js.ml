@@ -704,8 +704,8 @@
      [sa_std_net_tcp_stream_peer_addr] plus [sa_std_close]
      over listener/stream handles: handles from the
      shared 1000000 counter, out slots zeroed before the
-     host read or handle lookup (null out throwing,
-     except read/write reporting 6 after the transfer),
+     host read or handle lookup (js206: null/OOB/
+     negative out 6 before any transfer),
      unknown handles 2, empty/0.0.0.0 listen host the v4
      wildcard, ports wrapping modulo 65536, single
      read/write transfers with cap <= 0 storing 0 and a
@@ -18837,11 +18837,12 @@ function __net_unix_free(h) {
    sa_std_net_tcp_stream_local_addr/peer_addr, plus
    sa_std_close over listener/stream handles), mirroring
    the interpreter: handles from the shared 1000000
-   counter, out slots zeroed before the host is read or
-   the handle is looked up (null out throws like the
-   interpreter's store-to-non-pointer, except read/write
-   whose out store sits inside the error mapping so a
-   null out reports 6 after the transfer), unknown
+   counter, out slots validated by width before any
+   zeroing, host read, handle lookup or transfer
+   (js206: null/OOB/negative out answers 6 instead of
+   throwing or reporting 6 after the transfer consumed
+   or sent the bytes; destination buffers likewise
+   checked before consuming), unknown
    handles 2 with read/write leaving the out slot
    untouched, listen treating an empty or 0.0.0.0 host
    as the v4 wildcard and resolving anything else
@@ -20017,13 +20018,13 @@ function __net_na_from(fam, ipB64, port) {
 }
 function __net_tcp_open(hostPtr, hostLen, port, out, outPort, listen) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
-  $w(out, "u64", 0);
+  if (!__out_ok(out, 8)) return 6;
   if (listen) {
     outPort = $t(outPort);
-    if (outPort === 0) throw new Error("sa-js: store to non-pointer");
-    $w(outPort, "u32", 0);
+    if (!__out_ok(outPort, 4)) return 6;
   }
+  $w(out, "u64", 0);
+  if (listen) $w(outPort, "u32", 0);
   port = $t(port);
   hostPtr = $t(hostPtr);
   hostLen = $t(hostLen);
@@ -20053,13 +20054,13 @@ function __net_tcp_open(hostPtr, hostLen, port, out, outPort, listen) {
 }
 function __net_tcp_accept(lh, out, addrOut) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
-  $w(out, "u64", 0);
+  if (!__out_ok(out, 8)) return 6;
   if (addrOut >= 0) {
     addrOut = $t(addrOut);
-    if (addrOut === 0) throw new Error("sa-js: store to non-pointer");
-    $w(addrOut, "u64", 0);
+    if (!__out_ok(addrOut, 8)) return 6;
   }
+  $w(out, "u64", 0);
+  if (addrOut >= 0) $w(addrOut, "u64", 0);
   const id = __net_listeners.get($t(lh));
   if (id === undefined) return 2;
   if (typeof id !== "number") {
@@ -20088,7 +20089,7 @@ function __net_tcp_accept(lh, out, addrOut) {
 }
 function __net_tcp_addr(table, h, out, which) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   const id = table.get($t(h));
   if (id === undefined) return 2;
@@ -20106,18 +20107,18 @@ function __net_tcp_read(sh, buf, cap, out) {
   if (id === undefined) return 2;
   cap = $t(cap);
   out = $t(out);
+  if (!__out_ok(out, 8)) return 6;
   if (cap <= 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
+  if ($t(buf) !== 0 && !__io_dest_ok(buf, cap)) return 6;
   const data = __net_entry_read(id, cap);
   if (data === null) return 6;
   buf = $t(buf);
   if (buf !== 0 && data.length > 0) {
     try { __mem.set(data, buf); } catch (e) { return 6; }
   }
-  if (out === 0) return 6;
   $w(out, "u64", data.length);
   return 0;
 }
@@ -20127,8 +20128,8 @@ function __net_tcp_write(sh, buf, len, out) {
   len = $t(len);
   out = $t(out);
   if (len < 0) return 6;
+  if (!__out_ok(out, 8)) return 6;
   if (len === 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
@@ -20138,7 +20139,6 @@ function __net_tcp_write(sh, buf, len, out) {
   try { data = __bytes(buf, len); } catch (e) { return 6; }
   const n = __net_entry_write(id, data);
   if (n === null) return 6;
-  if (out === 0) return 6;
   $w(out, "u64", n);
   return 0;
 }
@@ -20148,7 +20148,7 @@ function __net_tcp_write(sh, buf, len, out) {
    peer_addr, plus sa_std_close over udp handles),
    mirroring the interpreter: handles from the shared
    1000000 counter, bind zeroing the out slot before the
-   host is read (null out throws), an empty, 0.0.0.0 or
+   host is read (js206: bad out 6 first), an empty, 0.0.0.0 or
    negative-length bind host the v4 wildcard and no
    SO_REUSEADDR, other hosts resolved literal-first,
    ports wrapping modulo 65536 in the sockaddr and in
@@ -20190,7 +20190,7 @@ function __net_udp_resolve(hostPtr, hostLen, port) {
 }
 function __net_udp_bind(hostPtr, hostLen, port, out) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   port = $t(port);
   hostPtr = $t(hostPtr);
@@ -20250,14 +20250,13 @@ function __net_udp_payload(buf, len) {
 }
 function __net_udp_send_resp(resp, out) {
   if (!resp || !resp.startsWith("ok ")) return 6;
-  out = $t(out);
-  if (out === 0) return 6;
-  $w(out, "u64", parseInt(resp.split(" ")[1], 10));
+  $w($t(out), "u64", parseInt(resp.split(" ")[1], 10));
   return 0;
 }
 function __net_udp_send(sh, buf, len, out) {
   const id = __net_udps.get($t(sh));
   if (id === undefined) return 2;
+  if (!__out_ok(out, 8)) return 6;
   if (typeof id !== "number") return 6;
   const data = __net_udp_payload(buf, len);
   if (data === null) return 6;
@@ -20267,6 +20266,7 @@ function __net_udp_send(sh, buf, len, out) {
 function __net_udp_send_to(sh, buf, len, hostPtr, hostLen, port, out) {
   const id = __net_udps.get($t(sh));
   if (id === undefined) return 2;
+  if (!__out_ok(out, 8)) return 6;
   const na = __net_udp_resolve(hostPtr, hostLen, $t(port));
   if (!na) return 6;
   if (typeof id !== "number") return 6;
@@ -20281,6 +20281,7 @@ function __net_udp_send_to_addr(sh, buf, len, ah, out) {
   const id = __net_udps.get($t(sh));
   const na = __net_addrs.get($t(ah));
   if (id === undefined || !na) return 2;
+  if (!__out_ok(out, 8)) return 6;
   if (typeof id !== "number") return 6;
   const wire = __net_na_wire(na);
   if (wire === null) return 6;
@@ -20302,11 +20303,12 @@ function __net_udp_recv(sh, buf, cap, out) {
   if (id === undefined) return 2;
   cap = $t(cap);
   out = $t(out);
+  if (!__out_ok(out, 8)) return 6;
   if (cap <= 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
+  if ($t(buf) !== 0 && !__io_dest_ok(buf, cap)) return 6;
   if (typeof id !== "number") {
     /* from_raw_fd file entry: recv is fs_read_into */
     const data = __net_entry_read(id, cap);
@@ -20315,7 +20317,6 @@ function __net_udp_recv(sh, buf, cap, out) {
     if (buf !== 0 && data.length > 0) {
       try { __mem.set(data, buf); } catch (e) { return 6; }
     }
-    if (out === 0) return 6;
     $w(out, "u64", data.length);
     return 0;
   }
@@ -20323,7 +20324,6 @@ function __net_udp_recv(sh, buf, cap, out) {
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
   if (!__net_udp_recv_copy(parts, buf)) return 6;
-  if (out === 0) return 6;
   $w(out, "u64", parseInt(parts[1], 10));
   return 0;
 }
@@ -20332,20 +20332,17 @@ function __net_udp_recv_from(sh, buf, cap, out, addrOut) {
   if (id === undefined) return 2;
   cap = $t(cap);
   if (cap < 0) return 6;
+  if (!__out_ok(out, 8) || !__out_ok(addrOut, 8)) return 6;
+  if (cap > 0 && $t(buf) !== 0 && !__io_dest_ok(buf, cap)) return 6;
   if (typeof id !== "number") return 6;
   const resp = __net_cmd("urecvfrom " + id + " " + cap);
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
   if (!__net_udp_recv_copy(parts, buf)) return 6;
-  out = $t(out);
-  if (out === 0) return 6;
-  $w(out, "u64", parseInt(parts[1], 10));
+  $w($t(out), "u64", parseInt(parts[1], 10));
   const na = __net_na_from(parseInt(parts[3], 10), parts[4],
                            parseInt(parts[5], 10));
-  const ah = __net_alloc_addr(na);
-  addrOut = $t(addrOut);
-  if (addrOut === 0) return 6;
-  $w(addrOut, "u64", ah);
+  $w($t(addrOut), "u64", __net_alloc_addr(na));
   return 0;
 }
 /* Legacy net family (sa_net_tcp_* and sa_net_udp_*, the
@@ -23522,7 +23519,7 @@ function __http2_client_request(withSettings, urlPtr, urlLen, mPtr, mLen,
    out slot untouched, cap 0 stores 0, a null buffer
    drops the peeked bytes and a null out is 6 after the
    peek.  Vectored count 0 stores 0 and returns 1 even
-   for unknown handles (a null out there throws),
+   for unknown handles (js206: bad out there 6),
    negative counts store 0 and return 0, reads are one
    transfer per iovec stopping at the first short read,
    writes write_all per iovec, a null iovec buffer
@@ -23572,7 +23569,7 @@ function __net_opt_set(h, key, v) {
 }
 function __net_opt_get(h, key, out) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   const m = __net_opts.get($t(h));
   $w(out, "u64", m && m.has(key) ? m.get(key) : 0);
   return 0;
@@ -23580,13 +23577,13 @@ function __net_opt_get(h, key, out) {
 function __net_listener_take_error(lh, out) {
   if (!__net_listeners.has($t(lh))) return 2;
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   return 0;
 }
 function __net_stream_take_error(sh, out) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   return 0;
 }
@@ -23650,7 +23647,7 @@ function __net_connect_timeout_na(na, timeoutNs, out) {
 }
 function __net_tcp_connect_timeout(hostPtr, hostLen, port, timeoutNs, out) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   port = $t(port);
   if (port > 65535) return 1;
@@ -23670,7 +23667,7 @@ function __net_tcp_connect_timeout(hostPtr, hostLen, port, timeoutNs, out) {
 }
 function __net_tcp_connect_timeout_addr(ah, timeoutNs, out) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   if ($t(timeoutNs) === 0) return 1;
   const na = __net_addrs.get($t(ah));
@@ -23683,11 +23680,12 @@ function __net_tcp_peek(sh, buf, cap, out) {
   cap = $t(cap);
   out = $t(out);
   if (cap < 0) return 6;
+  if (!__out_ok(out, 8)) return 6;
   if (cap === 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
+  if ($t(buf) !== 0 && !__io_dest_ok(buf, cap)) return 6;
   if (typeof entry !== "number") return 6;
   const resp = __net_cmd("peek " + entry + " " + cap);
   if (!resp || !resp.startsWith("ok ")) return 6;
@@ -23697,7 +23695,6 @@ function __net_tcp_peek(sh, buf, cap, out) {
   if (buf !== 0 && data.length > 0) {
     try { __mem.set(data, buf); } catch (e) { return 6; }
   }
-  if (out === 0) return 6;
   $w(out, "u64", parseInt(parts[1], 10));
   return 0;
 }
@@ -23705,19 +23702,27 @@ function __net_tcp_read_vectored(sh, iovs, count, out) {
   count = $t(count);
   out = $t(out);
   if (count === 0) {
-    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    if (!__out_ok(out, 8)) return 6;
     $w(out, "u64", 0);
     return 1;
   }
   const entry = __net_streams.get($t(sh));
   if (entry === undefined) return 2;
+  if (!__out_ok(out, 8)) return 6;
   if (count < 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
   iovs = $t(iovs);
   if (iovs === 0) return 6;
+  for (let i = 0; i < count; i++) {
+    let buf, blen;
+    try {
+      buf = $t(__num(__load(iovs + i * 16, "ptr")));
+      blen = $t(__num(__load(iovs + i * 16 + 8, "i64")));
+    } catch (e) { return 6; }
+    if (blen > 0 && buf !== 0 && !__io_dest_ok(buf, blen)) return 6;
+  }
   let total = 0;
   for (let i = 0; i < count; i++) {
     let buf, blen;
@@ -23734,7 +23739,6 @@ function __net_tcp_read_vectored(sh, iovs, count, out) {
     total += data.length;
     if (data.length < blen) break;
   }
-  if (out === 0) return 6;
   $w(out, "u64", total);
   return 0;
 }
@@ -23742,14 +23746,14 @@ function __net_tcp_write_vectored(sh, iovs, count, out) {
   count = $t(count);
   out = $t(out);
   if (count === 0) {
-    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    if (!__out_ok(out, 8)) return 6;
     $w(out, "u64", 0);
     return 1;
   }
   const entry = __net_streams.get($t(sh));
   if (entry === undefined) return 2;
+  if (!__out_ok(out, 8)) return 6;
   if (count < 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
@@ -23770,13 +23774,12 @@ function __net_tcp_write_vectored(sh, iovs, count, out) {
     if (n === null) return 6;
     total += n;
   }
-  if (out === 0) return 6;
   $w(out, "u64", total);
   return 0;
 }
 function __net_tcp_try_clone(table, h, out) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   const entry = table.get($t(h));
   if (entry === undefined) return 2;
@@ -23821,7 +23824,7 @@ function __net_raw_entry(fdnum) {
 }
 function __net_tcp_from_raw_fd(table, fdnum, out) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   fdnum = $t(fdnum);
   if (fdnum < 0) return 2;
@@ -23864,11 +23867,12 @@ function __net_set_nonblocking(table, h, enabled) {
 }
 function __net_tcp_send_file(sh, fh, offset, count, outSent, outOffset) {
   outSent = $t(outSent);
-  if (outSent === 0) return 1;
+  if (!__out_ok(outSent, 8)) return 1;
+  outOffset = $t(outOffset);
+  if (outOffset !== 0 && !__out_ok(outOffset, 8)) return 1;
   $w(outSent, "u64", 0);
   offset = $t(offset);
   count = $t(count);
-  outOffset = $t(outOffset);
   if (outOffset !== 0) $w(outOffset, "u64", offset);
   const entry = __net_streams.get($t(sh));
   const e = __fs_files.get($t(fh));
@@ -23919,7 +23923,7 @@ function __net_tcp_send_file(sh, fh, offset, count, outSent, outOffset) {
    (peek_from then allocating no address) and a null
    address out is 6 after allocating it.  Vectored
    count 0 stores 0 and returns 1 even for unknown
-   handles (a null out there throws); negative counts
+   handles (js206: bad out there 6); negative counts
    store 0 and return 0 (send_to still resolving the
    host first, a bad host 6); send_vectored is one
    write per iovec so zero/negative iovec lengths send
@@ -23963,7 +23967,7 @@ function __net_tcp_send_file(sh, fh, offset, count, outSent, outOffset) {
    where the interpreter would succeed. */
 function __net_opt_get_u32(h, key, out) {
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 4)) return 6;
   const m = __net_opts.get($t(h));
   $w(out, "u32", m && m.has(key) ? m.get(key) : 0);
   return 0;
@@ -23971,7 +23975,7 @@ function __net_opt_get_u32(h, key, out) {
 function __net_udp_take_error(sh, out) {
   if (!__net_udps.has($t(sh))) return 2;
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
+  if (!__out_ok(out, 8)) return 6;
   $w(out, "u64", 0);
   return 0;
 }
@@ -23980,8 +23984,11 @@ function __net_udp_peek(sh, buf, cap, out, from, addrOut) {
   if (entry === undefined) return 2;
   cap = $t(cap);
   out = $t(out);
-  if (typeof entry !== "number") return 6;
   if (cap < 0) return 6;
+  if (!__out_ok(out, 8)) return 6;
+  if (from && !__out_ok(addrOut, 8)) return 6;
+  if (cap > 0 && $t(buf) !== 0 && !__io_dest_ok(buf, cap)) return 6;
+  if (typeof entry !== "number") return 6;
   /* cap 0 still waits for a datagram (Linux recv with
      MSG_PEEK); python's recv(0) short-circuits, so go
      through recvfrom and drop the peer */
@@ -23990,15 +23997,11 @@ function __net_udp_peek(sh, buf, cap, out, from, addrOut) {
   if (!resp || !resp.startsWith("ok ")) return 6;
   const parts = resp.split(" ");
   if (!__net_udp_recv_copy(parts, buf)) return 6;
-  if (out === 0) return 6;
   $w(out, "u64", parseInt(parts[1], 10));
   if (from) {
     const na = __net_na_from(parseInt(parts[3], 10), parts[4],
                              parseInt(parts[5], 10));
-    const ah = __net_alloc_addr(na);
-    addrOut = $t(addrOut);
-    if (addrOut === 0) return 6;
-    $w(addrOut, "u64", ah);
+    $w($t(addrOut), "u64", __net_alloc_addr(na));
   }
   return 0;
 }
@@ -24012,14 +24015,14 @@ function __net_udp_send_vectored(sh, iovs, count, out) {
   count = $t(count);
   out = $t(out);
   if (count === 0) {
-    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    if (!__out_ok(out, 8)) return 6;
     $w(out, "u64", 0);
     return 1;
   }
   const entry = __net_udps.get($t(sh));
   if (entry === undefined) return 2;
+  if (!__out_ok(out, 8)) return 6;
   if (count < 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
@@ -24037,7 +24040,6 @@ function __net_udp_send_vectored(sh, iovs, count, out) {
     if (n === null) return 6;
     total += n;
   }
-  if (out === 0) return 6;
   $w(out, "u64", total);
   return 0;
 }
@@ -24046,16 +24048,16 @@ function __net_udp_send_to_vectored(sh, iovs, count, hostPtr,
   count = $t(count);
   out = $t(out);
   if (count === 0) {
-    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    if (!__out_ok(out, 8)) return 6;
     $w(out, "u64", 0);
     return 1;
   }
   const entry = __net_udps.get($t(sh));
   if (entry === undefined) return 2;
+  if (!__out_ok(out, 8)) return 6;
   const na = __net_udp_resolve(hostPtr, hostLen, $t(port));
   if (!na) return 6;
   if (count < 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
@@ -24079,7 +24081,6 @@ function __net_udp_send_to_vectored(sh, iovs, count, hostPtr,
     if (!resp || !resp.startsWith("ok ")) return 6;
     total += parseInt(resp.split(" ")[1], 10);
   }
-  if (out === 0) return 6;
   $w(out, "u64", total);
   return 0;
 }
@@ -24087,20 +24088,27 @@ function __net_udp_recv_from_vectored(sh, iovs, count, out, addrOut) {
   count = $t(count);
   out = $t(out);
   if (count === 0) {
-    if (out === 0) throw new Error("sa-js: store to non-pointer");
+    if (!__out_ok(out, 8)) return 6;
     $w(out, "u64", 0);
     return 1;
   }
   const entry = __net_udps.get($t(sh));
   if (entry === undefined) return 2;
+  if (!__out_ok(out, 8)) return 6;
   if (count < 0) {
-    if (out === 0) return 6;
     $w(out, "u64", 0);
     return 0;
   }
+  if (!__out_ok(addrOut, 8)) return 6;
   if (typeof entry !== "number") return 6;
   iovs = $t(iovs);
   if (iovs === 0) return 6;
+  for (let i = 0; i < count; i++) {
+    const iov = __net_iovec(iovs, i);
+    if (iov === null || iov[1] < 0) return 6;
+    if (iov[1] > 0 && iov[0] !== 0
+        && !__io_dest_ok(iov[0], iov[1])) return 6;
+  }
   let total = 0;
   let peer = null;
   for (let i = 0; i < count; i++) {
@@ -24116,24 +24124,27 @@ function __net_udp_recv_from_vectored(sh, iovs, count, out, addrOut) {
     total += n;
     if (n < iov[1]) break;
   }
-  if (out === 0) return 6;
   $w(out, "u64", total);
   const na = __net_na_from(parseInt(peer[3], 10), peer[4],
                            parseInt(peer[5], 10));
-  const ah = __net_alloc_addr(na);
-  addrOut = $t(addrOut);
-  if (addrOut === 0) return 6;
-  $w(addrOut, "u64", ah);
+  $w($t(addrOut), "u64", __net_alloc_addr(na));
   return 0;
 }
 function __net_udp_recv_msg(sh, buf, cap, outLen, outPeer, outLocal,
                             arg6, arg7, arg8) {
   outLen = $t(outLen);
-  if (outLen === 0) return 1;
-  $w(outLen, "u64", 0);
+  if (!__out_ok(outLen, 8)) return 1;
   arg6 = $t(arg6);
   arg7 = $t(arg7);
   arg8 = $t(arg8);
+  if (arg6 !== 0 && !__out_ok(arg6, 4)) return 1;
+  if (arg7 !== 0 && !__out_ok(arg7, 8)) return 1;
+  if (arg8 !== 0 && !__out_ok(arg8, 4)) return 1;
+  if ($t(outPeer) !== 0 && !__out_ok(outPeer, 8)) return 1;
+  if ($t(outLocal) !== 0 && !__out_ok(outLocal, 8)) return 1;
+  if ($t(cap) > 0 && $t(buf) !== 0
+      && !__io_dest_ok(buf, cap)) return 1;
+  $w(outLen, "u64", 0);
   if (arg6 !== 0) $w(arg6, "u32", 0);
   if (arg7 !== 0) $w(arg7, "u64", 0);
   if (arg8 !== 0) $w(arg8, "u32", 0);
@@ -24177,8 +24188,7 @@ function __net_udp_recv_msg(sh, buf, cap, outLen, outPeer, outLocal,
 function __net_udp_recv_multi(sh, buf, bufCap, slot, maxMsgs,
                               outCount, lens, addrs) {
   outCount = $t(outCount);
-  if (outCount === 0) return 1;
-  $w(outCount, "u64", 0);
+  if (!__out_ok(outCount, 8)) return 1;
   lens = $t(lens);
   if (lens === 0) return 1;
   maxMsgs = $t(maxMsgs);
@@ -24187,11 +24197,15 @@ function __net_udp_recv_multi(sh, buf, bufCap, slot, maxMsgs,
   if (maxMsgs <= 0 || maxMsgs > 64) return 1;
   if (slot <= 0) return 1;
   if (bufCap < slot * maxMsgs) return 1;
+  if (!__io_dest_ok(lens, maxMsgs * 8)) return 1;
+  addrs = $t(addrs);
+  if (addrs !== 0 && !__io_dest_ok(addrs, maxMsgs * 8)) return 1;
+  buf = $t(buf);
+  if (buf !== 0 && !__io_dest_ok(buf, bufCap)) return 1;
+  $w(outCount, "u64", 0);
   const entry = __net_udps.get($t(sh));
   if (entry === undefined) return 2;
   if (typeof entry !== "number") return 6;
-  buf = $t(buf);
-  addrs = $t(addrs);
   let count = 0;
   while (count < maxMsgs) {
     const resp = __net_cmd((count === 0 ? "urecvfrom " : "urecvfromnb ")
