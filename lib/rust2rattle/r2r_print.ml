@@ -174,6 +174,11 @@ type registry = {
      stable.  Queue in source order: (key, is_tuple, arity),
      arity 0 = unknown ([..] present) *)
   destr_containers : (string * bool * int * int) list ref;
+  (* tuple/array literals keyed by element head descriptors
+     + line (assembly batch): match/if-let scrutinee tuples
+     printed as arrays when the Array_lit span drifted out
+     of the line-queue window (render aov_sum) *)
+  lit_containers : (string * bool * int * int) list ref;
   (* [Ok::<T, E>(] / [Err::<T, E>(] turbofish ctor texts by
      line, in source order: the parser rejects the form, so
      the pre-scan rewrites it to a placeholder call and the
@@ -272,6 +277,7 @@ let make_registry () =
     for_iter_text = Hashtbl.create 16;
     destr_kinds = Hashtbl.create 16;
     destr_containers = ref [];
+    lit_containers = ref [];
     turbo_ctor_lines = Hashtbl.create 8;
     tuple_lit_lines = Hashtbl.create 16;
     const_turbo = Hashtbl.create 16;
@@ -977,7 +983,81 @@ let rec expr_str ind prec (e : expr) : string =
       in
       wrap 0 s
   | Array_lit elems ->
+      let lit_kind =
+        (* element-descriptor registry first: nearest
+           registration with matching arity and head
+           descriptors (wildcards allowed, at least one
+           real match) *)
+        let rec desc (e : expr) =
+          match e.edesc with
+          | Ident name -> name
+          | Int_lit (lexeme, _) -> lexeme
+          | Float_lit (f, _) ->
+              let t = string_of_float f in
+              if
+                String.length t >= 2
+                && String.sub t (String.length t - 2) 2 = ".0"
+              then String.sub t 0 (String.length t - 2)
+              else t
+          | Bool_lit b -> if b then "true" else "false"
+          | String_lit _ -> "_"
+          | Call (name, _) -> name
+          | Assoc_call (name, _, _) -> name
+          | Generic_call (name, _, _) -> name
+          | Struct_lit (name, _, _) -> name
+          | Enum_lit (name, _, _) -> name
+          | Field (a, _) | Method_call (a, _, _)
+          | Index (a, _) | Binary (_, a, _) | Unary (_, a)
+          | Cast (a, _) | Ref a | Ref_mut a | Borrow a
+          | Deref a | Try a -> desc a
+          | Array_lit (first :: _) -> desc first
+          | Array_repeat (a, _) -> desc a
+          | _ -> "_"
+        in
+        match !current_registry with
+        | None -> None
+        | Some reg ->
+            let descs = List.map desc elems in
+            let arity = List.length elems in
+            let matches key =
+              let kd = String.split_on_char ',' key in
+              List.length kd = arity
+              && List.exists2
+                   (fun a b -> a <> "_" && a = b) descs kd
+              && List.for_all2
+                   (fun a b -> a = "_" || b = "_" || a = b)
+                   descs kd
+            in
+            let best =
+              List.fold_left
+                (fun best (key, is_tuple, a, line) ->
+                   if a = arity && matches key then
+                     let dist = abs (line - e.espan.line) in
+                     match best with
+                     | Some (d, _, _, _) when d <= dist -> best
+                     | _ -> Some (dist, key, is_tuple, a)
+                   else best)
+                None !(reg.lit_containers)
+            in
+            (match best with
+             | Some (dist, key, is_tuple, a) when dist <= 40 ->
+                 let rec remove = function
+                   | [] -> []
+                   | (k, t, ar, l) :: rest
+                     when k = key && t = is_tuple && ar = a
+                          && abs (l - e.espan.line) = dist ->
+                       rest
+                   | x :: rest -> x :: remove rest
+                 in
+                 reg.lit_containers :=
+                   remove !(reg.lit_containers);
+                 Some is_tuple
+             | _ -> None)
+      in
       let is_tuple =
+        match lit_kind with
+        | Some is_tuple -> is_tuple
+        | None ->
         match !current_registry with
         | Some reg ->
             let arity = List.length elems in

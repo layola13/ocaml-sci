@@ -4223,6 +4223,35 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 in
                 starts_with rest "<" || starts_with rest "::"))
     in
+    let lit_descriptor text =
+      let t = trim text in
+      let m = String.length t in
+      let rec first_ident j =
+        if j >= m then "_"
+        else if
+          is_ident_char t.[j]
+          && (j = 0 || not (is_ident_char t.[j - 1]))
+        then begin
+          let rec take k =
+            if k < m && is_ident_char t.[k] then take (k + 1)
+            else k
+          in
+          let stop = take j in
+          let w = String.sub t j (stop - j) in
+          if List.mem w [ "mut"; "ref"; "move"; "const" ] then
+            first_ident stop
+          else w
+        end else first_ident (j + 1)
+      in
+      first_ident 0
+    in
+    let register_lit is_tuple elems line =
+      reg.R2r_print.lit_containers :=
+        !(reg.R2r_print.lit_containers)
+        @ [ ( String.concat ","
+                (List.map lit_descriptor elems),
+              is_tuple, List.length elems, line ) ]
+    in
     let rec scan_tuple_lit i =
       if i < n then begin
         if s.[i] = '(' then begin
@@ -4394,7 +4423,8 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                            i
                            - (try String.rindex_from s i '\n'
                               with Not_found -> -1)
-                           - 1 ) ]
+                           - 1 ) ];
+                   register_lit true elems line
                  end
                end
            | None -> ());
@@ -4498,7 +4528,17 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                           i
                           - (try String.rindex_from s i '\n'
                              with Not_found -> -1)
-                          - 1 ) ]
+                          - 1 ) ];
+                  register_lit false
+                    (if is_repeat then
+                       let elem_text =
+                         match String.rindex_opt body ';' with
+                         | Some k -> String.sub body 0 k
+                         | None -> body
+                       in
+                       List.map (fun _ -> elem_text) elems
+                     else elems)
+                    line
                 end
             | None -> ()
           end;
