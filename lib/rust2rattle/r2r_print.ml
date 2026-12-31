@@ -174,7 +174,8 @@ type registry = {
      the pattern line (bvh/fluid/blend); binder names are
      stable.  Queue in source order: (key, is_tuple, arity),
      arity 0 = unknown ([..] present) *)
-  destr_containers : (string * bool * int * int * bool) list ref;
+  destr_containers :
+    (string * bool * int * int * bool * string) list ref;
   (* tuple/array literals keyed by element head descriptors
      + line (assembly batch): match/if-let scrutinee tuples
      printed as arrays when the Array_lit span drifted out
@@ -1307,7 +1308,15 @@ let rec expr_str ind prec (e : expr) : string =
            let target_text =
              match target.edesc with
              | Ident name
-               when List.mem_assoc name !for_subst ->
+               when List.mem_assoc name !for_subst
+                    && (String.length name > 6
+                        && String.sub name 0 6 = "__for_"
+                        || (match idx.edesc with
+                            | Ident idx_name ->
+                                String.length idx_name > 10
+                                && String.sub idx_name 0 10
+                                   = "__for_idx_"
+                            | _ -> false)) ->
                  List.assoc name !for_subst
              | _ -> expr_str ind 11 target
            in
@@ -2522,18 +2531,19 @@ and block_str ind (b : block) : string =
                    later same-name patterns *)
                 let best =
                   List.fold_left
-                    (fun best (key, is_tuple, arity, line, is_ref) ->
+                    (fun best (key, is_tuple, arity, line, is_ref, mask) ->
                        if matches key then
                          let dist =
                            abs (line - destr_span.line)
                          in
                          match best with
-                         | Some (d, _, _, _, _) when d <= dist ->
+                         | Some (d, _, _, _, _, _)
+                           when d <= dist ->
                              best
                          | _ ->
                              Some
                                (dist, key, is_tuple, arity,
-                                is_ref)
+                                is_ref, mask)
                        else best)
                     None !(reg.destr_containers)
                 in
@@ -2541,19 +2551,21 @@ and block_str ind (b : block) : string =
                  | Some _ ->
                      Printf.eprintf "container-best %s\n"
                        (match best with
-                        | Some (dist, key, is_tuple, _, _) ->
+                        | Some (dist, key, is_tuple, _, _, _) ->
                             Printf.sprintf "%d %s %b" dist key
                               is_tuple
                         | None -> "none")
                  | None -> ());
                 (match best with
-                 | Some (dist, key, is_tuple, arity, is_ref)
+                 | Some
+                     (dist, key, is_tuple, arity, is_ref, mask)
                    when dist <= 40 ->
                      let rec remove = function
                        | [] -> []
-                       | (k, t, a, l, r) :: rest
+                       | (k, t, a, l, r, m) :: rest
                          when k = key && t = is_tuple
                               && a = arity && r = is_ref
+                              && m = mask
                               && abs (l - destr_span.line)
                                  = dist ->
                            rest
@@ -2561,7 +2573,7 @@ and block_str ind (b : block) : string =
                      in
                      reg.destr_containers :=
                        remove !(reg.destr_containers);
-                     Some (is_tuple, arity, is_ref)
+                     Some (is_tuple, arity, is_ref, mask)
                  | _ -> None)
           in
           let kind_of d container =
@@ -2569,7 +2581,7 @@ and block_str ind (b : block) : string =
             | Method_call (_, "split_at_mut", _) -> true
             | _ ->
             match container with
-            | Some (is_tuple, _, _) -> is_tuple
+            | Some (is_tuple, _, _, _) -> is_tuple
             | None ->
             match !current_registry with
             | Some reg ->
@@ -2595,11 +2607,13 @@ and block_str ind (b : block) : string =
           in
           let container_matched = ref false in
           let container_ref = ref false in
+          let container_masks = ref [] in
           let rec pattern_of d =
             let container = container_of d in
             (match container with
-             | Some (_, _, is_ref) ->
+             | Some (_, _, is_ref, mask) ->
                  container_matched := true;
+                 container_masks := (d, mask) :: !container_masks;
                  if is_ref then container_ref := true
              | None -> ());
             let fields =
@@ -2611,7 +2625,7 @@ and block_str ind (b : block) : string =
             in
             let max_idx =
               match container with
-              | Some (_, arity, _) when arity > 0 ->
+              | Some (_, arity, _, _) when arity > 0 ->
                   max max_idx (arity - 1)
               | _ ->
               match !current_registry with
@@ -2681,7 +2695,7 @@ and block_str ind (b : block) : string =
           in
           let shadows =
             List.filter_map
-              (fun (_, _, name) ->
+              (fun (d, k, name) ->
                  if starts "__sla_destr" name then None
                  else
                    Some
@@ -2690,6 +2704,14 @@ and block_str ind (b : block) : string =
                       ^ (if
                            (if !container_matched then
                               !container_ref
+                              || (match
+                                    List.assoc_opt d
+                                      !container_masks
+                                  with
+                                  | Some mask ->
+                                      k < String.length mask
+                                      && mask.[k] = '1'
+                                  | None -> false)
                             else List.mem name ref_binders)
                          then "*"
                          else "")

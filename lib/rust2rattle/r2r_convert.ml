@@ -2984,7 +2984,16 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 !(reg.R2r_print.destr_containers)
                 @ [ ( String.concat ","
                         (List.map descriptor elems),
-                      is_tuple, arity, line_of j, ref_ctx ) ]
+                      is_tuple, arity, line_of j, ref_ctx,
+                      String.concat ""
+                        (List.map
+                           (fun e ->
+                              let t = trim e in
+                              if
+                                t <> "" && t.[0] = '&'
+                              then "1"
+                              else "0")
+                           elems) ) ]
             end;
             List.iter
               (fun e ->
