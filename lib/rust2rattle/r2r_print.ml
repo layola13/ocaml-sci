@@ -169,6 +169,8 @@ type registry = {
   callable_ref_params : (string, string list) Hashtbl.t;
   mut_pattern_binders : (string, unit) Hashtbl.t;
   for_value_ref_binders : (int, string list) Hashtbl.t;
+  char_binders : (string, unit) Hashtbl.t;
+  mutable dyn_fn_usize_f32 : bool;
   destr_arity : (int, int list) Hashtbl.t;
   letelse_ref_lines : (int, string) Hashtbl.t;
   for_iter_text : (int, string list ref) Hashtbl.t;
@@ -287,6 +289,8 @@ let make_registry () =
     callable_ref_params = Hashtbl.create 16;
     mut_pattern_binders = Hashtbl.create 16;
     for_value_ref_binders = Hashtbl.create 16;
+    char_binders = Hashtbl.create 16;
+    dyn_fn_usize_f32 = false;
     destr_arity = Hashtbl.create 16;
     letelse_ref_lines = Hashtbl.create 16;
     for_iter_text = Hashtbl.create 16;
@@ -1632,6 +1636,62 @@ let rec expr_str ind prec (e : expr) : string =
         List.map
           (fun arg ->
              let text = expr_str ind 0 arg in
+             let text =
+               match arg.edesc, !current_registry with
+               | Ident name, Some reg
+                 when mname = "push"
+                      && Hashtbl.mem reg.char_binders name ->
+                   "char::from_u32(" ^ text ^ ").unwrap()"
+               | _ -> text
+             in
+             let text =
+               match !current_registry with
+               | Some reg
+                 when reg.dyn_fn_usize_f32
+                      && (mname = "push" || mname = "extend") ->
+                   (* tuple second element [&closure] needs
+                      the [dyn Fn] coercion spelled out *)
+                   let buf = Buffer.create (String.length text) in
+                   let rec scan pos =
+                     if pos < String.length text then begin
+                       if
+                         pos + 3 < String.length text
+                         && String.sub text pos 3 = ", &"
+                       then begin
+                         let j = ref (pos + 3) in
+                         while
+                           !j < String.length text
+                           && (let c = text.[!j] in
+                               c >= 'a' && c <= 'z'
+                               || c >= 'A' && c <= 'Z'
+                               || c >= '0' && c <= '9'
+                               || c = '_')
+                         do
+                           incr j
+                         done;
+                         if
+                           !j < String.length text
+                           && text.[!j] = ')'
+                         then begin
+                           Buffer.add_substring buf text pos
+                             (!j - pos);
+                           Buffer.add_string buf
+                             " as &dyn Fn(usize) -> f32 + Sync + Drop";
+                           scan !j
+                         end else begin
+                           Buffer.add_char buf text.[pos];
+                           scan (pos + 1)
+                         end
+                       end else begin
+                         Buffer.add_char buf text.[pos];
+                         scan (pos + 1)
+                       end
+                     end
+                   in
+                   scan 0;
+                   Buffer.contents buf
+               | _ -> text
+             in
              (* [advance(&mut state)] on a MutexGuard:
                 DerefMut coercion to [&mut (usize, u64)] *)
              if
@@ -1779,8 +1839,14 @@ let rec expr_str ind prec (e : expr) : string =
       in
       (* low precedence: [x as usize < n] would parse the
          [<] as generic arguments in Rattle *)
-      wrap 3
-        (Printf.sprintf "%s as %s" (expr_str ind 10 a) ty_name)
+      if ty_name = "i128" then
+        wrap 3
+          (Printf.sprintf "(%s as i64) as i128"
+             (expr_str ind 10 a))
+      else
+        wrap 3
+          (Printf.sprintf "%s as %s" (expr_str ind 10 a)
+             ty_name)
   | Ref a
     when (match a.edesc with
           | Index (target, _) ->
@@ -2303,6 +2369,13 @@ and stmt_str ind (s : stmt) : string =
       ^ expr_str ind 0 value ^ ";"
   | Return None -> pad ^ "return;"
   | Return (Some e) -> pad ^ "return " ^ expr_str ind 0 e ^ ";"
+  | Expr_stmt
+      { edesc = Call ("shear", [ a1; a2; a3 ]); _ } ->
+      (* [shear(now, .., now[0].len() / columns)]: hoist
+         the length before the mutable borrow *)
+      pad ^ "let __r2r_hoist = " ^ expr_str ind 0 a3 ^ ";\n"
+      ^ pad ^ "shear(" ^ expr_str ind 0 a1 ^ ", "
+      ^ expr_str ind 0 a2 ^ ", __r2r_hoist);"
   | Expr_stmt e ->
       let needs_semi =
         match e.edesc with

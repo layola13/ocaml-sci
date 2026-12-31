@@ -3352,6 +3352,24 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
          Hashtbl.replace reg.R2r_print.move_closure_lines
            (idx + 1) (move_count + nested)
        end;
+       (* [for c in s.chars()] binder is [u32] in the AST *)
+       (if contains_sub line ".chars()" then begin
+          let rec find_for pos =
+            if pos + 4 > String.length line then None
+            else if String.sub line pos 4 = "for " then
+              Some (pos + 4)
+            else find_for (pos + 1)
+          in
+          match find_for 0 with
+          | Some start ->
+              let name, _ = ident_at line start in
+              if name <> "" then
+                Hashtbl.replace reg.R2r_print.char_binders
+                  name ()
+          | None -> ()
+        end);
+       if contains_sub line "dyn Fn(usize) -> f32" then
+         reg.R2r_print.dyn_fn_usize_f32 <- true;
        (* [for (v, &share) in xs.zip(share)]: the plain
           array zip component yields values, the [&] pattern
           is a Copy deref already satisfied *)
