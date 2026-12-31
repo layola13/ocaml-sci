@@ -15984,6 +15984,40 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_pty_try_wait" ], false)
       | "sa_pty_close" when n >= 1 ->
           Some ([ "sa_cx_pty_close" ], false)
+      (* segment178 (user release 2026-12-31 18:30):
+         the sa_std_ws_* unregistered family
+         (8 names), the segment164-177 residual
+         shape (core bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); single-helper value, no
+         prelude, no status arm (accept_key via
+         sa_cx_ws_accept_key, frame_build and
+         frame_build_unmasked via the shared
+         sa_cx_ws_frame_build, unmask via
+         sa_cx_ws_unmask, client_status_json via
+         sa_cx_probe_const, client_buffer_data/
+         len/free via sa_cx_probe_data/len/free,
+         arity guards mirror emit_core;
+         ws_frame_parse and the ws_client
+         supported/connect/add_ca_file/recv/
+         send_text/send_binary/ping/close names
+         already have arms, not mixed in) *)
+      | "sa_std_ws_accept_key" when n >= 5 ->
+          Some ([ "sa_cx_ws_accept_key" ], false)
+      | "sa_std_ws_frame_build" when n >= 8 ->
+          Some ([ "sa_cx_ws_frame_build" ], false)
+      | "sa_std_ws_frame_build_unmasked" when n >= 7 ->
+          Some ([ "sa_cx_ws_frame_build" ], false)
+      | "sa_std_ws_unmask" when n >= 3 ->
+          Some ([ "sa_cx_ws_unmask" ], false)
+      | "sa_std_ws_client_status_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
+      | "sa_std_ws_client_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false)
+      | "sa_std_ws_client_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false)
+      | "sa_std_ws_client_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false)
       | _ -> None
     in
     match arm with
