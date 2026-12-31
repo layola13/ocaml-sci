@@ -323,9 +323,12 @@ dune build lib/rust2rattle/rust2rattle.exe
 含 `f32 * Vec3`）、Neg、复合赋值、dot/cross（Vec3/DVec3）、
 length/length_squared/normalize/normalize_or_zero/distance/
 lerp/abs/min/max/clamp/to_array、Vec2::extend、Vec3::truncate。
-symplect3d 的 glam 是 `default-features=false + std` 标量路，
-垫片逐分量 f32/f64 运算同形；与 glam 标量公式的比特等价
-审计（如 normalize 除法 vs 倒数乘）是后续批次。
+symplect3d 的 glam 是 `default-features=false + std`（x86_64
+上 Vec4/Quat 仍走 SSE2，Vec2/Vec3/f64 标量）；垫片逐分量
+f32/f64 运算，比特审计 8 项已做并修复（normalize 倒数乘、
+dot 分组、sin_cos、Pixar any_orthonormal、inverse det 序、
+Quat mul_vec3 展开、min/max/clamp NaN、is_normalized 2e-4），
+见 `shims/GLAM-CENSUS.md` 与探针 probe80_glam_bits。
 用法：垫片文件放进输出 crate 为 `glam.rt`，根文件声明
 `pub mod glam;`，转换出的 `use glam::Vec3;` 即解析到垫片。
 

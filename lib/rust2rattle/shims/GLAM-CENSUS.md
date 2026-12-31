@@ -60,27 +60,55 @@ glam 0.30，`default-features=false + std` 标量路。
 - swizzle 实测：xyz 2、xy 2、wwww 3、zwzw 1、xxyy 1、zzww 1。
   ✅ trait 给全 2/3 分量组合 + 常用 4 分量组合。
 
-## 未审计面（比特等价口径，登记不假装）
+## 比特审计（2026-12-31 已审计，probe80_glam_bits）
 
-与 glam 0.30 标量公式逐比特对拍**尚未做**（验收无 rustc，
-oracle 只能 python 浮点复算 + 已知恒等式）。已知可能差位：
+对照 glam 0.30 上游公式（docs.rs 源码）逐项核，探针
+`probes/probe80_glam_bits.rs` 打印原始比特、期望值由
+python 按 glam 公式逐运算 f32/f64 舍入复算（sin_cos 用
+平台 libm），转换→rattle --unproved+预编译 std 对拍。
+注：`default-features=false+std` 在 x86_64 并非全标量——
+Vec4/Quat/Mat4 走 SSE2，Vec2/Vec3/Mat3 与 f64 类型标量；
+下述公式按实际路径取。8 项结论（7 项原垫片不等价已修，
+1 项等价）：
 
-1. normalize/normalize_or/try_normalize：垫片 `self / length`；
-   glam 可能 `self * length_recip`（倒数乘），末位可差 1 ulp。
-2. dot/length_squared 求和序：垫片左结合 x+y+z(+w)；
-   glam 标量路同形但未核源码。
-3. from_angle/from_axis_angle/from_rotation_*：垫片分开
-   sin()/cos()；glam 用 sin_cos，平台 libm 结果可差位。
-   （symplect3d 注释亦自承 from_rotation_z 跨平台舍入不同。）
-4. any_orthonormal_vector 分支选择与 glam 原算法未核。
-5. Mat3/DMat3 inverse：垫片 cross 伴随阵 × 1/det；
-   glam 展开式运算序未核。
-6. Quat mul_vec3：垫片 `v + 2·qv×(qv×v + w·v)` 形；
-   glam 展开形未核。from_quat 公式为标准形，未核运算序。
-7. min/max/clamp 的 NaN 语义随标量 f32::min/max（rattle std
-   与 Rust 同为忽略 NaN 的 maximumNum 形，未实测 NaN 输入）。
-8. is_normalized 容差：垫片 |len²−1| ≤ 1e-4（glam 同为
-   1e-4 量级，未核确切式）。
+1. normalize 家族 ❌→✅：glam `self * length_recip()`
+   （`1.0/length`），normalize_or/try_normalize 守卫为
+   `rcp.is_finite() && rcp > 0`；垫片原除法形末位差
+   1 ulp（探针向量实测），且 INFINITY 输入
+   normalize_or_zero 原得 NaN、glam 得 ZERO。Quat/DQuat
+   normalize 同改倒数乘；Quat inverse glam 仅 conjugate
+   （假设已归一），垫片原除 length_squared 一并改。
+2. dot 求和序 ❌→✅（Vec4/Quat）：SSE2 dot4 为
+   `(x+z)+(y+w)` 分组，垫片原左结合差 1 ulp；Vec2/Vec3
+   标量左结合 `(x+y)+z`、DVec4 左结合，原垫片已同形。
+3. sin_cos ❌→✅：from_angle/from_axis_angle/
+   from_rotation_* 改 `sin_cos` 配对（原分开 sin/cos；
+   本机 libm 两路结果相同，配对形与 glam 一致，跨平台
+   libm 差位仍是残余风险，无法在本机消除）。
+4. any_orthonormal_vector ❌→✅：glam 为 Pixar 式
+   （sign=signum(z), a=-1/(sign+z), b=x*y*a,
+   `(b, sign+y*y*a, -y)`），垫片原分支 normalize 形
+   给出完全不同的正交向量（虽亦正交归一）。
+5. Mat3/DMat3 inverse ❌→✅：glam det=`z·(x×y)`
+   （垫片原 `x·(y×z)`，探针向量差 2 ulp），伴随阵
+   乘 `det.recip()`；determinant() 同改。转置与缩放
+   先后逐元素同比特。
+6. Quat mul_vec3 ❌→✅：glam 展开形
+   `v*(w*w-qv·qv) + qv*((v·qv)*2) + (qv×v)*(w*2)`，
+   垫片原 `v+2·qv×(qv×v+w·v)` 差多 ulp。Mat from_quat
+   改 glam x2 展开形（与原 `2*(...)` 形除次正规/溢出
+   边缘外逐比特等价，因 ×2 精确）。
+7. min/max/clamp NaN ❌→✅：glam 标量/SSE2 均为
+   if 形（`a<b ? a : b`），NaN 在左被吞、在右传播，
+   clamp=`max(min).min(max)`（NaN 输入得下界）；
+   垫片原 f32::min/max 忽略 NaN、f32::clamp 语义
+   不同。min_element/max_element 同改 if 形嵌套。
+8. is_normalized ❌→✅：glam `|length_squared-1| <= 2e-4`
+   （f32/f64 同阈值），垫片原 1e-4；边界向量
+   （差 1.5e-4）原判 false、glam 判 true。
+
+残余：sin_cos/sqrt 的 libm 平台差、FMA 收缩（rattle
+后端是否生成 FMA 未核）不在本审计可消除范围。
 
 ## 剩余 glam 墙（垫片外）
 

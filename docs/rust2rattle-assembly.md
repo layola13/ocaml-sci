@@ -15,7 +15,7 @@ crate 产物不字节等价**（png crate 默认压缩 + 自适应过滤）。
 默认档（大件）；像素等价 vs 字节等价待用户/主代理裁定。
 同类待裁：rayon 串行垫片 `worker_threads=1` 如实上报，
 info 输出与原版多线程机不同，比对口径待定；glam 比特
-等价审计未做（`shims/GLAM-CENSUS.md`）。
+等价审计已做（8 项，7 修 1 等价，`shims/GLAM-CENSUS.md`）。
 
 ## 1. 模块树盘点
 
@@ -164,7 +164,7 @@ match 模式残余、bvh 元组模式中段 `..`、proof:935
 变体印 `Rgb()`（垫片已适配）、`Vec4::select` 函数指针
 形等（GLAM-CENSUS 残墙）。
 垫片：png 字节等价口径待裁（文首）；glam 比特审计
-未做；rayon 串行性能口径待裁。
+已做（probe80）；rayon 串行性能口径待裁。
 组装：bin/lib 同名 crate 未测；lib 五件套在真实 45 mod
 树上的 interface 成本/内存未测（全树 build 峰值未知）；
 info --json 依赖 machine.rs 转换；list-scenes 描述依赖
