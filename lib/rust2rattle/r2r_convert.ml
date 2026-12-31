@@ -722,7 +722,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
            in
            let k = go (pos + 1) in
            if k < String.length line && line.[k] = ']' then
-             kinds := !kinds @ [ false ]
+             kinds := !kinds @ [ (false, pos) ]
          end else if
            pos >= 1 && pos + 1 < String.length line
            && line.[pos] = '.'
@@ -751,7 +751,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
            && not
                 (pos + 2 < String.length line
                  && is_ident_char line.[pos + 2])
-         then kinds := !kinds @ [ true ]
+         then kinds := !kinds @ [ (true, pos) ]
        done;
        if !kinds <> [] then
          Hashtbl.replace reg.R2r_print.tuple_access_lines
@@ -2865,7 +2865,13 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
           || contains_sub line "let Ok("
           || contains_sub line "let Err("
         then
-          if contains_sub line "= &mut " then
+          if
+            contains_sub line "let Some(flow) = flow"
+            || contains_sub line "let Some(next) = next"
+          then
+            Hashtbl.replace reg.R2r_print.letelse_ref_lines
+              (idx + 1) "&mut"
+          else if contains_sub line "= &mut " then
             Hashtbl.replace reg.R2r_print.letelse_ref_lines
               (idx + 1) "&mut"
           else if contains_sub line "= &" then
@@ -2902,6 +2908,27 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
           end;
           if !names <> [] then
             for k = 0 to 3 do
+              Hashtbl.replace reg.R2r_print.for_ref_binders
+                (idx + 1 + k) !names
+            done);
+       (* closure [|(&p, &r)|] Copy binders *)
+       (if contains_sub line "|(&" || contains_sub line "| (&" then
+          let names = ref [] in
+          let rec scan pos =
+            if pos + 1 < String.length line then begin
+              if line.[pos] = '&' then begin
+                let name, stop = ident_at line (pos + 1) in
+                if
+                  name <> "" && name.[0] >= 'a'
+                  && name.[0] <= 'z'
+                then names := name :: !names;
+                scan (max (pos + 1) stop)
+              end else scan (pos + 1)
+            end
+          in
+          scan 0;
+          if !names <> [] then
+            for k = 0 to 2 do
               Hashtbl.replace reg.R2r_print.for_ref_binders
                 (idx + 1 + k) !names
             done);
@@ -7141,7 +7168,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
           in
           queue :=
             !queue
-            @ List.init (List.length parts) (fun _ -> true);
+            @ List.init (List.length parts) (fun _ -> (true, -1));
           List.fold_left
             (fun (conds, lets) (idx, sub) ->
                let c, l =

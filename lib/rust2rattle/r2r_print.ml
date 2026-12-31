@@ -85,7 +85,7 @@ type registry = {
   (* lines containing tuple field access [.0]/[.1]/...:
      the AST records it as Index, like array indexing;
      counted per line like the usize cast registry *)
-  tuple_access_lines : (int, bool list ref) Hashtbl.t;
+  tuple_access_lines : (int, (bool * int) list ref) Hashtbl.t;
   (* verbatim fn return / parameter type text by line /
      (line, param name): the AST erases &'static str to
      String, () in Result<(), E> to i64, path types to
@@ -1216,10 +1216,24 @@ let rec expr_str ind prec (e : expr) : string =
                       Hashtbl.find_opt reg.tuple_access_lines
                         e.espan.line
                     with
-                    | Some ({ contents = is_tuple :: rest } as
-                            queue) ->
-                        queue := rest;
-                        if is_tuple then Some lexeme else None
+                    | Some ({ contents = kinds } as queue) ->
+                        let exact =
+                          List.find_opt
+                            (fun (_, col) ->
+                               col = idx.espan.col - 2
+                               || col = idx.espan.col - 1
+                               || col = e.espan.col - 1)
+                            kinds
+                        in
+                        (match exact, kinds with
+                         | Some (is_tuple, _), _ ->
+                             if is_tuple then Some lexeme
+                             else None
+                         | None, (is_tuple, _) :: rest ->
+                             queue := rest;
+                             if is_tuple then Some lexeme
+                             else None
+                         | None, [] -> None)
                     | _ -> None)
                | None -> None)
         | _ -> None
@@ -1804,6 +1818,20 @@ and stmt_str ind (s : stmt) : string =
             find
               (List.init 6 (fun k -> s.sspan.line - k))
         | None -> text
+      else text
+    in
+    let text =
+      (* slice binder ([let [a, b] = words[..] else],
+         [let from = strip[lo..hi]]) needs the reference *)
+      if
+        (String.length name > 13
+         && String.sub name 0 13 = "__sla_letelse"
+         || name = "from" || name = "words")
+        && contains_sub text ".."
+        && String.length text > 0
+        && text.[String.length text - 1] = ']'
+        && text.[0] <> '&' 
+      then "&" ^ text
       else text
     in
     let destr_ref =
