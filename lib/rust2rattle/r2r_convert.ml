@@ -463,6 +463,24 @@ let map_use ~filename ~line ~local_mods ?(keep_self_crate = false) text reg =
         end else use_text
       in
       let use_text =
+        if
+          contains_sub use_text "try_render_with"
+          || contains_sub use_text "try_render_dual"
+        then
+          (* DynScene wrapper import *)
+          let rec find_brace pos =
+            if pos >= String.length use_text then use_text
+            else if use_text.[pos] = '{' then
+              String.sub use_text 0 (pos + 1)
+              ^ "DynScene, "
+              ^ String.sub use_text (pos + 1)
+                  (String.length use_text - pos - 1)
+            else find_brace (pos + 1)
+          in
+          find_brace 0
+        else use_text
+      in
+      let use_text =
         if use_text = "use std::process::Command;" then
           (* OS subprocess face: C shim single point,
              RT-STUB panic until landed (only the macOS
@@ -3559,6 +3577,40 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
           end
         in
         scan 0);
+       (* [Some([flow, mask])] array destr binders *)
+       (if contains_sub line "Some([" then begin
+          let rec find pos =
+            if pos + 6 > String.length line then None
+            else if String.sub line pos 6 = "Some([" then
+              Some (pos + 6)
+            else find (pos + 1)
+          in
+          match find 0 with
+          | Some start ->
+              let rec find_close j =
+                if j >= String.length line then None
+                else if line.[j] = ']' then Some j
+                else find_close (j + 1)
+              in
+              (match find_close start with
+               | Some close ->
+                   let inner =
+                     String.sub line start (close - start)
+                   in
+                   List.iter
+                     (fun e ->
+                        let e = trim e in
+                        if
+                          (e = "flow" || e = "mask")
+                          && String.for_all is_ident_char e
+                        then
+                          Hashtbl.replace
+                            reg.R2r_print.array_destr_binders
+                            e ())
+                     (split_top_commas_brace inner)
+               | None -> ())
+          | None -> ()
+        end);
        (* [for c in s.chars()] binder is [u32] in the AST *)
        (if contains_sub line ".chars()" then begin
           let rec find_for pos =
@@ -3623,6 +3675,23 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
               end
           | None -> ()
         end);
+       (if
+          contains_sub line "pub trait Scene"
+          && not
+               (List.exists
+                  (fun item -> contains_sub item "DynScene")
+                  !(reg.R2r_print.macro_items))
+        then
+          reg.R2r_print.macro_items :=
+            !(reg.R2r_print.macro_items)
+            @ [ "#[derive(Drop)]\npub struct DynScene<'a>(pub &'a (dyn Scene + Drop));\nimpl Scene for DynScene<'_> { fn name(&self) -> &'static str { self.0.name() } fn description(&self) -> &'static str { self.0.description() } fn camera(&self, time_sec: f32) -> Camera { self.0.camera(time_sec) } fn prepare_frame(&self, cfg: RenderConfig) -> io::Result<Box<dyn SceneFrame + '_ + Drop>> { self.0.prepare_frame(cfg) } fn trace_primary(&self, ray: &Ray, time_sec: f32) -> Option<Hit> { self.0.trace_primary(ray, time_sec) } fn shade_beauty(&self, ray: &Ray, hit: Option<&Hit>, time_sec: f32) -> Vec3 { self.0.shade_beauty(ray, hit, time_sec) } fn shade_clay(&self, ray: &Ray, hit: Option<&Hit>, time_sec: f32) -> f32 { self.0.shade_clay(ray, hit, time_sec) } fn shade_pair(&self, ray: &Ray, hit: Option<&Hit>, time_sec: f32) -> (Vec3, f32) { self.0.shade_pair(ray, hit, time_sec) } fn position_at(&self, hit: &Hit, from: f32, to: f32) -> Option<Vec3> { self.0.position_at(hit, from, to) } fn background_position_at(&self, ray: &Ray, hit: Option<&Hit>, from: f32, to: f32) -> Option<BackgroundTarget> { self.0.background_position_at(ray, hit, from, to) } fn albedo(&self, hit: &Hit, time_sec: f32) -> Option<Vec3> { self.0.albedo(hit, time_sec) } }" ]);
+       (if
+          contains_sub line "m.text("
+          || contains_sub line "m.bool("
+          || contains_sub line "m.done("
+        then
+          Hashtbl.replace reg.R2r_print.mut_pattern_binders
+            "m" ());
        (* pattern binders later borrowed [&mut *name]
           (MutexGuard [Ok(state)] + [advance(&mut state)]) *)
        (if contains_sub line ".advance(&mut" then
@@ -3658,6 +3727,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 if
                   contains_sub param ": &[u32; 3]"
                   || contains_sub param ": &Hit"
+                  || contains_sub param ": &Path"
                 then "&"
                 else "")
              params

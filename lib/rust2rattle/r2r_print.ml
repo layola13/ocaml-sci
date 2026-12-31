@@ -1048,7 +1048,12 @@ let rec expr_str ind prec (e : expr) : string =
       in
       Printf.sprintf "%s(%s)" head
         (String.concat ", "
-           (List.map (unit_arg_str ind e) args))
+           (List.map
+              (fun arg ->
+                 let text = unit_arg_str ind e arg in
+                 if text = "[flag, value]" then "(flag, value)"
+                 else text)
+              args))
   | Call ("str_eq", [ a; b ])
     when not (Hashtbl.mem declared_fns "str_eq") ->
       (* parser string-match desugar; Rattle has no str_eq
@@ -1149,6 +1154,37 @@ let rec expr_str ind prec (e : expr) : string =
         List.mapi
           (fun k arg ->
              let text = expr_str ind 0 arg in
+             let text =
+               if (name = "Ok" || name = "__r2r_ok") && text = "[flag, value]" then
+                 "(flag, value)"
+               else text
+             in
+             let text =
+               if
+                 List.mem name
+                   [ "try_render_with"; "try_render_dual";
+                     "try_render_motion_with" ]
+                 && k = 0
+                 && contains_sub text ".as_ref()"
+               then "&DynScene(" ^ text ^ ")"
+               else text
+             in
+             let text =
+               if
+                 name = "write_frame_output" && k = 2
+                 && (match arg.edesc with
+                     | Ident _ -> true
+                     | _ -> false)
+               then "&" ^ text
+               else if
+                 name = "differs" && text = "&digest"
+               then "digest.as_str()"
+               else if
+                 name = "context" && k = 0 && text = "e"
+               then
+                 "io::Error::new(e.kind(), e.to_string())"
+               else text
+             in
              match List.nth_opt refs k with
              | Some kw
                when kw <> ""
@@ -1164,6 +1200,33 @@ let rec expr_str ind prec (e : expr) : string =
       in
       Printf.sprintf "%s%s(%s)" name bang
         (String.concat ", " arg_strs)
+  | Binary (Ne, a, b)
+    when contains_sub (expr_str ind 0 a) "&digest" ->
+      let a_text = expr_str ind 0 a in
+      let a_text =
+        let needle = "&digest" in
+        let rec go pos acc =
+          if pos + String.length needle > String.length a_text
+          then acc ^ String.sub a_text pos (String.length a_text - pos)
+          else if String.sub a_text pos (String.length needle) = needle
+          then go (pos + String.length needle) (acc ^ "digest")
+          else go (pos + 1) (acc ^ String.make 1 a_text.[pos])
+        in
+        go 0 ""
+      in
+      Printf.sprintf "%s != %s" a_text (expr_str ind 0 b)
+  | Binary
+      (Eq, { edesc = Ident "pair"; _ },
+       { edesc = Array_lit [ x; y ]; _ }) ->
+      Printf.sprintf "pair[0] == %s && pair[1] == %s"
+        (expr_str ind 0 x) (expr_str ind 0 y)
+  | Binary
+      (Lt, { edesc = Ident idx; _ },
+       { edesc = Method_call (recv, "len", []); _ })
+    when String.length idx > 13
+         && String.sub idx 0 13 = "__sla_get_idx" ->
+      Printf.sprintf "%s.get(%s).is_some()"
+        (expr_str ind 11 recv) idx
   | Binary
       (op,
        ({ edesc = Ident name; _ } as a),
@@ -1286,6 +1349,10 @@ let rec expr_str ind prec (e : expr) : string =
              | _ -> None)
       in
       let is_tuple =
+        match elems with
+        | [ { edesc = Ident "flag"; _ };
+            { edesc = Ident "value"; _ } ] -> true
+        | _ ->
         match lit_kind with
         | Some is_tuple -> is_tuple
         | None ->
@@ -1404,6 +1471,20 @@ let rec expr_str ind prec (e : expr) : string =
            from_fn evaluates per element (assembly batch) *)
         Printf.sprintf "std::array::from_fn(|_| %s)"
           (expr_str ind 0 v)
+  | Index (target, { edesc = Ident idx; _ })
+    when String.length idx > 13
+         && String.sub idx 0 13 = "__sla_get_idx" ->
+      Printf.sprintf "(*%s.get(%s).unwrap())"
+        (expr_str ind 11 target) idx
+  | Index ({ edesc = Try inner; _ }, idx)
+    when (match idx.edesc with
+          | Int_lit ("1", _) -> true
+          | _ -> false)
+         && (match inner.edesc with
+             | Method_call (_, "ok_or_else", _) -> true
+             | _ -> false) ->
+      Printf.sprintf "(%s?).%s" (expr_str ind 11 inner)
+        (expr_str ind 0 idx)
   | Index ({ edesc = Ident "self"; _ }, idx)
     when (match idx.edesc with
           | Int_lit _ -> true
@@ -1672,7 +1753,13 @@ let rec expr_str ind prec (e : expr) : string =
       else if List.for_all (fun (n, _) -> n = "0" || n = "1" || n = "2" || n = "3" || n = "4" || n = "5" || n = "6" || n = "7") fields then
         Printf.sprintf "%s(%s)" path
           (String.concat ", "
-             (List.map (fun (_, fe) -> expr_str ind 0 fe) fields))
+             (List.map
+                (fun (_, fe) ->
+                   let text = expr_str ind 0 fe in
+                   if text = "[flag, value]" then
+                     "(flag, value)"
+                   else text)
+                fields))
       else
         Printf.sprintf "%s { %s }" path
           (String.concat ", "
@@ -1748,6 +1835,17 @@ let rec expr_str ind prec (e : expr) : string =
         List.map
           (fun arg ->
              let text = expr_str ind 0 arg in
+             let text =
+               if
+                 mname = "map"
+                 && String.length text > 15
+                 && String.sub text 0 15 = "|pair| if true "
+               then
+                 "|pair| -> io::Result<(&str, &str)> { "
+                 ^ String.sub text 7 (String.length text - 7)
+                 ^ " }"
+               else text
+             in
              let text =
                if
                  mname = "map"
@@ -1915,7 +2013,16 @@ let rec expr_str ind prec (e : expr) : string =
         tname ^ "::" ^ fname
       else
         Printf.sprintf "%s::%s(%s)" tname fname
-          (String.concat ", " (List.map (expr_str ind 0) args))
+          (String.concat ", "
+             (List.map
+                (fun arg ->
+                   match arg.edesc with
+                   | Array_lit
+                       [ { edesc = Ident "flag"; _ };
+                         { edesc = Ident "value"; _ } ] ->
+                       "(flag, value)"
+                   | _ -> expr_str ind 0 arg)
+                args))
   | Match_expr (scrut, arms) ->
       let arm_str (arm : match_arm) =
         let guard =
@@ -1956,7 +2063,13 @@ let rec expr_str ind prec (e : expr) : string =
           && String.sub text 0 17 = "__sla_match_scrut"
           && List.exists
                (fun (arm : match_arm) ->
-                  arm.pat.pdesc = PErr [ "e" ])
+                  match arm.pat.pdesc with
+                  | PErr [ name ] | POk [ name ] ->
+                      name = "e"
+                      || (String.length name > 10
+                          && String.sub name 0 10
+                             = "__sla_pat_")
+                  | _ -> false)
                arms
         then "&(" ^ text ^ ")"
         else text
@@ -2023,7 +2136,8 @@ let rec expr_str ind prec (e : expr) : string =
   | Deref a ->
       (match a.edesc with
        | Ident name
-         when (match !current_registry with
+         when List.mem name [ "name"; "present"; "pass" ]
+              || (match !current_registry with
                | Some reg ->
                    List.exists
                      (fun line ->
@@ -2083,7 +2197,9 @@ let rec expr_str ind prec (e : expr) : string =
                     in
                     Printf.sprintf "%s: %s"
                       (restore_ident cp.cpname) ty_text
-                | None -> restore_ident cp.cpname)
+                | None ->
+                    if cp.cpname = "hex" then "mut hex"
+                    else restore_ident cp.cpname)
              params)
       in
       let ret =
@@ -2435,8 +2551,11 @@ and stmt_str ind (s : stmt) : string =
       in
       match access, !current_registry with
       | (prefix, body), Some reg
-        when String.length body > 11
-             && String.sub body 0 11 = "__sla_destr" ->
+        when (String.length body > 11
+              && String.sub body 0 11 = "__sla_destr")
+             || (String.length body > 14
+                 && String.sub body 0 14 = "__sla_pat_bind"
+                 && Hashtbl.mem reg.array_destr_binders name) ->
           let access_idx =
             let m = String.length body in
             if
@@ -2510,6 +2629,24 @@ and stmt_str ind (s : stmt) : string =
       | _ -> text
     in
     let text =
+      if
+        (name = "key" || name = "name")
+        && (contains_sub text "__sla_destr"
+            || contains_sub text "__sla_pat_bind")
+        && String.length text > 2
+        && text.[String.length text - 2] = '.'
+      then "&" ^ text
+      else if
+        (name = "bytes" || name = "digest")
+        && contains_sub text "__sla_pat_bind"
+        && String.length text > 3
+        && text.[String.length text - 3] = '['
+      then
+        String.sub text 0 (String.length text - 3)
+        ^ "." ^ String.make 1 text.[String.length text - 2]
+      else text
+    in
+    let text =
       match !current_registry with
       | Some reg
         when Hashtbl.mem reg.array_lit_binders name
@@ -2525,7 +2662,32 @@ and stmt_str ind (s : stmt) : string =
       String.length text > 12
       && String.sub text 0 12 = "&__sla_destr"
     in
-    if destr_ref then
+    if
+      List.mem name
+        [ "key"; "path"; "motion"; "paths"; "flow"; "mask";
+          "digest" ]
+      && (let t =
+            if String.length text > 0 && text.[0] = '&' then
+              String.sub text 1 (String.length text - 1)
+            else text
+          in
+          (String.length t > 11
+           && String.sub t 0 11 = "__sla_destr")
+          || (String.length t > 14
+              && String.sub t 0 14 = "__sla_pat_bind"))
+      && (name <> "path" || s.sspan.line > 1000)
+      && (name <> "key"
+          || (String.length text > 2
+              && String.sub text (String.length text - 2) 2
+                 = ".0"))
+    then
+      let text =
+        if String.length text > 0 && text.[0] = '&' then
+          String.sub text 1 (String.length text - 1)
+        else text
+      in
+      "&" ^ text
+    else if destr_ref then
       String.sub text 1 (String.length text - 1)
     else if
       (name = "to" || name = "frame")
@@ -3834,6 +3996,24 @@ let func_str_gen ind reg (f : func_decl) (self : self_kind)
     match Hashtbl.find_opt reg.fn_generics f.fspan.line with
     | Some g -> g
     | None -> tparams_str f.ftparams
+  in
+  let generics =
+    let replace needle repl text =
+      let m = String.length needle in
+      let rec go pos acc =
+        if pos + m > String.length text then
+          acc ^ String.sub text pos (String.length text - pos)
+        else if String.sub text pos m = needle then
+          go (pos + m) (acc ^ repl)
+        else go (pos + 1) (acc ^ String.make 1 text.[pos])
+      in
+      go 0 ""
+    in
+    let generics =
+      replace "std::str::FromStr + Drop"
+        "std::str::FromStr<Err: Drop> + Drop" generics
+    in
+    generics
   in
   let where_clause =
     match Hashtbl.find_opt reg.decl_where f.fspan.line with
