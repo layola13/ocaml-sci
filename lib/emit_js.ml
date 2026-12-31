@@ -5356,6 +5356,7 @@ function __fs_meta_of(path) {
   };
 }
 function __fs_metadata(ptr, len) {
+  if (!__fs_dir_args_ok(ptr, len, 0)) return [1, 0];
   try {
     const m = __fs_meta_of(__fs_path(ptr, len));
     const h = __fs_next++;
@@ -5364,6 +5365,7 @@ function __fs_metadata(ptr, len) {
   } catch (e) { return [__fs_err(e), 0]; }
 }
 function __fs_metadata_json(ptr, len) {
+  if (!__fs_dir_args_ok(ptr, len, 0)) return [1, 0];
   try {
     const m = __fs_meta_of(__fs_path(ptr, len));
     const ms = function (ns) { return Number(ns / 1000000n); };
@@ -5454,6 +5456,7 @@ function __fs_read_capped(ptr, len, maxb) {
   } finally { try { fs.closeSync(fd); } catch (e) {} }
 }
 function __fs_read_file(ptr, len, maxb, kind) {
+  if (!__fs_dir_args_ok(ptr, len, maxb)) return [1, 0];
   try {
     const content = __fs_read_capped(ptr, len, maxb);
     if (content.length > $t(maxb)) return [6, 0];
@@ -5491,6 +5494,8 @@ function __b64_decode_strict(bytes) {
   return Uint8Array.from(out);
 }
 function __fs_write_file(ptr, len, dataPtr, dataLen, b64) {
+  if (!__fs_dir_args_ok(ptr, len, 0) ||
+      !__fs_dir_args_ok(dataPtr, dataLen, 0)) return 1;
   const fs = __fs_need();
   try {
     let data = __bytes(dataPtr, dataLen);
@@ -5511,8 +5516,10 @@ function __fs_write_file(ptr, len, dataPtr, dataLen, b64) {
   } catch (e) { return __fs_err(e); }
 }
 function __fs_read_file_view(ptr, len, maxb, outPtr, outLen) {
+  if (!__fs_slot_ok(outPtr, 8) || !__fs_slot_ok(outLen, 8)) return 1;
   $w(outPtr, "ptr", 0);
   $w(outLen, "u64", 0);
+  if (!__fs_dir_args_ok(ptr, len, maxb)) return 1;
   try {
     const content = __fs_read_capped(ptr, len, maxb);
     if (content.length > $t(maxb)) return 6;
@@ -6241,6 +6248,7 @@ function __std_close(h) {
   return h >= 1 && h <= 3 ? 0 : 2;
 }
 function __std_fs_exists(ptr, len) {
+  if (!__fs_dir_args_ok(ptr, len, 0)) return 1;
   try {
     __fs_need().accessSync(__fs_path_buf(ptr, len),
       __fs_need().constants.F_OK);
@@ -6248,6 +6256,9 @@ function __std_fs_exists(ptr, len) {
   } catch (e) { return 3; }
 }
 function __std_fs_try_exists(ptr, len, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
+  $w(out, "u64", 0);
+  if (!__fs_dir_args_ok(ptr, len, 0)) return 1;
   try {
     __fs_need().accessSync(__fs_path_buf(ptr, len),
       __fs_need().constants.F_OK);
@@ -6256,6 +6267,9 @@ function __std_fs_try_exists(ptr, len, out) {
   return 0;
 }
 function __std_fs_len(ptr, len, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
+  $w(out, "u64", 0);
+  if (!__fs_dir_args_ok(ptr, len, 0)) return 1;
   try {
     const st = __fs_need().statSync(__fs_path_buf(ptr, len),
                                     { bigint: true });
@@ -6264,6 +6278,7 @@ function __std_fs_len(ptr, len, out) {
   } catch (e) { return __fs_err(e); }
 }
 function __std_fs_read_file(ptr, len, maxb, kind, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const r = __fs_read_file(ptr, len, maxb, kind);
   if (r[0] !== 0) return r[0];
@@ -6271,6 +6286,7 @@ function __std_fs_read_file(ptr, len, maxb, kind, out) {
   return 0;
 }
 function __std_fs_metadata(ptr, len, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const r = __fs_metadata(ptr, len);
   if (r[0] !== 0) return r[0];
@@ -6278,6 +6294,7 @@ function __std_fs_metadata(ptr, len, out) {
   return 0;
 }
 function __std_fs_metadata_json(ptr, len, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const r = __fs_metadata_json(ptr, len);
   if (r[0] !== 0) return r[0];
@@ -6285,7 +6302,9 @@ function __std_fs_metadata_json(ptr, len, out) {
   return 0;
 }
 function __std_fs_canonicalize(ptr, len, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
+  if (!__fs_dir_args_ok(ptr, len, 0)) return 1;
   const fs = __fs_need();
   let p;
   try { p = __fs_path_buf(ptr, len); }
@@ -6320,7 +6339,9 @@ function __std_fs_canonicalize(ptr, len, out) {
   return 0;
 }
 function __std_fs_read_link(ptr, len, out) {
+  if (!__fs_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
+  if (!__fs_dir_args_ok(ptr, len, 0)) return 1;
   try {
     const target = __fs_need().readlinkSync(__fs_path_buf(ptr, len),
       { encoding: "buffer" });
