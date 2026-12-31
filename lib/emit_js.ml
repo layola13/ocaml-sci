@@ -29865,7 +29865,7 @@ function __ssh_register_buffer(bytes) {
 }
 function __ssh_supported(out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 4)) return 1;
   $w(out, "u32", 3);
   return 0;
 }
@@ -29902,7 +29902,7 @@ function __ssh_dial(hostBytes, port) {
 }
 function __ssh_client_connect(hostPtr, hostLen, port, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   hostPtr = $t(hostPtr);
   hostLen = $t(hostLen);
@@ -29927,7 +29927,7 @@ function __ssh_client_connect(hostPtr, hostLen, port, out) {
 }
 function __ssh_server_listen(addrPtr, addrLen, port, hkPtr, hkLen, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   addrPtr = $t(addrPtr);
   addrLen = $t(addrLen);
@@ -29970,7 +29970,7 @@ function __ssh_server_listen(addrPtr, addrLen, port, hkPtr, hkLen, out) {
 }
 function __ssh_server_accept(bindH, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const bind = __ssh_binds.get($t(bindH));
   if (!bind) return 2;
@@ -29994,7 +29994,7 @@ function __ssh_server_accept(bindH, out) {
 }
 function __ssh_server_channel_accept(sessH, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (!__out_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const ss = __ssh_server_sessions.get($t(sessH));
   if (!ss) return 2;
@@ -30022,13 +30022,14 @@ function __ssh_client_op(name, args) {
       const out = $t(args[1]);
       const cap = $t(args[2]);
       const outLen = $t(args[3]);
-      if (outLen === 0) return 1;
+      if (!__out_ok(outLen, 8)) return 1;
       if (!s.hostKeyBlob) return 6;
       const fp = __encoder.encode(
         Buffer.from(__ssh_sha256(s.hostKeyBlob)).toString("base64"));
+      if (cap >= fp.length && !__out_ok(out, fp.length))
+        return 1;
       $w(outLen, "u64", fp.length);
-      if (cap >= 0 && cap < fp.length) return 9;
-      if (out === 0) return 1;
+      if (cap < fp.length) return 9;
       __mem.set(fp, out);
       return 0;
     }
@@ -30063,7 +30064,8 @@ function __ssh_client_op(name, args) {
       const outStdout = $t(args[3]);
       const outStderr = $t(args[4]);
       const outExit = $t(args[5]);
-      if (outStdout === 0 || outStderr === 0 || outExit === 0)
+      if (!__out_ok(outStdout, 8) || !__out_ok(outStderr, 8)
+          || !__out_ok(outExit, 4))
         return 1;
       $w(outStdout, "u64", 0);
       $w(outStderr, "u64", 0);
@@ -30083,7 +30085,7 @@ function __ssh_client_op(name, args) {
     }
     if (name === "sftp_read") {
       const out = $t(args[3]);
-      if (out === 0) return 1;
+      if (!__out_ok(out, 8)) return 1;
       $w(out, "u64", 0);
       const path = __ssh_str_arg(args[1], args[2], 65536);
       if (!path) return 1;
@@ -30104,8 +30106,8 @@ function __ssh_client_op(name, args) {
       return 0;
     }
     if (name === "sftp_stat") {
-      if ($t(args[1]) === 0 || $t(args[3]) === 0
-          || $t(args[4]) === 0) return 1;
+      if ($t(args[1]) === 0 || !__out_ok(args[3], 8)
+          || !__out_ok(args[4], 4)) return 1;
       const path = __ssh_str_arg(args[1], args[2], 65536);
       if (!path) return 1;
       let sf;
@@ -30231,8 +30233,8 @@ function __ssh_server_op(name, args) {
   if (!ss) return 2;
   try {
     if (name === "auth_next") {
-      if ($t(args[1]) === 0 || $t(args[2]) === 0
-          || $t(args[3]) === 0 || $t(args[4]) === 0)
+      if (!__out_ok(args[1], 4) || !__out_ok(args[2], 8)
+          || !__out_ok(args[3], 8) || !__out_ok(args[4], 4))
         return 1;
       let pa;
       try {
@@ -30270,7 +30272,7 @@ function __ssh_server_op(name, args) {
       return 0;
     }
     if (name === "channel_exec") {
-      if ($t(args[1]) === 0 || $t(args[2]) === 0)
+      if (!__out_ok(args[1], 4) || !__out_ok(args[2], 8))
         return 1;
       $w($t(args[2]), "u64", 0);
       if (!ss.channel) return 1;
@@ -30320,7 +30322,7 @@ function __ssh_channel_op(name, args) {
   if (!ch) return 2;
   try {
     if (name === "write") {
-      if ($t(args[2]) === 0 || $t(args[4]) === 0)
+      if ($t(args[2]) === 0 || !__out_ok(args[4], 8))
         return 1;
       const len = $t(args[3]);
       if (len < 0 || len > 64 * 1024 * 1024) return 1;
@@ -30334,10 +30336,11 @@ function __ssh_channel_op(name, args) {
       return 0;
     }
     if (name === "read") {
-      if ($t(args[2]) === 0 || $t(args[4]) === 0)
+      if ($t(args[2]) === 0 || !__out_ok(args[4], 8))
         return 1;
       const cap = $t(args[3]);
       if (cap < 0 || cap > 64 * 1024 * 1024) return 1;
+      if (cap > 0 && !__io_dest_ok(args[2], cap)) return 1;
       let data;
       try {
         if (cap <= 0) data = new Uint8Array(0);
