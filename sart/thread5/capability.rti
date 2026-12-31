@@ -1,0 +1,5 @@
+// sart thread5/8 .rti precompiled interface slot for capability.rt (rattle+.rti)
+// Reserved for precompiled-interface reuse: interface of lib/capability.ml to be extracted/precompiled here;
+// downstream modules reuse this .rti rather than recompiling the .rt body.
+// Default immutable; only `let mut` bindings are mutable in the interface.
+// Structure reservation only: NOT generated from compilation, NOT compiled, NOT run, no proof claimed.

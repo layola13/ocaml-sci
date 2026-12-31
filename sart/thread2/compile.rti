@@ -1,0 +1,13 @@
+// compile.rti — rattle 预编译接口预留 (thread2/8 verify/cap), 未编译、未运行、未证明。
+// 用途: 预编译接口复用 — 下游只依赖本 .rti 接口签名, 不重编 compile.rt 正文; 接口版本/哈希/签名在真编译时由工具链填入, 此处仅占位。
+// 源: ~/workspace/bear-ocaml/wasm-replay-20261231/repo/lib/compile.ml; rattle 默认不可变, 可变项须 let mut 显式声明 (见 NOTES.md 清单)。
+// ---- 顶层定义清单 (grep 机械抽取自源文件, 待转写为接口签名) ----
+// 1:let load_path ?extra_paths ?contents ?root_lines path =
+// 11:let load_source ?filename source =
+// 15:let verify m = Referee.verify m
+// 17:let default_fn_size_warn = Referee.default_fn_size_warn
+// 19:let default_fn_size_limit = Referee.default_fn_size_limit
+// 21:let fn_size_warn () = !Referee.fn_size_warn
+// 23:let fn_size_limit () = !Referee.fn_size_limit
+// 26:let set_fn_size_warn n =
+// 30:let set_fn_size_limit n =

@@ -1,0 +1,20 @@
+// emit_c.rti — RESERVED precompiled-interface slot (rattle + .rti), thread 7/8
+// Companion to emit_c.rt (verbatim transcription of lib/emit_c.ml).
+// Purpose (structural reservation only): a future rattle .rti may carry the
+//   precompiled interface of this unit for reuse by consumers, instead of
+//   recompiling the .rt body. Not generated from, not consumed by, and not
+//   proved against any compiler here; syntax below is commented interface
+//   shape only, pending the rattle/.rti interface definition.
+// Immutability: sart/rattle default immutable; mutable points require `let mut`
+//   (see NOTES.md census). No mutable binding is declared in this interface.
+// --- reserved interface shape (commented, not compiled/run) ---
+// Interface shape (from source, no .mli in repo for this unit):
+//   open Sa_types; open Syntax; exception Emit_error of string
+//   emit_c : module_ -> string
+//   emit_c_opt : shrink:bool -> constpool:bool -> module_ -> string
+//   emit_c_files_opt : shrink:bool -> constpool:bool -> out_name:string -> module_ -> (string * string) list
+//   emit_c_stream130_dir : shrink:bool -> constpool:bool -> dir:string -> out_dir:string -> string
+//   emit_c_stream131_dir : shrink:bool -> constpool:bool -> dir:string -> out_dir:string -> string
+//   shrink_default_on : unit -> bool; constpool_default_on : unit -> bool
+//   (221 top-level let, 20 top-level type in source; internal helpers not listed)
+// --- end reserved .rti placeholder ---

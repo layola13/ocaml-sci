@@ -1,0 +1,23 @@
+// sart transcription (thread 7/8) — emit_js (C/WASM/JS emit interface shape)
+// Source: ~/workspace/bear-ocaml/wasm-replay-20261231/repo/lib/emit_js.ml
+// Source lines: 2
+// Target: ~/workspace/bear-ocaml/sart-copy-20261231/thread7/emit_js.rt
+// Language note: sart/rattle is immutable by default; mutability must be explicit via `let mut`.
+//   OCaml `ref` / `mutable` fields / `:=` / Hashtbl/Buffer mutation in the source below
+//   therefore map to `let mut` bindings (and explicit mutation) in sart — see NOTES.md
+//   for the grep census of those mutable points. Do not assume implicit mutability.
+// Rattle / .rti note: this transcription targets rattle + .rti; the structure reserves
+//   a .rti precompiled-interface reuse slot: companion emit_js.rti (same stem, beside this
+//   .rt) may in future supply the precompiled interface for this unit so consumers reuse
+//   it instead of recompiling the body. The .rti here is a structural placeholder only
+//   (interface shape, all commented); no .rti is generated/consumed/proved here, pending
+//   the rattle/.rti interface definition.
+// Interface shape (from source, no .mli in repo for this unit):
+//   exception Emit_error of string
+//   emit_js : _m -> format:_ -> 'a   (always raises Emit_error; JS backend deferred stub, 2-line source)
+// Transcription: mechanical verbatim copy of the source body below (cp/sed equivalent),
+//   preserving original comments and structure unchanged. Not compiled / not run;
+//   no compilation or execution proof is claimed for this transcription.
+// --- verbatim source body begins ---
+exception Emit_error of string
+let emit_js _m ~format:_ = raise (Emit_error "JS backend is deferred in ocaml-sci (ASM-only direction; see docs/MIGRATION.md)")

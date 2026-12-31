@@ -1,0 +1,24 @@
+// emit_wasm.rti — RESERVED precompiled-interface slot (rattle + .rti), thread 7/8
+// Companion to emit_wasm.rt (verbatim transcription of lib/emit_wasm.ml).
+// Purpose (structural reservation only): a future rattle .rti may carry the
+//   precompiled interface of this unit for reuse by consumers, instead of
+//   recompiling the .rt body. Not generated from, not consumed by, and not
+//   proved against any compiler here; syntax below is commented interface
+//   shape only, pending the rattle/.rti interface definition.
+// Immutability: sart/rattle default immutable; mutable points require `let mut`
+//   (see NOTES.md census). No mutable binding is declared in this interface.
+// --- reserved interface shape (commented, not compiled/run) ---
+// Interface shape (from source, no .mli in repo for this unit):
+//   open Syntax; exception Emit_error of string
+//   emit_wasm : module_ -> string   (= emit_wasm_stage 4)
+//   emit_wasm_stage : int -> module_ -> string
+//   emit_wasm_stage_exn : int -> bool -> module_ -> string
+//   emit_wasm_try_table : module_ -> string
+//   emit_glue : module_ -> string   (= emit_glue_stage 4)
+//   emit_glue_stage : int -> module_ -> string
+//   emit_glue_stage_exn : int -> bool -> module_ -> string
+//   emit_glue_try_table : module_ -> string
+//   emit_authfs_chunk : module_ -> string option
+//   emit_wasm_and_glue_files_stage_exn : int -> bool -> module_ -> string * (string * string option)
+//   (62 top-level let, 3 top-level type in source; internal helpers not listed)
+// --- end reserved .rti placeholder ---

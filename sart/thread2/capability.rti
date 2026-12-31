@@ -1,0 +1,21 @@
+// capability.rti — rattle 预编译接口预留 (thread2/8 verify/cap), 未编译、未运行、未证明。
+// 用途: 预编译接口复用 — 下游只依赖本 .rti 接口签名, 不重编 capability.rt 正文; 接口版本/哈希/签名在真编译时由工具链填入, 此处仅占位。
+// 源: ~/workspace/bear-ocaml/wasm-replay-20261231/repo/lib/capability.ml; rattle 默认不可变, 可变项须 let mut 显式声明 (见 NOTES.md 清单)。
+// ---- 顶层定义清单 (grep 机械抽取自源文件, 待转写为接口签名) ----
+// 7:let mask_uninitialized = 0x0000
+// 8:let mask_active = 0x0001
+// 9:let mask_locked_read = 0x0002
+// 10:let mask_locked_mut = 0x0004
+// 11:let mask_consumed = 0x0008
+// 12:let mask_borrow_view = 0x0010
+// 13:let mask_ffi_borrow = 0x0020
+// 14:let mask_untracked = 0x0040
+// 15:let mask_fallible = 0x0080
+// 16:let mask_immutable = 0x0100
+// 17:let mask_interior_ptr = 0x0200
+// 18:let mask_owns_children = 0x0400
+// 20:let mask_name = function
+// 35:type cap_op =
+// 40:type transition = {
+// 48:let truth_table =
+// 70:let lookup prev op =

@@ -1,0 +1,96 @@
+(* sart-copy thread4/8 -- rattle .rti RESERVED interface for obj_parse.rt
+   Precompiled-interface reuse: Obj_encode and tests consume THIS
+   interface (types + exported vals); they must not re-parse the
+   obj_parse.rt body.  A precompiled .rti should be cacheable /
+   reusable across units keyed by its own digest + compiler version.
+   Mutability: immutable by default; only `let mut` / mut fields
+   reassign.  No exported binding below is `let mut`: the mutable
+   line_sink internals are opaque here (type line_sink, no fields),
+   so sink state can only change through the sink_* vals.
+   Draft/reserve only: NOT compiled, NOT run, syntax to be pinned
+   to the final rattle .rti grammar.  Type blocks below are copied
+   verbatim (sed) from lib/obj_parse.ml. *)
+
+             rindex : int (* architectural index 0..15; st(i) = i *) }
+
+type mem = {
+  mwidth : int; (* operand size bits from ptr qualifier, 0 = none *)
+  mbase : reg option;
+  mindex : (reg * int) option; (* index reg, scale 1/2/4/8 *)
+  mdisp : int64;
+  mrip_label : string option;
+  mlabel : string option; (* absolute label inside brackets *)
+}
+
+type operand =
+  | Reg of reg
+  | Imm of int64
+  | Label of string
+  | Mem of mem
+
+type directive =
+  | D_intel_syntax
+  | D_text
+  | D_section of string * string option (* name, COMDAT group signature *)
+  | D_pushsection of string * string option
+  | D_popsection
+  | D_hidden of string
+  | D_globl of string
+  | D_weak of string
+  | D_type of string * string
+  | D_set of string * string
+  | D_p2align of int
+  | D_ascii of string (* decoded bytes *)
+  | D_byte of int
+  | D_quad_imm of int64
+  | D_quad_label of string
+  | D_fill of int * int * int (* count, size, value *)
+  | D_data of int * int64 list (* element size bytes, values (.long/.word) *)
+  | D_zero of int
+  | D_align of int (* byte alignment (.align) *)
+
+type item =
+  | Label_def of string
+  | Inst of { mnem : string; prefix : string option;
+              ops : operand list; line : int }
+  | Directive of directive
+
+type fallback = { fb_line : int; fb_text : string; fb_why : string }
+
+exception Fallback of fallback
+
+let fallback line text why = raise (Fallback { fb_line = line; fb_text = text; fb_why = why })
+
+(* sink_stats fields are an immutable snapshot; line_sink opaque *)
+type sink_stats = {
+  sk_lines : int;
+  sk_fast : int;
+  sk_generic : int;
+  sk_equ : int;
+  sk_bytes : int;
+  sk_last_label : string;
+  sk_chunks : int;
+  sk_context : string;
+}
+
+type line_sink (* opaque: mutable sk_* fields stay in obj_parse.rt *)
+
+type stats = {
+  st_lines : int;
+  st_insts : int;
+  st_shapes : (string, int) Hashtbl.t;
+}
+
+val find_reg : string -> reg option
+val parse_fold : ('a -> item -> 'a) -> 'a -> string -> ('a, fallback) result
+val parse : string -> (item list, fallback) result
+val shape_stats : string -> (stats, fallback) result
+val sink_create : (item -> unit) -> line_sink
+val sink_stats : line_sink -> sink_stats
+val sink_set_context : line_sink -> string -> unit
+val sink_add_substring : line_sink -> string -> int -> int -> unit
+val sink_add_string : line_sink -> string -> unit
+val sink_add_char : line_sink -> char -> unit
+val sink_add_subbytes : line_sink -> bytes -> int -> int -> unit
+val sink_add_chunk : line_sink -> string -> unit
+val sink_finish : line_sink -> unit

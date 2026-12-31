@@ -1,0 +1,29 @@
+(* sart-copy thread4/8 -- rattle .rti RESERVED interface for obj_encode.rt
+   Precompiled-interface reuse: callers (emit-obj route, tests)
+   consume THIS interface; they must not re-parse obj_encode.rt.
+   Obj_encode itself consumes Obj_parse only through obj_parse.rti.
+   A precompiled .rti should be cacheable / reusable across units
+   keyed by its own digest + compiler version (+ obj_parse.rti digest).
+   Mutability: immutable by default; only `let mut` / mut fields
+   reassign.  No exported binding below is `let mut`: encoder state,
+   section Bytes, reloc/fixup lists and rm_* scratch are internal
+   to obj_encode.rt and deliberately unexported.
+   Draft/reserve only: NOT compiled, NOT run, syntax to be pinned
+   to the final rattle .rti grammar. *)
+
+(* item / sink_stats come from obj_parse.rti (precompiled reuse) *)
+
+type reject = {
+  rj_stage : string;
+  rj_bucket : string;
+  rj_why : string;
+}
+
+val encode_classified : Obj_parse.item list -> (string, reject) result
+val encode : Obj_parse.item list -> (string, string) result
+val encode_string_classified : string -> (string, reject) result
+val encode_string : string -> (string, string) result
+val encode_feed :
+  ?src_hint:int ->
+  (Obj_parse.line_sink -> unit) ->
+  (string * Obj_parse.sink_stats, reject) result

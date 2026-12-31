@@ -1,0 +1,14 @@
+// emit_js.rti — RESERVED precompiled-interface slot (rattle + .rti), thread 7/8
+// Companion to emit_js.rt (verbatim transcription of lib/emit_js.ml).
+// Purpose (structural reservation only): a future rattle .rti may carry the
+//   precompiled interface of this unit for reuse by consumers, instead of
+//   recompiling the .rt body. Not generated from, not consumed by, and not
+//   proved against any compiler here; syntax below is commented interface
+//   shape only, pending the rattle/.rti interface definition.
+// Immutability: sart/rattle default immutable; mutable points require `let mut`
+//   (see NOTES.md census). No mutable binding is declared in this interface.
+// --- reserved interface shape (commented, not compiled/run) ---
+// Interface shape (from source, no .mli in repo for this unit):
+//   exception Emit_error of string
+//   emit_js : _m -> format:_ -> 'a   (always raises Emit_error; JS backend deferred stub, 2-line source)
+// --- end reserved .rti placeholder ---

@@ -1,0 +1,6 @@
+(* interp.rti -- RESERVED precompiled-interface slot (rattle + .rti).
+   Structure reservation only: a future precompiled interface for
+   interp.rt may be placed / reused here so consumers can reuse the
+   interface without re-reading the full interp.rt body.
+   No interface signatures are generated in this thread, and no
+   compilation or execution proof is claimed. *)
