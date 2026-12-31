@@ -248807,6 +248807,466 @@ L_ENTRY:
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* stream184 (user release 2026-12-31 18:30):
+     merged small families sa_std_http3_constants_json/sa_mfind/
+     sa_test_*/buf_length/sa_esc_html/
+     sa_hkdf_sha256/sa_host_is_bun
+     (10 names) registration arms.  8 single-helper
+     value, sa_test_fallible_i32_value (body p 0)
+     and sa_host_is_bun (constant "0" body)
+     empty-ref arms, no status arm, guards mirror
+     emit_core: per-name minim uncovered 1 -> 0,
+     combined minim aligned 496 -> 617, generated
+     C bytes unchanged (md5 pinned in RESULT). *)
+  let blocklist184_src =
+    {|@extern sa_std_http3_constants_json(p0: u64) -> i32
+@extern sa_std_last_error() -> i32
+@extern sa_md5(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_parse_float(p0: u64, p1: u64) -> i32
+@extern sa_pbkdf2_hmac_sha256(p0: u64, p1: u64, p2: u64, p3: u64, p4: u64, p5: u64, p6: u64) -> i32
+@extern sa_pem_decode(p0: u64, p1: u64, p2: u64, p3: u64, p4: u64, p5: u64, p6: u64) -> i32
+@extern sa_sha1(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_sha384(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_sha512(p0: u64, p1: u64, p2: u64) -> i32
+@extern ui_username(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    v0 = call @sa_std_http3_constants_json(0)
+    !v0
+    v1 = call @sa_std_last_error()
+    !v1
+    v2 = call @sa_md5(0, 0, 0)
+    !v2
+    v3 = call @sa_parse_float(0, 0)
+    !v3
+    v4 = call @sa_pbkdf2_hmac_sha256(0, 0, 0, 0, 0, 0, 0)
+    !v4
+    v5 = call @sa_pem_decode(0, 0, 0, 0, 0, 0, 0)
+    !v5
+    v6 = call @sa_sha1(0, 0, 0)
+    !v6
+    v7 = call @sa_sha384(0, 0, 0)
+    !v7
+    v8 = call @sa_sha512(0, 0, 0)
+    !v8
+    v9 = call @ui_username(0, 0, 0, 0)
+    !v9
+    return 0
+|}
+  in
+  check "blocklist184 merged10_family_covers"
+    (let m = shrink76_load blocklist184_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.for_all (fun f -> f.Emit_c.fs_cut) families
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           List.mem n
+                             [ "sa_std_http3_constants_json"; "sa_std_last_error"; "sa_md5"; "sa_parse_float"; "sa_pbkdf2_hmac_sha256"; "sa_pem_decode"; "sa_sha1"; "sa_sha384"; "sa_sha512"; "ui_username" ])
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [
+            ( [ "sa_md5" ], [], false,
+              [ ( "sa_md5",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_cr_hash";
+                    "sa_md5";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_parse_float" ], [], false,
+              [ ( "sa_parse_float",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_parse_float";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_parse_float" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_pbkdf2_hmac_sha256" ], [], false,
+              [ ( "sa_pbkdf2_hmac_sha256",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_cr_pbkdf2";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_p4";
+                    "sa_p5";
+                    "sa_p6";
+                    "sa_pbkdf2_hmac_sha256" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_pem_decode" ], [], false,
+              [ ( "sa_pem_decode",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_cr_pem_decode";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_p4";
+                    "sa_p5";
+                    "sa_p6";
+                    "sa_pem_decode" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_sha1" ], [], false,
+              [ ( "sa_sha1",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_cr_hash";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_sha1" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_sha384" ], [], false,
+              [ ( "sa_sha384",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_cr_hash";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_sha384" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_sha512" ], [], false,
+              [ ( "sa_sha512",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_cr_hash";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_sha512" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_http3_constants_json" ], [], false,
+              [ ( "sa_std_http3_constants_json",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_probe_const";
+                    "sa_p0";
+                    "sa_std_http3_constants_json" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_last_error" ], [], false,
+              [ ( "sa_std_last_error",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_std_last_error";
+                    "sa_std_last_error" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "ui_username" ], [], false,
+              [ ( "ui_username",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_ui_username";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "ui_username" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 617
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_uncovered_list = []
+     && fam.Emit_c.fr_named_aligned = 457
+     && fam.Emit_c.fr_unnamed_aligned = 160
+     && fam.Emit_c.fr_families = 30
+     && fam.Emit_c.fr_declared_names = 440
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 617
+     && a.Emit_c.bla_span_exact = 617
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 617
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist184 merged10_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+               then
+                 List.filter
+                   (fun n ->
+                      List.mem n
+                        [ "sa_std_http3_constants_json";
+                          "sa_std_last_error";
+                          "sa_md5";
+                          "sa_parse_float";
+                          "sa_pbkdf2_hmac_sha256";
+                          "sa_pem_decode";
+                          "sa_sha1";
+                          "sa_sha384";
+                          "sa_sha512";
+                          "ui_username"])
+                   d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     let decl name params =
+       "@extern " ^ name ^ "(" ^ params ^ ") -> i32\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots (decl "sa_std_http3_constants_json" "")
+        = []
+     && roots (decl "sa_std_http3_constants_json" "a: u64")
+        = [ "sa_std_http3_constants_json" ]
+     && roots (decl "sa_std_last_error" "")
+        = [ "sa_std_last_error" ]
+     && roots (decl "sa_std_last_error" "a: u64")
+        = [ "sa_std_last_error" ]
+     && roots (decl "sa_md5" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_md5" "a: u64, b: u64, c: u64")
+        = [ "sa_md5" ]
+     && roots (decl "sa_parse_float" "a: u64")
+        = []
+     && roots (decl "sa_parse_float" "a: u64, b: u64")
+        = [ "sa_parse_float" ]
+     && roots (decl "sa_pbkdf2_hmac_sha256" "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64")
+        = []
+     && roots (decl "sa_pbkdf2_hmac_sha256" "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64")
+        = [ "sa_pbkdf2_hmac_sha256" ]
+     && roots (decl "sa_pem_decode" "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64")
+        = []
+     && roots (decl "sa_pem_decode" "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64")
+        = [ "sa_pem_decode" ]
+     && roots (decl "sa_sha1" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_sha1" "a: u64, b: u64, c: u64")
+        = [ "sa_sha1" ]
+     && roots (decl "sa_sha384" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_sha384" "a: u64, b: u64, c: u64")
+        = [ "sa_sha384" ]
+     && roots (decl "sa_sha512" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_sha512" "a: u64, b: u64, c: u64")
+        = [ "sa_sha512" ]
+     && roots (decl "ui_username" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "ui_username" "a: u64, b: u64, c: u64, d: u64")
+        = [ "ui_username" ]
+     && roots
+          (decl "sa_std_http3_constants_json"
+             "a: u64, b: u64")
+        = [ "sa_std_http3_constants_json" ]
+     && roots blocklist184_src
+        = [ "sa_md5";
+            "sa_parse_float";
+            "sa_pbkdf2_hmac_sha256";
+            "sa_pem_decode";
+            "sa_sha1";
+            "sa_sha384";
+            "sa_sha512";
+            "sa_std_http3_constants_json";
+            "sa_std_last_error";
+            "ui_username"]);
+  check "blocklist184 synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_std_http3_constants_json(uint64_t sa_p0) {\n"
+       ^ "  return (uint64_t)(sa_cx_probe_const(0, \"x\", (void *)(uintptr_t)sa_p0));\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_std_http3_constants_json";
+         bnames = [ "sa_std_http3_constants_json" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_std_http3_constants_json" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_std_http3_constants_json",
+                     [ "SA_CORE_LINK";
+                       "sa_cx_probe_const";
+                       "sa_std_http3_constants_json";
+                       "sa_p0" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist184 verdict_registration_only"
+    (let m = shrink76_load blocklist184_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist184 accounting_identities"
+    (let m = shrink76_load blocklist184_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist184 escapes_independent"
+    (let m = shrink76_load blocklist184_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_escape =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_default = by_escape
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist184 report_fields_byte_eq"
+    (let m = shrink76_load blocklist184_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist184_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":617"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":617"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* stream130 (103535): streaming read-in over a
      separate-units chunk directory, cap not raised.
      Foreign colon-less @export declarations reference
