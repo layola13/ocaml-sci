@@ -281,6 +281,29 @@ dune build lib/rust2rattle/rust2rattle.exe
    元组访问登记排除浮点字面量 `9.0` 误登记；
    带生命周期元组结构体 verbatim 重发（Leave/
    OnTable 字段生命周期 AST 丢失）。
+   **批9C 墙面**（main/proof/machine 最后 3 文件，
+   66/70，剩排除面 4）：`let Err(e) = .. else { 发散 }`
+   改 match 形（parser 只脱糖 Some/Ok/path ctor 的
+   let-else，main:277；mut binder 保）；map/set 类型
+   整形占位回收（parser 只收 `HashMap<str|i32, i32>`，
+   proof:1072 `HashMap<_, _>`、main:610
+   `HashMap<Target, PathBuf>`，含路径前缀 verbatim）；
+   `env::var(` 路径段 `var` 保留字改名还原
+   （machine:133）；`switch` 保留字 binder 全位改名
+   还原（main:346 guard）；闭包重复 `_` 参数 offset
+   修复（trim 后长度算偏移打在逗号上，`|qa, _, _|`
+   proof:1142）；format 命名参数改位置参数
+   （machine:465 `{w}x{h}`，占位序重排、保行数）；
+   `for Trial { .. } in &trials` 结构体模式 temp +
+   字段提取（machine:739，引用项按引用提取）；
+   raw string `r#".."#` blank 修复（proof tests 的
+   json raw string 使 cfg(test) 剥离少算一层花括号）；
+   macro 生成 trait impl 登记（machine
+   json_from_display! 展开的 From<bool/u32/u64/usize>
+   无 head 行、AST 不可分 u64/usize，按调用实参逐个
+   登记，打印器按 trait 名消费队列、head 形注销）；
+   元组访问 `j1.0` 不再误判浮点；字符串 match 脱糖
+   `str_eq(a, b)` 打印为 `a == b`（Rattle 无 str_eq）。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -357,8 +380,10 @@ impl Trait/feature 检测垫片/break 值臂/if-let 元组
 与数组模式参数/嵌套 struct+impl/&'static 元组数组
 返回/生命周期泛型方法/const 泛型花括号/const 块
 语句/导入 turbofish/浮点 const/const 块 while/
-&mut _ 推断。
-探针 24/24 + 负探针 9/9（2026-12-31，批8B 口径，
+&mut _ 推断。批9C：70 Err let-else/map 类型/
+env::var/switch/重复 _ 闭包/format 命名参数/
+for 结构体模式/raw string cfg 剥离/macro From impl。
+探针 27/27 + 负探针 9/9（2026-12-31，批9C 口径，
 rattle --unproved + 预编译 std .rti 全对拍）。
 
 ## 已知差距（symplect3d 首墙普查，2026-12-31）
@@ -366,8 +391,10 @@ rattle --unproved + 预编译 std .rti 全对拍）。
 顶层 `src/*.rs` 51 文件逐个转换：首批 1/51，批2 后
 5/51、9/70，批3/4 后 5/51、10/70，批5 后 14/51、
 20/70，批6 后 27/51、33/70，批7 后 30/51、36/70，
-批8A 后 38/70，**批8B 后 34/51、42/70**（8B 新增
-audio/asmr、material/bsdf、fluid、post）。每文件只记
+批8A 后 38/70，批8B 后 34/51、42/70，批9A+9B 后
+63/70，**批9C 后 66/70**（剩排除面 4：gpu
+pollster/wgpu、gpu/render include_str、soft_tissue
+include_bytes/test 文件）。每文件只记
 第一堵墙；批8 清掉的类：嵌套 fn 项、fn 内/模块
 static、const 块、match 引用/结构体模式残余、fn
 指针类型、字符串续行、未初始化元组 let、裸
@@ -375,20 +402,13 @@ static、const 块、match 引用/结构体模式残余、fn
 bvh 越过元组 let 墙后停在元组模式中段 `..`
 （`for ((at, lane), .., branch)`，arity 文本不可知）。
 
-剩余首墙（28 文件）：audio:448 块尾、bvh:808 元组
-模式中段 `..`、cloth:829 fn 值位、cloth/contact:560
-`&&` 类型、cloth/layered:1148 `@` 模式、envmap:673
-`?.`、film:505 `self` 类型、heightmap:571 赋值形、
-leaf:1149 turbofish 形、machine:197 未知宏
-is_x86_feature_detected!、main:213 路径形、
-material/tables:212、math:469、math/portable simd:309
-闭包数组参数、mesh:377 match `..`、output:109 match
-模式逗号、proof:935 路径形、proof/json:186、
-render:1409 type `_` 位、scenes/snow_shore_macro:158、
-scenes/sunset:689 赋值形、clouds:288 const 求值、
-sea:258 结构体表达式、shishi:966 const 求值 +
-排除面（gpu pollster/wgpu、gpu/render include_str、
-soft_tissue include_bytes/test 文件）。
+转换面已清（66/70，排除面 4 如上）；剩余是组装期
+编译面（转换 OK ≠ rattle 能编，见
+`docs/rust2rattle-assembly.md` §4/§5）：std 面差异
+（PoisonError/Mutex poison、&'static str 字段擦除）、
+RangeFrom zip、Ok(()) 印 Ok(0)、字节串印 &str、
+元组数组字面量登记启发式（`[(a, 1), (b, 2)]` 第二
+元组印数组形）等，逐个在组装时修。
 类型面残差：char→u32；元组字面量登记是启发式
 （字段值位 `x: (1, 2)` 不登记）；模式重命名 binder
 （`x: a`）映射丢失。`vec![...]` 脱糖块未回糖；

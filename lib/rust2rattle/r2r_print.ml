@@ -248,10 +248,17 @@ let current_registry : registry option ref = ref None
    [__r2r_union] for the parser; restore it everywhere a
    local identifier is printed (Rattle accepts [union]) *)
 let restore_ident name =
-  if name = "__r2r_union" then "union" else name
+  if name = "__r2r_union" then "union"
+  else if name = "__r2r_var" then "var"
+  else if name = "__r2r_select" then "select"
+  else if name = "__r2r_switch" then "switch"
+  else name
 
 (* type names declared by the program being printed *)
 let declared_types : (string, unit) Hashtbl.t = Hashtbl.create 32
+
+(* fn names declared by the program being printed *)
+let declared_fns : (string, unit) Hashtbl.t = Hashtbl.create 32
 
 (* ---- types ---- *)
 
@@ -425,7 +432,10 @@ let rec demangle_mangled s =
   in
   let const_text =
     match !current_registry with
-    | Some reg -> Hashtbl.find_opt reg.const_turbo s
+    | Some reg ->
+        (match Hashtbl.find_opt reg.const_turbo s with
+         | Some _ as hit -> hit
+         | None -> Hashtbl.find_opt reg.impl_trait_types s)
     | None -> None
   in
   match const_text with
@@ -724,6 +734,12 @@ let rec expr_str ind prec (e : expr) : string =
       in
       Printf.sprintf "%s(%s)" head
         (String.concat ", " (List.map (expr_str ind 0) args))
+  | Call ("str_eq", [ a; b ])
+    when not (Hashtbl.mem declared_fns "str_eq") ->
+      (* parser string-match desugar; Rattle has no str_eq
+         in scope, [==] is the same test (batch 9C) *)
+      wrap 3
+        (expr_str ind 4 a ^ " == " ^ expr_str ind 4 b)
   | Call ("__sla_range", [ lo; hi ]) ->
       (* range expression in value position *)
       (match hi.edesc with
@@ -1701,9 +1717,82 @@ let decl_str reg (d : decl) : string option =
                        && String.sub f.fname 0 15 = "__slabob_trait_"))
                 i.imethods
         in
+        (* trait name encoded in mangled method names, for
+           macro-generated impls with no head line *)
+        let encoded_trait =
+          List.find_map
+            (fun (f, _) ->
+               let n = f.fname in
+               if
+                 String.length n > 15
+                 && String.sub n 0 15 = "__slabob_trait_"
+               then begin
+                 let rest = String.sub n 15 (String.length n - 15) in
+                 match String.index_opt rest '_' with
+                 | Some k -> Some (String.sub rest 0 k)
+                 | None -> Some rest
+               end else if
+                 String.length n > 9
+                 && String.sub n 0 9 = "__bt_dyn_"
+               then begin
+                 let rest = String.sub n 9 (String.length n - 9) in
+                 let rest =
+                   match String.rindex_opt rest ':' with
+                   | Some k ->
+                       String.sub rest (k + 1)
+                         (String.length rest - k - 1)
+                   | None -> rest
+                 in
+                 match String.index_opt rest '_' with
+                 | Some k -> Some (String.sub rest 0 k)
+                 | None -> Some rest
+               end else None)
+            i.imethods
+        in
+        let trait_last_seg trait_path =
+          let t =
+            match String.index_opt trait_path '<' with
+            | Some j -> trim (String.sub trait_path 0 j)
+            | None -> trim trait_path
+          in
+          match String.rindex_opt t ':' with
+          | Some k -> trim (String.sub t (k + 1) (String.length t - k - 1))
+          | None -> t
+        in
+        let consume_registration trait_name_opt =
+          let matches (tname, trait_path) =
+            tname = i.itype
+            && (match trait_name_opt with
+                | Some tn -> trait_last_seg trait_path = tn
+                | None -> true)
+          in
+          match List.find_opt matches !(reg.trait_impls) with
+          | Some (_, trait_path) ->
+              reg.trait_impls :=
+                (let rec drop = function
+                   | [] -> []
+                   | ((t, p) as entry) :: rest
+                     when t = i.itype && p = trait_path
+                          && matches entry ->
+                       rest
+                   | x :: rest -> x :: drop rest
+                 in
+                 drop !(reg.trait_impls));
+              Some trait_path
+          | None -> None
+        in
         let trait_part, target, generics =
           match head with
           | Some (gen, trait_opt, tgt) ->
+              (* consume this impl's registration so the
+                 queue stays aligned for macro-generated
+                 impls (batch 9C) *)
+              (match trait_opt with
+               | Some t ->
+                   ignore
+                     (consume_registration
+                        (Some (trait_last_seg t)))
+               | None -> ());
               ( (match trait_opt with
                  | Some t -> t ^ " for "
                  | None -> ""),
@@ -1713,24 +1802,14 @@ let decl_str reg (d : decl) : string option =
               let trait_part =
                 if not is_trait_impl then ""
                 else
-                  match
-                    List.find_opt (fun (tname, _) -> tname = i.itype)
-                      !(reg.trait_impls)
-                  with
-                  | Some (_, trait_path) ->
-                      reg.trait_impls :=
-                        (let rec drop = function
-                           | [] -> []
-                           | (t, p) :: rest
-                             when t = i.itype && p = trait_path ->
-                               rest
-                           | x :: rest -> x :: drop rest
-                         in
-                         drop !(reg.trait_impls));
-                      trait_path ^ " for "
+                  match consume_registration encoded_trait with
+                  | Some trait_path -> trait_path ^ " for "
                   | None ->
-                      unsupported i.ispan
-                        "trait impl without pre-scan registration (impl head not at line start?)"
+                      (match encoded_trait with
+                       | Some tn -> tn ^ " for "
+                       | None ->
+                           unsupported i.ispan
+                             "trait impl without pre-scan registration (impl head not at line start?)")
               in
               let target =
                 i.itype
@@ -1914,12 +1993,14 @@ let print_program reg (prog : program) : string =
          Hashtbl.replace drop_impl_types tname ())
     !(reg.trait_impls);
   Hashtbl.clear declared_types;
+  Hashtbl.clear declared_fns;
   List.iter
     (fun d ->
        match d with
        | Struct s -> Hashtbl.replace declared_types s.sname ()
        | Enum e -> Hashtbl.replace declared_types e.ename ()
        | Type_alias a -> Hashtbl.replace declared_types a.aname ()
+       | Func f -> Hashtbl.replace declared_fns f.fname ()
        | _ -> ())
     prog.decls;
   Hashtbl.clear variant_struct;
