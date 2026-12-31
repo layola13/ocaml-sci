@@ -1830,6 +1830,14 @@ let rec expr_str ind prec (e : expr) : string =
         | None -> ""
       in
       let move_kw =
+        (* [|i| move |at| ..]: the move belongs to the
+           inner closure, not the outer *)
+        if
+          match body.edesc with
+          | Closure _ -> true
+          | _ -> false
+        then ""
+        else
         match !current_registry with
         | Some reg ->
             (match

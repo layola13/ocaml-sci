@@ -3328,9 +3328,30 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
          in
          count 0 0
        in
-       if move_count > 0 then
+       if move_count > 0 then begin
+         (* nested closures inside a move closure capture
+            the moved values by move too ([move |i| |at| ..],
+            [move || ..flat_map(|y| ..map(|x| ..))]) *)
+         let nested =
+           let rec count pos acc =
+             if pos + 2 > String.length line then acc
+             else if String.sub line pos 2 = "(|" then
+               count (pos + 2) (acc + 1)
+             else if
+               pos + 3 <= String.length line
+               && String.sub line pos 3 = "| |"
+             then count (pos + 3) (acc + 1)
+             else if
+               pos + 2 <= String.length line
+               && String.sub line pos 2 = "||"
+             then count (pos + 2) (acc + 1)
+             else count (pos + 1) acc
+           in
+           count 0 0
+         in
          Hashtbl.replace reg.R2r_print.move_closure_lines
-           (idx + 1) move_count;
+           (idx + 1) (move_count + nested)
+       end;
        (* inclusive ranges / byte strings (assembly batch) *)
        let inclusive_count =
          let rec count pos acc =
