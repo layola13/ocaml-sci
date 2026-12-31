@@ -3500,7 +3500,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                        String.sub pat_t 1
                          (String.length pat_t - 2)
                      in
-                     List.filter_map
+                     List.map
                        (fun elem ->
                           let e = trim elem in
                           let e =
@@ -3519,15 +3519,20 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                                    (String.length e - 4))
                             else e
                           in
+                          (* nested element keeps its slot:
+                             [((pair, gap), impulse)] impulse
+                             is item.1, not item.0 *)
                           if
                             e <> ""
                             && String.for_all is_ident_char e
-                          then Some e
-                          else None)
+                          then e
+                          else "_")
                        (split_top_commas_brace inner)
                    else []
                  in
-                 if top_binders <> [] then begin
+                 if
+                   List.exists (fun e -> e <> "_") top_binders
+                 then begin
                    Hashtbl.replace
                      reg.R2r_print.for_pattern_binders (idx + 1)
                      top_binders;
