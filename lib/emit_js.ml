@@ -25309,7 +25309,15 @@ function __http_fetch_bytes(urlPtr, urlLen, buf, cap, outLen) {
    the escaped calls JSON (and usage/reasoning for _ex)
    stored as interned ptr/len pairs, returning 1 when
    tool calls were collected and 0 otherwise;
-   turn_free/turn_free_all always 0.  None of the family
+   turn_free/turn_free_all always 0.  Out-of-bounds out
+   slots (u8 poll slots by their 1-byte width, the rest
+   8-byte) and out-of-bounds positive-length sse inputs
+   answer the family error (2 v1 / 5 v2 / 1 sse_post,
+   sse_read and sse_poll / 2 sse_turn, the turn input
+   check after the slot zeroing like its null url),
+   validated before any write, registration, dial or
+   consume instead of throwing uncaught; sse negative
+   lengths keep the empty mirror above.  None of the family
    touches sa_std_last_error; sockets live in the net
    supervisor, without python3 sends fail where the
    interpreter would succeed. */
@@ -25318,7 +25326,7 @@ const __http_sse = new Map();
 function __http_req_send_async(h, out) {
   const req = __http_reqs.get($t(h));
   if (!req) return 2;
-  if ($t(out) === 0) return 2;
+  if (!__http_slot_ok(out)) return 2;
   let result = null;
   try {
     const resp = __http_do(req);
@@ -25333,7 +25341,8 @@ function __http_req_send_async(h, out) {
 }
 function __http_async_poll(h, out) {
   out = $t(out);
-  if (out === 0 || !__http_async_ops.has($t(h))) return 2;
+  if (out === 0 || !__io_dest_ok(out, 1)
+      || !__http_async_ops.has($t(h))) return 2;
   $w(out, "u8", 1);
   return 0;
 }
@@ -25341,7 +25350,7 @@ function __http_async_take(h, out) {
   h = $t(h);
   const result = __http_async_ops.get(h);
   if (result === undefined || result === null) return 2;
-  if ($t(out) === 0) return 2;
+  if (!__http_slot_ok(out)) return 2;
   __http_async_ops.set(h, null);
   __http_store_out(out, result);
   return 0;
@@ -25351,7 +25360,7 @@ function __http_async_free(h) {
 }
 function __http_req_send_async_v2(h, out) {
   out = $t(out);
-  if (out === 0) return 5;
+  if (!__http_slot_ok(out)) return 5;
   $w(out, "u64", 0);
   const req = __http_reqs.get($t(h));
   if (!req) return 5;
@@ -25371,7 +25380,7 @@ function __http_req_send_async_v2(h, out) {
 }
 function __http_async_poll_v2(h, timeoutMs, out) {
   out = $t(out);
-  if (out === 0) return 5;
+  if (out === 0 || !__io_dest_ok(out, 1)) return 5;
   $w(out, "u8", 0);
   if (!__http_async_ops.has($t(h))) return 5;
   $w(out, "u8", 1);
@@ -25379,7 +25388,7 @@ function __http_async_poll_v2(h, timeoutMs, out) {
 }
 function __http_async_take_v2(h, out) {
   out = $t(out);
-  if (out === 0) return 5;
+  if (!__http_slot_ok(out)) return 5;
   $w(out, "u64", 0);
   h = $t(h);
   if (!__http_async_ops.has(h)) return 5;
@@ -25415,9 +25424,21 @@ function __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen, keyPtr, keyLen) {
   return { method: 2, url: url, headers: headers, body: body,
            proxy: null, max: 16 * 1024 * 1024, timeout: 0 };
 }
+function __http_sse_in_ok(ptr, len) {
+  len = $t(len);
+  return len <= 0 || __io_dest_ok(ptr, len);
+}
+function __http_sse_inputs_ok(urlPtr, urlLen, bodyPtr, bodyLen,
+                              keyPtr, keyLen) {
+  return __http_sse_in_ok(urlPtr, urlLen)
+    && ($t(bodyPtr) === 0 || __http_sse_in_ok(bodyPtr, bodyLen))
+    && ($t(keyPtr) === 0 || __http_sse_in_ok(keyPtr, keyLen));
+}
 function __http_sse_post(urlPtr, urlLen, bodyPtr, bodyLen,
                          keyPtr, keyLen, out) {
-  if ($t(out) === 0 || $t(urlPtr) === 0) return 1;
+  if (!__http_slot_ok(out) || $t(urlPtr) === 0
+      || !__http_sse_inputs_ok(urlPtr, urlLen, bodyPtr, bodyLen,
+                               keyPtr, keyLen)) return 1;
   const req = __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen,
                              keyPtr, keyLen);
   let status = 0;
@@ -25437,12 +25458,13 @@ function __http_sse_post(urlPtr, urlLen, bodyPtr, bodyLen,
 function __http_sse_read(h, buf, cap, outLen) {
   const entry = __http_sse.get($t(h));
   if (!entry) return 1;
-  if ($t(buf) === 0 || $t(outLen) === 0) return 1;
-  $w($t(outLen), "u64", 0);
+  if ($t(buf) === 0 || !__http_slot_ok(outLen)) return 1;
   cap = $t(cap);
-  if (cap <= 0) return 0;
   const avail = Math.max(0, entry.body.length - entry.pos);
-  const n = Math.min(cap, avail);
+  const n = cap <= 0 ? 0 : Math.min(cap, avail);
+  if (n > 0 && !__io_dest_ok(buf, n)) return 1;
+  $w($t(outLen), "u64", 0);
+  if (cap <= 0) return 0;
   if (n > 0) {
     __mem.set(entry.body.subarray(entry.pos, entry.pos + n),
               $t(buf));
@@ -25454,7 +25476,7 @@ function __http_sse_read(h, buf, cap, outLen) {
 function __http_sse_poll(h, out) {
   const entry = __http_sse.get($t(h));
   if (!entry) return 1;
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 1)) return 1;
   $w($t(out), "u8", entry.failed ? 2 : 1);
   return 0;
 }
@@ -25478,17 +25500,21 @@ function __http_sse_turn(ex, urlPtr, urlLen, bodyPtr, bodyLen,
                          keyPtr, keyLen, apiMode,
                          textPtr, textLen, callsPtr, callsLen,
                          usagePtr, usageLen, reasonPtr, reasonLen) {
-  if ($t(textPtr) === 0 || $t(textLen) === 0
-      || $t(callsPtr) === 0 || $t(callsLen) === 0)
+  const usagePair = ex && $t(usagePtr) !== 0
+    && $t(usageLen) !== 0;
+  const reasonPair = ex && $t(reasonPtr) !== 0
+    && $t(reasonLen) !== 0;
+  if (!__http_slot_ok(textPtr) || !__http_slot_ok(textLen)
+      || !__http_slot_ok(callsPtr) || !__http_slot_ok(callsLen)
+      || (usagePair && (!__http_slot_ok(usagePtr)
+                        || !__http_slot_ok(usageLen)))
+      || (reasonPair && (!__http_slot_ok(reasonPtr)
+                         || !__http_slot_ok(reasonLen))))
     return 2;
   $w($t(textPtr), "u64", 0);
   $w($t(textLen), "u64", 0);
   $w($t(callsPtr), "u64", 0);
   $w($t(callsLen), "u64", 0);
-  const usagePair = ex && $t(usagePtr) !== 0
-    && $t(usageLen) !== 0;
-  const reasonPair = ex && $t(reasonPtr) !== 0
-    && $t(reasonLen) !== 0;
   if (usagePair) {
     $w($t(usagePtr), "u64", 0);
     $w($t(usageLen), "u64", 0);
@@ -25498,6 +25524,8 @@ function __http_sse_turn(ex, urlPtr, urlLen, bodyPtr, bodyLen,
     $w($t(reasonLen), "u64", 0);
   }
   if ($t(urlPtr) === 0) return 2;
+  if (!__http_sse_inputs_ok(urlPtr, urlLen, bodyPtr, bodyLen,
+                            keyPtr, keyLen)) return 2;
   const req = __http_sse_req(urlPtr, urlLen, bodyPtr, bodyLen,
                              keyPtr, keyLen);
   let resp;
