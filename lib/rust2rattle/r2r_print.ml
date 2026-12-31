@@ -1054,6 +1054,15 @@ let rec expr_str ind prec (e : expr) : string =
                  Some is_tuple
              | _ -> None)
       in
+      (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
+       | Some _ ->
+           Printf.eprintf "lit-kind line %d arity %d -> %s\n"
+             e.espan.line (List.length elems)
+             (match lit_kind with
+              | Some true -> "tuple"
+              | Some false -> "array"
+              | None -> "none")
+       | None -> ());
       let is_tuple =
         match lit_kind with
         | Some is_tuple -> is_tuple

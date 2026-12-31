@@ -4246,6 +4246,12 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
       first_ident 0
     in
     let register_lit is_tuple elems line =
+      (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
+       | Some _ ->
+           Printf.eprintf "register-lit line %d %s %s\n" line
+             (if is_tuple then "tuple" else "array")
+             (String.concat "," (List.map lit_descriptor elems))
+       | None -> ());
       reg.R2r_print.lit_containers :=
         !(reg.R2r_print.lit_containers)
         @ [ ( String.concat ","
@@ -4350,7 +4356,22 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                    then false
                    else
                      let word, _ = ident_at s after in
-                     word <> "if"
+                     if word <> "if" then true
+                     else
+                       (* [(a, b) if cond =>] is a guarded
+                          pattern; [(a, b) { if .. }] is an
+                          if-let scrutinee whose block starts
+                          with an if statement (render:1105) *)
+                       let rec scan k =
+                         if k + 1 >= n then true
+                         else if
+                           String.sub s k 2 = "=>"
+                         then false
+                         else if s.[k] = '{' || s.[k] = ';'
+                         then true
+                         else scan (k + 1)
+                       in
+                       scan after
                  in
                  (* closure parameter pattern ([|((x, y), z)|]):
                    the inner tuple is a pattern, not a literal;
