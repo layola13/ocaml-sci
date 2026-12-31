@@ -167,6 +167,7 @@ type registry = {
   for_pattern_binders : (int, string list) Hashtbl.t;
   for_pattern_slots : (int, string list) Hashtbl.t;
   callable_ref_params : (string, string list) Hashtbl.t;
+  mut_pattern_binders : (string, unit) Hashtbl.t;
   destr_arity : (int, int list) Hashtbl.t;
   letelse_ref_lines : (int, string) Hashtbl.t;
   for_iter_text : (int, string list ref) Hashtbl.t;
@@ -283,6 +284,7 @@ let make_registry () =
     for_pattern_binders = Hashtbl.create 16;
     for_pattern_slots = Hashtbl.create 16;
     callable_ref_params = Hashtbl.create 16;
+    mut_pattern_binders = Hashtbl.create 16;
     destr_arity = Hashtbl.create 16;
     letelse_ref_lines = Hashtbl.create 16;
     for_iter_text = Hashtbl.create 16;
@@ -1632,7 +1634,7 @@ let rec expr_str ind prec (e : expr) : string =
                 DerefMut coercion to [&mut (usize, u64)] *)
              if
                mname = "advance"
-               && String.length text > 5
+               && text = "&mut state"
                && String.sub text 0 5 = "&mut "
              then
                "&mut *"
@@ -1969,18 +1971,26 @@ and unit_arg_str ind (e : expr) (a : expr) : string =
   | _ -> expr_str ind 0 a
 
 and pattern_str (p : pattern) : string =
+  let binder_name name =
+    let name = restore_ident name in
+    match !current_registry with
+    | Some reg
+      when Hashtbl.mem reg.mut_pattern_binders name ->
+        "mut " ^ name
+    | _ -> name
+  in
   match p.pdesc with
   | PWildcard -> "_"
   | PNone -> "None"
   | PSome names ->
       Printf.sprintf "Some(%s)"
-        (String.concat ", " (List.map restore_ident names))
+        (String.concat ", " (List.map binder_name names))
   | POk names ->
       Printf.sprintf "Ok(%s)"
-        (String.concat ", " (List.map restore_ident names))
+        (String.concat ", " (List.map binder_name names))
   | PErr names ->
       Printf.sprintf "Err(%s)"
-        (String.concat ", " (List.map restore_ident names))
+        (String.concat ", " (List.map binder_name names))
   | PEnum (ename, vname, names) ->
       let names = List.map restore_ident names in
       if names = [] then ename ^ "::" ^ vname
@@ -2026,7 +2036,7 @@ and pattern_str (p : pattern) : string =
       Printf.sprintf "%s::<%s>::%s(%s)" ename
         (String.concat ", " (List.map (ty_str p.pspan) targs))
         vname
-        (String.concat ", " (List.map restore_ident names))
+        (String.concat ", " (List.map binder_name names))
 
 and let_ty_str (s : stmt) name ty =
   let fix_ann text =

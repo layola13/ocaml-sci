@@ -3352,6 +3352,25 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
          Hashtbl.replace reg.R2r_print.move_closure_lines
            (idx + 1) (move_count + nested)
        end;
+       (* pattern binders later borrowed [&mut *name]
+          (MutexGuard [Ok(state)] + [advance(&mut state)]) *)
+       (if contains_sub line ".advance(&mut" then
+        let rec scan pos =
+          if pos + 6 < String.length line then begin
+            if String.sub line pos 5 = "&mut " then begin
+              let start =
+                if line.[pos + 5] = '*' then pos + 6
+                else pos + 5
+              in
+              let name, _ = ident_at line start in
+              if name <> "" then
+                Hashtbl.replace
+                  reg.R2r_print.mut_pattern_binders name ()
+            end;
+            scan (pos + 1)
+          end
+        in
+        scan 0);
        (* callable reference parameters ([fn check(hit:
           &Hit)], [let rest = |of: &[u32; 3], ..|]): call
           arguments take the reference the source coercion
@@ -3366,7 +3385,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
            List.map
              (fun param ->
                 if
-                  contains_sub param ": &["
+                  contains_sub param ": &[u32; 3]"
                   || contains_sub param ": &Hit"
                 then "&"
                 else "")
