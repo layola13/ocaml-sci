@@ -37,7 +37,10 @@ type operand =
 type directive =
   | D_intel_syntax
   | D_text
-  | D_section of string
+  | D_section of string * string option (* name, COMDAT group signature *)
+  | D_pushsection of string * string option
+  | D_popsection
+  | D_hidden of string
   | D_globl of string
   | D_weak of string
   | D_type of string * string
@@ -405,26 +408,70 @@ let parse_directive ~line ~text s =
       if arg = "noprefix" then D_intel_syntax
       else fallback line text "unsupported .intel_syntax form"
   | ".text" -> if arg = "" then D_text else fallback line text ".text with args"
-  | ".section" ->
-      (* .section .rodata | .section .note.GNU-stack,"",@progbits *)
-      let sec = match String.index_opt arg ',' with
-        | Some i -> trim (String.sub arg 0 i)
-        | None -> arg
+  | ".section" | ".pushsection" ->
+      (* .section NAME
+         .section .note.GNU-stack,"",@progbits
+         .section .rodata.sa_k_X,"aG",@progbits,sa_k_X,comdat
+         .pushsection .text.NAME,"axG",@progbits,NAME,comdat
+         .pushsection .text.NAME,"ax",@progbits
+         (komodo v0.1.88: --strip separate emit-obj rejected
+         .pushsection outright, so density units fell back to
+         as; COMDAT group signature is carried to obj_encode,
+         which emits a real SHT_GROUP) *)
+      let parts = List.map trim (split_ops arg) in
+      let sec = match parts with x :: _ -> x | [] -> "" in
+      let sec_ok =
+        sec <> "" && sec.[0] = '.'
+        && String.for_all (fun c -> is_ident c || c = '-') sec
       in
-      (* section flags/type args are not modelled: only the
-         no-arg form and the GNU-stack note form are accepted,
-         anything else falls back rather than silently using
-         fixed section properties *)
-      let args_ok =
-        arg = sec
-        || (sec = ".note.GNU-stack"
-            && (arg = ".note.GNU-stack,\"\",@progbits"
-                || arg = ".note.GNU-stack, \"\", @progbits"))
+      let unquote x =
+        let n = String.length x in
+        if n >= 2 && x.[0] = '"' && x.[n - 1] = '"'
+        then Some (String.sub x 1 (n - 2)) else None
       in
-      if args_ok && sec <> "" && sec.[0] = '.'
-         && String.for_all (fun c -> is_ident c || c = '-') sec
-      then D_section sec
-      else fallback line text "bad .section"
+      (* flags must match the section properties obj_encode
+         assigns by name, else fall back rather than silently
+         using fixed properties (e.g. .rodata,"aw") *)
+      let flags_ok f =
+        let base =
+          let b = Buffer.create 4 in
+          String.iter (fun c -> if c <> 'G' then Buffer.add_char b c) f;
+          Buffer.contents b in
+        let pre p =
+          String.length sec >= String.length p
+          && String.sub sec 0 (String.length p) = p in
+        if sec = ".note.GNU-stack" then f = ""
+        else if pre ".text" then base = "ax"
+        else if pre ".rodata" then base = "a"
+        else if pre ".data" then base = "aw"
+        else false in
+      let group =
+        match parts with
+        | [ _ ] -> Some None
+        | [ _; flags; "@progbits" ] ->
+            (match unquote flags with
+             | Some f when not (String.contains f 'G') && flags_ok f ->
+                 Some None
+             | _ -> None)
+        | [ _; flags; "@progbits"; sig_; "comdat" ] ->
+            (match unquote flags with
+             | Some f when String.contains f 'G' && flags_ok f
+                           && is_label sig_ ->
+                 Some (Some sig_)
+             | _ -> None)
+        | _ -> None
+      in
+      (match group with
+       | Some g when sec_ok ->
+           if name = ".section" then D_section (sec, g)
+           else D_pushsection (sec, g)
+       | _ -> fallback line text ("bad " ^ name))
+  | ".popsection" ->
+      if arg = "" then D_popsection
+      else fallback line text "bad .popsection"
+  | ".hidden" ->
+      if is_label arg then D_hidden arg
+      else fallback line text "bad .hidden"
   | ".globl" ->
       if is_label arg then D_globl arg else fallback line text "bad .globl"
   | ".weak" ->
