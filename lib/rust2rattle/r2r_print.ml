@@ -1642,13 +1642,18 @@ let rec expr_str ind prec (e : expr) : string =
                   | _ -> false)
                arms
         in
-        match scrut.edesc with
-        | Ident name
-          when bool_test
-               && String.length name > 17
-               && String.sub name 0 17 = "__sla_match_scrut" ->
-            "&" ^ expr_str ind 0 scrut
-        | _ -> expr_str ind 0 scrut
+        let text = expr_str ind 0 scrut in
+        if
+          bool_test
+          && (let rec contains pos =
+                pos + 17 <= String.length text
+                && (String.sub text pos 17
+                    = "__sla_match_scrut"
+                    || contains (pos + 1))
+              in
+              contains 0)
+        then "&(" ^ text ^ ")"
+        else text
       in
       Printf.sprintf "match %s {\n%s\n%s}" scrut_text
         (String.concat ",\n" (List.map arm_str arms))
@@ -2637,8 +2642,29 @@ and block_str ind (b : block) : string =
                       ^ name ^ ";"))
               entries
           in
+          let init_text =
+            match init.edesc with
+            | Index ({ edesc = Ident item; _ }, idx)
+              when String.length item > 11
+                   && String.sub item 0 11 = "__r2r_item_" ->
+                (* [.rev()] desugar indexes the item by
+                   [len - 1 - idx]; the item is the element *)
+                let idx_text = expr_str (ind + 1) 0 idx in
+                if
+                  String.length idx_text > 10
+                  && (let rec contains pos =
+                        pos + 10 <= String.length idx_text
+                        && (String.sub idx_text pos 10
+                            = "__for_idx_"
+                            || contains (pos + 1))
+                      in
+                      contains 0)
+                then item
+                else expr_str (ind + 1) 0 init
+            | _ -> expr_str (ind + 1) 0 init
+          in
           (indent_str (ind + 1) ^ "let " ^ pat_text
-           ^ " = " ^ expr_str (ind + 1) 0 init ^ ";")
+           ^ " = " ^ init_text ^ ";")
           :: shadows @ process rest2
         end
     | { sdesc = Let (coll, _, init); _ } :: rest
