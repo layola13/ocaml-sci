@@ -1,0 +1,468 @@
+// sart round2 thread5/8: emit_builtins first representative batch in rattle.
+// Source (read-only): sart-wt/lib/emit_asm.ml emit_builtins 9641..145492
+// (135,852 lines; 95.67% raw asm template text, 5,557 OCaml code lines).
+// Default immutable; mutation only via explicit `let mut`.
+// Std via precompiled .rti reuse (rt-refactor-pilot pre/*.rti, bench.py order).
+//
+// Batch-1 coverage (representative of every repeated pattern):
+//  A. gate prologue semantics: declared/defined (runtime-mode rule),
+//     exists_undef/exists_declared name-list gates, 8 prefix any-gates,
+//     has_main/tui_needed, thr_mode name list        src 9641..9808
+//  B. parameterized template emit_sigpipe_disposition (%d)  src 9828..9841
+//  C. big unconditional static run .Lsa_heap_alloc (754-line raw run,
+//     mechanically extracted verbatim by tools/gen_batch1.py) src 9984..10737
+//  D. exists_declared-gated static run .Lwide_memcpy + dynamic/declared/
+//     defined stub trio memcpy/memmove/memset        src 11108..11273
+//  E. math family: exp core gate, exp stub, math1 table (8 rows),
+//     math_hyp table (sinh/cosh), tanh, expm1        src 11632..11771
+//  F. exists_undef + per-name defined suppression (hmac trio) src 67197..67219
+// Adaptations: Hashtbl/slice sets -> &[&str] linear scan (probe scale;
+// batch plan keeps a hash set); remaining_any saturation dropped (perf
+// only, boolean-identical); called_set/main_sig/mmap capture not in batch 1.
+
+pub mod builtins {
+    // ---- extracted static templates (verbatim asm text, gen_batch1.py) ----
+    /*@@TEMPLATES@@*/
+
+    pub fn e(buf: &mut String, s: &str) {
+        buf.push_str(s);
+        buf.push('\n');
+    }
+
+    // ---- A. name sets + gates (src 9641..9808) ----
+    #[derive(Clone, Copy)]
+    pub struct NameSets<'a> {
+        pub declared: &'a [&'a str],
+        pub defined: &'a [&'a str],
+        pub runtime_mode: bool, // OCaml: mode = Runtime
+        pub dynamic: bool,      // OCaml: link = Dynamic
+    }
+
+    pub fn contains_name(names: &[&str], name: &str) -> bool {
+        let mut i: usize = 0;
+        while i < names.len() {
+            if names[i] == name { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn declared(ns: &NameSets, name: &str) -> bool {
+        contains_name(ns.declared, name)
+    }
+
+    // src 9738: runtime mode provides every declared builtin itself; user
+    // bodies in the runtime module must not suppress the builtin.
+    pub fn defined(ns: &NameSets, name: &str) -> bool {
+        !ns.runtime_mode && contains_name(ns.defined, name)
+    }
+
+    // exists_undef/exists_declared probe a space/newline separated raw name
+    // list (src 9797..9800, slice sets; here word scan, same boolean).
+    pub fn exists_declared(ns: &NameSets, raw: &str) -> bool {
+        let bytes = raw.as_bytes();
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            while i < bytes.len() && (bytes[i] == 32 || bytes[i] == 10 || bytes[i] == 9) { i += 1; }
+            let start = i;
+            while i < bytes.len() && bytes[i] != 32 && bytes[i] != 10 && bytes[i] != 9 { i += 1; }
+            if i > start && declared(ns, &raw[start..i]) { return true; }
+        }
+        false
+    }
+
+    pub fn exists_undef(ns: &NameSets, raw: &str) -> bool {
+        let bytes = raw.as_bytes();
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            while i < bytes.len() && (bytes[i] == 32 || bytes[i] == 10 || bytes[i] == 9) { i += 1; }
+            let start = i;
+            while i < bytes.len() && bytes[i] != 32 && bytes[i] != 10 && bytes[i] != 9 { i += 1; }
+            if i > start {
+                let w = &raw[start..i];
+                if declared(ns, w) && !defined(ns, w) { return true; }
+            }
+        }
+        false
+    }
+
+    pub fn starts_with(s: &str, prefix: &str) -> bool {
+        let a = s.as_bytes();
+        let b = prefix.as_bytes();
+        if a.len() < b.len() { return false; }
+        let mut i: usize = 0;
+        while i < b.len() {
+            if a[i] != b[i] { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    pub fn ends_with(s: &str, suffix: &str) -> bool {
+        let a = s.as_bytes();
+        let b = suffix.as_bytes();
+        if a.len() < b.len() { return false; }
+        let off = a.len() - b.len();
+        let mut i: usize = 0;
+        while i < b.len() {
+            if a[off + i] != b[i] { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    #[derive(Clone, Copy)]
+    pub struct Gates {
+        pub has_main: bool,
+        pub tui_needed: bool,
+        pub http_server_v2: bool,
+        pub term: bool,
+        pub time: bool,
+        pub env: bool,
+        pub io: bool,
+        pub multipart: bool,
+        pub growvec_mem: bool,
+        pub http_mega: bool,
+        pub net_family_undef: bool,
+        pub net_undef: bool,
+        pub tls_shaped_undef: bool,
+        pub ecdsa_pfx_undef: bool,
+        pub thr_mode: bool,
+    }
+
+    // One pass over declared names (src 9679..9725 any-gates + 9755..9796
+    // undef-gates + 9802..9808 thr_mode). has_body approximated by the
+    // defined set (batch 1 has no sig records; see RESULT.md).
+    pub fn compute_gates(ns: &NameSets) -> Gates {
+        let mut g = Gates {
+            has_main: false, tui_needed: false, http_server_v2: false,
+            term: false, time: false, env: false, io: false,
+            multipart: false, growvec_mem: false, http_mega: false,
+            net_family_undef: false, net_undef: false,
+            tls_shaped_undef: false, ecdsa_pfx_undef: false, thr_mode: false,
+        };
+        let mut i: usize = 0;
+        while i < ns.declared.len() {
+            let n = ns.declared[i];
+            if n == "main" && contains_name(ns.defined, n) { g.has_main = true; }
+            if !g.tui_needed && n.len() > 11 && starts_with(n, "sa_std_tui_")
+                && n != "sa_std_tui_supported" { g.tui_needed = true; }
+            if !g.http_server_v2 && starts_with(n, "sa_http_server")
+                && (ends_with(n, "_v2") || starts_with(n, "sa_http_server_websocket")) {
+                g.http_server_v2 = true;
+            }
+            if starts_with(n, "sa_term_") { g.term = true; }
+            if starts_with(n, "sa_time_") { g.time = true; }
+            if starts_with(n, "sa_env_") || n == "sa_unsetenv" { g.env = true; }
+            if starts_with(n, "sa_io_") { g.io = true; }
+            if starts_with(n, "sa_std_multipart") { g.multipart = true; }
+            if starts_with(n, "sa_growvec_") || n == "sa_mem_copy"
+                || n == "sa_mem_copy_nonoverlapping" || n == "sa_mem_set" {
+                g.growvec_mem = true;
+            }
+            if starts_with(n, "sa_http_") || starts_with(n, "sa_std_ssh_")
+                || starts_with(n, "sa_netx_") || starts_with(n, "sa_ts_")
+                || starts_with(n, "sa_std_quic_") || starts_with(n, "sa_std_dtls_")
+                || starts_with(n, "sa_std_http2_") || starts_with(n, "sa_std_ws_")
+                || starts_with(n, "sa_std_tls_") { g.http_mega = true; }
+            if !defined(ns, n) {
+                if starts_with(n, "sa_net_") || starts_with(n, "sa_std_net_")
+                    || starts_with(n, "sa_std_tls_server_")
+                    || starts_with(n, "sa_std_tls_shaped_")
+                    || starts_with(n, "sa_std_tls_client_")
+                    || starts_with(n, "sa_std_dtls_") || starts_with(n, "sa_std_quic_")
+                    || starts_with(n, "sa_std_http3_") || starts_with(n, "sa_std_http2_")
+                    || starts_with(n, "sa_std_ssh_") || starts_with(n, "sa_std_ws_")
+                    || starts_with(n, "sa_ts_") { g.net_family_undef = true; }
+                if starts_with(n, "sa_net_") || starts_with(n, "sa_std_net_") {
+                    g.net_undef = true;
+                }
+                if starts_with(n, "sa_std_tls_shaped_") { g.tls_shaped_undef = true; }
+                if starts_with(n, "sa_std_tls_") || starts_with(n, "sa_std_dtls_")
+                    || starts_with(n, "sa_std_ws_") || starts_with(n, "sa_std_ssh_")
+                    || starts_with(n, "sa_std_quic_") || starts_with(n, "sa_std_http3_")
+                    || starts_with(n, "sa_std_http2_") || starts_with(n, "sa_netx_")
+                    || starts_with(n, "sa_ts_")
+                    || starts_with(n, "sa_http_client_websocket")
+                    || starts_with(n, "sa_http_client_req_websocket")
+                    || starts_with(n, "sa_http_server") { g.ecdsa_pfx_undef = true; }
+            }
+            i += 1;
+        }
+        g.thr_mode = exists_declared(ns,
+            "sa_thr_create sa_thr_join sa_thr_detach sa_thr_exit sa_thr_self_id\nsa_thr_yield sa_thr_tls_get sa_thr_tls_set sa_thr_after_fork_child\nsa_thr_mutex_init sa_thr_mutex_lock sa_thr_mutex_try_lock\nsa_thr_mutex_unlock sa_thr_mutex_owner sa_thr_cond_init sa_thr_cond_wait\nsa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork");
+        g
+    }
+
+    // ---- B. emit_sigpipe_disposition (src 9828..9841, %d -> format!) ----
+    pub fn emit_sigpipe_disposition(buf: &mut String, handler: i64) {
+        e(buf, "    sub rsp, 32");
+        e(buf, &format!("    mov qword ptr [rsp], {}", handler));
+        e(buf, SIGPIPE_TAIL);
+    }
+
+    // ---- D. wide memcpy + stubs (src 11108..11273) ----
+    pub fn emit_wide_memcpy(buf: &mut String, ns: &NameSets) {
+        if exists_declared(ns, "memcpy memmove memset sa_mem_copy sa_mem_copy_nonoverlapping sa_mem_set") {
+            e(buf, WIDE_MEMCPY);
+        }
+        // stub trio: if not dynamic && declared X && not (defined X)
+        let stubs: [&str; 3] = ["memcpy", "memmove", "memset"];
+        let targets: [&str; 3] = [".Lwide_memcpy", ".Lwide_memmove", ".Lwide_memset"];
+        let mut i: usize = 0;
+        while i < 3 {
+            if !ns.dynamic && declared(ns, stubs[i]) && !defined(ns, stubs[i]) {
+                e(buf, &format!("{}:", stubs[i]));
+                e(buf, &format!("    jmp {}", targets[i]));
+            }
+            i += 1;
+        }
+    }
+
+    // ---- E. math family (src 11632..11771), table-driven ----
+    // math1 rows: name + body lines between fixed frame (src 11632..11664,
+    // log1p row at 11763). Frame: name:/sub rsp,16/movq [rsp],rdi/body/
+    // fstp qword ptr [rsp+8]/movq xmm0,[rsp+8]/add rsp,16/ret.
+    pub fn math1_table() -> [(&'static str, &'static [&'static str]); 8] {
+        [
+            ("sa_math_tan", &["    fld qword ptr [rsp]", "    fptan", "    fstp st(0)"]),
+            ("sa_math_atan", &["    fld qword ptr [rsp]", "    fld1", "    fpatan"]),
+            ("sa_math_asin", &["    fld qword ptr [rsp]", "    fld1",
+                "    fld qword ptr [rsp]", "    fmul st(0), st(0)",
+                "    fsubp st(1), st(0)", "    fsqrt", "    fpatan"]),
+            ("sa_math_acos", &["    fld1", "    fld qword ptr [rsp]",
+                "    fmul st(0), st(0)", "    fsubp st(1), st(0)", "    fsqrt",
+                "    fld qword ptr [rsp]", "    fpatan"]),
+            ("sa_math_log", &["    fldln2", "    fld qword ptr [rsp]", "    fyl2x"]),
+            ("sa_math_log2", &["    fld1", "    fld qword ptr [rsp]", "    fyl2x"]),
+            ("sa_math_log10", &["    fldlg2", "    fld qword ptr [rsp]", "    fyl2x"]),
+            ("sa_math_log1p", &["    fldln2", "    fld1", "    fld qword ptr [rsp]",
+                "    faddp", "    fyl2x"]),
+        ]
+    }
+
+    pub fn emit_math1(buf: &mut String, ns: &NameSets, name: &str, body: &[&str]) {
+        if declared(ns, name) && !defined(ns, name) {
+            e(buf, &format!("{}:", name));
+            e(buf, "    sub rsp, 16");
+            e(buf, "    movq [rsp], rdi");
+            let mut i: usize = 0;
+            while i < body.len() { e(buf, body[i]); i += 1; }
+            e(buf, "    fstp qword ptr [rsp+8]");
+            e(buf, "    movq xmm0, [rsp+8]");
+            e(buf, "    add rsp, 16");
+            e(buf, "    ret");
+        }
+    }
+
+    // math_hyp rows (src 11712..11733): name + combine lines.
+    pub fn emit_math_hyp(buf: &mut String, ns: &NameSets, name: &str, combine: &[&str]) {
+        if declared(ns, name) && !defined(ns, name) {
+            e(buf, &format!("{}:", name));
+            e(buf, MATH_HYP_HEAD);
+            let mut i: usize = 0;
+            while i < combine.len() { e(buf, combine[i]); i += 1; }
+            e(buf, MATH_HYP_TAIL);
+            e(buf, "    ret");
+        }
+    }
+
+    pub fn emit_math_exp_family(buf: &mut String, ns: &NameSets) {
+        if exists_declared(ns, "sa_math_exp sa_math_sinh sa_math_cosh sa_math_tanh sa_math_expm1") {
+            e(buf, MATH_EXP_CORE);
+        }
+        if declared(ns, "sa_math_exp") && !defined(ns, "sa_math_exp") {
+            e(buf, "sa_math_exp:");
+            e(buf, "    jmp .Lsa_math_exp_core");
+        }
+        emit_math_hyp(buf, ns, "sa_math_sinh",
+            &["    subsd xmm1, xmm0", "    movq xmm0, xmm1"]);
+        emit_math_hyp(buf, ns, "sa_math_cosh", &["    addsd xmm0, xmm1"]);
+        if declared(ns, "sa_math_tanh") && !defined(ns, "sa_math_tanh") {
+            e(buf, MATH_TANH);
+        }
+        if declared(ns, "sa_math_expm1") && !defined(ns, "sa_math_expm1") {
+            e(buf, MATH_EXPM1_HEAD);
+            e(buf, "    ret");
+        }
+    }
+
+    // ---- F. hmac trio (src 67197..67219): exists_undef gate, per-name
+    // defined suppression, shared core tail. Table-driven stub rows. ----
+    pub fn emit_hmac(buf: &mut String, ns: &NameSets) {
+        if exists_undef(ns, "sa_hmac_sha1 sa_hmac_sha256 sa_hmac_sha512") {
+            let names: [&str; 3] = ["sa_hmac_sha1", "sa_hmac_sha256", "sa_hmac_sha512"];
+            let stubs: [&str; 3] = [HMAC_SHA1_STUB, HMAC_SHA256_STUB, HMAC_SHA512_STUB];
+            let mut i: usize = 0;
+            while i < 3 {
+                if !defined(ns, names[i]) { e(buf, stubs[i]); }
+                i += 1;
+            }
+            e(buf, HMAC_CORE);
+        }
+    }
+}
+
+fn check(cond: bool, code: i64, fails: &mut i64) {
+    if !cond && *fails == 0 {
+        // exit code = first failing check number (42 = all pass)
+        *fails = code;
+    }
+}
+
+fn contains(hay: &str, needle: &str) -> bool {
+    let h = hay.as_bytes();
+    let n = needle.as_bytes();
+    if n.len() == 0 { return true; }
+    if h.len() < n.len() { return false; }
+    let mut i: usize = 0;
+    while i + n.len() <= h.len() {
+        let mut j: usize = 0;
+        let mut ok: bool = true;
+        while j < n.len() {
+            if h[i + j] != n[j] { ok = false; }
+            j += 1;
+        }
+        if ok { return true; }
+        i += 1;
+    }
+    false
+}
+
+fn count_occ(hay: &str, needle: &str) -> i64 {
+    let h = hay.as_bytes();
+    let n = needle.as_bytes();
+    let mut cnt: i64 = 0;
+    let mut i: usize = 0;
+    while i + n.len() <= h.len() {
+        let mut j: usize = 0;
+        let mut ok: bool = true;
+        while j < n.len() {
+            if h[i + j] != n[j] { ok = false; }
+            j += 1;
+        }
+        if ok { cnt += 1; i += n.len(); } else { i += 1; }
+    }
+    cnt
+}
+
+fn main() -> u8 {
+    let mut fails: i64 = 0;
+    // A. gates
+    let decl1: [&str; 6] = ["main", "sa_term_init", "sa_http_server_x_v2",
+        "sa_std_tui_draw", "sa_thr_create", "sa_net_connect"];
+    let def1: [&str; 1] = ["main"];
+    let ns1 = builtins::NameSets { declared: &decl1, defined: &def1,
+        runtime_mode: false, dynamic: false };
+    let g1 = builtins::compute_gates(&ns1);
+    check(g1.has_main && g1.term && g1.http_server_v2 && g1.tui_needed
+        && g1.thr_mode && g1.net_undef && g1.net_family_undef
+        && !g1.time && !g1.env && !g1.io && !g1.multipart
+        && !g1.growvec_mem && !g1.tls_shaped_undef, 1, &mut fails);
+    // tui_supported alone does not set tui_needed; defined net name: no undef gate
+    let decl2: [&str; 2] = ["sa_std_tui_supported", "sa_net_connect"];
+    let def2: [&str; 1] = ["sa_net_connect"];
+    let ns2 = builtins::NameSets { declared: &decl2, defined: &def2,
+        runtime_mode: false, dynamic: false };
+    let g2 = builtins::compute_gates(&ns2);
+    check(!g2.tui_needed && !g2.net_undef && !g2.has_main && !g2.thr_mode, 2, &mut fails);
+    // runtime mode: defined() always false -> exists_undef true
+    let ns2r = builtins::NameSets { declared: &decl2, defined: &def2,
+        runtime_mode: true, dynamic: false };
+    check(builtins::exists_undef(&ns2r, "sa_net_connect")
+        && !builtins::exists_undef(&ns2, "sa_net_connect")
+        && builtins::exists_declared(&ns2, "nope sa_net_connect")
+        && !builtins::exists_declared(&ns2, "nope nada"), 3, &mut fails);
+    // B. sigpipe parameterized
+    let mut buf = String::from("");
+    builtins::emit_sigpipe_disposition(&mut buf, 1);
+    check(contains(&buf, "    mov qword ptr [rsp], 1\n")
+        && contains(&buf, "    mov edi, 13\n")
+        && builtins::ends_with(&buf, "    add rsp, 32\n"), 4, &mut fails);
+    let mut buf0 = String::from("");
+    builtins::emit_sigpipe_disposition(&mut buf0, 0);
+    check(contains(&buf0, "    mov qword ptr [rsp], 0\n")
+        && buf.len() == buf0.len(), 5, &mut fails);
+    // C. big static run verbatim: length + head/tail anchors
+    check(builtins::HEAP_ALLOC.len() == 18837
+        && builtins::starts_with(builtins::HEAP_ALLOC, ".Lsa_heap_alloc:\n    push 0\n")
+        && contains(builtins::HEAP_ALLOC, ".Lsa_heap_alloc_go:"), 6, &mut fails);
+    // D. wide memcpy gating + stubs
+    let decl3: [&str; 2] = ["memcpy", "memset"];
+    let def3: [&str; 1] = ["memset"];
+    let ns3 = builtins::NameSets { declared: &decl3, defined: &def3,
+        runtime_mode: false, dynamic: false };
+    let mut b3 = String::from("");
+    builtins::emit_wide_memcpy(&mut b3, &ns3);
+    check(builtins::starts_with(&b3, ".Lwide_memcpy:\n")
+        && contains(&b3, "\nmemcpy:\n    jmp .Lwide_memcpy\n")
+        && !contains(&b3, "\nmemset:\n")
+        && !contains(&b3, "\nmemmove:\n"), 7, &mut fails);
+    let decl4: [&str; 1] = ["unrelated"];
+    let def4: [&str; 0] = [];
+    let ns4 = builtins::NameSets { declared: &decl4, defined: &def4,
+        runtime_mode: false, dynamic: false };
+    let mut b4 = String::from("");
+    builtins::emit_wide_memcpy(&mut b4, &ns4);
+    check(b4.len() == 0, 8, &mut fails);
+    // dynamic suppresses stubs but not the wide core
+    let ns3d = builtins::NameSets { declared: &decl3, defined: &def3,
+        runtime_mode: false, dynamic: true };
+    let mut b3d = String::from("");
+    builtins::emit_wide_memcpy(&mut b3d, &ns3d);
+    check(contains(&b3d, ".Lwide_memcpy:") && !contains(&b3d, "\nmemcpy:\n"), 9, &mut fails);
+    // E. math: sinh only -> core+sinh, no cosh/tanh/expm1/exp stub
+    let decl5: [&str; 1] = ["sa_math_sinh"];
+    let ns5 = builtins::NameSets { declared: &decl5, defined: &def4,
+        runtime_mode: false, dynamic: false };
+    let mut b5 = String::from("");
+    builtins::emit_math_exp_family(&mut b5, &ns5);
+    check(contains(&b5, ".Lsa_math_exp_core:")
+        && contains(&b5, "\nsa_math_sinh:\n")
+        && contains(&b5, "    subsd xmm1, xmm0\n    movq xmm0, xmm1\n")
+        && !contains(&b5, "sa_math_cosh:")
+        && !contains(&b5, "sa_math_tanh:")
+        && !contains(&b5, "\nsa_math_exp:\n"), 10, &mut fails);
+    // defined sinh: core still emitted (exists_declared), stub suppressed
+    let def5: [&str; 1] = ["sa_math_sinh"];
+    let ns5d = builtins::NameSets { declared: &decl5, defined: &def5,
+        runtime_mode: false, dynamic: false };
+    let mut b5d = String::from("");
+    builtins::emit_math_exp_family(&mut b5d, &ns5d);
+    check(contains(&b5d, ".Lsa_math_exp_core:")
+        && !contains(&b5d, "\nsa_math_sinh:\n"), 11, &mut fails);
+    // math1 table: all 8 declared -> 8 framed stubs
+    let table = builtins::math1_table();
+    check(table.len() == 8, 12, &mut fails);
+    let decl6: [&str; 8] = ["sa_math_tan", "sa_math_atan", "sa_math_asin",
+        "sa_math_acos", "sa_math_log", "sa_math_log2", "sa_math_log10",
+        "sa_math_log1p"];
+    let ns6 = builtins::NameSets { declared: &decl6, defined: &def4,
+        runtime_mode: false, dynamic: false };
+    let mut b6 = String::from("");
+    let mut i: usize = 0;
+    while i < table.len() {
+        builtins::emit_math1(&mut b6, &ns6, table[i].0, table[i].1);
+        i += 1;
+    }
+    check(count_occ(&b6, "    sub rsp, 16\n") == 8
+        && count_occ(&b6, "    ret\n") == 8
+        && contains(&b6, "sa_math_tan:\n    sub rsp, 16\n    movq [rsp], rdi\n    fld qword ptr [rsp]\n    fptan\n    fstp st(0)\n    fstp qword ptr [rsp+8]\n"), 13, &mut fails);
+    // F. hmac: sha256 only
+    let decl7: [&str; 1] = ["sa_hmac_sha256"];
+    let ns7 = builtins::NameSets { declared: &decl7, defined: &def4,
+        runtime_mode: false, dynamic: false };
+    let mut b7 = String::from("");
+    builtins::emit_hmac(&mut b7, &ns7);
+    check(contains(&b7, "sa_hmac_sha256:\n    mov r9d, 1\n    jmp .Lhw_hmac\n")
+        && contains(&b7, ".Lhw_hmac:\n")
+        && contains(&b7, "sa_hmac_sha1:\n    xor r9d, r9d\n"), 14, &mut fails);
+    // hmac all defined -> exists_undef false -> nothing
+    let def7: [&str; 1] = ["sa_hmac_sha256"];
+    let ns7d = builtins::NameSets { declared: &decl7, defined: &def7,
+        runtime_mode: false, dynamic: false };
+    let mut b7d = String::from("");
+    builtins::emit_hmac(&mut b7d, &ns7d);
+    check(b7d.len() == 0, 15, &mut fails);
+    if fails == 0 { 42 } else { fails as u8 }
+}

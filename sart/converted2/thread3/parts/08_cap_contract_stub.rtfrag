@@ -1,0 +1,11 @@
+
+// CAP_CONTRACT STUB: cap_contract.ml (1422 lines, FS/NET capability
+// contract, default ON in OCaml) is NOT converted. referee calls
+// Cap_contract.check exactly once (verify entry). This no-op keeps
+// the call site compiling but does NOT enforce the contract; the
+// real check must be wired in when cap_contract converts. Flagged
+// in README as a correctness gap of this subset, not a pass.
+pub mod cap_contract {
+    use crate::syntax::Module;
+    pub fn check(_m: &Module) {}
+}

@@ -1,0 +1,20 @@
+app.rt lines=1468 bytes=45597
+SIGPIPE_TAIL       src 9831..9840 span=10 content_bytes=198 sha256[:12]=9d15b1d95456
+HEAP_ALLOC         src 9984..10737 span=754 content_bytes=18837 sha256[:12]=cfaad21414d9
+WIDE_MEMCPY        src 11109..11257 span=149 content_bytes=3036 sha256[:12]=e6bdcc9bbef2
+MATH_EXP_CORE      src 11688..11706 span=19 content_bytes=282 sha256[:12]=7184b4da6fdd
+MATH_HYP_HEAD      src 11715..11723 span=9 content_bytes=205 sha256[:12]=31210b1e3a79
+MATH_HYP_TAIL      src 11725..11728 span=4 content_bytes=87 sha256[:12]=9c87194d5b8c
+MATH_TANH          src 11736..11763 span=28 content_bytes=595 sha256[:12]=3634502db344
+MATH_EXPM1_HEAD    src 11766..11770 span=5 content_bytes=114 sha256[:12]=698064119ccb
+HMAC_SHA1_STUB     src 67198..67200 span=3 content_bytes=48 sha256[:12]=609712a5d23b
+HMAC_SHA256_STUB   src 67201..67203 span=3 content_bytes=48 sha256[:12]=ec13f1a91d53
+HMAC_SHA512_STUB   src 67204..67205 span=2 content_bytes=30 sha256[:12]=5d1e51bf8421
+HMAC_CORE          src 67206..67219 span=14 content_bytes=251 sha256[:12]=a518640f582c
+extracted template span total=1000 source lines
+/home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle build core=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/core.rti os=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/os.rti,core access=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/access.rti,core,os global=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/global.rti,core heap=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/heap.rti,core,access,os alloc=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/alloc.rti,core,global std=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/std.rti,core,access,alloc,global,heap,os app=src/all_templates.rt,core,std --crate-name app --output bin/all_templates --unproved --library-crates core,alloc,os,access,heap,global,std
+rc=0 compile_s=0.071
+
+note: this build checks no proof, so no theorem covers it
+
+run_rc=42 (42=all 15 probe checks pass) stdout='' stderr='' size=63344

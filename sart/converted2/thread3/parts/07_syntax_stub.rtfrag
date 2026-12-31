@@ -1,0 +1,312 @@
+
+// SYNTAX STUB (round2 thread3): syntax.ml (453 lines) is NOT converted
+// yet (another thread). This module carries only the type shapes and
+// helper functions referee actually references, transcribed faithfully
+// from sart/thread1/syntax.rt so referee can compile against them.
+// Missing vs real Syntax: parser-facing tables (inst_kind/op_kind
+// name/tag/parse, kind_tag), module_indexes cache (find_sig/find_const/
+// func_range here are linear scans, first-definition-wins preserved),
+// and any function referee does not call. Replace wholesale when the
+// real syntax conversion lands; do not grow logic here.
+pub mod syntax {
+    use crate::sa_types::*;
+
+    #[derive(Clone, Drop)]
+    pub struct Param {
+        pub pname: String,
+        pub pty: PrimType,
+        pub pcap: Cap,
+        pub pnominal: Option<String>,
+    }
+
+    pub const FAILS_IO_BIT: i64 = 1;
+    pub const FAILS_NET_BIT: i64 = 2;
+    pub const FAILS_OOM_BIT: i64 = 4;
+    pub const FAILS_PARSE_BIT: i64 = 8;
+    pub const FAILS_ARITH_BIT: i64 = 16;
+    pub const FAILS_UNKNOWN_BIT: i64 = 32;
+
+    pub fn fails_mask_names(mask: i64) -> String {
+        fails_mask_join(mask, "+")
+    }
+    pub fn fails_mask_csv(mask: i64) -> String {
+        fails_mask_join(mask, ",")
+    }
+    fn fails_mask_join(mask: i64, sep: &str) -> String {
+        let kinds: [(&str, i64); 6] = [
+            ("io", FAILS_IO_BIT), ("net", FAILS_NET_BIT), ("oom", FAILS_OOM_BIT),
+            ("parse", FAILS_PARSE_BIT), ("arith", FAILS_ARITH_BIT),
+            ("unknown", FAILS_UNKNOWN_BIT),
+        ];
+        let mut parts: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < kinds.len() {
+            if mask & kinds[i].1 != 0 { parts.push(String::from(kinds[i].0)); }
+            i += 1;
+        }
+        if parts.is_empty() { String::from("none") } else { parts.join(sep) }
+    }
+
+    #[derive(Clone, Drop)]
+    pub struct FuncSig {
+        pub fid: i64,
+        pub fname: String,
+        pub params: Vec<Param>,
+        pub fkind: FuncKind,
+        pub return_cap: Option<Cap>,
+        pub return_ty: PrimType,
+        pub return_nominal: Option<String>,
+        pub return_fallible: bool,
+        pub fails_declared: Option<i64>,
+        pub entry: i64,
+        pub is_variadic: bool,
+        pub ignored: bool,
+        pub should_panic: bool,
+    }
+
+    pub fn is_ffi_wrapper(s: &FuncSig) -> bool { s.fkind == FuncKind::Ffi_wrapper }
+    pub fn is_extern(s: &FuncSig) -> bool { s.fkind == FuncKind::External }
+    pub fn is_export_decl(s: &FuncSig) -> bool { s.fkind == FuncKind::Exported_decl }
+    pub fn is_test(s: &FuncSig) -> bool { s.fkind == FuncKind::Test_func }
+    pub fn has_body(s: &FuncSig) -> bool {
+        s.fkind != FuncKind::External && s.fkind != FuncKind::Exported_decl
+    }
+
+    pub fn write_header(s: &FuncSig) -> String {
+        let mut b = String::new();
+        b.push_str(func_kind_prefix(s.fkind));
+        if s.fkind == FuncKind::Test_func {
+            if s.ignored { b.push_str("ignored "); }
+            if s.should_panic { b.push_str("should_panic "); }
+        }
+        b.push_str(&s.fname);
+        b.push('(');
+        let mut i: usize = 0;
+        while i < s.params.len() {
+            let p = &s.params[i];
+            if i > 0 { b.push_str(", "); }
+            b.push_str(cap_text(p.pcap));
+            b.push_str(&p.pname);
+            b.push_str(": ");
+            match &p.pnominal {
+                Some(nm) => {
+                    b.push_str(nm);
+                    b.push('(');
+                    b.push_str(prim_type_name(p.pty));
+                    b.push(')');
+                }
+                None => b.push_str(prim_type_name(p.pty)),
+            }
+            i += 1;
+        }
+        if s.is_variadic {
+            if !s.params.is_empty() { b.push_str(", "); }
+            b.push_str("...");
+        }
+        b.push(')');
+        if s.return_ty != PrimType::Void || s.return_cap.is_some() {
+            b.push_str(" -> ");
+            match s.return_cap {
+                Some(c) => b.push_str(cap_text(c)),
+                None => {}
+            }
+            match &s.return_nominal {
+                Some(nm) => {
+                    b.push_str(nm);
+                    b.push('(');
+                    b.push_str(prim_type_name(s.return_ty));
+                    b.push(')');
+                }
+                None => b.push_str(prim_type_name(s.return_ty)),
+            }
+            if s.return_fallible { b.push('!'); }
+        }
+        match s.fails_declared {
+            Some(mask) => {
+                b.push_str(" fails ");
+                b.push_str(&fails_mask_csv(mask));
+            }
+            None => {}
+        }
+        if has_body(s) { b.push(':'); }
+        b
+    }
+
+    #[derive(Clone, Drop)]
+    pub enum Value {
+        Reg(String),
+        Const_ref(String),
+        Imm(i64),
+        Imm_u(i64),
+        Float_lit(f64),
+        Text_lit(String),
+    }
+
+    #[derive(Clone, Drop)]
+    pub struct CallArg {
+        pub acap: Cap,
+        pub aval: Value,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum OpKind {
+        Op_add, Op_sub, Op_mul, Op_sdiv, Op_udiv, Op_srem, Op_urem,
+        Op_neg, Op_and, Op_or, Op_xor, Op_shl, Op_lshr, Op_ashr, Op_not,
+        Op_eq, Op_ne, Op_slt, Op_sle, Op_sgt, Op_sge, Op_ult, Op_ule,
+        Op_ugt, Op_uge, Op_div, Op_rem, Op_gt, Op_lt, Op_shr,
+        Op_fadd, Op_fsub, Op_fmul, Op_fdiv, Op_fneg, Op_fcmp_eq,
+        Op_fcmp_ne, Op_fcmp_lt, Op_fcmp_le, Op_fcmp_gt, Op_fcmp_ge,
+        Op_trunc, Op_zext, Op_sext, Op_fptosi, Op_sitofp, Op_uitofp,
+        Op_fptrunc, Op_fpext, Op_bitcast, Op_add_v128, Op_sub_v128,
+        Op_mul_v128, Op_shuffle_v128, Op_extract_lane, Op_insert_lane,
+        Op_ctsel, Op_ctsel_mask,
+    }
+
+    // Body variants transcribed 1:1 from syntax.rt (inline-record
+    // payloads become struct variants). Field names unchanged.
+    #[derive(Clone, Drop)]
+    pub enum Body {
+        Alloc { dst: String, size: Value, stack: bool, arena: bool, nozero: bool },
+        Load { dst: String, base: String, offset: i64, ty: PrimType, is_take: bool },
+        Store { base: String, offset: i64, value: Value, ty: Option<PrimType>, move_: bool },
+        Atomic_load { dst: String, base: String, offset: i64, ty: PrimType, ordering: AtomicOrdering },
+        Atomic_store { base: String, offset: i64, value: Value, ordering: AtomicOrdering, ty: Option<PrimType>, move_: bool },
+        Cmpxchg { dst: String, ok: Option<String>, base: String, offset: i64,
+                  expected: Value, new_value: Value, ty: Option<PrimType>,
+                  succ_ordering: Option<AtomicOrdering>, fail_ordering: Option<AtomicOrdering> },
+        Atomic_rmw { dst: String, base: String, offset: i64, value: Value,
+                     rmw_op: AtomicRmwOp, ordering: AtomicOrdering, ty: Option<PrimType> },
+        Fence(Option<AtomicOrdering>),
+        Borrow { dst: String, src: String, mut_: bool },
+        Move_inst(String),
+        Release(String),
+        Assign { dst: String, src: Value },
+        Op { dst: String, op: OpKind, a: Value, b: Option<Value>,
+             c: Option<Value>, target_ty: Option<PrimType> },
+        Ptr_add { dst: String, base: String, off: Value },
+        Jmp(String),
+        Br { cond: String, then_label: String, else_label: String },
+        Br_null { reg: String, null_label: String, notnull_label: String },
+        Call { dst: Option<String>, func: String, args: Vec<CallArg> },
+        Call_indirect { dst: Option<String>, fn_: Value, args: Vec<CallArg>, carried_sig: Option<String> },
+        Try_op { dst: String, src: String },
+        Try_bare(String),
+        Early_return,
+        Panic(Value),
+        Panic_msg { code: Value, msg: Option<Value>, len: Option<Value> },
+        Return(Option<Value>),
+        Raw_cast { dst: String, src: String },
+        Assume_safe { dst: String, src: String },
+        Assume_borrow { dst: String, src: String, mut_: bool },
+        Assume_cap { cap: String, source: String },
+        Assert_cap { cap: String },
+        Register_contract { id: String, kind: String, line: i64 },
+        Assume_pred { reg: String, op: String, bound: Value, source: String },
+        Assert_pred { reg: String, op: String, bound: Value },
+        Handle_fails { mask: i64, source: String },
+        Transfer { container: String, value_reg: String },
+        Memcpy { dst: Value, src: Value, n: Value },
+        Memset { dst: Value, val_byte: Value, n: Value },
+        Memmove { dst: Value, src: Value, n: Value },
+        Va_op { what: String, operands: Vec<String> },
+        Rdtsc(String),
+        Label(String),
+        Native(String),
+    }
+
+    #[derive(Clone, Drop)]
+    pub struct UpstreamLoc {
+        pub ufile: String,
+        pub uline: i64,
+        pub ucol: i64,
+    }
+
+    #[derive(Clone, Drop)]
+    pub struct Instruction {
+        pub body: Body,
+        pub source_line: i64,
+        pub expanded_line: i64,
+        pub upstream: Option<UpstreamLoc>,
+        pub origin_file: String,
+        pub raw_text: String,
+        pub from_macro: bool,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum ConstKind { Utf8, Hex, Repeat, VTable, Struct_ }
+
+    #[derive(Clone, Drop)]
+    pub struct ConstDecl {
+        pub cname: String,
+        pub literal_text: String,
+        pub ckind: ConstKind,
+        pub cbytes: String,
+        pub crepeat_count: Option<i64>,
+        pub crepeat_byte: Option<i64>,
+        pub vtable_slots: Vec<(String, String)>,
+        pub const_source_line: i64,
+        pub const_expanded_line: i64,
+    }
+
+    #[derive(Clone, Drop)]
+    pub struct Module {
+        pub sigs: Vec<FuncSig>,
+        pub consts: Vec<ConstDecl>,
+        pub insts: Vec<Instruction>,
+    }
+
+    // STUB lookups: linear scan, first definition wins (same result as
+    // module_indexes cache, without the cache).
+    pub fn find_sig(m: &Module, name: &str) -> Option<FuncSig> {
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            if m.sigs[i].fname == name { return Some(m.sigs[i].clone()); }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn find_const(m: &Module, name: &str) -> Option<ConstDecl> {
+        let mut i: usize = 0;
+        while i < m.consts.len() {
+            if m.consts[i].cname == name { return Some(m.consts[i].clone()); }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn func_range(m: &Module, s: &FuncSig) -> (i64, i64) {
+        if !has_body(s) {
+            (s.entry, s.entry)
+        } else {
+            let mut next: i64 = m.insts.len() as i64;
+            let mut i: usize = 0;
+            while i < m.sigs.len() {
+                let e = m.sigs[i].entry;
+                if e > s.entry && e < next { next = e; }
+                i += 1;
+            }
+            (s.entry, next)
+        }
+    }
+
+    pub fn value_text(v: &Value) -> String {
+        match v {
+            Value::Reg(r) => r.clone(),
+            Value::Const_ref(r) => format!("&{}", r),
+            Value::Imm(n) => format!("{}", n),
+            Value::Imm_u(n) => format!("{}", n),
+            Value::Float_lit(f) => format!("{}", f),
+            Value::Text_lit(t) => t.clone(),
+        }
+    }
+
+    pub fn is_terminator(b: &Body) -> bool {
+        match b {
+            Body::Jmp(_) | Body::Br { .. } | Body::Br_null { .. }
+            | Body::Return(_) | Body::Panic(_) | Body::Panic_msg { .. }
+            | Body::Early_return => true,
+            _ => false,
+        }
+    }
+}

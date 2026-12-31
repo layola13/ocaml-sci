@@ -1,0 +1,15 @@
+// probe3: HashMap iter order determinism + entry API (sart round2 thread4)
+use std::collections::HashMap;
+fn main() -> u8 {
+    let mut t: HashMap<String, i64> = HashMap::new();
+    let mut i: i64 = 0;
+    while i < 50 { t.insert(String::from("k") + &i.to_string(), i); i += 1; }
+    let mut acc: i64 = 0;
+    for (k, v) in t.iter() { acc = (acc * 31 + *v + (k.len() as i64)) % 1000003; }
+    // entry API check in same probe would mask order code; do entry first
+    let mut e: HashMap<String, i64> = HashMap::new();
+    *e.entry(String::from("x")).or_insert(7) += 1;
+    *e.entry(String::from("x")).or_insert(7) += 1;
+    match e.get("x") { Some(v) => { if *v != 9 { return 200; } }, None => return 201 }
+    (acc % 199) as u8
+}

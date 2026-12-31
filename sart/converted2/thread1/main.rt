@@ -1,0 +1,321 @@
+// Self-written probe for converted syntax.rt (sart round2 thread1).
+// Exercises every exported type/function; exit 42 = all checks pass.
+mod sa_types;
+mod syntax;
+use sa_types::*;
+use syntax::*;
+
+fn ck(ok: bool, bad: &mut i64, total: &mut i64) {
+    *total += 1;
+    if !ok {
+        *bad += 1;
+    }
+}
+
+fn mk_sig(fname: &str, fkind: FuncKind, entry: i64) -> FuncSig {
+    FuncSig {
+        fid: entry,
+        fname: String::from(fname),
+        params: Vec::new(),
+        fkind,
+        return_cap: None,
+        return_ty: PrimType::Void,
+        return_nominal: None,
+        return_fallible: false,
+        fails_declared: None,
+        entry,
+        is_variadic: false,
+        ignored: false,
+        should_panic: false,
+    }
+}
+
+fn mk_param(pname: &str, pty: PrimType, pcap: Cap, pnominal: Option<String>) -> Param {
+    Param { pname: String::from(pname), pty, pcap, pnominal }
+}
+
+fn mk_inst(body: Body) -> Instruction {
+    Instruction {
+        body,
+        source_line: 1,
+        expanded_line: 2,
+        upstream: Some(UpstreamLoc { ufile: String::from("u.sa"), uline: 3, ucol: 4 }),
+        origin_file: String::from("a.sa"),
+        raw_text: String::from("return"),
+        from_macro: false,
+    }
+}
+
+fn main() -> u8 {
+    let mut bad: i64 = 0;
+    let mut total: i64 = 0;
+
+    // fails bits / mask names
+    ck(fails_io_bit == 1 && fails_net_bit == 2 && fails_oom_bit == 4
+        && fails_parse_bit == 8 && fails_arith_bit == 16 && fails_unknown_bit == 32,
+        &mut bad, &mut total);
+    ck(fails_all == 63, &mut bad, &mut total);
+    ck(fails_kind_bits.len() == 6 && fails_kind_bits[0].0 == "io"
+        && fails_kind_bits[5].1 == 32, &mut bad, &mut total);
+    ck(fails_mask_names(0) == "none" && fails_mask_csv(0) == "none", &mut bad, &mut total);
+    ck(fails_mask_names(fails_io_bit | fails_net_bit) == "io+net", &mut bad, &mut total);
+    ck(fails_mask_csv(fails_io_bit | fails_net_bit) == "io,net", &mut bad, &mut total);
+    ck(fails_mask_names(fails_all) == "io+net+oom+parse+arith+unknown", &mut bad, &mut total);
+    ck(fails_mask_csv(64) == "none", &mut bad, &mut total);
+
+    // func kind predicates + write_header
+    let mut foo = mk_sig("foo", FuncKind::Normal, 0);
+    foo.params.push(mk_param("x", PrimType::I32, Cap::Borrow, None));
+    foo.params.push(mk_param("p", PrimType::I32, Cap::Move, Some(String::from("Fd"))));
+    foo.return_cap = Some(Cap::Borrow);
+    foo.return_ty = PrimType::Ptr;
+    foo.return_fallible = true;
+    foo.fails_declared = Some(fails_io_bit | fails_net_bit);
+    ck(write_header(&foo) == "@foo(&x: i32, ^p: Fd(i32)) -> &ptr! fails io,net:",
+        &mut bad, &mut total);
+    ck(has_body(&foo) && !is_extern(&foo) && !is_test(&foo)
+        && !is_ffi_wrapper(&foo) && !is_export_decl(&foo), &mut bad, &mut total);
+
+    let mut ext = mk_sig("ext", FuncKind::External, 5);
+    ext.params.push(mk_param("x", PrimType::I32, Cap::By_value, None));
+    ck(write_header(&ext) == "@extern ext(x: i32)", &mut bad, &mut total);
+    ck(is_extern(&ext) && !has_body(&ext), &mut bad, &mut total);
+
+    let mut tst = mk_sig("t", FuncKind::Test_func, 0);
+    tst.ignored = true;
+    tst.should_panic = true;
+    ck(write_header(&tst) == "@test ignored should_panic t():", &mut bad, &mut total);
+    ck(is_test(&tst) && has_body(&tst), &mut bad, &mut total);
+
+    let mut var0 = mk_sig("v", FuncKind::Normal, 0);
+    var0.is_variadic = true;
+    ck(write_header(&var0) == "@v(...):", &mut bad, &mut total);
+    var0.params.push(mk_param("a", PrimType::I64, Cap::Raw, None));
+    ck(write_header(&var0) == "@v(*a: i64, ...):", &mut bad, &mut total);
+
+    let decl = mk_sig("e", FuncKind::Exported_decl, 0);
+    ck(write_header(&decl) == "@export e()", &mut bad, &mut total);
+    ck(is_export_decl(&decl) && !has_body(&decl), &mut bad, &mut total);
+
+    let ffi = mk_sig("w", FuncKind::Ffi_wrapper, 0);
+    ck(is_ffi_wrapper(&ffi) && write_header(&ffi) == "@ffi_wrapper w():",
+        &mut bad, &mut total);
+
+    // return_cap alone (Void ty) still prints the arrow, nominal return
+    let mut capvoid = mk_sig("c", FuncKind::Normal, 0);
+    capvoid.return_cap = Some(Cap::Move);
+    ck(write_header(&capvoid) == "@c() -> ^void:", &mut bad, &mut total);
+    let mut nomret = mk_sig("n", FuncKind::Exported, 0);
+    nomret.return_ty = PrimType::I32;
+    nomret.return_nominal = Some(String::from("Fd"));
+    ck(write_header(&nomret) == "@export n() -> Fd(i32):", &mut bad, &mut total);
+
+    // inst_kind tag/of_tag/name roundtrip (45)
+    ck(inst_kind_list.len() == 45, &mut bad, &mut total);
+    let mut i: i64 = 0;
+    while i < 45 {
+        match inst_kind_of_tag(i) {
+            Some(k) => {
+                ck(inst_kind_tag(k) == i, &mut bad, &mut total);
+                ck(!inst_kind_name(k).is_empty(), &mut bad, &mut total);
+            }
+            None => ck(false, &mut bad, &mut total),
+        }
+        i += 1;
+    }
+    ck(inst_kind_of_tag(45).is_none() && inst_kind_of_tag(-1).is_none(), &mut bad, &mut total);
+    ck(inst_kind_name(InstKindTag::Alloc) == "alloc"
+        && inst_kind_name(InstKindTag::Arena_alloc) == "arena_alloc"
+        && inst_kind_tag(InstKindTag::Arena_alloc) == 44, &mut bad, &mut total);
+
+    // op_kind tag/of_tag/name/parse roundtrip (58) + tbl
+    ck(op_kind_list.len() == 58, &mut bad, &mut total);
+    let mut j: i64 = 0;
+    while j < 58 {
+        match op_kind_of_tag(j) {
+            Some(k) => {
+                ck(op_kind_tag(k) == j, &mut bad, &mut total);
+                ck(parse_op_kind(op_kind_name(k)) == Some(k), &mut bad, &mut total);
+            }
+            None => ck(false, &mut bad, &mut total),
+        }
+        j += 1;
+    }
+    ck(op_kind_of_tag(58).is_none() && op_kind_of_tag(-1).is_none(), &mut bad, &mut total);
+    ck(parse_op_kind("nope").is_none() && parse_op_kind("").is_none(), &mut bad, &mut total);
+    let tbl = op_kind_tbl();
+    ck(tbl.len() == 58, &mut bad, &mut total);
+    let mut tbl_ok = false;
+    let mut t: usize = 0;
+    while t < tbl.len() {
+        if tbl[t].0 == "ctsel_mask" && tbl[t].1 == OpKind::Op_ctsel_mask {
+            tbl_ok = true;
+        }
+        t += 1;
+    }
+    ck(tbl_ok, &mut bad, &mut total);
+
+    // op classification counts over the whole list
+    let (mut n_un, mut n_ter, mut n_bin, mut n_fl, mut n_cmp, mut n_cvt) =
+        (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
+    let mut q: usize = 0;
+    while q < op_kind_list.len() {
+        let k = op_kind_list[q];
+        if op_is_unary(k) { n_un += 1; }
+        if op_is_ternary(k) { n_ter += 1; }
+        if op_is_binary(k) { n_bin += 1; }
+        if op_is_float(k) { n_fl += 1; }
+        if op_is_compare(k) { n_cmp += 1; }
+        if op_is_conversion(k) { n_cvt += 1; }
+        q += 1;
+    }
+    ck(n_un == 12 && n_ter == 4 && n_bin == 42 && n_fl == 16 && n_cmp == 18 && n_cvt == 9,
+        &mut bad, &mut total);
+    ck(op_is_unary(OpKind::Op_neg) && !op_is_binary(OpKind::Op_neg)
+        && op_is_binary(OpKind::Op_add) && op_is_float(OpKind::Op_fadd)
+        && !op_is_float(OpKind::Op_add), &mut bad, &mut total);
+
+    // kind_tag over every Body variant (42) incl. tricky arms
+    let reg = || Value::Reg(String::from("r"));
+    let mut cases: Vec<(Body, InstKindTag)> = Vec::new();
+    cases.push((Body::Alloc { dst: String::from("d"), size: Value::Imm(8), stack: true, arena: true, nozero: false }, InstKindTag::Arena_alloc));
+    cases.push((Body::Alloc { dst: String::from("d"), size: Value::Imm(8), stack: false, arena: false, nozero: true }, InstKindTag::Alloc));
+    cases.push((Body::Alloc { dst: String::from("d"), size: Value::Imm(8), stack: true, arena: false, nozero: false }, InstKindTag::Stack_alloc));
+    cases.push((Body::Load { dst: String::from("d"), base: String::from("b"), offset: 0, ty: PrimType::I64, is_take: false }, InstKindTag::Load));
+    cases.push((Body::Load { dst: String::from("d"), base: String::from("b"), offset: 0, ty: PrimType::I64, is_take: true }, InstKindTag::Take));
+    cases.push((Body::Store { base: String::from("b"), offset: 8, value: reg(), ty: Some(PrimType::I32), move_: true }, InstKindTag::Store));
+    cases.push((Body::Atomic_load { dst: String::from("d"), base: String::from("b"), offset: 0, ty: PrimType::I64, ordering: AtomicOrdering::Acquire }, InstKindTag::Atomic_load));
+    cases.push((Body::Atomic_store { base: String::from("b"), offset: 0, value: reg(), ordering: AtomicOrdering::Release, ty: None, move_: false }, InstKindTag::Atomic_store));
+    cases.push((Body::Cmpxchg { dst: String::from("d"), ok: Some(String::from("ok")), base: String::from("b"), offset: 0, expected: Value::Imm(0), new_value: Value::Imm(1), ty: None, succ_ordering: Some(AtomicOrdering::Seq_cst), fail_ordering: None }, InstKindTag::Cmpxchg));
+    cases.push((Body::Atomic_rmw { dst: String::from("d"), base: String::from("b"), offset: 0, value: Value::Imm(1), rmw_op: AtomicRmwOp::Rmw_add, ordering: AtomicOrdering::Acq_rel, ty: Some(PrimType::I64) }, InstKindTag::Atomic_rmw));
+    cases.push((Body::Fence(Some(AtomicOrdering::Seq_cst)), InstKindTag::Fence));
+    cases.push((Body::Borrow { dst: String::from("d"), src: String::from("s"), mut_: true }, InstKindTag::Borrow));
+    cases.push((Body::Move_inst(String::from("s")), InstKindTag::Move_));
+    cases.push((Body::Release(String::from("s")), InstKindTag::Release));
+    cases.push((Body::Assign { dst: String::from("d"), src: Value::Imm(3) }, InstKindTag::Assign));
+    cases.push((Body::Op { dst: String::from("d"), op: OpKind::Op_add, a: reg(), b: Some(Value::Imm(1)), c: None, target_ty: None }, InstKindTag::Op));
+    cases.push((Body::Ptr_add { dst: String::from("d"), base: String::from("b"), off: Value::Imm(16) }, InstKindTag::Ptr_add));
+    cases.push((Body::Jmp(String::from("L")), InstKindTag::Jmp));
+    cases.push((Body::Br { cond: String::from("c"), then_label: String::from("t"), else_label: String::from("e") }, InstKindTag::Br));
+    cases.push((Body::Br_null { reg: String::from("r"), null_label: String::from("n"), notnull_label: String::from("nn") }, InstKindTag::Br_null));
+    let mut args: Vec<CallArg> = Vec::new();
+    args.push(CallArg { acap: Cap::Borrow, aval: reg() });
+    cases.push((Body::Call { dst: Some(String::from("d")), func: String::from("f"), args: args.clone() }, InstKindTag::Call));
+    cases.push((Body::Call_indirect { dst: None, fn_: reg(), args, carried_sig: Some(String::from("sig")) }, InstKindTag::Call_indirect));
+    cases.push((Body::Try_op { dst: String::from("d"), src: String::from("s") }, InstKindTag::Try_));
+    cases.push((Body::Try_bare(String::from("s")), InstKindTag::Try_));
+    cases.push((Body::Early_return, InstKindTag::Early_return));
+    cases.push((Body::Panic(Value::Imm(100)), InstKindTag::Panic));
+    cases.push((Body::Panic_msg { code: Value::Imm(1), msg: Some(Value::Text_lit(String::from("m"))), len: Some(Value::Imm(1)) }, InstKindTag::Panic_msg));
+    cases.push((Body::Return(Some(reg())), InstKindTag::Return));
+    cases.push((Body::Raw_cast { dst: String::from("d"), src: String::from("s") }, InstKindTag::Raw_cast));
+    cases.push((Body::Assume_safe { dst: String::from("d"), src: String::from("s") }, InstKindTag::Assume_safe));
+    cases.push((Body::Assume_borrow { dst: String::from("d"), src: String::from("s"), mut_: false }, InstKindTag::Assume_borrow));
+    cases.push((Body::Assume_cap { cap: String::from("fs"), source: String::from("x") }, InstKindTag::Assume_safe));
+    cases.push((Body::Assert_cap { cap: String::from("net") }, InstKindTag::Assume_safe));
+    cases.push((Body::Register_contract { id: String::from("i"), kind: String::from("k"), line: 7 }, InstKindTag::Assume_safe));
+    cases.push((Body::Assume_pred { reg: String::from("r"), op: String::from("<"), bound: Value::Imm(9), source: String::from("x") }, InstKindTag::Assume_safe));
+    cases.push((Body::Assert_pred { reg: String::from("r"), op: String::from(">"), bound: Value::Imm(0) }, InstKindTag::Assume_safe));
+    cases.push((Body::Handle_fails { mask: fails_io_bit, source: String::from("x") }, InstKindTag::Assume_safe));
+    cases.push((Body::Transfer { container: String::from("c"), value_reg: String::from("v") }, InstKindTag::Transfer));
+    cases.push((Body::Memcpy { dst: reg(), src: reg(), n: Value::Imm(4) }, InstKindTag::Memcpy));
+    cases.push((Body::Memset { dst: reg(), val_byte: Value::Imm(0), n: Value::Imm(4) }, InstKindTag::Memset));
+    cases.push((Body::Memmove { dst: reg(), src: reg(), n: Value::Imm(4) }, InstKindTag::Memmove));
+    let mut ops: Vec<String> = Vec::new();
+    ops.push(String::from("ap"));
+    cases.push((Body::Va_op { what: String::from("va_start"), operands: ops.clone() }, InstKindTag::Va_start));
+    cases.push((Body::Va_op { what: String::from("va_arg"), operands: ops.clone() }, InstKindTag::Va_arg));
+    cases.push((Body::Va_op { what: String::from("va_end"), operands: ops }, InstKindTag::Va_end));
+    cases.push((Body::Rdtsc(String::from("d")), InstKindTag::Native));
+    cases.push((Body::Label(String::from("L")), InstKindTag::Label));
+    cases.push((Body::Native(String::from("nop")), InstKindTag::Native));
+    ck(cases.len() == 47, &mut bad, &mut total); // 42 variants, Alloc x3/Load x2/Va_op x3
+    let mut ci: usize = 0;
+    while ci < cases.len() {
+        ck(kind_tag(&cases[ci].0) == cases[ci].1, &mut bad, &mut total);
+        ci += 1;
+    }
+
+    // value_text
+    ck(value_text(&Value::Reg(String::from("r1"))) == "r1", &mut bad, &mut total);
+    ck(value_text(&Value::Const_ref(String::from("k"))) == "&k", &mut bad, &mut total);
+    ck(value_text(&Value::Imm(-5)) == "-5", &mut bad, &mut total);
+    ck(value_text(&Value::Imm_u(-1)) == "-1", &mut bad, &mut total);
+    ck(value_text(&Value::Float_lit(1.5)) == "1.5", &mut bad, &mut total);
+    ck(value_text(&Value::Float_lit(1.0)) == "1.", &mut bad, &mut total);
+    ck(value_text(&Value::Text_lit(String::from("hi"))) == "hi", &mut bad, &mut total);
+
+    // is_terminator
+    ck(is_terminator(&Body::Jmp(String::from("L"))), &mut bad, &mut total);
+    ck(is_terminator(&Body::Return(None)), &mut bad, &mut total);
+    ck(is_terminator(&Body::Panic(Value::Imm(1))), &mut bad, &mut total);
+    ck(is_terminator(&Body::Early_return), &mut bad, &mut total);
+    ck(!is_terminator(&Body::Label(String::from("L"))), &mut bad, &mut total);
+    ck(!is_terminator(&Body::Assign { dst: String::from("d"), src: Value::Imm(1) }),
+        &mut bad, &mut total);
+
+    // module indexes / find_sig / find_const / func_range (first wins)
+    let mut m = Module { sigs: Vec::new(), consts: Vec::new(), insts: Vec::new() };
+    m.sigs.push(mk_sig("a", FuncKind::Normal, 10));
+    m.sigs.push(mk_sig("b", FuncKind::Normal, 0));
+    let mut dup_a = mk_sig("a", FuncKind::Normal, 20);
+    dup_a.fid = 999;
+    m.sigs.push(dup_a);
+    m.sigs.push(mk_sig("ext", FuncKind::External, 5));
+    let mut slots: Vec<(String, String)> = Vec::new();
+    slots.push((String::from("m1"), String::from("f1")));
+    m.consts.push(ConstDecl {
+        cname: String::from("c"), literal_text: String::from("\"x\""),
+        ckind: ConstKind::Utf8, cbytes: String::from("x"),
+        crepeat_count: None, crepeat_byte: None, vtable_slots: slots,
+        const_source_line: 1, const_expanded_line: 1,
+    });
+    m.consts.push(ConstDecl {
+        cname: String::from("c"), literal_text: String::from("00"),
+        ckind: ConstKind::Hex, cbytes: String::from("\0"),
+        crepeat_count: Some(2), crepeat_byte: Some(0), vtable_slots: Vec::new(),
+        const_source_line: 2, const_expanded_line: 2,
+    });
+    let mut n: i64 = 0;
+    while n < 30 {
+        m.insts.push(mk_inst(Body::Return(None)));
+        n += 1;
+    }
+    let idx = module_indexes(&m);
+    ck(idx.entries.len() == 4 && idx.entries[0] == 0 && idx.entries[1] == 5
+        && idx.entries[2] == 10 && idx.entries[3] == 20, &mut bad, &mut total);
+    match find_sig(&m, "a") {
+        Some(s) => ck(s.entry == 10 && s.fid == 10, &mut bad, &mut total), // first wins
+        None => ck(false, &mut bad, &mut total),
+    }
+    ck(find_sig(&m, "nope").is_none(), &mut bad, &mut total);
+    match find_const(&m, "c") {
+        Some(c) => ck(c.ckind == ConstKind::Utf8 && c.vtable_slots.len() == 1
+            && c.vtable_slots[0].1 == "f1", &mut bad, &mut total),
+        None => ck(false, &mut bad, &mut total),
+    }
+    ck(find_const(&m, "nope").is_none(), &mut bad, &mut total);
+    ck(func_range(&m, &m.sigs[0]) == (10, 20), &mut bad, &mut total);
+    ck(func_range(&m, &m.sigs[1]) == (0, 5), &mut bad, &mut total);
+    ck(func_range(&m, &m.sigs[2]) == (20, 30), &mut bad, &mut total);
+    ck(func_range(&m, &m.sigs[3]) == (5, 5), &mut bad, &mut total); // bodiless
+
+    // cache switch to another module, then back (structural hit test)
+    let mut m2 = Module { sigs: Vec::new(), consts: Vec::new(), insts: Vec::new() };
+    m2.sigs.push(mk_sig("z", FuncKind::Normal, 100));
+    m2.insts.push(mk_inst(Body::Early_return));
+    m2.insts.push(mk_inst(Body::Label(String::from("L"))));
+    m2.insts.push(mk_inst(Body::Return(None)));
+    ck(find_sig(&m2, "z").is_some() && find_sig(&m2, "a").is_none(), &mut bad, &mut total);
+    ck(func_range(&m2, &m2.sigs[0]) == (100, 3), &mut bad, &mut total);
+    ck(find_sig(&m, "b").is_some() && func_range(&m, &m.sigs[1]) == (0, 5),
+        &mut bad, &mut total);
+    ck(m2.insts[0].upstream.is_some() && m2.insts[0].origin_file == "a.sa",
+        &mut bad, &mut total);
+
+    if bad == 0 && total > 300 {
+        42
+    } else {
+        1
+    }
+}

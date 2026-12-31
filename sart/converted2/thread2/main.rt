@@ -1,0 +1,198 @@
+// Probe for flattener front half (round2 thread2). Exit 42 = all pass.
+// Self-written cases only; no bob/sci. Trap paths (panic) not exercised.
+mod sa_types;
+mod syntax;
+mod trap;
+mod util;
+mod flattener;
+use flattener::*;
+use syntax::*;
+use sa_types::*;
+
+fn ln(text: &str, n: i64) -> Line {
+    Line { text: String::from(text), file: String::from("t.sa"), lineno: n }
+}
+fn main() -> u8 {
+    let mut bad: i64 = 0;
+    let mut ctx = ctx_new(Vec::new());
+    // paths / env / import line
+    if dirname("/a/b/c.sa") != "/a/b" || dirname("c.sa") != "."
+        || dirname("/c.sa") != "/" { bad += 1; }
+    if normalize_path("/a/./b/../c") != "/a/c" { bad += 1; }
+    if stem_of("/x/y.sa") != "/x/y" || stem_of("/x/y.sai") != "/x/y.sai" {
+        bad += 1;
+    }
+    if !is_import_line("  @import \"a.sa\"") || is_import_line("@imported_x")
+        || is_import_line("x = 1") { bad += 1; }
+    if first_non_ws("  \tx") != b'x' || first_non_ws("   ") != 0 { bad += 1; }
+    if parse_import_path("@import \"dir/a.sa\" // hi", "f", 1) != "dir/a.sa" {
+        bad += 1;
+    }
+    // iter_content_lines incl CRLF + trailing segment
+    let mut seen: Vec<String> = Vec::new();
+    iter_content_lines("a\r\nb\n", &mut |t: &str, _n: i64| {
+        seen.push(String::from(t));
+    });
+    if seen.len() != 3 || seen[0] != "a" || seen[1] != "b" || !seen[2].is_empty() {
+        bad += 1;
+    }
+    // forbidden
+    if forbidden_token(&ln("x = add a, b", 1)).is_some() { bad += 1; }
+    match forbidden_token(&ln("if x", 1)) {
+        Some(w) => if w != "if" { bad += 1; },
+        None => bad += 1,
+    }
+    match forbidden_token(&ln("x = \"{\" // }", 1)) {
+        Some(_) => bad += 1,
+        None => {}
+    }
+    match forbidden_token(&ln("y = a.b.c", 1)) {
+        Some(w) => if w != "a.b.c" { bad += 1; },
+        None => bad += 1,
+    }
+    if find_word_masked("xx if yy", "if") != Some(3) { bad += 1; }
+    if find_property_chain("a.b.c") != Some(0) { bad += 1; }
+    check_forbidden(&ln("$const x = 1", 1));
+    // macros collect
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(ln("[MACRO] M %a, %b", 1));
+    lines.push(ln("  x = add %a, %b", 2));
+    lines.push(ln("[END_MACRO]", 3));
+    lines.push(ln("y = 1", 4));
+    let rest = collect_macros(&mut ctx, None, lines);
+    if rest.len() != 1 || rest[0].text != "y = 1" { bad += 1; }
+    match ctx.macros.get("M") {
+        Some(m) => {
+            if m.mparams.len() != 2 || m.mparams[0] != "a"
+                || m.mbody.len() != 1 || m.mlen != 1 { bad += 1; }
+        }
+        None => bad += 1,
+    }
+    if strip_macro_param("%a,") != "a" || !starts_word("  [MACRO] X", "[MACRO]") {
+        bad += 1;
+    }
+    // #def
+    if parse_int_token("0x1F") != Some(31) || parse_int_token("-1_000") != Some(-1000)
+        || parse_int_token("18446744073709551615") != Some(-1)
+        || parse_int_token("_1").is_some() || parse_int_token("12x").is_some() {
+        bad += 1;
+    }
+    let mut dlines: Vec<Line> = Vec::new();
+    dlines.push(ln("#def A = 2 + 3 * 4", 1));
+    dlines.push(ln("#def B = (A - 4) * -1", 2));
+    dlines.push(ln("x = A", 3));
+    let drest = collect_defs(&mut ctx, None, dlines);
+    if drest.len() != 1 { bad += 1; }
+    match ctx.defs.get("A") { Some(v) => if *v != 14 { bad += 1; }, None => bad += 1 }
+    match ctx.defs.get("B") { Some(v) => if *v != -10 { bad += 1; }, None => bad += 1 }
+    if fold_defs(&ctx, "x = add A, B // A") != "x = add 14, -10 // 14 "  { // fold: no comment skip + trailing sep, OCaml same
+        bad += 1;
+    }
+    if fold_defs(&ctx, "s = \"A\"") != "s = \"A\"" { bad += 1; }
+    // values
+    if parse_value(&ctx, "42", "f", 1) != Value::Imm(42) { bad += 1; }
+    if parse_value(&ctx, "0 as i64", "f", 1) != Value::Imm(0) { bad += 1; }
+    if parse_value(&ctx, "reg1", "f", 1) != Value::Reg(String::from("reg1")) {
+        bad += 1;
+    }
+    if parse_value(&ctx, "\"a\\n\\x41\"", "f", 1)
+        != Value::Text_lit(String::from("a\nA")) { bad += 1; }
+    if parse_value(&ctx, "1.5", "f", 1) != Value::Float_lit(1.5) { bad += 1; }
+    if !is_int_pattern("0xAB") || is_int_pattern("1.5") { bad += 1; }
+    if decode_escape_bytes("f", 1, "\\x01\\n") != "\u{1}\n" { bad += 1; }
+    let (base, off) = parse_base_offset("p + 16", "f", 1);
+    if base != "p" || off != 16 { bad += 1; }
+    let (base2, off2) = parse_base_offset("p-8", "f", 1);
+    if base2 != "p" || off2 != -8 { bad += 1; }
+    // ty / splits / call args
+    if parse_ty("Fd(i32)", "f", 1) != PrimType::I32 { bad += 1; }
+    if parse_atomic_ty("u64", "f", 1) != PrimType::U64 { bad += 1; }
+    let mut toks: Vec<String> = Vec::new();
+    toks.push(String::from("v")); toks.push(String::from("as"));
+    toks.push(String::from("i32"));
+    let (vt, ty) = split_as_type(&toks);
+    if vt.len() != 1 || ty != Some(String::from("i32")) { bad += 1; }
+    let args = parse_call_args(&ctx, "&a, ^b, *c, 7", "f", 1);
+    if args.len() != 4 || args[0].acap != Cap::Borrow
+        || args[1].acap != Cap::Move || args[2].acap != Cap::Raw
+        || args[3].aval != Value::Imm(7) { bad += 1; }
+    if find_matching_paren("f(a(b)c)", 1) != Some(7) { bad += 1; }
+    let (fnv, cargs, carried) =
+        parse_call_rhs(&ctx, "call @foo(a, 2)", "f", 1);
+    if fnv != Value::Reg(String::from("foo")) || cargs.len() != 2
+        || carried.is_some() { bad += 1; }
+    // header
+    let sig = parse_header(&mut ctx,
+        &ln("@add(&a: i64, b: Fd(i32), ...) -> i64 fails io,net:", 1), 5);
+    if sig.fname != "add" || sig.params.len() != 2 || !sig.is_variadic
+        || sig.return_ty != PrimType::I64 || sig.entry != 5
+        || sig.fails_declared != Some(3)
+        || sig.params[0].pcap != Cap::Borrow
+        || sig.params[1].pnominal != Some(String::from("Fd")) { bad += 1; }
+    let sig2 = parse_header(&mut ctx, &ln("@export ext(x: ptr) -> ptr", 2), 9);
+    if sig2.fkind != FuncKind::Exported_decl { bad += 1; }
+    if parse_fails_list("none", "f", 1) != 0
+        || parse_fails_list("io,oom", "f", 1) != 5 { bad += 1; }
+    if !contract_line_ok("contract c1 cap_fs line 12")
+        || contract_line_ok("contract c1 cap_xx line 12")
+        || !handle_line_ok("handle fails=io,net from entry_policy") {
+        bad += 1;
+    }
+    if !is_label_line("  L1:") || is_label_line("x = 1") { bad += 1; }
+    // classify_assignment shapes
+    classify_assignment(&mut ctx, &ln("x = add a, 3 as i64", 10),
+                        "x", "add a, 3 as i64");
+    classify_assignment(&mut ctx, &ln("p = alloc 64", 11), "p", "alloc 64");
+    classify_assignment(&mut ctx, &ln("v = load p+8 as i32", 12),
+                        "v", "load p+8 as i32");
+    classify_assignment(&mut ctx, &ln("r = call @foo(a)", 13),
+                        "r", "call @foo(a)");
+    classify_assignment(&mut ctx, &ln("b = &mut p", 14), "b", "&mut p");
+    classify_assignment(&mut ctx, &ln("n = neg a", 15), "n", "neg a");
+    classify_assignment(&mut ctx, &ln("s = 7", 16), "s", "7");
+    // classify_direct shapes
+    classify_direct(&mut ctx, &ln("store p+0, ^v as i64", 20),
+                    "store p+0, ^v as i64");
+    classify_direct(&mut ctx, &ln("jmp L1", 21), "jmp L1");
+    classify_direct(&mut ctx, &ln("br c -> L1, L2", 22), "br c -> L1, L2");
+    classify_direct(&mut ctx, &ln("return x", 23), "return x");
+    classify_direct(&mut ctx, &ln("!p", 24), "!p");
+    classify_direct(&mut ctx, &ln("fence seq_cst", 25), "fence seq_cst");
+    classify_direct(&mut ctx, &ln("early_return", 26), "early_return");
+    classify_direct(&mut ctx, &ln("contract c1 fails line 3", 27),
+                    "contract c1 fails line 3");
+    if ctx.inst_count != 14 || ctx.inst_buf.len() != 14 { bad += 1; }
+    match &ctx.inst_buf[0].body {
+        Body::Op { dst, op, a, b, target_ty, .. } => {
+            if dst != "x" || *op != OpKind::Op_add
+                || *a != Value::Reg(String::from("a"))
+                || *b != Some(Value::Imm(3))
+                || *target_ty != Some(PrimType::I64) { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    match &ctx.inst_buf[2].body {
+        Body::Load { offset, ty, .. } => {
+            if *offset != 8 || *ty != PrimType::I32 { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    match &ctx.inst_buf[7].body {
+        Body::Store { move_, .. } => if !*move_ { bad += 1; },
+        _ => bad += 1,
+    }
+    match &ctx.inst_buf[9].body {
+        Body::Br { then_label, else_label, .. } => {
+            if then_label != "L1" || else_label != "L2" { bad += 1; }
+        }
+        _ => bad += 1,
+    }
+    if ctx.inst_buf[0].source_line != 10
+        || ctx.inst_buf[0].expanded_line != 1 { bad += 1; }
+    // line_buf + dummy
+    let mut buf = line_buf_create();
+    line_buf_push(&mut buf, ln("a", 1));
+    if line_buf_to_list(&buf).len() != 1 { bad += 1; }
+    if dummy_inst().body != Body::Early_return { bad += 1; }
+    if bad == 0 { 42 } else { 1 }
+}

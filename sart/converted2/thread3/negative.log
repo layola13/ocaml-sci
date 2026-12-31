@@ -1,0 +1,40 @@
+== double_release
+error[UseAfterMove-1009]: probe.sa:1: register 'p' was already released/moved (double free) [p]
+/bin/bash: line 1: 35954 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132
+== leak
+error[MemoryLeak-1012]: probe.sa:1: live register(s) at exit: p [p]
+  hint: release every owned register with !r before returning (SA has no implicit drops)
+/bin/bash: line 1: 35955 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132
+== unknown_callee
+error[CapabilityMismatch-1013]: probe.sa:1: call to unknown function '@nope'
+/bin/bash: line 1: 35956 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132
+== borrow_conflict
+error[BorrowConflict-1008]: probe.sa:1: register 'p' is mutably borrowed [p]
+  hint: release the live borrow first (!view)
+/bin/bash: line 1: 35957 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132
+== duplicate_label
+error[DuplicateLabel-1003]: probe.sa:1: duplicate label 'l' [l]
+/bin/bash: line 1: 35958 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132
+== fallthrough
+error[FallthroughForbidden-1014]: probe.sa:1: instruction after terminator without an intervening label
+/bin/bash: line 1: 35959 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132
+== phi_conflict
+error[PhiStateConflict-1015]: probe.sa:1: phi state conflict for 'p' at label 'join' [p]
+/bin/bash: line 1: 35960 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132
+== fn_size
+error[FnSizeLimitExceeded-1063]: probe.sa:1: fn-size-guard: error: function 'main' has 3 instructions (limit 2; effective thresholds warn=2000/error=2)
+  hint: split the function into smaller units, or replace mechanical repetition with a loop or a shared helper
+/bin/bash: line 1: 35961 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132
+== taken_twice
+error[UseAfterMove-1009]: probe.sa:1: slot 'p+0' was already taken; the moved-out value cannot be read again [p]
+  hint: store a fresh value into the slot before taking/loading it again
+/bin/bash: line 1: 35962 Illegal instruction     PROBE_CASE=$c ./bin/probe_referee 2>&1
+rc=132

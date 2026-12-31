@@ -1,0 +1,6 @@
+use std::collections::HashMap;
+fn main() -> u8 {
+    let mut m: HashMap<String, i64> = HashMap::new();
+    m.insert(String::from("rax"), 0);
+    match m.get("rax") { Some(v) => if *v == 0 { 42 } else { 1 }, None => 2 }
+}

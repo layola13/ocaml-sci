@@ -1,0 +1,318 @@
+// Probe for converted obj_parse: exit 42 = all checks pass,
+// else exit = failure count (FAIL lines printed).
+use obj_parse::*;
+
+fn is_inst(item: &Item, mnem: &str) -> bool {
+    match item {
+        Item::Inst { mnem: m, .. } => m == mnem,
+        _ => false,
+    }
+}
+
+fn main() -> u8 {
+    let mut fails: i64 = 0;
+    let mut idx: i64 = 0;
+    let mut check = |ok: bool| {
+        idx += 1;
+        if !ok { fails += 1; println!("FAIL check {}", idx); }
+    };
+
+    // registers / tables
+    match find_reg("rax") { Some(r) => check(r.rwidth == 64 && r.rindex == 0), None => check(false) }
+    match find_reg("ah") { Some(r) => check(r.rwidth == 8 && r.rindex == 4), None => check(false) }
+    match find_reg("xmm15") { Some(r) => check(r.rwidth == 128 && r.rindex == 15), None => check(false) }
+    match find_reg("r15b") { Some(r) => check(r.rwidth == 8 && r.rindex == 15), None => check(false) }
+    check(find_reg("zz").is_none());
+    check(find_reg("rip").is_none());
+
+    // parse_imm
+    check(parse_imm("0") == Some(0));
+    check(parse_imm("-9223372036854775808") == Some(-9223372036854775807 - 1));
+    check(parse_imm("18446744073709551615") == Some(-1));
+    check(parse_imm("0x10") == Some(16));
+    check(parse_imm("-0x10") == Some(-16));
+    check(parse_imm("0Xff") == Some(255));
+    check(parse_imm("0xffffffffffffffff") == Some(-1));
+    check(parse_imm("0x10000000000000000").is_none());
+    check(parse_imm("+42") == Some(42));
+    check(parse_imm("12a").is_none());
+    check(parse_imm("").is_none());
+    check(parse_imm("+").is_none());
+    check(parse_imm("0x").is_none());
+
+    // helpers
+    check(trim("  hi\t") == "hi");
+    check(is_label(".Lfoo$1") && !is_label("9x") && !is_label(""));
+    let parts = split_ops("rax, qword ptr [rbp - 8], \"a,b\"");
+    check(parts.len() == 3 && parts[0] == "rax" && parts[2] == "\"a,b\"");
+    check(split_ops("rax").len() == 1);
+    check(strip_comment("mov rax, 1 # hi") == "mov rax, 1 ");
+    check(strip_comment(".ascii \"a\\\"#b\"") == ".ascii \"a\\\"#b\"");
+
+    // parse_line: label + inst, mem forms
+    match parse_line(1, "foo: mov rax, qword ptr [rbp - 8]") {
+        Ok(items) => {
+            check(items.len() == 2);
+            check(items[0] == Item::Label_def(String::from("foo")));
+            match &items[1] {
+                Item::Inst { mnem, prefix, ops, line } => {
+                    check(mnem == "mov" && prefix.is_none() && *line == 1 && ops.len() == 2);
+                    check(operand_kind(&ops[0]) == "r64");
+                    check(operand_kind(&ops[1]) == "m64[rbp+disp]");
+                    match &ops[1] {
+                        Operand::Mem(m) => check(m.mdisp == -8 && m.mwidth == 64),
+                        _ => check(false),
+                    }
+                }
+                _ => check(false),
+            }
+        }
+        Err(_) => check(false),
+    }
+    match parse_line(2, "lea rax, [rip + sa_const_X]") {
+        Ok(items) => match &items[0] {
+            Item::Inst { ops, .. } => {
+                check(operand_kind(&ops[1]) == "m[rip+label]");
+                match &ops[1] {
+                    Operand::Mem(m) => check(m.mrip_label == Some(String::from("sa_const_X"))),
+                    _ => check(false),
+                }
+            }
+            _ => check(false),
+        },
+        Err(_) => check(false),
+    }
+    match parse_line(3, "mov rax, [rbx + rcx*4 - 32]") {
+        Ok(items) => match &items[0] {
+            Item::Inst { ops, .. } => match &ops[1] {
+                Operand::Mem(m) => {
+                    check(m.mdisp == -32);
+                    match (&m.mbase, &m.mindex) {
+                        (Some(b), Some((ix, sc))) =>
+                            check(b.rname == "rbx" && ix.rname == "rcx" && *sc == 4),
+                        _ => check(false),
+                    }
+                }
+                _ => check(false),
+            },
+            _ => check(false),
+        },
+        Err(_) => check(false),
+    }
+    match parse_line(4, "fld st(3)") {
+        Ok(items) => match &items[0] {
+            Item::Inst { ops, .. } => match &ops[0] {
+                Operand::Reg(r) => check(r.rname == "st3" && r.rwidth == 80 && r.rindex == 3),
+                _ => check(false),
+            },
+            _ => check(false),
+        },
+        Err(_) => check(false),
+    }
+    match parse_line(5, "lock inc qword ptr [rax]") {
+        Ok(items) => match &items[0] {
+            Item::Inst { mnem, prefix, .. } =>
+                check(mnem == "inc" && *prefix == Some(String::from("lock"))),
+            _ => check(false),
+        },
+        Err(_) => check(false),
+    }
+    match parse_line(6, "movabs rax, -9223372036854775808") {
+        Ok(items) => match &items[0] {
+            Item::Inst { ops, .. } => check(ops[1] == Operand::Imm(-9223372036854775807 - 1)),
+            _ => check(false),
+        },
+        Err(_) => check(false),
+    }
+    match parse_line(7, "call .Ltarget") {
+        Ok(items) => match &items[0] {
+            Item::Inst { ops, .. } => check(ops[0] == Operand::Label(String::from(".Ltarget"))),
+            _ => check(false),
+        },
+        Err(_) => check(false),
+    }
+    check(parse_line(8, "").map(|v| v.len()) == Ok(0));
+    check(parse_line(9, "  # comment only").map(|v| v.len()) == Ok(0));
+
+    // fallbacks carry line/text/why
+    match parse_line(10, "frobnicate rax") {
+        Err(f) => check(f.fb_line == 10 && f.fb_why == "unknown mnemonic frobnicate"),
+        Ok(_) => check(false),
+    }
+    match parse_line(11, "mov rax, [rip]") {
+        Err(f) => check(f.fb_why == "rip without label in mem operand"),
+        Ok(_) => check(false),
+    }
+    match parse_line(12, "mov rax, @@") {
+        Err(f) => check(f.fb_why == "unknown operand: @@"),
+        Ok(_) => check(false),
+    }
+
+    // directives
+    check(parse_line(1, ".text") == Ok(vec![Item::Directive(Directive::D_text)]));
+    check(parse_line(1, ".intel_syntax noprefix")
+        == Ok(vec![Item::Directive(Directive::D_intel_syntax)]));
+    check(parse_line(1, ".globl foo")
+        == Ok(vec![Item::Directive(Directive::D_globl(String::from("foo")))]));
+    check(parse_line(1, ".type foo, @function")
+        == Ok(vec![Item::Directive(Directive::D_type(String::from("foo"), String::from("@function")))]));
+    check(parse_line(1, ".p2align 4")
+        == Ok(vec![Item::Directive(Directive::D_p2align(4))]));
+    check(parse_line(1, ".section .rodata.sa_k_X,\"aG\",@progbits,sa_k_X,comdat")
+        == Ok(vec![Item::Directive(Directive::D_section(
+            String::from(".rodata.sa_k_X"), Some(String::from("sa_k_X"))))]));
+    check(parse_line(1, ".pushsection .text.foo,\"ax\",@progbits")
+        == Ok(vec![Item::Directive(Directive::D_pushsection(
+            String::from(".text.foo"), None))]));
+    check(parse_line(1, ".section .note.GNU-stack,\"\",@progbits")
+        == Ok(vec![Item::Directive(Directive::D_section(
+            String::from(".note.GNU-stack"), None))]));
+    match parse_line(1, ".section .rodata,\"aw\",@progbits") {
+        Err(f) => check(f.fb_why == "bad .section"),
+        Ok(_) => check(false),
+    }
+    check(parse_line(1, ".byte 255")
+        == Ok(vec![Item::Directive(Directive::D_byte(255))]));
+    check(parse_line(1, ".byte 1, -1")
+        == Ok(vec![Item::Directive(Directive::D_data(1, vec![1, -1]))]));
+    check(parse_line(1, ".quad foo")
+        == Ok(vec![Item::Directive(Directive::D_quad_label(String::from("foo")))]));
+    check(parse_line(1, ".long 1, 2")
+        == Ok(vec![Item::Directive(Directive::D_data(4, vec![1, 2]))]));
+    check(parse_line(1, ".zero 16")
+        == Ok(vec![Item::Directive(Directive::D_zero(16))]));
+    check(parse_line(1, ".fill 3, 1, 65")
+        == Ok(vec![Item::Directive(Directive::D_fill(3, 1, 65))]));
+    check(parse_line(1, ".ascii \"a\\n\\101\\\"\"")
+        == Ok(vec![Item::Directive(Directive::D_ascii(vec![97, 10, 65, 34]))]));
+    match parse_line(1, ".bogus x") {
+        Err(f) => check(f.fb_why == "unknown directive .bogus"),
+        Ok(_) => check(false),
+    }
+
+    // shape classification
+    match parse("mov rax, [rbp-8]\nadd rax, 1\n") {
+        Ok(items) => {
+            check(items.len() == 2);
+            match &items[0] {
+                Item::Inst { mnem, prefix, ops, .. } =>
+                    check(shape_of_inst(mnem, prefix, ops) == "mov:r64,m[rbp+disp]"),
+                _ => check(false),
+            }
+        }
+        Err(_) => check(false),
+    }
+    match shape_stats("mov rax, rbx\nmov rcx, rdx\nret\n") {
+        Ok(st) => {
+            check(st.st_insts == 3 && st.st_lines == 3);
+            check(st.st_shapes.get("mov:r64,r64") == Some(&2));
+            check(st.st_shapes.get("ret:") == Some(&1));
+        }
+        Err(_) => check(false),
+    }
+
+    // .equ expansion through parse (substitution + arithmetic,
+    // quotes/comments untouched, definition line blanked)
+    let equ_src = ".equ SA_HEAP_BYTES, 1048576\nmov rax, SA_HEAP_BYTES+16\n.ascii \"SA_HEAP_BYTES\"\n";
+    match parse(equ_src) {
+        Ok(items) => {
+            check(items.len() == 2);
+            check(is_inst(&items[0], "mov"));
+            match &items[0] {
+                Item::Inst { ops, line, .. } =>
+                    check(ops[1] == Operand::Imm(1048592) && *line == 2),
+                _ => check(false),
+            }
+            check(items[1] == Item::Directive(Directive::D_ascii(
+                b"SA_HEAP_BYTES".to_vec())));
+        }
+        Err(_) => check(false),
+    }
+    // bad .equ leaves text untouched -> generic fallback
+    match parse(".equ X, nope\nmov rax, 1\n") {
+        Err(f) => check(f.fb_line == 1),
+        Ok(_) => check(false),
+    }
+
+    // fast path equivalence spot checks (via parse: fast first)
+    match parse("foo:\nbar: mov rax, rbx\njne foo\ncmovne rax, rcx\nsetne al\n") {
+        Ok(items) => {
+            check(items.len() == 6);
+            check(items[0] == Item::Label_def(String::from("foo")));
+            check(items[1] == Item::Label_def(String::from("bar")));
+            check(is_inst(&items[2], "mov") && is_inst(&items[3], "jne")
+                && is_inst(&items[4], "cmovne"));
+        }
+        Err(_) => check(false),
+    }
+    // >8 labels bails to generic, still parses
+    match parse("a: b: c: d: e: f: g: h: i: j: ret\n") {
+        Ok(items) => check(items.len() == 11),
+        Err(_) => check(false),
+    }
+    // comment line takes generic path inside parse_fold
+    match parse("mov rax, 1 # one\nret\n") {
+        Ok(items) => check(items.len() == 2),
+        Err(_) => check(false),
+    }
+    match parse("mov rax, [rsp + 8]\nmovsd xmm0, [rax]\nxorps xmm1, xmm1\n") {
+        Ok(items) => {
+            check(items.len() == 3);
+            match &items[1] {
+                Item::Inst { ops, .. } => check(operand_kind(&ops[0]) == "xmm"),
+                _ => check(false),
+            }
+        }
+        Err(_) => check(false),
+    }
+
+    // sink: fragment feed + drain + stats
+    let mut sk = sink_create();
+    sink_set_context(&mut sk, "foo");
+    check(sink_add_string(&mut sk, ".equ SA_HEAP_BYTES, 4096\n").is_ok());
+    check(sink_add_string(&mut sk, "foo:\n").is_ok());
+    check(sink_add_string(&mut sk, "mov rax, SA_HEAP_BYTES\n").is_ok());
+    check(sink_add_char(&mut sk, b'r').is_ok());
+    let digits: Vec<u8> = vec![b'e', b't'];
+    sink_add_subbytes(&mut sk, &digits, 0, 2);
+    check(sink_finish(&mut sk).is_ok());
+    let drained = sink_drain(&mut sk);
+    check(drained.len() == 3);
+    check(drained[0] == Item::Label_def(String::from("foo")));
+    match &drained[1] {
+        Item::Inst { ops, .. } => check(ops[1] == Operand::Imm(4096)),
+        _ => check(false),
+    }
+    check(is_inst(&drained[2], "ret"));
+    let st = sink_stats(&sk);
+    check(st.sk_equ == 1 && st.sk_lines == 4 && st.sk_last_label == "foo"
+        && st.sk_context == "foo" && st.sk_fast >= 2);
+    check(sink_drain(&mut sk).is_empty());
+
+    // sink: chunk feed with .equ defined and used in same chunk
+    let mut sk2 = sink_create();
+    let chunk = ".equ N, 7\nbar:\nadd rax, N*3\n.ascii \"x\"\n";
+    check(sink_add_chunk(&mut sk2, chunk).is_ok());
+    let drained2 = sink_drain(&mut sk2);
+    check(drained2.len() == 3);
+    match &drained2[1] {
+        Item::Inst { ops, .. } => check(ops[1] == Operand::Imm(21)),
+        _ => check(false),
+    }
+    let st2 = sink_stats(&sk2);
+    check(st2.sk_chunks == 1 && st2.sk_equ == 1 && st2.sk_generic >= 1);
+    // chunk redefinition with different value is a fallback
+    match sink_add_chunk(&mut sk2, ".equ N, 8\n") {
+        Err(f) => check(f.fb_why == "bad .equ redefinition (structured)"),
+        Ok(()) => check(false),
+    }
+    // sink fallback on unknown mnemonic (generic path error)
+    let mut sk3 = sink_create();
+    match sink_add_string(&mut sk3, "frobnicate rax\n") {
+        Err(f) => check(f.fb_why == "unknown mnemonic frobnicate" && f.fb_line == 1),
+        Ok(()) => check(false),
+    }
+
+    println!("checks={} fails={}", idx, fails);
+    if fails == 0 { 42 } else { (fails & 255) as u8 }
+}

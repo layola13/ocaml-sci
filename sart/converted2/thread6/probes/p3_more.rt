@@ -1,0 +1,32 @@
+use std::collections::HashMap;
+#[derive(Clone, Drop, PartialEq, Eq)]
+enum Dir { D_text, D_section(String, Option<String>), D_fill(i64, i64, i64), D_data(i64, Vec<i64>) }
+#[derive(Clone, Drop, PartialEq, Eq)]
+enum Item { Label_def(String), Inst { mnem: String, prefix: Option<String>, ops: Vec<i64>, line: i64 }, Directive(Dir) }
+fn fallible(x: i64) -> Result<i64, String> { if x < 0 { Err(String::from("neg")) } else { Ok(x * 2) } }
+fn use_q(x: i64) -> Result<i64, String> { let y = fallible(x)?; Ok(y + 1) }
+fn main() -> u8 {
+    let mut ok = true;
+    let mut m: HashMap<String, i64> = HashMap::new();
+    m.insert(String::from("a"), 1); m.insert(String::from("b"), 2); m.insert(String::from("a"), 3);
+    ok = ok && m.len() == 2 && m.contains_key("a") && !m.contains_key("z");
+    match m.get_mut("b") { Some(v) => *v += 10, None => ok = false }
+    ok = ok && m.get("b") == Some(&12);
+    let mut sum: i64 = 0;
+    for (k, v) in m.iter() { sum += *v; if k.len() == 0 { ok = false; } }
+    ok = ok && sum == 15;
+    let r = m.remove("a"); ok = ok && r == Some(3) && m.len() == 1;
+    let it = Item::Inst { mnem: String::from("mov"), prefix: None, ops: Vec::new(), line: 7 };
+    match &it { Item::Inst { mnem, line, .. } => ok = ok && mnem == "mov" && *line == 7, _ => ok = false }
+    ok = ok && use_q(20) == Ok(41);
+    match use_q(-1) { Err(e) => ok = ok && e == "neg", Ok(_) => ok = false }
+    let mut v: Vec<i64> = Vec::new(); v.push(3); v.push(1); v.push(2); v.sort();
+    ok = ok && v[0] == 1 && v[2] == 3;
+    let name = ".section";
+    let code = match name { ".text" => 1, ".section" | ".pushsection" => 2, _ => 0 };
+    ok = ok && code == 2;
+    let bytes: Vec<u8> = vec![104, 105];
+    match String::from_utf8(bytes) { Ok(s) => ok = ok && s == "hi", Err(_) => ok = false }
+    let arr = [10i64, 20, 30]; ok = ok && arr[1] == 20 && arr.len() == 3;
+    if ok { 42 } else { 1 }
+}
