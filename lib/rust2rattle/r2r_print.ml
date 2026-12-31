@@ -1288,18 +1288,46 @@ let rec expr_str ind prec (e : expr) : string =
                   | _ -> true) ->
            List.assoc ("\001" ^ idx_name) !for_subst
        | _ ->
-      (match target.edesc with
-       | Ident name
-         when List.mem_assoc name !for_subst ->
+      (match target.edesc, idx.edesc with
+       | Ident name, Ident idx_name
+         when List.mem_assoc name !for_subst
+              && String.length idx_name > 10
+              && String.sub idx_name 0 10 = "__for_idx_" ->
+           (* [coll[__for_idx]] is the item itself; other
+              indexes of a substituted binder ([from[0][l]])
+              keep their index below *)
            List.assoc name !for_subst
        | _ ->
            (* print the target first so tuple-access counts
               are consumed in source order ([pair[0].0]:
               inner array index before outer tuple field) *)
-           let target_text = expr_str ind 11 target in
+           let target_text =
+             match target.edesc with
+             | Ident name
+               when List.mem_assoc name !for_subst ->
+                 List.assoc name !for_subst
+             | _ -> expr_str ind 11 target
+           in
            if
              List.mem_assoc ("\000" ^ target_text) !for_subst
-           then List.assoc ("\000" ^ target_text) !for_subst
+             && (match idx.edesc with
+                 | Ident idx_name ->
+                     String.length idx_name > 10
+                     && String.sub idx_name 0 10 = "__for_idx_"
+                 | _ -> false)
+           then begin
+             (match Sys.getenv_opt "R2R_DEBUG_TUPLE" with
+              | Some _ ->
+                  Printf.eprintf
+                    "index-subst line %d target %s subst %s\n"
+                    e.espan.line target_text
+                    (String.concat ","
+                       (List.map
+                          (fun (k, v) -> k ^ "=" ^ v)
+                          !for_subst))
+              | None -> ());
+             List.assoc ("\000" ^ target_text) !for_subst
+           end
            else begin
       let tuple_field =
         match idx.edesc with
@@ -1645,7 +1673,9 @@ let rec expr_str ind prec (e : expr) : string =
             restore (fun r -> r.isize_cast_lines) Sa_types.I64 "isize"
         | _ -> ty_str e.espan ty
       in
-      wrap 10
+      (* low precedence: [x as usize < n] would parse the
+         [<] as generic arguments in Rattle *)
+      wrap 3
         (Printf.sprintf "%s as %s" (expr_str ind 10 a) ty_name)
   | Ref a
     when (match a.edesc with
