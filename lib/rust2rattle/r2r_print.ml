@@ -173,7 +173,7 @@ type registry = {
      the pattern line (bvh/fluid/blend); binder names are
      stable.  Queue in source order: (key, is_tuple, arity),
      arity 0 = unknown ([..] present) *)
-  destr_containers : (string * bool * int * int) list ref;
+  destr_containers : (string * bool * int * int * bool) list ref;
   (* tuple/array literals keyed by element head descriptors
      + line (assembly batch): match/if-let scrutinee tuples
      printed as arrays when the Array_lit span drifted out
@@ -2429,16 +2429,18 @@ and block_str ind (b : block) : string =
                    later same-name patterns *)
                 let best =
                   List.fold_left
-                    (fun best (key, is_tuple, arity, line) ->
+                    (fun best (key, is_tuple, arity, line, is_ref) ->
                        if matches key then
                          let dist =
                            abs (line - destr_span.line)
                          in
                          match best with
-                         | Some (d, _, _, _) when d <= dist ->
+                         | Some (d, _, _, _, _) when d <= dist ->
                              best
                          | _ ->
-                             Some (dist, key, is_tuple, arity)
+                             Some
+                               (dist, key, is_tuple, arity,
+                                is_ref)
                        else best)
                     None !(reg.destr_containers)
                 in
@@ -2446,19 +2448,19 @@ and block_str ind (b : block) : string =
                  | Some _ ->
                      Printf.eprintf "container-best %s\n"
                        (match best with
-                        | Some (dist, key, is_tuple, _) ->
+                        | Some (dist, key, is_tuple, _, _) ->
                             Printf.sprintf "%d %s %b" dist key
                               is_tuple
                         | None -> "none")
                  | None -> ());
                 (match best with
-                 | Some (dist, key, is_tuple, arity)
+                 | Some (dist, key, is_tuple, arity, is_ref)
                    when dist <= 40 ->
                      let rec remove = function
                        | [] -> []
-                       | (k, t, a, l) :: rest
+                       | (k, t, a, l, r) :: rest
                          when k = key && t = is_tuple
-                              && a = arity
+                              && a = arity && r = is_ref
                               && abs (l - destr_span.line)
                                  = dist ->
                            rest
@@ -2466,7 +2468,7 @@ and block_str ind (b : block) : string =
                      in
                      reg.destr_containers :=
                        remove !(reg.destr_containers);
-                     Some (is_tuple, arity)
+                     Some (is_tuple, arity, is_ref)
                  | _ -> None)
           in
           let kind_of d container =
@@ -2474,7 +2476,7 @@ and block_str ind (b : block) : string =
             | Method_call (_, "split_at_mut", _) -> true
             | _ ->
             match container with
-            | Some (is_tuple, _) -> is_tuple
+            | Some (is_tuple, _, _) -> is_tuple
             | None ->
             match !current_registry with
             | Some reg ->
@@ -2498,8 +2500,15 @@ and block_str ind (b : block) : string =
                         && suffix_of d = 1))
             | None -> true
           in
+          let container_matched = ref false in
+          let container_ref = ref false in
           let rec pattern_of d =
             let container = container_of d in
+            (match container with
+             | Some (_, _, is_ref) ->
+                 container_matched := true;
+                 if is_ref then container_ref := true
+             | None -> ());
             let fields =
               List.filter (fun (dd, _, _) -> dd = d) entries
             in
@@ -2509,7 +2518,7 @@ and block_str ind (b : block) : string =
             in
             let max_idx =
               match container with
-              | Some (_, arity) when arity > 0 ->
+              | Some (_, arity, _) when arity > 0 ->
                   max max_idx (arity - 1)
               | _ ->
               match !current_registry with
@@ -2547,6 +2556,10 @@ and block_str ind (b : block) : string =
               "(" ^ String.concat ", " parts ^ ")"
             else "[" ^ String.concat ", " parts ^ "]"
           in
+          (* compute the pattern first: it records whether
+             the matched container was a reference pattern,
+             which the shadows below consult *)
+          let pat_text = pattern_of destr in
           let ref_binders =
             match !current_registry with
             | Some reg ->
@@ -2570,12 +2583,16 @@ and block_str ind (b : block) : string =
                    Some
                      (indent_str (ind + 1) ^ "let mut " ^ name
                       ^ " = "
-                      ^ (if List.mem name ref_binders then "*"
+                      ^ (if
+                           (if !container_matched then
+                              !container_ref
+                            else List.mem name ref_binders)
+                         then "*"
                          else "")
                       ^ name ^ ";"))
               entries
           in
-          (indent_str (ind + 1) ^ "let " ^ pattern_of destr
+          (indent_str (ind + 1) ^ "let " ^ pat_text
            ^ " = " ^ expr_str (ind + 1) 0 init ^ ";")
           :: shadows @ process rest2
         end

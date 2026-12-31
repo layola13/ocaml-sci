@@ -2942,12 +2942,12 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
         | [] -> "_"
         | names -> String.concat "+" names
     in
-    let rec parse_pat j =
+    let rec parse_pat ?(ref_ctx = false) j =
       let j = skip_ws j in
       if j >= n then j
       else
         match s.[j] with
-        | '&' -> parse_pat (j + 1)
+        | '&' -> parse_pat ~ref_ctx:true (j + 1)
         | '(' | '[' ->
             let is_tuple = s.[j] = '(' in
             let close = matching j in
@@ -2984,7 +2984,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                 !(reg.R2r_print.destr_containers)
                 @ [ ( String.concat ","
                         (List.map descriptor elems),
-                      is_tuple, arity, line_of j ) ]
+                      is_tuple, arity, line_of j, ref_ctx ) ]
             end;
             List.iter
               (fun e ->
@@ -2992,30 +2992,34 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                     containers: find it after the bracket *)
                  ignore e)
               elems;
-            parse_elems (j + 1) close;
+            parse_elems ~ref_ctx (j + 1) close;
             close + 1
-        | '{' -> parse_elems (j + 1) (matching j); matching j + 1
+        | '{' ->
+            parse_elems ~ref_ctx (j + 1) (matching j);
+            matching j + 1
         | _ ->
             let w, stop = word_at j in
-            if w = "mut" || w = "ref" then parse_pat stop
+            if w = "mut" || w = "ref" then
+              parse_pat ~ref_ctx stop
             else if w <> "" then begin
               let k = skip_ws stop in
-              if k < n && s.[k] = '@' then parse_pat (k + 1)
+              if k < n && s.[k] = '@' then
+                parse_pat ~ref_ctx (k + 1)
               else if k < n && s.[k] = '(' then begin
                 (* enum / tuple-struct pattern: nested
                    containers inside, this paren is not a
                    tuple container *)
-                parse_elems (k + 1) (matching k);
+                parse_elems ~ref_ctx (k + 1) (matching k);
                 matching k + 1
               end else if k < n && s.[k] = '{' then begin
-                parse_elems (k + 1) (matching k);
+                parse_elems ~ref_ctx (k + 1) (matching k);
                 matching k + 1
               end else if
                 k + 1 < n && s.[k] = ':' && s.[k + 1] = ':'
-              then parse_pat k
+              then parse_pat ~ref_ctx k
               else stop
             end else j + 1
-    and parse_elems j close =
+    and parse_elems ?(ref_ctx = false) j close =
       (* parse comma-separated sub-patterns in [j, close);
          struct fields [name: pat] and typed params
          [pat: Type] keep only the pattern side *)
@@ -3039,7 +3043,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
             then k + 1
             else j
           in
-          let stop = parse_pat start in
+          let stop = parse_pat ~ref_ctx start in
           (* skip to the next top-level comma *)
           let rec skip k depth =
             if k >= close then k
