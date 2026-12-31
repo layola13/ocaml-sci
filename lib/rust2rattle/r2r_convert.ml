@@ -139,6 +139,171 @@ let ident_at s pos =
   if stop = start then ("", start)
   else (String.sub s start (stop - start), stop)
 
+(* ---- string line continuations (batch 8B) ----
+
+   Rust string literals (plain and byte, not raw) treat a
+   backslash immediately before a newline as a continuation:
+   the newline and the leading whitespace of the next line
+   are not part of the string.  The SLA parser rejects the
+   escape, so join the literal here, before any other scan.
+   Line numbers are preserved: the removed newlines are
+   re-inserted right after the closing quote, so following
+   code keeps its original line (columns may shift).
+   Returns the rewritten source and (count, first line). *)
+let join_string_continuations src =
+  let n = String.length src in
+  let edits = ref [] in
+  let count = ref 0 in
+  let first_line = ref 0 in
+  let line = ref 1 in
+  let adv i =
+    if i < n && src.[i] = '\n' then incr line;
+    i + 1
+  in
+  (* raw string opener at [i]: [r#*".."#*] / [br#*".."#*];
+     returns (hashes, content start) *)
+  let raw_open i =
+    let j =
+      if src.[i] = 'r' then i + 1
+      else if
+        src.[i] = 'b' && i + 1 < n && src.[i + 1] = 'r'
+      then i + 2
+      else -1
+    in
+    if j < 0 then None
+    else begin
+      let k = ref j in
+      while !k < n && src.[!k] = '#' do
+        incr k
+      done;
+      if !k < n && src.[!k] = '"' then Some (!k - j, !k + 1)
+      else None
+    end
+  in
+  let rec go i =
+    if i < n then
+      match src.[i] with
+      | '/' when i + 1 < n && src.[i + 1] = '/' ->
+          let rec eol j =
+            if j < n && src.[j] <> '\n' then eol (j + 1) else j
+          in
+          go (eol i)
+      | '/' when i + 1 < n && src.[i + 1] = '*' ->
+          let rec block j depth =
+            if j >= n then j
+            else if
+              j + 1 < n && src.[j] = '/' && src.[j + 1] = '*'
+            then block (j + 2) (depth + 1)
+            else if
+              j + 1 < n && src.[j] = '*' && src.[j + 1] = '/'
+            then
+              if depth = 1 then j + 2 else block (j + 2) (depth - 1)
+            else block (adv j) depth
+          in
+          go (block (i + 2) 1)
+      | ('r' | 'b')
+        when (i = 0 || not (is_ident_char src.[i - 1]))
+             && raw_open i <> None ->
+          let hashes, start =
+            match raw_open i with
+            | Some v -> v
+            | None -> assert false
+          in
+          let rec raw j =
+            if j >= n then j
+            else if src.[j] = '"' then begin
+              let k = ref (j + 1) in
+              while !k < n && src.[!k] = '#' do
+                incr k
+              done;
+              if !k - (j + 1) >= hashes then j + 1 + hashes
+              else raw (j + 1)
+            end else raw (adv j)
+          in
+          go (raw start)
+      | '"' ->
+          go (string_body (i + 1) [] 0)
+      | 'b' when i + 1 < n && src.[i + 1] = '"'
+                 && (i = 0 || not (is_ident_char src.[i - 1])) ->
+          go (string_body (i + 2) [] 0)
+      | '\'' ->
+          (* char literal vs lifetime, as in blank_noncode *)
+          let char_end =
+            if i + 2 < n && src.[i + 1] = '\\' then begin
+              let rec esc j =
+                if j >= n || src.[j] = '\n' then None
+                else if src.[j] = '\'' then Some (j + 1)
+                else esc (j + 1)
+              in
+              esc (i + 2)
+            end else if
+              i + 2 < n && src.[i + 2] = '\''
+              && src.[i + 1] <> '\''
+            then Some (i + 3)
+            else None
+          in
+          (match char_end with
+           | Some e -> go e
+           | None -> go (i + 1))
+      | _ -> go (adv i)
+  and string_body j spans removed_newlines =
+    (* scan one string literal body starting at [j];
+       [spans] are (start, stop) continuation deletions
+       collected so far in this literal *)
+    if j >= n then j
+    else if src.[j] = '"' then begin
+      if spans <> [] then begin
+        List.iter
+          (fun (a, b) -> edits := (a, b, "") :: !edits)
+          spans;
+        edits :=
+          ( j + 1,
+            j + 1,
+            String.make removed_newlines '\n' )
+          :: !edits
+      end;
+      j + 1
+    end else if src.[j] = '\\' && j + 1 < n then begin
+      if src.[j + 1] = '\n' || src.[j + 1] = '\r' then begin
+        (* continuation: backslash, newline, then all
+           following whitespace (Rust strips it) *)
+        if !count = 0 then first_line := !line;
+        let k = ref (j + 1) in
+        let newlines = ref 0 in
+        while
+          !k < n
+          && (src.[!k] = ' ' || src.[!k] = '\t'
+              || src.[!k] = '\n' || src.[!k] = '\r')
+        do
+          if src.[!k] = '\n' then begin
+            incr newlines;
+            incr line
+          end;
+          incr k
+        done;
+        count := !count + !newlines;
+        string_body !k ((j, !k) :: spans)
+          (removed_newlines + !newlines)
+      end else
+        string_body (j + 2) spans removed_newlines
+    end else string_body (adv j) spans removed_newlines
+  in
+  go 0;
+  if !edits = [] then (src, 0, 0)
+  else begin
+    let sorted =
+      List.sort (fun (a, _, _) (b, _, _) -> compare b a) !edits
+    in
+    let result = ref src in
+    List.iter
+      (fun (a, b, replacement) ->
+         result :=
+           String.sub !result 0 a ^ replacement
+           ^ String.sub !result b (String.length !result - b))
+      sorted;
+    (!result, !count, !first_line)
+  end
+
 let known_crates =
   [ "std"; "core"; "alloc"; "crate"; "super"; "self"; "glam";
     "rayon"; "symplect3d" ]
@@ -384,6 +549,9 @@ type prescan = {
 }
 
 let prescan ~filename ?(verbatim_consts = []) src =
+  let src, cont_count, cont_line =
+    join_string_continuations src
+  in
   let reg = R2r_print.make_registry () in
   let code = blank_noncode src in
   let lines = Array.of_list (split_lines code) in
@@ -401,6 +569,10 @@ let prescan ~filename ?(verbatim_consts = []) src =
          raise (Convert_error (Printf.sprintf "%s:%d: %s" filename line s)))
       fmt
   in
+  if cont_count > 0 then
+    note
+      "%s:%d: string line continuation joined x%d (batch 8B mapping; newline + leading whitespace removed per Rust semantics, line numbers preserved)"
+      filename cont_line cont_count;
   (* brace depth at start of each line *)
   let depth_at = Array.make (n + 1) 0 in
   for i = 0 to n - 1 do
@@ -2035,7 +2207,13 @@ let prescan ~filename ?(verbatim_consts = []) src =
     scan 0
   in
   collect_decl_fields ();
-  (* tuple-pattern destructure lines (printer [.0] vs [[0]]) *)
+  (* tuple-pattern destructure lines (printer [.0] vs
+     [[0]]).  Generated destructure spans can drift one
+     line above the pattern (parser span quirk after
+     macro desugars), so the line above a tuple pattern
+     registers too, unless it is itself an array pattern
+     line. *)
+  let prev_array_pat = ref false in
   Array.iteri
     (fun idx line ->
        let t = trim line in
@@ -2050,16 +2228,26 @@ let prescan ~filename ?(verbatim_consts = []) src =
          || (starts_with t "("
              && (contains_sub line ") =>"
                  || contains_sub line ") if"
-                 || contains_sub line ") ="))
+                 || contains_sub line ") = "))
+         (* tuple assignment destructure anywhere on the
+            line ([(a, b) = f();] after [{] etc.) *)
+         || contains_sub line ") = "
        in
        let array_pat =
          starts_with t "let [" || starts_with t "let mut ["
          || starts_with t "for [" || contains_sub line "Some(["
-         || (starts_with t "[" && contains_sub line "] =>")
+         || (starts_with t "["
+             && (contains_sub line "] =>"
+                 || contains_sub line "] = "))
        in
-       if tuple_pat && not array_pat then
+       if tuple_pat && not array_pat then begin
          Hashtbl.replace reg.R2r_print.tuple_destr_lines
-           (idx + 1) ())
+           (idx + 1) ();
+         if idx >= 1 && not !prev_array_pat then
+           Hashtbl.replace reg.R2r_print.tuple_destr_lines
+             idx ()
+       end;
+       prev_array_pat := array_pat)
     lines;
   let placeholder_usize = ref false in
   let placeholder_isize = ref false in
@@ -4028,6 +4216,2123 @@ let prescan ~filename ?(verbatim_consts = []) src =
       end
     in
     scan_const_type_arg 0;
+    (* ---- batch 8: nested fn/static hoisting, const
+       blocks, match pattern residuals.  Hoisted spans are
+       blanked in the cleaned source (newlines kept);
+       nested fns convert recursively in the driver,
+       statics re-emit verbatim (the parser drops statics
+       silently, module-level included). ---- *)
+    let bracket_match open_c close_c pos =
+      let rec go j depth =
+        if j >= n then None
+        else if s.[j] = open_c then go (j + 1) (depth + 1)
+        else if s.[j] = close_c then
+          if depth = 1 then Some j else go (j + 1) (depth - 1)
+        else go (j + 1) depth
+      in
+      go pos 0
+    in
+    let hoisted_spans : (int * int) list ref = ref [] in
+    let in_hoisted pos =
+      List.exists (fun (a, b) -> pos >= a && pos < b) !hoisted_spans
+    in
+    let restore_placeholders text =
+      let text =
+        List.fold_left
+          (fun acc m ->
+             let needle = "__r2r_" ^ m ^ "(" in
+             let repl = m ^ "!(" in
+             let buf = Buffer.create (String.length acc) in
+             let rec go j =
+               if j >= String.length acc then ()
+               else if
+                 j + String.length needle <= String.length acc
+                 && String.sub acc j (String.length needle) = needle
+               then begin
+                 Buffer.add_string buf repl;
+                 go (j + String.length needle)
+               end else begin
+                 Buffer.add_char buf acc.[j];
+                 go (j + 1)
+               end
+             in
+             go 0;
+             Buffer.contents buf)
+          text placeholder_macros
+      in
+      let text =
+        (* impl-Trait placeholder types the line loop
+           already substituted: restore the written type
+           so a recursive conversion re-registers it (and
+           a verbatim static never leaks the placeholder) *)
+        Hashtbl.fold
+          (fun placeholder verbatim acc ->
+             let buf = Buffer.create (String.length acc) in
+             let rec go j =
+               if j >= String.length acc then ()
+               else if
+                 j + String.length placeholder
+                 <= String.length acc
+                 && String.sub acc j
+                      (String.length placeholder)
+                    = placeholder
+                 && (j = 0
+                     || not (is_ident_char acc.[j - 1]))
+               then begin
+                 Buffer.add_string buf verbatim;
+                 go (j + String.length placeholder)
+               end else begin
+                 Buffer.add_char buf acc.[j];
+                 go (j + 1)
+               end
+             in
+             go 0;
+             Buffer.contents buf)
+          reg.R2r_print.impl_trait_types text
+      in
+      (* crate self-reference inside a verbatim item *)
+      let needle = "symplect3d::" in
+      let buf = Buffer.create (String.length text) in
+      let rec go j =
+        if j >= String.length text then ()
+        else if
+          j + String.length needle <= String.length text
+          && String.sub text j (String.length needle) = needle
+          && (j = 0 || not (is_ident_char text.[j - 1]))
+        then begin
+          Buffer.add_string buf "crate::";
+          go (j + String.length needle)
+        end else begin
+          Buffer.add_char buf text.[j];
+          go (j + 1)
+        end
+      in
+      go 0;
+      Buffer.contents buf
+    in
+    (* rename records: (old, new, is_fn, scope_start,
+       scope_end, item_start, item_end) *)
+    let hoist_renames = ref [] in
+    let hoist_counter = ref 0 in
+    let hoisted_items = ref [] in
+    (* (is_fn, text, line, item_start, item_end) *)
+    let module_statics = ref [] in
+    let words_of text =
+      let m = String.length text in
+      let rec go j acc =
+        if j >= m then List.rev acc
+        else if is_ident_char text.[j] then
+          let w, stop = ident_at text j in
+          go stop (w :: acc)
+        else go (j + 1) acc
+      in
+      go 0 []
+    in
+    let classify_frame seg brace_pos =
+      let words = words_of seg in
+      let first = match words with w :: _ -> w | [] -> "" in
+      if List.mem "macro_rules" words then `Macro
+      else if
+        first = "impl" || first = "trait" || first = "mod"
+        || (first = "unsafe"
+            && List.mem "impl" words)
+      then `Container
+      else if List.mem "fn" words then `Fn brace_pos
+      else if
+        first = "struct" || first = "enum" || first = "union"
+      then `Decl
+      else `Block
+    in
+    let item_start_of pos seg_start =
+      (* the segment before the keyword must be only
+         qualifiers (pub / const / async / unsafe /
+         default / pub(...)) for this to be an item *)
+      let seg = String.sub s seg_start (pos - seg_start) in
+      let words = words_of seg in
+      let quals =
+        [ "pub"; "const"; "async"; "unsafe"; "default";
+          "crate"; "super"; "in" ]
+      in
+      if List.for_all (fun w -> List.mem w quals) words then
+        Some (skip_ws_from seg_start)
+      else None
+    in
+    let find_item_body from =
+      let rec go j paren bracket =
+        if j >= n then None
+        else
+          match s.[j] with
+          | '(' -> go (j + 1) (paren + 1) bracket
+          | ')' -> go (j + 1) (paren - 1) bracket
+          | '[' -> go (j + 1) paren (bracket + 1)
+          | ']' -> go (j + 1) paren (bracket - 1)
+          | '{' when paren = 0 && bracket = 0 -> Some j
+          | ';' when paren = 0 && bracket = 0 -> None
+          | '}' when paren = 0 && bracket = 0 -> None
+          | _ -> go (j + 1) paren bracket
+      in
+      go from 0 0
+    in
+    let find_item_semi from =
+      let rec go j paren bracket brace =
+        if j >= n then None
+        else
+          match s.[j] with
+          | '(' -> go (j + 1) (paren + 1) bracket brace
+          | ')' -> go (j + 1) (paren - 1) bracket brace
+          | '[' -> go (j + 1) paren (bracket + 1) brace
+          | ']' -> go (j + 1) paren (bracket - 1) brace
+          | '{' -> go (j + 1) paren bracket (brace + 1)
+          | '}' ->
+              if brace = 0 then None
+              else go (j + 1) paren bracket (brace - 1)
+          | ';' when paren = 0 && bracket = 0 && brace = 0 ->
+              Some j
+          | _ -> go (j + 1) paren bracket brace
+      in
+      go from 0 0 0
+    in
+    let enclosing_fn_scope stack =
+      let rec go = function
+        | [] -> None
+        | `Fn brace :: _ ->
+            (match brace_match s brace with
+             | Some close -> Some (brace, close + 1)
+             | None -> None)
+        | _ :: rest -> go rest
+      in
+      go stack
+    in
+    let hoist_scan () =
+      let stack = ref [] in
+      let seg_start = ref 0 in
+      let i = ref 0 in
+      let top_ok () =
+        match !stack with
+        | `Fn _ :: _ | `Block :: _ -> true
+        | _ -> false
+      in
+      let in_fn () =
+        List.exists
+          (function `Fn _ -> true | _ -> false)
+          !stack
+      in
+      while !i < n do
+        let c = s.[!i] in
+        if c = '{' then begin
+          let seg = String.sub s !seg_start (!i - !seg_start) in
+          stack := classify_frame seg !i :: !stack;
+          seg_start := !i + 1;
+          incr i
+        end else if c = '}' then begin
+          (match !stack with
+           | _ :: rest -> stack := rest
+           | [] -> ());
+          seg_start := !i + 1;
+          incr i
+        end else if c = ';' then begin
+          seg_start := !i + 1;
+          incr i
+        end else if is_word_start !i then begin
+          let word, stop = word_at !i in
+          let pos = !i in
+          if word = "fn" && in_fn () && top_ok ()
+             && not (in_hoisted pos)
+          then begin
+            let name_pos = skip_ws_from stop in
+            let name, name_stop = word_at name_pos in
+            let after = skip_ws_from name_stop in
+            if
+              name <> "" && after < n
+              && (s.[after] = '(' || s.[after] = '<')
+            then
+              match item_start_of pos !seg_start with
+              | None -> ()
+              | Some start -> (
+                  match find_item_body name_stop with
+                  | None -> ()
+                  | Some brace -> (
+                      match brace_match s brace with
+                      | None -> ()
+                      | Some close ->
+                          let item_end = close + 1 in
+                          let body_text =
+                            String.sub s start (item_end - start)
+                          in
+                          if List.mem "Self" (words_of body_text)
+                          then
+                            error (line_of pos)
+                              "nested fn %s references Self; hoisting to module level would lose the impl context"
+                              name;
+                          incr hoist_counter;
+                          let new_name =
+                            Printf.sprintf "__r2rx_fn_%s_%d" name
+                              !hoist_counter
+                          in
+                          let text =
+                            String.sub cleaned start
+                              (name_pos - start)
+                            ^ new_name
+                            ^ String.sub cleaned name_stop
+                                (item_end - name_stop)
+                          in
+                          let line = line_of start in
+                          let text =
+                            if
+                              Hashtbl.mem
+                                reg.R2r_print.fn_const line
+                            then
+                              (* [const] was blanked by the
+                                 pre-scan; restore it for the
+                                 recursive conversion *)
+                              let rel = pos - start in
+                              String.sub text 0 rel ^ "const "
+                              ^ String.sub text rel
+                                  (String.length text - rel)
+                            else text
+                          in
+                          let text =
+                            match
+                              Hashtbl.find_opt
+                                reg.R2r_print.line_attrs line
+                            with
+                            | Some attrs ->
+                                Hashtbl.remove
+                                  reg.R2r_print.line_attrs line;
+                                String.concat "\n" attrs ^ "\n"
+                                ^ text
+                            | None -> text
+                          in
+                          let stub_generics =
+                            let gpos = skip_ws_from name_stop in
+                            if gpos < n && s.[gpos] = '<' then
+                              match balanced_angle s gpos with
+                              | Some ge ->
+                                  let inner =
+                                    String.sub cleaned (gpos + 1)
+                                      (ge - gpos - 2)
+                                  in
+                                  let params =
+                                    List.map
+                                      (fun part ->
+                                         let part = trim part in
+                                         if
+                                           starts_with part "const "
+                                         then part
+                                         else
+                                           let w, _ =
+                                             ident_at part 0
+                                           in
+                                           if w = "" then part
+                                           else w)
+                                      (split_top_commas inner)
+                                  in
+                                  "<"
+                                  ^ String.concat ", " params
+                                  ^ ">"
+                              | None -> ""
+                            else ""
+                          in
+                          Hashtbl.replace
+                            reg.R2r_print.hoisted_fn_names
+                            new_name stub_generics;
+                          (match enclosing_fn_scope !stack with
+                           | Some (sa, sb) ->
+                               hoist_renames :=
+                                 (name, new_name, true, sa, sb,
+                                  start, item_end)
+                                 :: !hoist_renames
+                           | None -> ());
+                          hoisted_spans :=
+                            (start, item_end) :: !hoisted_spans;
+                          hoisted_items :=
+                            (true, restore_placeholders text,
+                             line, start, item_end)
+                            :: !hoisted_items;
+                          add "nested fn hoisted" start item_end
+                            (newlines_between start item_end)))
+          end else if word = "static" && not (in_hoisted pos)
+          then begin
+            let p1 = skip_ws_from stop in
+            let w1, w1_stop = word_at p1 in
+            let name_pos, name, name_stop =
+              if w1 = "mut" then
+                let np = skip_ws_from w1_stop in
+                let nm, ns = word_at np in
+                (np, nm, ns)
+              else (p1, w1, w1_stop)
+            in
+            let after = skip_ws_from name_stop in
+            let fn_local = in_fn () && top_ok () in
+            let module_level = !stack = [] in
+            if
+              name <> "" && after < n && s.[after] = ':'
+              && not (after + 1 < n && s.[after + 1] = ':')
+              && (fn_local || module_level)
+            then
+              match item_start_of pos !seg_start with
+              | None -> ()
+              | Some start -> (
+                  match find_item_semi name_stop with
+                  | None -> ()
+                  | Some semi ->
+                      let item_end = semi + 1 in
+                      let line = line_of start in
+                      let new_name, text =
+                        if fn_local then begin
+                          incr hoist_counter;
+                          let nn =
+                            Printf.sprintf "__r2rx_static_%s_%d"
+                              name !hoist_counter
+                          in
+                          ( nn,
+                            String.sub cleaned start
+                              (name_pos - start)
+                            ^ nn
+                            ^ String.sub cleaned name_stop
+                                (item_end - name_stop) )
+                        end else begin
+                          if List.mem name !module_statics then
+                            error line
+                              "duplicate module static %s; hoisting would collide"
+                              name;
+                          module_statics :=
+                            name :: !module_statics;
+                          ( name,
+                            String.sub cleaned start
+                              (item_end - start) )
+                        end
+                      in
+                      if contains_sub text "__r2r_none_str"
+                      then
+                        error line
+                          "static %s initializer uses option_env! of an unset variable; verbatim hoist cannot carry the placeholder"
+                          name;
+                      let text =
+                        match
+                          Hashtbl.find_opt
+                            reg.R2r_print.line_attrs line
+                        with
+                        | Some attrs ->
+                            Hashtbl.remove
+                              reg.R2r_print.line_attrs line;
+                            String.concat "\n" attrs ^ "\n" ^ text
+                        | None -> text
+                      in
+                      (if fn_local then
+                         match enclosing_fn_scope !stack with
+                         | Some (sa, sb) ->
+                             hoist_renames :=
+                               (name, new_name, false, sa, sb,
+                                start, item_end)
+                               :: !hoist_renames
+                         | None -> ());
+                      hoisted_spans :=
+                        (start, item_end) :: !hoisted_spans;
+                      hoisted_items :=
+                        (false, restore_placeholders text, line,
+                         start, item_end)
+                        :: !hoisted_items;
+                      add
+                        (if fn_local then "fn-local static hoisted"
+                         else "module static hoisted (parser drops statics)")
+                        start item_end
+                        (newlines_between start item_end))
+          end;
+          i := stop
+        end else incr i
+      done
+    in
+    hoist_scan ();
+    (* reference renames for hoisted items, in the
+       enclosing fn scope (call position for fns, value
+       position for statics; field/path occurrences and
+       the item itself excluded) *)
+    let rename_occurrences text_code text_orig old_name
+        _new_name is_fn scope_a scope_b item_a item_b emit =
+      let m = String.length text_code in
+      let rec go j =
+        if j < m then begin
+          if
+            is_ident_char text_code.[j]
+            && (j = 0 || not (is_ident_char text_code.[j - 1]))
+            && j >= scope_a && j < scope_b
+            && not (j >= item_a && j < item_b)
+          then begin
+            let w, stop = ident_at text_code j in
+            if w = old_name then begin
+              let prev =
+                let rec back k =
+                  if k < 0 then None
+                  else if
+                    text_code.[k] = ' '
+                    || text_code.[k] = '\t'
+                    || text_code.[k] = '\n'
+                  then back (k - 1)
+                  else Some text_code.[k]
+                in
+                back (j - 1)
+              in
+              let next =
+                let rec fwd k =
+                  if
+                    k < m
+                    && (text_code.[k] = ' '
+                        || text_code.[k] = '\t'
+                        || text_code.[k] = '\n')
+                  then fwd (k + 1)
+                  else k
+                in
+                fwd stop
+              in
+              let path_or_field =
+                prev = Some '.'
+                || (j >= 2
+                    && String.sub text_code (j - 2) 2 = "::")
+                || (next < m && text_code.[next] = ':'
+                    && not
+                         (next + 1 < m
+                          && text_code.[next + 1] = ':'))
+              in
+              let call_pos =
+                next < m
+                && (text_code.[next] = '('
+                    || (next + 2 < m
+                        && String.sub text_code next 3 = "::<"))
+              in
+              let value_pos =
+                (match prev with
+                 | Some ('(' | ',' | '=' | '[' | '{' | ';') ->
+                     true
+                 | _ -> false)
+                && next < m
+                && (text_code.[next] = ')'
+                    || text_code.[next] = ','
+                    || text_code.[next] = ';'
+                    || text_code.[next] = ']')
+              in
+              let take =
+                if path_or_field then false
+                else if is_fn then call_pos || value_pos
+                else true
+              in
+              if take then emit j stop;
+              go stop
+            end else go stop
+          end else go (j + 1)
+        end
+      in
+      let _ = text_orig in
+      go 0
+    in
+    List.iter
+      (fun (old_name, new_name, is_fn, sa, sb, ia, ib) ->
+         rename_occurrences s cleaned old_name new_name is_fn
+           sa sb ia ib (fun a b ->
+             add
+               (if is_fn then "nested fn reference renamed"
+                else "fn-local static reference renamed")
+               a b new_name))
+      !hoist_renames;
+    (* sibling references inside hoisted texts: apply every
+       rename to each hoisted text (its own declaration was
+       already renamed; a same-named shadow inside is the
+       documented limitation, call/value position only) *)
+    let apply_renames_to_text text =
+      List.fold_left
+        (fun acc (old_name, new_name, is_fn, _, _, _, _) ->
+           let code = blank_noncode acc in
+           let spans = ref [] in
+           rename_occurrences code acc old_name new_name is_fn
+             0 (String.length code) (-1) (-1) (fun a b ->
+               spans := (a, b) :: !spans);
+           List.fold_left
+             (fun t (a, b) ->
+                String.sub t 0 a ^ new_name
+                ^ String.sub t b (String.length t - b))
+             acc
+             (List.sort (fun (a, _) (b, _) -> compare b a)
+                !spans))
+        text !hoist_renames
+    in
+    List.iter
+      (fun (is_fn, text, line, _, _) ->
+         let text = apply_renames_to_text text in
+         if is_fn then
+           reg.R2r_print.hoisted_fns :=
+             !(reg.R2r_print.hoisted_fns) @ [ (text, line) ]
+         else
+           reg.R2r_print.macro_items :=
+             !(reg.R2r_print.macro_items) @ [ trim text ])
+      (List.rev !hoisted_items);
+    (* 23. const block expressions: [const { expr }] is a
+       compile-time block; the value is the block value,
+       so strip [const] and keep the block.  Inside a
+       hoisted static the verbatim text keeps [const]
+       (Rattle accepts it there, thread_local precedent).
+       Array repeat [[const { E }; N]] evaluates [E] per
+       element (that is its purpose: non-Copy elements),
+       so expand a literal [N] to [[E, E, ...]]; a plain
+       repeat would copy one element. *)
+    let rec scan_const_block i =
+      if i < n then begin
+        if is_word_start i && fst (word_at i) = "const"
+           && not (in_hoisted i)
+        then begin
+          let _, stop = word_at i in
+          let j = skip_ws_from stop in
+          if j < n && s.[j] = '{' then begin
+            let expanded =
+              match prev_non_ws i with
+              | Some lb when s.[lb] = '[' -> (
+                  match bracket_match '{' '}' j with
+                  | Some close -> begin
+                      let k = skip_ws_from (close + 1) in
+                      if k < n && s.[k] = ';' then begin
+                        let m = skip_ws_from (k + 1) in
+                        let digits = ref m in
+                        while
+                          !digits < n
+                          && s.[!digits] >= '0'
+                          && s.[!digits] <= '9'
+                        do
+                          incr digits
+                        done;
+                        let rb = skip_ws_from !digits in
+                        if
+                          !digits > m && rb < n
+                          && s.[rb] = ']'
+                        then
+                          let count =
+                            int_of_string
+                              (String.sub s m (!digits - m))
+                          in
+                          if count >= 1 && count <= 256 then
+                            Some (lb, rb, j, close, count)
+                          else None
+                        else None
+                      end else None
+                    end
+                  | None -> None)
+              | _ -> None
+            in
+            match expanded with
+            | Some (lb, rb, brace, close, count) ->
+                let elem =
+                  trim
+                    (String.sub cleaned (brace + 1)
+                       (close - brace - 1))
+                in
+                add "const block array repeat expanded" lb
+                  (rb + 1)
+                  ("["
+                   ^ String.concat ", "
+                       (List.init count (fun _ -> elem))
+                   ^ "]"
+                   ^ newlines_between lb (rb + 1));
+                scan_const_block (rb + 1)
+            | None ->
+                add "const block expression" i stop "";
+                scan_const_block stop
+          end else scan_const_block stop
+        end else scan_const_block (i + 1)
+      end
+    in
+    scan_const_block 0;
+    (* 24. match / if-let pattern residuals: reference
+       binders ([Some(&v)], [ref v]) and bare struct
+       patterns ([S { x, y: 0, .. }]), which the parser
+       rejects in match arms and if-let.  Reference
+       binders rename to a temp and rebind by deref/ref
+       at the body head; struct patterns rename to a
+       scrutinee binder, field subpatterns become guard
+       conditions plus extraction lets at the body head. *)
+    let pat_counter = ref 0 in
+    let fresh_pat prefix =
+      incr pat_counter;
+      Printf.sprintf "__r2rx_%s%d" prefix !pat_counter
+    in
+    let is_binder_name w =
+      w <> "" && w <> "_" && w <> "mut" && w <> "ref"
+      && w <> "box" && w <> "Self"
+      && ((w.[0] >= 'a' && w.[0] <= 'z') || w.[0] = '_')
+    in
+    let split_pat_commas text =
+      (* top-level commas in a pattern fragment (blanked
+         text, so no string contents to worry about) *)
+      let m = String.length text in
+      let rec go j depth start acc =
+        if j >= m then
+          List.rev
+            ((start, String.sub text start (m - start)) :: acc)
+        else
+          match text.[j] with
+          | '(' | '[' | '{' | '<' ->
+              go (j + 1) (depth + 1) start acc
+          | ')' | ']' | '}' | '>' ->
+              go (j + 1) (depth - 1) start acc
+          | ',' when depth = 0 ->
+              go (j + 1) depth (j + 1)
+                ((start, String.sub text start (j - start))
+                 :: acc)
+          | _ -> go (j + 1) depth start acc
+      in
+      if trim text = "" then [] else go 0 0 0 []
+    in
+    let blank_binders pat =
+      (* pattern text with binders replaced by [_] for a
+         matches! guard; shorthand struct fields [x]
+         become [x: _] *)
+      let binders = pattern_binders pat in
+      List.fold_left
+        (fun acc b ->
+           let code = blank_noncode acc in
+           let m = String.length code in
+           let spans = ref [] in
+           let rec go j =
+             if j < m then begin
+               if
+                 is_ident_char code.[j]
+                 && (j = 0
+                     || not (is_ident_char code.[j - 1]))
+               then begin
+                 let w, stop = ident_at code j in
+                 if w = b then begin
+                   let prev =
+                     let rec back k =
+                       if k < 0 then None
+                       else if
+                         code.[k] = ' ' || code.[k] = '\t'
+                       then back (k - 1)
+                       else Some code.[k]
+                     in
+                     back (j - 1)
+                   in
+                   let next =
+                     let rec fwd k =
+                       if
+                         k < m
+                         && (code.[k] = ' ' || code.[k] = '\t')
+                       then fwd (k + 1)
+                       else k
+                     in
+                     fwd stop
+                   in
+                   let shorthand =
+                     (prev = Some '{' || prev = Some ',')
+                     && next < m
+                     && (code.[next] = ',' || code.[next] = '}')
+                   in
+                   spans :=
+                     (j, stop, if shorthand then b ^ ": _" else "_")
+                     :: !spans;
+                   go stop
+                 end else go stop
+               end else go (j + 1)
+             end
+           in
+           go 0;
+           List.fold_left
+             (fun t (a, e, repl) ->
+                String.sub t 0 a ^ repl
+                ^ String.sub t e (String.length t - e))
+             acc
+             (List.sort (fun (a, _, _) (b, _, _) -> compare b a)
+                !spans))
+        pat binders
+    in
+    (* analyze a subpattern against a base place
+       expression: returns (guard conditions, extraction
+       lets as (binder, let text, guard expression) --
+       the guard expression rewrites binder uses in an
+       arm guard, where the extraction let is not yet in
+       scope).  [line] for loud errors. *)
+    let rec analyze_pat ~line ?(ref_binder = false) base pat =
+      let pat = trim pat in
+      if pat = "_" || pat = ".." then ([], [])
+      else if is_binder_name pat then
+        if ref_binder then
+          (* match ergonomics: binder is a reference to
+             the place *)
+          ( [],
+            [ ( pat,
+                Printf.sprintf "let %s = &%s;" pat base,
+                Printf.sprintf "(&%s)" base ) ] )
+        else
+          ( [],
+            [ (pat, Printf.sprintf "let %s = %s;" pat base, base) ] )
+      else if starts_with pat "mut " then
+        let b = trim (String.sub pat 4 (String.length pat - 4)) in
+        if is_binder_name b then
+          ( [],
+            [ ( b,
+                Printf.sprintf "let mut %s = %s%s;" b
+                  (if ref_binder then "&" else "") base,
+                base ) ] )
+        else
+          error line "unsupported match subpattern: %s" pat
+      else if starts_with pat "ref mut " then
+        let b = trim (String.sub pat 8 (String.length pat - 8)) in
+        if is_binder_name b then
+          let tmp = fresh_pat "rm" in
+          ( [],
+            [ (tmp, Printf.sprintf "let mut %s = %s;" tmp base, base);
+              ( b,
+                Printf.sprintf "let %s = &mut %s;" b tmp,
+                Printf.sprintf "(&mut %s)" tmp ) ] )
+        else
+          error line "unsupported match subpattern: %s" pat
+      else if starts_with pat "ref " then
+        let b = trim (String.sub pat 4 (String.length pat - 4)) in
+        if is_binder_name b then
+          ( [],
+            [ ( b,
+                Printf.sprintf "let %s = &%s;" b base,
+                Printf.sprintf "(&%s)" base ) ] )
+        else
+          error line "unsupported match subpattern: %s" pat
+      else if starts_with pat "&mut " then
+        analyze_pat ~line
+          (Printf.sprintf "(*%s)" base)
+          (trim (String.sub pat 5 (String.length pat - 5)))
+      else if starts_with pat "&" then
+        analyze_pat ~line
+          (Printf.sprintf "(*%s)" base)
+          (trim (String.sub pat 1 (String.length pat - 1)))
+      else if
+        (* binder @ subpattern *)
+        let w, stop = ident_at pat 0 in
+        is_binder_name w
+        && (let rest =
+              trim (String.sub pat stop (String.length pat - stop))
+            in
+            starts_with rest "@")
+      then
+        let w, stop = ident_at pat 0 in
+        let rest =
+          trim (String.sub pat stop (String.length pat - stop))
+        in
+        let sub =
+          trim (String.sub rest 1 (String.length rest - 1))
+        in
+        let conds, lets = analyze_pat ~line base sub in
+        ( conds,
+          (w, Printf.sprintf "let %s = %s;" w base, base) :: lets )
+      else if starts_with pat "(" && pat.[String.length pat - 1] = ')'
+      then
+        let inner = String.sub pat 1 (String.length pat - 2) in
+        let parts =
+          List.map (fun (_, t) -> trim t) (split_pat_commas inner)
+          |> List.filter (fun t -> t <> "")
+        in
+        if List.length parts = 1 then
+          analyze_pat ~line base (List.hd parts)
+        else
+          List.fold_left
+            (fun (conds, lets) (idx, sub) ->
+               let c, l =
+                 analyze_pat ~line ~ref_binder
+                   (Printf.sprintf "%s.%d" base idx) sub
+               in
+               (conds @ c, lets @ l))
+            ([], [])
+            (List.mapi (fun idx sub -> (idx, sub)) parts)
+      else if starts_with pat "[" && pat.[String.length pat - 1] = ']'
+      then
+        let inner = String.sub pat 1 (String.length pat - 2) in
+        let parts =
+          List.map (fun (_, t) -> trim t) (split_pat_commas inner)
+          |> List.filter (fun t -> t <> "")
+        in
+        let rest_idx =
+          let rec find idx = function
+            | [] -> None
+            | ".." :: _ -> Some idx
+            | _ :: tl -> find (idx + 1) tl
+          in
+          find 0 parts
+        in
+        let total = List.length parts in
+        let len_cond =
+          match rest_idx with
+          | None ->
+              Printf.sprintf "%s.len() == %d" base total
+          | Some _ ->
+              Printf.sprintf "%s.len() >= %d" base (total - 1)
+        in
+        let conds, lets =
+          List.fold_left
+            (fun (conds, lets) (idx, sub) ->
+               if sub = ".." then (conds, lets)
+               else
+                 let elem =
+                   match rest_idx with
+                   | Some r when idx > r ->
+                       Printf.sprintf "%s[%s.len() - %d]" base
+                         base (total - idx)
+                   | _ -> Printf.sprintf "%s[%d]" base idx
+                 in
+                 let c, l = analyze_pat ~line elem sub in
+                 (conds @ c, lets @ l))
+            ([ len_cond ], [])
+            (List.mapi (fun idx sub -> (idx, sub)) parts)
+        in
+        (conds, lets)
+      else if
+        (* struct pattern [Name { fields }] (bare or
+           qualified; qualified variant patterns reach here
+           only nested inside a struct field) *)
+        let w, stop = ident_at pat 0 in
+        w <> ""
+        && (let rest =
+              trim (String.sub pat stop (String.length pat - stop))
+            in
+            starts_with rest "{" || starts_with rest "::")
+      then
+        match String.index_opt pat '{' with
+        | Some brace when pat.[String.length pat - 1] = '}' ->
+            let inner =
+              String.sub pat (brace + 1)
+                (String.length pat - brace - 2)
+            in
+            analyze_fields ~line ~ref_binder base inner
+        | _ ->
+            (* path constant pattern *)
+            ([ Printf.sprintf "%s == %s" base pat ], [])
+      else if
+        (* enum / tuple-variant pattern, or literal /
+           range / or pattern *)
+        let w, stop = ident_at pat 0 in
+        w <> "" && stop < String.length pat
+        && pat.[stop] = '('
+      then begin
+        if ref_binder then
+          error line
+            "match-ergonomics enum subpattern %s is not supported (binders would move out of a borrowed scrutinee)"
+            pat;
+        let binders = pattern_binders pat in
+        let cond =
+          Printf.sprintf "matches!(&%s, %s)" base
+            (blank_binders pat)
+        in
+        let lets =
+          List.map
+            (fun b ->
+               let extract =
+                 Printf.sprintf
+                   "match %s { %s => %s, _ => panic!(\"rust2rattle struct-pattern extraction on a non-matching arm\") }"
+                   base pat b
+               in
+               (b, Printf.sprintf "let %s = %s;" b extract, extract))
+            binders
+        in
+        ([ cond ], lets)
+      end
+      else if contains_sub pat ".." && not (contains_sub pat "|")
+      then
+        (* range pattern [a..b] / [a..=b] *)
+        let rec find_dots j =
+          if j + 1 >= String.length pat then None
+          else if pat.[j] = '.' && pat.[j + 1] = '.' then Some j
+          else find_dots (j + 1)
+        in
+        (match find_dots 0 with
+         | Some j ->
+             let lo = trim (String.sub pat 0 j) in
+             let rest =
+               String.sub pat (j + 2) (String.length pat - j - 2)
+             in
+             let inclusive, hi =
+               if starts_with rest "=" then
+                 (true, trim (String.sub rest 1 (String.length rest - 1)))
+               else (false, trim rest)
+             in
+             let conds =
+               (if lo = "" then []
+                else [ Printf.sprintf "%s >= %s" base lo ])
+               @
+               if hi = "" then []
+               else
+                 [ Printf.sprintf "%s %s %s" base
+                     (if inclusive then "<=" else "<") hi ]
+             in
+             (conds, [])
+         | None -> ([ Printf.sprintf "%s == %s" base pat ], []))
+      else if contains_sub pat "|" then
+        let parts =
+          String.split_on_char '|' pat |> List.map trim
+          |> List.filter (fun t -> t <> "")
+        in
+        let cond =
+          "("
+          ^ String.concat " || "
+              (List.map
+                 (fun p ->
+                    let c, _ = analyze_pat ~line base p in
+                    "(" ^ String.concat " && " c ^ ")")
+                 parts)
+          ^ ")"
+        in
+        ([ cond ], [])
+      else
+        (* literal / path constant *)
+        ([ Printf.sprintf "%s == %s" base pat ], [])
+    and analyze_fields ~line ?(ref_binder = false) base inner =
+      let fields =
+        List.map (fun (_, t) -> trim t) (split_pat_commas inner)
+        |> List.filter (fun t -> t <> "")
+      in
+      List.fold_left
+        (fun (conds, lets) field ->
+           if field = ".." then (conds, lets)
+           else
+             let fname, sub =
+               (* [field: sub] / [field] / [mut field] /
+                  [ref field] / [ref mut field] *)
+               let rec find_colon j depth =
+                 if j >= String.length field then None
+                 else
+                   match field.[j] with
+                   | '(' | '[' | '{' ->
+                       find_colon (j + 1) (depth + 1)
+                   | ')' | ']' | '}' ->
+                       find_colon (j + 1) (depth - 1)
+                   | ':' when depth = 0
+                              && not
+                                   (j + 1 < String.length field
+                                    && field.[j + 1] = ':') ->
+                       Some j
+                   | _ -> find_colon (j + 1) depth
+               in
+               match find_colon 0 0 with
+               | Some k ->
+                   ( trim (String.sub field 0 k),
+                     trim
+                       (String.sub field (k + 1)
+                          (String.length field - k - 1)) )
+               | None -> (field, field)
+             in
+             let field_base =
+               let bare =
+                 List.fold_left
+                   (fun acc kw ->
+                      if starts_with acc kw then
+                        trim
+                          (String.sub acc (String.length kw)
+                             (String.length acc - String.length kw))
+                      else acc)
+                   fname [ "ref mut "; "ref "; "mut " ]
+               in
+               Printf.sprintf "%s.%s" base bare
+             in
+             let c, l =
+               analyze_pat ~line ~ref_binder field_base sub
+             in
+             (conds @ c, lets @ l))
+        ([], []) fields
+    in
+    (* process one pattern segment [pstart, pend) in the
+       blanked source; returns (guard conds, lets) and
+       registers replacement edits for struct patterns and
+       reference binders inside it *)
+    (* scrutinee place text when it is a plain place
+       ([p], [self.config], [jobs[i]], [*p]): struct
+       pattern extraction can read fields from the place
+       directly instead of binding (moving) the whole
+       scrutinee once per arm, which Rattle's move
+       checker rejects.  Returns (place, is_ref_expr). *)
+    let scrutinee_place a b =
+      let text = trim (String.sub cleaned a (b - a)) in
+      let is_ref, body =
+        if starts_with text "&mut " then
+          (true, trim (String.sub text 5 (String.length text - 5)))
+        else if starts_with text "&" then
+          (true, trim (String.sub text 1 (String.length text - 1)))
+        else (false, text)
+      in
+      let place_shaped =
+        body <> ""
+        && String.for_all
+             (fun c ->
+                is_ident_char c || c = '.' || c = '['
+                || c = ']' || c = '*' || c = ' ')
+             body
+        && not (contains_sub body "..")
+      in
+      if place_shaped then Some (body, is_ref) else None
+    in
+    (* is [name] a reference parameter of the nearest
+       preceding fn declaration?  (match ergonomics:
+       [fn f(p: &Pair)] + [Pair { x, .. }] binds [x] by
+       reference) *)
+    let is_ref_param pos name =
+      let found = ref false in
+      let rec go i =
+        if i < pos then begin
+          if is_word_start i && fst (word_at i) = "fn" then begin
+            let _, stop = word_at i in
+            let k = skip_ws_from stop in
+            let _, kstop = word_at k in
+            let k = skip_ws_from kstop in
+            (* skip generics *)
+            let k =
+              if k < n && s.[k] = '<' then
+                let rec bal j d =
+                  if j >= n then j
+                  else if s.[j] = '<' then bal (j + 1) (d + 1)
+                  else if s.[j] = '>' then
+                    if d = 1 then j + 1 else bal (j + 1) (d - 1)
+                  else bal (j + 1) d
+                in
+                skip_ws_from (bal k 0)
+              else k
+            in
+            if k < n && s.[k] = '(' then
+              match bracket_match '(' ')' k with
+              | Some close when close < pos ->
+                  let params =
+                    String.sub s (k + 1) (close - k - 1)
+                  in
+                  List.iter
+                    (fun param ->
+                       let param = trim param in
+                       let param =
+                         if starts_with param "mut " then
+                           trim
+                             (String.sub param 4
+                                (String.length param - 4))
+                         else param
+                       in
+                       match String.index_opt param ':' with
+                       | Some colon ->
+                           let pname =
+                             trim (String.sub param 0 colon)
+                           in
+                           let pty =
+                             trim
+                               (String.sub param (colon + 1)
+                                  (String.length param
+                                   - colon - 1))
+                           in
+                           if pname = name then
+                             found := starts_with pty "&"
+                       | None -> ())
+                    (split_top_commas params);
+                  go (close + 1)
+              | _ -> go stop
+            else go stop
+          end else go (i + 1)
+        end
+      in
+      go 0;
+      !found
+    in
+    let process_pattern ~line ?scrutinee pstart pend =
+      let conds = ref [] in
+      let lets = ref [] in
+      let consumed : (int * int) list ref = ref [] in
+      let is_consumed pos =
+        List.exists (fun (a, b) -> pos >= a && pos < b) !consumed
+      in
+      (* struct patterns first (outermost) *)
+      let rec scan_struct j =
+        if j < pend then begin
+          if is_word_start j && not (is_consumed j) then begin
+            let w, stop = word_at j in
+            let after = skip_ws_from stop in
+            let prev =
+              match prev_non_ws j with
+              | Some k -> Some s.[k]
+              | None -> None
+            in
+            let qualified =
+              j >= 2 && String.sub s (j - 2) 2 = "::"
+            in
+            if
+              w <> "" && w.[0] >= 'A' && w.[0] <= 'Z'
+              && after < pend && s.[after] = '{'
+              && not qualified && prev <> Some '.'
+            then begin
+              match bracket_match '{' '}' after with
+              | Some close when close < pend ->
+                  let binder = fresh_pat "sp" in
+                  let inner =
+                    String.sub cleaned (after + 1)
+                      (close - after - 1)
+                  in
+                  (* [&S { .. }] / [&mut S { .. }]: include
+                     the reference in the replaced span.
+                     Top-level struct pattern on a place
+                     scrutinee: extract from the place and
+                     replace the pattern with [_] (no
+                     per-arm scrutinee move); a reference
+                     scrutinee (explicit [&S] or match
+                     ergonomics on a [&T] parameter) binds
+                     fields by reference. *)
+                  let ref_prefixed, span_start =
+                    match prev_non_ws j with
+                    | Some k when s.[k] = '&' -> (true, k)
+                    | _ -> (false, j)
+                  in
+                  let top_level =
+                    skip_ws_from pstart >= span_start
+                    && skip_ws_from (close + 1) >= pend
+                  in
+                  let place =
+                    if top_level then scrutinee else None
+                  in
+                  let base, replacement, ref_binder =
+                    match place with
+                    | Some (place_text, place_is_ref) ->
+                        if ref_prefixed || place_is_ref then
+                          (place_text, "_", true)
+                        else if
+                          is_binder_name place_text
+                          && is_ref_param pstart place_text
+                        then (place_text, "_", true)
+                        else (place_text, "_", false)
+                    | None ->
+                        if ref_prefixed then
+                          (binder, binder, true)
+                        else (binder, binder, false)
+                  in
+                  let c, l =
+                    analyze_fields ~line ~ref_binder base inner
+                  in
+                  conds := !conds @ c;
+                  lets := !lets @ l;
+                  add "struct pattern in match/if-let" span_start
+                    (close + 1) replacement;
+                  consumed :=
+                    (span_start, close + 1) :: !consumed;
+                  scan_struct (close + 1)
+              | _ -> scan_struct stop
+            end else scan_struct stop
+          end else scan_struct (j + 1)
+        end
+      in
+      scan_struct pstart;
+      (* reference binders: [&v] / [&mut v] / [ref v] /
+         [ref mut v] / [&(a, b)] / [&[a, b]] *)
+      let rec scan_ref j =
+        if j < pend then begin
+          if is_consumed j then scan_ref (j + 1)
+          else if s.[j] = '&' then begin
+            let prev =
+              match prev_non_ws j with
+              | Some k -> Some s.[k]
+              | None -> None
+            in
+            let pat_ctx =
+              match prev with
+              | Some ('(' | ',' | '[' | '|' | ':' | '=') -> true
+              | None -> true
+              | _ -> j = pstart
+            in
+            let q0 = skip_ws_from (j + 1) in
+            let qw, qstop = word_at q0 in
+            let q, is_mut =
+              if qw = "mut" then (skip_ws_from qstop, true)
+              else (q0, false)
+            in
+            let _ = is_mut in
+            if not pat_ctx then scan_ref (j + 1)
+            else if q < pend && (s.[q] = '(' || s.[q] = '[')
+            then begin
+              let close_c = if s.[q] = '(' then ')' else ']' in
+              match bracket_match s.[q] close_c q with
+              | Some close when close < pend ->
+                  let binder = fresh_pat "rb" in
+                  let sub =
+                    String.sub cleaned q (close - q + 1)
+                  in
+                  let c, l =
+                    analyze_pat ~line
+                      (Printf.sprintf "(*%s)" binder) sub
+                  in
+                  conds := !conds @ c;
+                  lets := !lets @ l;
+                  add "ref pattern in match/if-let" j (close + 1)
+                    binder;
+                  consumed := (j, close + 1) :: !consumed;
+                  scan_ref (close + 1)
+              | _ -> scan_ref (j + 1)
+            end else begin
+              let w, stop = word_at q in
+              if is_binder_name w && stop <= pend then begin
+                let binder = fresh_pat "rb" in
+                lets :=
+                  !lets
+                  @ [ ( w,
+                        Printf.sprintf "let %s = *%s;" w binder,
+                        Printf.sprintf "(*%s)" binder ) ];
+                add "ref pattern in match/if-let" j stop binder;
+                consumed := (j, stop) :: !consumed;
+                scan_ref stop
+              end else scan_ref (j + 1)
+            end
+          end else if
+            is_word_start j && fst (word_at j) = "ref"
+          then begin
+            let _, stop = word_at j in
+            let q0 = skip_ws_from stop in
+            let qw, qstop = word_at q0 in
+            let q, is_mut =
+              if qw = "mut" then (skip_ws_from qstop, true)
+              else (q0, false)
+            in
+            let w, wstop = word_at q in
+            if is_binder_name w && wstop <= pend then begin
+              let binder = fresh_pat "rb" in
+              lets :=
+                !lets
+                @ [ ( w,
+                      Printf.sprintf "let %s = &%s%s;" w
+                        (if is_mut then "mut " else "") binder,
+                      Printf.sprintf "(&%s%s)"
+                        (if is_mut then "mut " else "") binder ) ];
+              add "ref pattern in match/if-let" j wstop
+                ((if is_mut then "mut " else "") ^ binder);
+              consumed := (j, wstop) :: !consumed;
+              scan_ref wstop
+            end else scan_ref stop
+          end else scan_ref (j + 1)
+        end
+      in
+      scan_ref pstart;
+      (!conds, !lets)
+    in
+    let insert_lets body_start body_end lets =
+      if lets <> [] then begin
+        let text =
+          String.concat " "
+            (List.map (fun (_, t, _) -> t) lets)
+          ^ " "
+        in
+        let bs = skip_ws_from body_start in
+        if bs < body_end && s.[bs] = '{' then
+          add "pattern extraction lets" (bs + 1) (bs + 1)
+            (" " ^ text)
+        else begin
+          add "pattern extraction lets" bs bs ("{ " ^ text);
+          add "pattern extraction lets" body_end body_end " }"
+        end
+      end
+    in
+    (* match arms *)
+    let rec scan_match i =
+      if i < n then begin
+        if
+          is_word_start i && fst (word_at i) = "match"
+          && not (in_hoisted i)
+        then begin
+          let _, stop = word_at i in
+          (* scrutinee brace: first [{] at paren/bracket
+             depth 0 *)
+          let rec find_brace j paren bracket =
+            if j >= n then None
+            else
+              match s.[j] with
+              | '(' -> find_brace (j + 1) (paren + 1) bracket
+              | ')' -> find_brace (j + 1) (paren - 1) bracket
+              | '[' -> find_brace (j + 1) paren (bracket + 1)
+              | ']' -> find_brace (j + 1) paren (bracket - 1)
+              | '{' when paren = 0 && bracket = 0 -> Some j
+              | ';' when paren = 0 && bracket = 0 -> None
+              | _ -> find_brace (j + 1) paren bracket
+          in
+          (match find_brace stop 0 0 with
+           | Some brace -> (
+               match bracket_match '{' '}' brace with
+               | Some body_close ->
+                   let rec arms pos =
+                     let pos = skip_ws_from pos in
+                     let pos =
+                       if pos < body_close && s.[pos] = ',' then
+                         skip_ws_from (pos + 1)
+                       else pos
+                     in
+                     if pos < body_close then begin
+                       (* arm head up to [=>] at depth 0 *)
+                       let rec find_arrow j paren bracket brace_d =
+                         if j >= body_close then None
+                         else
+                           match s.[j] with
+                           | '(' ->
+                               find_arrow (j + 1) (paren + 1)
+                                 bracket brace_d
+                           | ')' ->
+                               find_arrow (j + 1) (paren - 1)
+                                 bracket brace_d
+                           | '[' ->
+                               find_arrow (j + 1) paren
+                                 (bracket + 1) brace_d
+                           | ']' ->
+                               find_arrow (j + 1) paren
+                                 (bracket - 1) brace_d
+                           | '{' ->
+                               find_arrow (j + 1) paren bracket
+                                 (brace_d + 1)
+                           | '}' ->
+                               find_arrow (j + 1) paren bracket
+                                 (brace_d - 1)
+                           | '='
+                             when paren = 0 && bracket = 0
+                                  && brace_d = 0
+                                  && j + 1 < n && s.[j + 1] = '>' ->
+                               Some j
+                           | _ ->
+                               find_arrow (j + 1) paren bracket
+                                 brace_d
+                       in
+                       match find_arrow pos 0 0 0 with
+                       | None -> ()
+                       | Some arrow ->
+                           (* guard split: top-level [if] *)
+                           let rec find_guard j paren bracket
+                               brace_d =
+                             if j >= arrow then None
+                             else
+                               match s.[j] with
+                               | '(' ->
+                                   find_guard (j + 1) (paren + 1)
+                                     bracket brace_d
+                               | ')' ->
+                                   find_guard (j + 1) (paren - 1)
+                                     bracket brace_d
+                               | '[' ->
+                                   find_guard (j + 1) paren
+                                     (bracket + 1) brace_d
+                               | ']' ->
+                                   find_guard (j + 1) paren
+                                     (bracket - 1) brace_d
+                               | '{' ->
+                                   find_guard (j + 1) paren
+                                     bracket (brace_d + 1)
+                               | '}' ->
+                                   find_guard (j + 1) paren
+                                     bracket (brace_d - 1)
+                               | _ ->
+                                   if
+                                     paren = 0 && bracket = 0
+                                     && brace_d = 0
+                                     && is_word_start j
+                                     && fst (word_at j) = "if"
+                                   then Some j
+                                   else
+                                     find_guard (j + 1) paren
+                                       bracket brace_d
+                           in
+                           let pat_end, has_guard =
+                             match find_guard pos 0 0 0 with
+                             | Some g -> (g, true)
+                             | None -> (arrow, false)
+                           in
+                           let line = line_of pos in
+                           let conds, lets =
+                             process_pattern ~line
+                               ?scrutinee:
+                                 (scrutinee_place stop brace)
+                               pos pat_end
+                           in
+                           if conds <> [] then begin
+                             let cond_text =
+                               String.concat " && "
+                                 (List.map
+                                    (fun c -> "(" ^ c ^ ")")
+                                    conds)
+                             in
+                             if has_guard then
+                               add "struct-pattern guard" arrow
+                                 arrow
+                                 (" && " ^ cond_text ^ " ")
+                             else
+                               add "struct-pattern guard" arrow
+                                 arrow
+                                 (" if " ^ cond_text ^ " ")
+                           end;
+                           (* binder uses in the guard rewrite
+                              to their extraction expressions:
+                              the lets are body-scoped *)
+                           (if has_guard then
+                              let guard_start =
+                                match find_guard pos 0 0 0 with
+                                | Some g -> g
+                                | None -> arrow
+                              in
+                              List.iter
+                                (fun (binder, _, guard_expr) ->
+                                   let rec rw j =
+                                     if j < arrow then begin
+                                       if
+                                         is_word_start j
+                                         && fst (word_at j) = binder
+                                       then begin
+                                         let _, stop = word_at j in
+                                         let prev =
+                                           match prev_non_ws j with
+                                           | Some k -> Some s.[k]
+                                           | None -> None
+                                         in
+                                         if
+                                           prev <> Some '.'
+                                           && not
+                                                (j >= 2
+                                                 && String.sub s
+                                                      (j - 2) 2
+                                                    = "::")
+                                         then
+                                           add
+                                             "pattern guard binder"
+                                             j stop guard_expr;
+                                         rw stop
+                                       end else rw (j + 1)
+                                     end
+                                   in
+                                   rw guard_start)
+                                lets);
+                           (* arm body span *)
+                           let body_start = arrow + 2 in
+                           let bs = skip_ws_from body_start in
+                           let body_end, next =
+                             if bs < body_close && s.[bs] = '{'
+                             then
+                               match bracket_match '{' '}' bs with
+                               | Some close -> (close + 1, close + 1)
+                               | None -> (body_close, body_close)
+                             else
+                               let rec find_comma j paren bracket
+                                   brace_d =
+                                 if j >= body_close then
+                                   (body_close, body_close)
+                                 else
+                                   match s.[j] with
+                                   | '(' ->
+                                       find_comma (j + 1)
+                                         (paren + 1) bracket
+                                         brace_d
+                                   | ')' ->
+                                       find_comma (j + 1)
+                                         (paren - 1) bracket
+                                         brace_d
+                                   | '[' ->
+                                       find_comma (j + 1) paren
+                                         (bracket + 1) brace_d
+                                   | ']' ->
+                                       find_comma (j + 1) paren
+                                         (bracket - 1) brace_d
+                                   | '{' ->
+                                       find_comma (j + 1) paren
+                                         bracket (brace_d + 1)
+                                   | '}' ->
+                                       if brace_d = 0 then
+                                         (j, j)
+                                       else
+                                         find_comma (j + 1) paren
+                                           bracket (brace_d - 1)
+                                   | ','
+                                     when paren = 0
+                                          && bracket = 0
+                                          && brace_d = 0 ->
+                                       (j, j + 1)
+                                   | _ ->
+                                       find_comma (j + 1) paren
+                                         bracket brace_d
+                               in
+                               find_comma body_start 0 0 0
+                           in
+                           insert_lets body_start body_end lets;
+                           arms next
+                     end
+                   in
+                   arms (brace + 1)
+               | None -> ())
+           | None -> ());
+          scan_match stop
+        end else scan_match (i + 1)
+      end
+    in
+    scan_match 0;
+    (* if-let / while-let patterns *)
+    let rec scan_if_let i =
+      if i < n then begin
+        if
+          is_word_start i
+          && (fst (word_at i) = "if"
+              || fst (word_at i) = "while")
+          && not (in_hoisted i)
+        then begin
+          let _, stop = word_at i in
+          let q = skip_ws_from stop in
+          let qw, qstop = word_at q in
+          if qw = "let" then begin
+            let pstart = skip_ws_from qstop in
+            let rec find_eq j paren bracket brace_d =
+              if j >= n then None
+              else
+                match s.[j] with
+                | '(' -> find_eq (j + 1) (paren + 1) bracket brace_d
+                | ')' -> find_eq (j + 1) (paren - 1) bracket brace_d
+                | '[' -> find_eq (j + 1) paren (bracket + 1) brace_d
+                | ']' -> find_eq (j + 1) paren (bracket - 1) brace_d
+                | '{' -> find_eq (j + 1) paren bracket (brace_d + 1)
+                | '}' ->
+                    if brace_d = 0 then None
+                    else find_eq (j + 1) paren bracket (brace_d - 1)
+                | ';' when paren = 0 && bracket = 0 && brace_d = 0 ->
+                    None
+                | '='
+                  when paren = 0 && bracket = 0 && brace_d = 0
+                       && not
+                            (j + 1 < n
+                             && (s.[j + 1] = '=' || s.[j + 1] = '>')) ->
+                    Some j
+                | _ -> find_eq (j + 1) paren bracket brace_d
+            in
+            (match find_eq pstart 0 0 0 with
+             | Some eq ->
+                 (* scrutinee block brace *)
+                 let rec find_brace j paren bracket =
+                   if j >= n then None
+                   else
+                     match s.[j] with
+                     | '(' ->
+                         find_brace (j + 1) (paren + 1) bracket
+                     | ')' ->
+                         find_brace (j + 1) (paren - 1) bracket
+                     | '[' ->
+                         find_brace (j + 1) paren (bracket + 1)
+                     | ']' ->
+                         find_brace (j + 1) paren (bracket - 1)
+                     | '{' when paren = 0 && bracket = 0 -> Some j
+                     | ';' when paren = 0 && bracket = 0 -> None
+                     | _ -> find_brace (j + 1) paren bracket
+                 in
+                 (match find_brace (eq + 1) 0 0 with
+                  | Some brace ->
+                      let line = line_of i in
+                      let conds, lets =
+                        process_pattern ~line
+                          ?scrutinee:
+                            (scrutinee_place (eq + 1) brace)
+                          pstart eq
+                      in
+                      if conds <> [] then
+                        error line
+                          "if-let/while-let struct pattern with non-binder field subpatterns is not supported (guard conditions %s have no else-preserving desugar)"
+                          (String.concat " && " conds);
+                      if lets <> [] then
+                        add "pattern extraction lets" (brace + 1)
+                          (brace + 1)
+                          (" "
+                           ^ String.concat " "
+                               (List.map (fun (_, t, _) -> t) lets)
+                           ^ " ")
+                  | None -> ())
+             | None -> ());
+            scan_if_let qstop
+          end else scan_if_let stop
+        end else scan_if_let (i + 1)
+      end
+    in
+    scan_if_let 0;
+    (* ---- batch 8B: fn pointer types, uninitialized
+       tuple let, bare [union] identifier ----
+
+       All three are SLA-parser gaps only; Rattle accepts
+       the written forms (probed 2026-12-31), so each maps
+       to a placeholder/rename the printer restores:
+       [fn(A) -> B] type -> [__R2rFnTypeN] placeholder type
+       (verbatim re-emit via impl_trait_types, like
+       impl-Trait shapes); [let (a, b);] -> one uninitialized
+       [let mut] per binder (tuple assignment itself already
+       parses); bare [union] binder/use -> [__r2r_union]
+       (method/field/assoc [union] already parses and stays;
+       a bare use with no local binder in the file is a
+       loud error, never a guessed rename). *)
+    let angle_match_from pos =
+      let rec go j depth =
+        if j >= n then None
+        else if s.[j] = '<' then go (j + 1) (depth + 1)
+        else if s.[j] = '>' then
+          if
+            j > 0 && s.[j - 1] = '-'
+          then go (j + 1) depth
+          else if depth = 1 then Some j
+          else go (j + 1) (depth - 1)
+        else go (j + 1) depth
+      in
+      go pos 0
+    in
+    (* capture one type starting at [j] in the blanked
+       source; returns the end position (exclusive, no
+       trailing whitespace) or [j] when no type starts
+       there.  Path/&/[]/()/dyn/impl/*const shapes only;
+       stops at the first top-level delimiter. *)
+    let rec capture_type j =
+      let j = skip_ws_from j in
+      if j >= n then j
+      else
+        match s.[j] with
+        | '&' ->
+            let k = skip_ws_from (j + 1) in
+            let k =
+              if k < n && s.[k] = '\'' then
+                skip_ws_from (snd (ident_at s (k + 1)))
+              else k
+            in
+            let w, wstop = word_at k in
+            let k = if w = "mut" then skip_ws_from wstop else k in
+            capture_type k
+        | '*' ->
+            let k = skip_ws_from (j + 1) in
+            let w, wstop = word_at k in
+            if w = "const" || w = "mut" then
+              capture_type wstop
+            else j
+        | '[' -> (
+            match bracket_match_from j with
+            | Some close -> close + 1
+            | None -> j)
+        | '(' -> (
+            match bracket_match '(' ')' j with
+            | Some close -> close + 1
+            | None -> j)
+        | '!' -> j + 1
+        | c when is_ident_char c ->
+            let w, wstop = word_at j in
+            if w = "dyn" || w = "impl" then begin
+              let e = capture_type wstop in
+              capture_bounds e
+            end else if w = "fn" then begin
+              (* nested fn pointer type as a return type *)
+              let k = skip_ws_from wstop in
+              if k < n && s.[k] = '(' then
+                match bracket_match '(' ')' k with
+                | Some close -> capture_fn_tail (close + 1)
+                | None -> j
+              else j
+            end else begin
+              (* path with :: segments and <..> arguments *)
+              let rec path k =
+                let k = skip_ws_from k in
+                if k < n && s.[k] = '<' then
+                  match angle_match_from k with
+                  | Some close -> path (close + 1)
+                  | None -> k
+                else if
+                  k + 1 < n && s.[k] = ':' && s.[k + 1] = ':'
+                then begin
+                  let m = skip_ws_from (k + 2) in
+                  if m < n && s.[m] = '<' then
+                    match angle_match_from m with
+                    | Some close -> path (close + 1)
+                    | None -> k
+                  else
+                    let w2, w2stop = word_at m in
+                    if w2 = "" then k else path w2stop
+                end else k
+              in
+              path wstop
+            end
+        | _ -> j
+    and capture_bounds j =
+      let k = skip_ws_from j in
+      if k < n && s.[k] = '+' then begin
+        let m = skip_ws_from (k + 1) in
+        if m < n && s.[m] = '\'' then
+          capture_bounds (snd (ident_at s (m + 1)))
+        else
+          let e = capture_type m in
+          if e = m then j else capture_bounds e
+      end else j
+    and capture_fn_tail j =
+      (* after [fn(...)]: optional [-> Type] *)
+      let k = skip_ws_from j in
+      if k + 1 < n && s.[k] = '-' && s.[k + 1] = '>' then begin
+        let e = capture_type (k + 2) in
+        if e = skip_ws_from (k + 2) then j else e
+      end else j
+    in
+    let fn_type_counter = ref 0 in
+    let fn_type_of_text : (string, string) Hashtbl.t =
+      Hashtbl.create 8
+    in
+    (* does this file bind a local named [union]? *)
+    let union_has_binder =
+      let found = ref false in
+      let rec go i =
+        if i < n && not !found then
+          if is_word_start i then begin
+            let w, stop = word_at i in
+            if w = "let" then begin
+              let k = skip_ws_from stop in
+              let w2, w2stop = word_at k in
+              let k =
+                if w2 = "mut" then skip_ws_from w2stop else k
+              in
+              let w3, _ = word_at k in
+              if w3 = "union" then found := true
+            end else if w = "union" then begin
+              (* closure parameter [|union|] / [|union: T|] /
+                 [, union|] *)
+              (match prev_non_ws i with
+               | Some p when s.[p] = '|' || s.[p] = ',' ->
+                   let k = skip_ws_from stop in
+                   if k < n && (s.[k] = '|' || s.[k] = ':')
+                   then found := true
+               | _ -> ())
+            end;
+            go stop
+          end else go (i + 1)
+      in
+      go 0;
+      !found
+    in
+    let rec scan_batch9 i =
+      if i < n then
+        if is_word_start i && not (in_hoisted i) then begin
+          let word, stop = word_at i in
+          if word = "fn" || word = "for" then begin
+            (* fn pointer type: [fn(...)] / [for<'a> fn(...)]
+               / [unsafe fn(...)] / [extern "C" fn(...)].
+               A declaration has a name between [fn] and [(]. *)
+            let fn_pos, paren_pos =
+              if word = "fn" then (i, skip_ws_from stop)
+              else begin
+                let k = skip_ws_from stop in
+                if k < n && s.[k] = '<' then
+                  match angle_match_from k with
+                  | Some close ->
+                      let m = skip_ws_from (close + 1) in
+                      let w2, w2stop = word_at m in
+                      if w2 = "fn" then
+                        (m, skip_ws_from w2stop)
+                      else (-1, -1)
+                  | None -> (-1, -1)
+                else (-1, -1)
+              end
+            in
+            if
+              fn_pos >= 0 && paren_pos < n
+              && s.[paren_pos] = '('
+            then begin
+              (* extend the capture over [unsafe] /
+                 [extern "..."] prefixes *)
+              let start =
+                if word = "for" then i
+                else
+                  match prev_non_ws i with
+                  | Some p when is_ident_char s.[p] ->
+                      let rec back j =
+                        if j >= 0 && is_ident_char s.[j] then
+                          back (j - 1)
+                        else j + 1
+                      in
+                      let wstart = back p in
+                      let pw =
+                        String.sub s wstart (p - wstart + 1)
+                      in
+                      if pw = "unsafe" then wstart
+                      else if pw = "extern" then wstart
+                      else i
+                  | Some p when s.[p] = '"' ->
+                      (* blanked string: [extern "C" fn] *)
+                      let rec back j =
+                        if j >= 0 && s.[j] = ' ' then
+                          back (j - 1)
+                        else j
+                      in
+                      let p2 = back (p - 1) in
+                      if p2 >= 5
+                         && String.sub s (p2 - 5) 6 = "extern"
+                      then p2 - 5
+                      else i
+                  | _ -> i
+              in
+              let start =
+                (* [unsafe extern "C" fn(..)]: extend over a
+                   preceding [unsafe] as well *)
+                match prev_non_ws start with
+                | Some p when is_ident_char s.[p] ->
+                    let rec back j =
+                      if j >= 0 && is_ident_char s.[j] then
+                        back (j - 1)
+                      else j + 1
+                    in
+                    let wstart = back p in
+                    if
+                      String.sub s wstart (p - wstart + 1)
+                      = "unsafe"
+                    then wstart
+                    else start
+                | _ -> start
+              in
+              match bracket_match '(' ')' paren_pos with
+              | Some close ->
+                  let e = capture_fn_tail (close + 1) in
+                  let text =
+                    trim
+                      (String.sub cleaned start (e - start))
+                  in
+                  let placeholder =
+                    match
+                      Hashtbl.find_opt fn_type_of_text text
+                    with
+                    | Some p -> p
+                    | None ->
+                        incr fn_type_counter;
+                        let p =
+                          Printf.sprintf "__R2rFnType%d"
+                            !fn_type_counter
+                        in
+                        Hashtbl.replace fn_type_of_text text p;
+                        Hashtbl.replace
+                          reg.R2r_print.impl_trait_types p text;
+                        p
+                  in
+                  add "fn pointer type" start e
+                    (placeholder
+                     ^ newlines_between start e);
+                  scan_batch9 e
+              | None -> scan_batch9 stop
+            end else scan_batch9 stop
+          end else if word = "let" then begin
+            (* uninitialized tuple let: [let (a, b);] /
+               [let (a, b): (T, U);] *)
+            let k = skip_ws_from stop in
+            let w2, w2stop = word_at k in
+            let k =
+              if w2 = "mut" then skip_ws_from w2stop else k
+            in
+            if k < n && s.[k] = '(' then
+              match bracket_match '(' ')' k with
+              | Some close -> begin
+                  let after = skip_ws_from (close + 1) in
+                  let ty_text, semi =
+                    if after < n && s.[after] = ';' then
+                      (None, Some after)
+                    else if
+                      after < n && s.[after] = ':'
+                      && not
+                           (after + 1 < n
+                            && s.[after + 1] = ':')
+                    then begin
+                      let tstart = skip_ws_from (after + 1) in
+                      let tend = capture_type tstart in
+                      let m = skip_ws_from tend in
+                      if tend > tstart && m < n && s.[m] = ';'
+                      then
+                        ( Some
+                            (trim
+                               (String.sub cleaned tstart
+                                  (tend - tstart))),
+                          Some m )
+                      else (None, None)
+                    end else (None, None)
+                  in
+                  match semi with
+                  | None -> scan_batch9 stop
+                  | Some semi ->
+                      let inner =
+                        String.sub s (k + 1) (close - k - 1)
+                      in
+                      let line = line_of i in
+                      let rec binders pat ty =
+                        (* (name, type option) list *)
+                        let elems =
+                          List.filter
+                            (fun e -> trim e <> "")
+                            (split_top_commas pat)
+                        in
+                        let tys =
+                          match ty with
+                          | None ->
+                              List.map (fun _ -> None) elems
+                          | Some t ->
+                              let t = trim t in
+                              if
+                                String.length t >= 2
+                                && t.[0] = '('
+                                && t.[String.length t - 1]
+                                   = ')'
+                              then
+                                let parts =
+                                  List.filter
+                                    (fun e -> trim e <> "")
+                                    (split_top_commas
+                                       (String.sub t 1
+                                          (String.length t
+                                           - 2)))
+                                in
+                                if
+                                  List.length parts
+                                  = List.length elems
+                                then
+                                  List.map
+                                    (fun p -> Some (trim p))
+                                    parts
+                                else
+                                  error line
+                                    "uninitialized tuple let: type %s does not match pattern arity"
+                                    t
+                              else if List.length elems = 1
+                              then [ Some t ]
+                              else
+                                error line
+                                  "uninitialized tuple let: non-tuple type %s for a tuple pattern"
+                                  t
+                        in
+                        List.concat
+                          (List.map2
+                             (fun elem ty ->
+                                let e = trim elem in
+                                if e = "_" || e = ".." then
+                                  if e = ".." then
+                                    error line
+                                      "uninitialized tuple let: [..] rest pattern is not supported"
+                                  else []
+                                else if
+                                  String.length e >= 2
+                                  && e.[0] = '('
+                                  && e.[String.length e - 1]
+                                     = ')'
+                                then
+                                  binders
+                                    (String.sub e 1
+                                       (String.length e - 2))
+                                    ty
+                                else begin
+                                  let e =
+                                    if starts_with e "mut "
+                                    then
+                                      trim
+                                        (String.sub e 4
+                                           (String.length e
+                                            - 4))
+                                    else e
+                                  in
+                                  let name, nstop =
+                                    ident_at e 0
+                                  in
+                                  if
+                                    name = ""
+                                    || trim
+                                         (String.sub e nstop
+                                            (String.length e
+                                             - nstop))
+                                       <> ""
+                                  then
+                                    error line
+                                      "uninitialized tuple let: pattern element %s is not a plain binder (only names, [mut name], [_] and nested tuples)"
+                                      e;
+                                  [ (name, ty) ]
+                                end)
+                             elems tys)
+                      in
+                      let bs = binders inner ty_text in
+                      if bs = [] then
+                        error line
+                          "uninitialized tuple let with no binders";
+                      let replacement =
+                        String.concat " "
+                          (List.map
+                             (fun (name, ty) ->
+                                "let mut " ^ name
+                                ^ (match ty with
+                                   | Some t -> ": " ^ t
+                                   | None -> "")
+                                ^ ";")
+                             bs)
+                        ^ newlines_between i (semi + 1)
+                      in
+                      add "uninitialized tuple let" i
+                        (semi + 1) replacement;
+                      scan_batch9 (semi + 1)
+                end
+              | None -> scan_batch9 stop
+            else scan_batch9 stop
+          end else if word = "union" then begin
+            let prev = prev_non_ws i in
+            let prev_is_dot =
+              match prev with
+              | Some p -> s.[p] = '.'
+              | None -> false
+            in
+            let prev_is_colons =
+              match prev with
+              | Some p ->
+                  s.[p] = ':' && p > 0 && s.[p - 1] = ':'
+              | None -> false
+            in
+            let prev_word =
+              match prev with
+              | Some p when is_ident_char s.[p] ->
+                  let rec back j =
+                    if j >= 0 && is_ident_char s.[j] then
+                      back (j - 1)
+                    else j + 1
+                  in
+                  let wstart = back p in
+                  String.sub s wstart (p - wstart + 1)
+              | _ -> ""
+            in
+            let after = skip_ws_from stop in
+            let followed_by_colon =
+              after < n && s.[after] = ':'
+              && not (after + 1 < n && s.[after + 1] = ':')
+            in
+            let next_word, next_stop =
+              word_at (skip_ws_from stop)
+            in
+            let after_next = skip_ws_from next_stop in
+            if
+              prev_word = "fn" || prev_is_colons
+              || (prev_is_dot && after < n && s.[after] = '(')
+            then
+              (* method declaration / method call / assoc
+                 path: the parser accepts these positions.
+                 Field declaration/init/access named [union]
+                 does not parse and is renamed below. *)
+              scan_batch9 stop
+            else if
+              next_word <> "" && after_next < n
+              && (s.[after_next] = '{'
+                  || s.[after_next] = '<')
+              && (prev_word = "pub" || prev_word = ""
+                  || match prev with
+                     | Some p ->
+                         s.[p] = ';' || s.[p] = '}'
+                     | None -> true)
+            then
+              error (line_of i)
+                "union type declaration is not supported in rust2rattle"
+            else if
+              not union_has_binder
+              && not followed_by_colon
+              && not prev_is_dot
+              && not
+                   ((match prev with
+                     | Some p -> s.[p] = '{' || s.[p] = ','
+                     | None -> false)
+                    && after < n
+                    && (s.[after] = ',' || s.[after] = '}'))
+            then
+              error (line_of i)
+                "bare [union] identifier with no local binder in this file (free fn named union is not supported; method/field/parameter union is)"
+            else begin
+              (* shorthand [{ union }] renames too; the
+                 printer restores the field name and the
+                 binder/value separately, giving
+                 [{ union: union }] / pattern [{ union }] *)
+              add "bare union identifier" i stop
+                "__r2r_union";
+              scan_batch9 stop
+            end
+          end else scan_batch9 stop
+        end else scan_batch9 (i + 1)
+    in
+    scan_batch9 0;
     (* apply edits right-to-left; overlapping edits keep the
        outermost span (e.g. an Ok::<_, E> turbofish rewrite
        contains a type-[_] placeholder edit) *)
@@ -4066,7 +6371,7 @@ let prescan ~filename ?(verbatim_consts = []) src =
       sorted;
     Hashtbl.iter
       (fun kind (count, first_line) ->
-         note "%s:%d: %s x%d (batch 5-7 mapping; first occurrence here)"
+         note "%s:%d: %s x%d (batch 5-8B mapping; first occurrence here)"
            filename first_line kind count)
       counts;
     !result
@@ -4515,6 +6820,12 @@ let prescan ~filename ?(verbatim_consts = []) src =
         reg.R2r_print.const_turbo placeholders
     in
     let placeholders =
+      Hashtbl.fold
+        (fun name generics acc ->
+           ("fn " ^ name ^ generics ^ "() {} ") :: acc)
+        reg.R2r_print.hoisted_fn_names placeholders
+    in
+    let placeholders =
       (if !placeholder_usize then [ "struct __R2rUsize; " ]
        else [])
       @ (if !placeholder_isize then [ "struct __R2rIsize; " ]
@@ -4633,6 +6944,37 @@ let rec convert_depth ~filename ~depth src =
                      "%s:%d: inline mod %s converted recursively and re-wrapped"
                      filename line name ])
           !(registry.R2r_print.inline_mods);
+        (* nested fns hoisted by the pre-scan (batch 8):
+           convert each as its own item so its body gets
+           the full pipeline, then append before the outer
+           declarations *)
+        List.iter
+          (fun (item_src, line) ->
+             let item_result =
+               convert_depth
+                 ~filename:(filename ^ "::nested-fn")
+                 ~depth:(depth + 1) item_src
+             in
+             inner_notes := !inner_notes @ item_result.notes;
+             let body =
+               let lines = split_lines item_result.output in
+               let lines =
+                 match lines with
+                 | first :: rest
+                   when starts_with first "// Generated by" ->
+                     rest
+                 | _ -> lines
+               in
+               trim (String.concat "\n" lines)
+             in
+             registry.R2r_print.macro_items :=
+               !(registry.R2r_print.macro_items) @ [ body ];
+             registry.R2r_print.notes :=
+               !(registry.R2r_print.notes)
+               @ [ Printf.sprintf
+                     "%s:%d: nested fn converted recursively and hoisted to module level"
+                     filename line ])
+          !(registry.R2r_print.hoisted_fns);
         let output =
           try R2r_print.print_program registry prog
           with R2r_print.Unsupported (span, msg) ->

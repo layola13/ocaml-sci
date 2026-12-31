@@ -1,0 +1,55 @@
+// Probe 41 (batch 8B, direct .rt): png + crc32fast shim
+// surface as converted code calls it (tuple-variant enum
+// constructors, Encoder/Writer chain, write_chunk).
+// Structural checks only: PNG signature, IHDR chunk CRC
+// cross-checked with the crc32fast shim, IEND tail, and
+// the standard CRC-32 check value.  IDAT is stored
+// DEFLATE (pixel-equivalent, not byte-equivalent to the
+// png crate; caliber undecided, see PNG-CRC-CENSUS.md).
+pub mod crc32fast;
+pub mod png;
+
+use std::io::Write as _;
+
+fn main() {
+    println!("{:08x}", crc32fast::hash(b"123456789"));
+
+    let mut out: Vec<u8> = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, 2, 1);
+        encoder.set_color(png::ColorType::Rgb());
+        encoder.set_depth(png::BitDepth::Eight());
+        encoder.set_filter(png::FilterType::Paeth());
+        encoder.set_source_srgb(
+            png::SrgbRenderingIntent::RelativeColorimetric(),
+        );
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_chunk(
+                png::chunk::ChunkType(*b"cICP"),
+                &[9, 16, 0, 1],
+            )
+            .unwrap();
+        writer
+            .write_image_data(&[255, 0, 0, 0, 255, 0])
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    let signature_ok = out[0] == 137
+        && out[1] == 80
+        && out[2] == 78
+        && out[3] == 71;
+    // IHDR: length(4) at 8, type+data 12..29, CRC 29..33
+    let ihdr_crc = u32::from_be_bytes([out[29], out[30], out[31], out[32]]);
+    let ihdr_ok = crc32fast::hash(&out[12..29]) == ihdr_crc;
+    let n = out.len();
+    let iend_ok = out[n - 8] == 73
+        && out[n - 7] == 69
+        && out[n - 6] == 78
+        && out[n - 5] == 68;
+    let _ = std::io::stdout().flush();
+    println!(
+        "{} {} {} {}",
+        signature_ok as i32, ihdr_ok as i32, iend_ok as i32, n
+    );
+}

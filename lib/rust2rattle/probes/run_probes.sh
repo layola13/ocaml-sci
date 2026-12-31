@@ -72,6 +72,8 @@ for rs in "$here"/probe*.rs; do
     # glam shim module sits beside the converted crate root
     cp "$here/../shims/glam.rt" "$work/glam.rt"
     cp "$here/../shims/rayon.rt" "$work/rayon.rt"
+    cp "$here/../shims/png.rt" "$work/png.rt"
+    cp "$here/../shims/crc32fast.rt" "$work/crc32fast.rt"
     if ! build_and_run "$name"; then
         echo "FAIL $name: rattle build failed"
         cat "$work/$name.build.log"
@@ -105,6 +107,8 @@ for rt in "$here"/probe*.rt; do
     cp "$rt" "$work/$name.rt"
     cp "$here/../shims/glam.rt" "$work/glam.rt"
     cp "$here/../shims/rayon.rt" "$work/rayon.rt"
+    cp "$here/../shims/png.rt" "$work/png.rt"
+    cp "$here/../shims/crc32fast.rt" "$work/crc32fast.rt"
     if ! build_and_run "$name"; then
         echo "FAIL $name: rattle build failed"
         cat "$work/$name.build.log"

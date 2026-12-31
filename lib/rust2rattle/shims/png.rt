@@ -1,0 +1,325 @@
+// png shim (rust2rattle batch 8B, 2026-12-31; draft from the
+// assembly trial, compiled+run verified there and by probe41).
+// WARNING: IDAT is stored (uncompressed) DEFLATE -- valid PNG,
+// pixel/decode-equivalent, NOT byte-equivalent to the png crate.
+// Acceptance caliber (pixel vs byte equivalence) is undecided;
+// see shims/PNG-CRC-CENSUS.md and docs/rust2rattle-assembly.md.
+// Corpus surface (symplect3d src/, encode-only, no decode):
+//   png::Encoder::new(writer, width, height)   render.rs/hdr.rs/motion.rs
+//   encoder.set_color(png::ColorType::Rgb | Grayscale)
+//   encoder.set_depth(png::BitDepth::Eight | Sixteen)
+//   encoder.set_filter(png::FilterType::Paeth)              hdr.rs only
+//   encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric)
+//   encoder.write_header() -> Result<Writer, EncodingError>
+//   writer.write_chunk(png::chunk::ChunkType(*b"cICP"), &[9,16,0,1])
+//   writer.write_image_data(&bytes); writer.finish()
+// All results consumed via .map_err(io::Error::other)? -- error type
+// must impl std::error::Error + Send + Sync + 'static.
+//
+// Converted-shape note: the converter prints unknown-crate unit
+// variants as constructor calls (`png::ColorType::Rgb()`), so the
+// enums below use tuple variants `Rgb()` to match converted code.
+// If the converter later prints bare variants, drop the ().
+//
+// Encoding: valid PNG, stored (uncompressed) DEFLATE blocks inside
+// zlib/IDAT + Adler-32; per-row filter applied as set (default
+// Paeth -- decode-equivalent to png crate's adaptive default, NOT
+// byte-identical: png crate compresses, this draft does not).
+// Byte-identical PNG output would need a real DEFLATE matching
+// flate2/miniz defaults -- decision for acceptance, see census.
+// Use: multi-crate .rti (recommended, docs/rust2rattle-assembly.md)
+// or `pub mod png;` in crate root with this file as png.rt.
+
+use std::io::Write;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorType {
+    Grayscale(),
+    Rgb(),
+    Indexed(),
+    GrayscaleAlpha(),
+    Rgba(),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BitDepth {
+    One(),
+    Two(),
+    Four(),
+    Eight(),
+    Sixteen(),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterType {
+    NoFilter(),
+    Sub(),
+    Up(),
+    Avg(),
+    Paeth(),
+    Adaptive(),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SrgbRenderingIntent {
+    Perceptual(),
+    RelativeColorimetric(),
+    Saturation(),
+    AbsoluteColorimetric(),
+}
+
+pub mod chunk {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct ChunkType(pub [u8; 4]);
+}
+
+#[derive(Debug, Drop)]
+pub struct EncodingError {
+    message: String,
+}
+
+impl std::fmt::Display for EncodingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for EncodingError {}
+
+fn err(message: &str) -> EncodingError {
+    EncodingError { message: message.to_string() }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in data.iter() {
+        crc ^= byte as u32;
+        let mut i = 0;
+        while i < 8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            i += 1;
+        }
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+fn channels(color: ColorType) -> usize {
+    match color {
+        ColorType::Grayscale() => 1,
+        ColorType::Rgb() => 3,
+        ColorType::Indexed() => 1,
+        ColorType::GrayscaleAlpha() => 2,
+        ColorType::Rgba() => 4,
+    }
+}
+
+fn color_code(color: ColorType) -> u8 {
+    match color {
+        ColorType::Grayscale() => 0,
+        ColorType::Rgb() => 2,
+        ColorType::Indexed() => 3,
+        ColorType::GrayscaleAlpha() => 4,
+        ColorType::Rgba() => 6,
+    }
+}
+
+fn depth_bits(depth: BitDepth) -> u8 {
+    match depth {
+        BitDepth::One() => 1,
+        BitDepth::Two() => 2,
+        BitDepth::Four() => 4,
+        BitDepth::Eight() => 8,
+        BitDepth::Sixteen() => 16,
+    }
+}
+
+#[derive(Drop)]
+pub struct Encoder<W: Write + Drop> {
+    writer: W,
+    width: u32,
+    height: u32,
+    color: ColorType,
+    depth: BitDepth,
+    filter: FilterType,
+    srgb_intent: Option<u8>,
+}
+
+impl<W: Write + Drop> Encoder<W> {
+    pub fn new(writer: W, width: u32, height: u32) -> Self {
+        Encoder {
+            writer,
+            width,
+            height,
+            color: ColorType::Rgb(),
+            depth: BitDepth::Eight(),
+            filter: FilterType::Paeth(),
+            srgb_intent: None,
+        }
+    }
+
+    pub fn set_color(&mut self, color: ColorType) {
+        self.color = color;
+    }
+
+    pub fn set_depth(&mut self, depth: BitDepth) {
+        self.depth = depth;
+    }
+
+    pub fn set_filter(&mut self, filter: FilterType) {
+        self.filter = filter;
+    }
+
+    pub fn set_source_srgb(&mut self, intent: SrgbRenderingIntent) {
+        self.srgb_intent = Some(match intent {
+            SrgbRenderingIntent::Perceptual() => 0,
+            SrgbRenderingIntent::RelativeColorimetric() => 1,
+            SrgbRenderingIntent::Saturation() => 2,
+            SrgbRenderingIntent::AbsoluteColorimetric() => 3,
+        });
+    }
+
+    pub fn write_header(self) -> Result<Writer<W>, EncodingError> {
+        if self.width == 0 || self.height == 0 {
+            return Err(err("png width/height must be positive"));
+        }
+        Ok(Writer { encoder: self, extra_chunks: Vec::new(), image: Vec::new() })
+    }
+}
+
+#[derive(Drop)]
+pub struct Writer<W: Write + Drop> {
+    encoder: Encoder<W>,
+    extra_chunks: Vec<([u8; 4], Vec<u8>)>,
+    image: Vec<u8>,
+}
+
+impl<W: Write + Drop> Writer<W> {
+    pub fn write_chunk(&mut self, kind: chunk::ChunkType, data: &[u8]) -> Result<(), EncodingError> {
+        self.extra_chunks.push((kind.0, data.to_vec()));
+        Ok(())
+    }
+
+    pub fn write_image_data(&mut self, data: &[u8]) -> Result<(), EncodingError> {
+        self.image.extend_from_slice(data);
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<(), EncodingError> {
+        let enc = &self.encoder;
+        let bpp = channels(enc.color) * (depth_bits(enc.depth) as usize / 8);
+        let row_bytes = enc.width as usize * bpp;
+        if self.image.len() != row_bytes * enc.height as usize {
+            return Err(err("png image data length does not match width*height"));
+        }
+        let mut out: Vec<u8> = Vec::new();
+        out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+        let mut ihdr: Vec<u8> = Vec::new();
+        ihdr.extend_from_slice(&enc.width.to_be_bytes());
+        ihdr.extend_from_slice(&enc.height.to_be_bytes());
+        ihdr.push(depth_bits(enc.depth));
+        ihdr.push(color_code(enc.color));
+        ihdr.extend_from_slice(&[0, 0, 0]);
+        push_chunk(&mut out, *b"IHDR", &ihdr);
+        if let Some(intent) = enc.srgb_intent {
+            push_chunk(&mut out, *b"sRGB", &[intent]);
+        }
+        for (kind, data) in self.extra_chunks.iter() {
+            push_chunk(&mut out, *kind, data);
+        }
+        let filtered = filter_rows(&self.image, row_bytes, bpp, enc.filter);
+        let idat = zlib_stored(&filtered);
+        push_chunk(&mut out, *b"IDAT", &idat);
+        push_chunk(&mut out, *b"IEND", &[]);
+        self.encoder
+            .writer
+            .write_all(&out)
+            .map_err(|_| err("png write failed"))?;
+        Ok(())
+    }
+}
+
+fn push_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(&kind);
+    out.extend_from_slice(data);
+    let crc = crc32(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+fn paeth(a: i32, b: i32, c: i32) -> u8 {
+    let p = a + b - c;
+    let pa = (p - a).abs();
+    let pb = (p - b).abs();
+    let pc = (p - c).abs();
+    if pa <= pb && pa <= pc {
+        a as u8
+    } else if pb <= pc {
+        b as u8
+    } else {
+        c as u8
+    }
+}
+
+fn filter_rows(image: &[u8], row_bytes: usize, bpp: usize, filter: FilterType) -> Vec<u8> {
+    let kind: u8 = match filter {
+        FilterType::NoFilter() => 0,
+        FilterType::Sub() => 1,
+        FilterType::Up() => 2,
+        FilterType::Avg() => 3,
+        FilterType::Paeth() => 4,
+        FilterType::Adaptive() => 4,
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let rows = image.len() / row_bytes;
+    let mut y = 0;
+    while y < rows {
+        out.push(kind);
+        let mut x = 0;
+        while x < row_bytes {
+            let raw = image[y * row_bytes + x];
+            let left = if x >= bpp { image[y * row_bytes + x - bpp] } else { 0 };
+            let up = if y > 0 { image[(y - 1) * row_bytes + x] } else { 0 };
+            let up_left = if y > 0 && x >= bpp { image[(y - 1) * row_bytes + x - bpp] } else { 0 };
+            let pred: u8 = match kind {
+                0 => 0,
+                1 => left,
+                2 => up,
+                3 => (((left as u32) + (up as u32)) / 2) as u8,
+                _ => paeth(left as i32, up as i32, up_left as i32),
+            };
+            out.push(raw.wrapping_sub(pred));
+            x += 1;
+        }
+        y += 1;
+    }
+    out
+}
+
+fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&[0x78, 0x01]);
+    let mut offset = 0;
+    loop {
+        let remaining = data.len() - offset;
+        let take = if remaining > 65535 { 65535 } else { remaining };
+        let last = offset + take >= data.len();
+        out.push(if last { 1 } else { 0 });
+        out.extend_from_slice(&(take as u16).to_le_bytes());
+        out.extend_from_slice(&(!(take as u16)).to_le_bytes());
+        out.extend_from_slice(&data[offset..offset + take]);
+        offset += take;
+        if last {
+            break;
+        }
+    }
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    for &byte in data.iter() {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}

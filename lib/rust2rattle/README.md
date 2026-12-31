@@ -1,4 +1,4 @@
-# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明 + 批5 首墙/rayon + 批6 泛型/let/闭包/复合赋值 + 批7 自引用use/数组长度/Box<dyn多界>/const泛型，2026-12-31）
+# rust2rattle（首批骨架 + 批2 cfg/属性/可见性 + 批3 宏面 + 批4 trait 声明 + 批5 首墙/rayon + 批6 泛型/let/闭包/复合赋值 + 批7 自引用use/数组长度/Box<dyn多界>/const泛型 + 批8 嵌套fn/static提升/const块/match模式残余 + 批8B fn指针类型/字符串续行/未初始化元组let/裸union + png/crc32垫片，2026-12-31）
 
 Rust 源码 → Rattle `.rt` 源码转换器。设计见
 `docs/rust2rattle-design.md`（OCaml 实现，复用 `lib/sla`
@@ -148,6 +148,70 @@ dune build lib/rust2rattle/rust2rattle.exe
    **const 泛型类型实参（批7）**：`Batch<4>`/
    `Table<3, 65536>`/`Slow<N>` 类型位 const 实参占位
    回收（与批6 const turbofish 同登记）。
+   **嵌套 fn/static 提升（批8）**：fn 体内嵌套 `fn`
+   （含泛型/`#[inline]`/兄弟互调）提升到模块层改名
+   `__r2rx_fn_<name>_<k>`，围合 fn 内调用位/值位引用
+   同步改名，stub 声明（带简化泛型表）供 parser 认
+   turbofish 调用、打印器跳过 stub，提升体递归转换
+   （体内再嵌套/模式残余同管线）；引用 `Self` 的嵌套
+   fn 响亮拒（提升丢 impl 上下文）。fn 内 `static`
+   （含同名多处、`[const { OnceLock::new() }; N]`
+   初始化）提升模块层改名 `__r2rx_static_<name>_<k>`
+   原文重发，围合 fn 内引用改名；模块级 `static`
+   同样原文提升——parser 此前静默丢弃模块 static，
+   本批修复。static 原文不经转换（宏占位/impl Trait
+   占位/`symplect3d::` 还原后重发，const 块保留，
+   Rattle 原生收，thread_local 先例）。
+   **const 块表达式（批8）**：`const { expr }` 剥
+   `const` 留块（值位/结构体字段/const 声明）；数组
+   重复 `[const { E }; N]`（字面量 N）展开为
+   `[E, E, ...]`——const 重复逐元素求值（非 Copy
+   元素正是其用途），普通重复只复制一份；提升
+   static 内的 const 块原文保留。
+   **match 模式残余（批8）**：引用 binder
+   （`Some(&v)`/`&mut v`/`ref v`/`ref mut v`/
+   `&(a, b)`）改名 temp + 臂体头解引用/取引用重绑，
+   guard 内 binder 用法改写为提取表达式（render
+   `Some(&offset) if ...` 形）；裸结构体模式
+   （`S { x, y: 0, .. }`，含嵌套在元组/枚举内、
+   重命名 binder、枚举/元组/切片/范围/or 字段子
+   模式）改名 scrutinee binder，字段子模式变 guard
+   条件 + 臂体头提取 let，字面量字段不合时落下一
+   臂；if-let/while-let 同形（字段子模式带条件时
+   响亮拒，无保 else 脱糖）。顶层结构体模式在
+   place scrutinee（`match p`/`self.config` 等）上
+   直接从 place 提取、模式替换 `_`，不逐臂 move
+   整个 scrutinee（rattle move 检查拒）；引用
+   scrutinee（`&S { .. }` 或 `&T` 参数 match
+   ergonomics）字段 binder 按引用提取，ergonomics
+   下枚举子模式响亮拒。
+   **fn 指针类型（批8B）**：`fn(A) -> B` 类型位
+   （字段/参数/闭包参数含 `fn(&Self, T)`/let 标注/
+   type alias/泛型实参/嵌套/无返回/`for<'a> fn(..)`/
+   `unsafe`/`extern "C"` 前缀）占位类型
+   `__R2rFnTypeN` 回收，verbatim 重发（Rattle 原生
+   收 fn 指针类型，实测）；关联 fn 值位
+   `Self::scaled` 的 parser 一参闭包脱糖还原为裸
+   路径（元数/闭包类型双错）。
+   **字符串续行（批8B）**：普通/字节字符串
+   `\<换行>` 续行按 Rust 语义 joining（换行 +
+   次行前导空白不入串），保行号（删去的换行补在
+   闭引号后）；raw string 不动。
+   **未初始化元组 let（批8B）**：`let (a, b);`/
+   `let (a, b): (T, U);`/嵌套/`mut` binder 展开为
+   逐 binder 未初始化 `let mut`（元组赋值解构
+   `(a, b) = f();` parser 本就收，打印 `.0`/`.1`；
+   数组赋值保持 `[0]`）；非 binder 元素响亮拒。
+   打印器补两漏：未初始化 let 不再印
+   `__sla_uninit()`、切片表达式不再印
+   `__str_slice(..)`（还原 `v[lo..hi]`）。
+   **裸 `union` 标识符（批8B）**：`let union` +
+   裸调用、字段声明/初始化/访问、shorthand、
+   参数名改名 `__r2r_union`，打印器全位恢复
+   （Rattle 收 `union`）；方法声明/调用、assoc
+   路径 parser 本就收、不改；union 类型声明、
+   无本地 binder 的裸调用（自由 fn 名 union）
+   响亮拒。
 2. **解析**：`Sla_parser.parse_source`，rattle_compat 模式
    （同行前缀 `@rattle_compat; `，行号不变）。Rust
    `let mut` → AST `Let`，`let` → `Let_const`。
@@ -172,6 +236,20 @@ symplect3d 的 glam 是 `default-features=false + std` 标量路，
 审计（如 normalize 除法 vs 倒数乘）是后续批次。
 用法：垫片文件放进输出 crate 为 `glam.rt`，根文件声明
 `pub mod glam;`，转换出的 `use glam::Vec3;` 即解析到垫片。
+
+## png / crc32fast 垫片（`shims/png.rt`、`shims/crc32fast.rt`，批8B）
+
+普查见 `shims/PNG-CRC-CENSUS.md`：crc32fast 仅
+`hash(&[u8]) -> u32` 一函数，手写 IEEE CRC-32 比特
+等价；png 纯编码 3 调用点（Encoder/set_color/
+set_depth/set_filter/set_source_srgb/write_header/
+write_chunk/write_image_data/finish），枚举用元组变体
+适配转换产物 `ColorType::Rgb()` 形。**IDAT 为 stored
+（未压缩）DEFLATE：合法 PNG、像素/解码等价，与 png
+crate 不字节等价；像素 vs 字节等价口径待裁**（见
+`docs/rust2rattle-assembly.md` 文首）。组装方案
+（多 crate .rti 推荐形 + 命令形 + 最小组装实测）
+见该文档。
 
 ## 探针（`probes/`）
 
@@ -199,32 +277,42 @@ derive 登记 + type alias + const。批2：20 cfg 求值/属性
 （wall 转正）、28 type _/闭包/模式 `..`、29 const
 原文/inline mod、30 rayon 串行面。批6：31 泛型/关联调用/let 模式/
 闭包参数模式/复合赋值表达式。批7：32 自引用 use/
-数组长度/Box<dyn 多界>/const 泛型类型实参。
-探针 21/21 + 负探针 7/7（2026-12-31）。
+数组长度/Box<dyn 多界>/const 泛型类型实参。批8：33
+嵌套 fn/static 提升/const 块/match 模式残余。批8B：40
+fn 指针类型/字符串续行/未初始化元组 let/裸 union、
+41 png/crc32 垫片（direct .rt）；负探针 reject26-27
+（union 声明/无 binder 裸 union）。
+探针 24/24 + 负探针 9/9（2026-12-31，批8B 口径，
+rattle --unproved + 预编译 std .rti 全对拍）。
 
 ## 已知差距（symplect3d 首墙普查，2026-12-31）
 
 顶层 `src/*.rs` 51 文件逐个转换：首批 1/51，批2 后
 5/51、9/70，批3/4 后 5/51、10/70，批5 后 14/51、
-20/70，批6 后 27/51、33/70，**批7 后 30/51、36/70**
-（新增 color/field/subsurface，envmap/main/proof
-越过自引用 use 与 impl Into 墙）。每文件只记第一堵
-墙；批7 清掉的类：`symplect3d::` 自引用 use/路径、
-数组长度 const 表达式/跨模块 const、`Box<dyn .. + ..>`
-多界、const 泛型类型实参、`impl Into<String>`。
+20/70，批6 后 27/51、33/70，批7 后 30/51、36/70，
+批8A 后 38/70，**批8B 后 34/51、42/70**（8B 新增
+audio/asmr、material/bsdf、fluid、post）。每文件只记
+第一堵墙；批8 清掉的类：嵌套 fn 项、fn 内/模块
+static、const 块、match 引用/结构体模式残余、fn
+指针类型、字符串续行、未初始化元组 let、裸
+`union`。proof 越过字符串续行墙后停在 935 路径形，
+bvh 越过元组 let 墙后停在元组模式中段 `..`
+（`for ((at, lane), .., branch)`，arity 文本不可知）。
 
-剩余首墙（34 文件，按类）：嵌套 fn 项（cloth/
-layered/bsdf/yarn 4）、fn 内 static（foam/tables/
-clouds 3）、fn 类型字段/参数（asmr/bsdf）、match
-或/结构体/引用模式（output/mesh/render 3）、元组
-赋值解构语句（bvh）、union（post）、const 块表达式
-（sunset/math/snow_shore 3）、字符串转义（fluid/
-proof 2）、其余各 1（audio 块尾、contact `&&` 类型、
-envmap `?.`、film `self` 类型、heightmap 赋值形、
-leaf turbofish 形、machine 未知宏、main 路径形、
-portable 内联 mod 闭包数组参数、json `??`、sea
-结构体表达式、shishi const 求值）+ 排除面
-（pollster/wgpu、include_str/bytes、test 文件）。
+剩余首墙（28 文件）：audio:448 块尾、bvh:808 元组
+模式中段 `..`、cloth:829 fn 值位、cloth/contact:560
+`&&` 类型、cloth/layered:1148 `@` 模式、envmap:673
+`?.`、film:505 `self` 类型、heightmap:571 赋值形、
+leaf:1149 turbofish 形、machine:197 未知宏
+is_x86_feature_detected!、main:213 路径形、
+material/tables:212、math:469、math/portable simd:309
+闭包数组参数、mesh:377 match `..`、output:109 match
+模式逗号、proof:935 路径形、proof/json:186、
+render:1409 type `_` 位、scenes/snow_shore_macro:158、
+scenes/sunset:689 赋值形、clouds:288 const 求值、
+sea:258 结构体表达式、shishi:966 const 求值 +
+排除面（gpu pollster/wgpu、gpu/render include_str、
+soft_tissue include_bytes/test 文件）。
 类型面残差：char→u32；元组字面量登记是启发式
 （字段值位 `x: (1, 2)` 不登记）；模式重命名 binder
 （`x: a`）映射丢失。`vec![...]` 脱糖块未回糖；

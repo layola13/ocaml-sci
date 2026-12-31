@@ -101,6 +101,21 @@ type registry = {
      the driver converts the inner source recursively and
      appends the wrapped module to [macro_items] *)
   inline_mods : (string * string * string * int) list ref;
+  (* nested [fn] items hoisted out of a function body
+     (batch 8): (renamed item source, line); the driver
+     converts each recursively (its own body may hold
+     further nested items / pattern residuals) and
+     appends the result to [macro_items].  Fn-local and
+     module [static] items are hoisted verbatim into
+     [macro_items] directly: the parser drops statics
+     silently, so they must never enter the cleaned
+     source. *)
+  hoisted_fns : (string * int) list ref;
+  (* renamed nested-fn names: a stub declaration is
+     prepended to the cleaned source so the parser
+     knows the name is a function (turbofish calls),
+     and the printer skips the stub *)
+  hoisted_fn_names : (string, string) Hashtbl.t;
   (* lines holding a tuple-pattern destructure: generated
      [__sla_destr]/[__sla_pat_bind] index expressions on
      these lines are tuple field accesses [.0]/[.1] in
@@ -171,6 +186,8 @@ let make_registry () =
     isize_cast_lines = Hashtbl.create 16;
     const_verbatim = Hashtbl.create 8;
     inline_mods = ref [];
+    hoisted_fns = ref [];
+    hoisted_fn_names = Hashtbl.create 8;
     tuple_destr_lines = Hashtbl.create 16;
     turbo_ctor_lines = Hashtbl.create 8;
     tuple_lit_lines = Hashtbl.create 16;
@@ -192,6 +209,12 @@ let variant_fields : (string * string, string list) Hashtbl.t =
   Hashtbl.create 32
 
 let current_registry : registry option ref = ref None
+
+(* batch 8B: bare [union] binder/use is renamed
+   [__r2r_union] for the parser; restore it everywhere a
+   local identifier is printed (Rattle accepts [union]) *)
+let restore_ident name =
+  if name = "__r2r_union" then "union" else name
 
 (* type names declared by the program being printed *)
 let declared_types : (string, unit) Hashtbl.t = Hashtbl.create 32
@@ -636,8 +659,8 @@ let rec expr_str ind prec (e : expr) : string =
        | Some reg ->
            (match Hashtbl.find_opt reg.const_turbo name with
             | Some text -> text
-            | None -> name)
-       | None -> name)
+            | None -> restore_ident name)
+       | None -> restore_ident name)
   | Call ("__r2r_none_str", []) -> "None::<&str>"
   | Call ("__r2r_turbo_none", []) ->
       (match !current_registry with
@@ -675,6 +698,13 @@ let rec expr_str ind prec (e : expr) : string =
        | _ ->
            wrap 0
              (expr_str ind 0 lo ^ ".." ^ expr_str ind 0 hi))
+  | Call ("__str_slice", [ target; lo ]) ->
+      (* parser slice desugar [v[lo..]] *)
+      Printf.sprintf "%s[%s..]" (expr_str ind 11 target)
+        (expr_str ind 0 lo)
+  | Call ("__str_slice", [ target; lo; hi ]) ->
+      Printf.sprintf "%s[%s..%s]" (expr_str ind 11 target)
+        (expr_str ind 0 lo) (expr_str ind 0 hi)
   | Call (name, args) ->
       (* the parser lowers bang macros to plain calls; restore
          the [!] for the known std macro surface.  Macros the
@@ -682,7 +712,8 @@ let rec expr_str ind prec (e : expr) : string =
          renamed by the pre-scan to [__r2r_<name>] placeholder
          calls and restored here verbatim. *)
       let name, bang =
-        if
+        if name = "__r2r_union" then ("union", "")
+        else if
           String.length name > 6
           && String.sub name 0 6 = "__r2r_"
         then (String.sub name 6 (String.length name - 6), "!")
@@ -763,6 +794,8 @@ let rec expr_str ind prec (e : expr) : string =
                    && String.sub name 0 11 = "__sla_destr")
                   || (String.length name > 14
                       && String.sub name 0 14 = "__sla_pat_bind")
+                  || (String.length name > 13
+                      && String.sub name 0 13 = "__sla_tassign")
               | _ -> false
             in
             if
@@ -797,8 +830,10 @@ let rec expr_str ind prec (e : expr) : string =
       let fs =
         List.map
           (fun (fname, fe) ->
-             if fe.edesc = Ident fname then fname
-             else Printf.sprintf "%s: %s" fname (expr_str ind 0 fe))
+             if fe.edesc = Ident fname then restore_ident fname
+             else
+               Printf.sprintf "%s: %s" (restore_ident fname)
+                 (expr_str ind 0 fe))
           fields
       in
       let fs =
@@ -819,10 +854,12 @@ let rec expr_str ind prec (e : expr) : string =
           (String.concat ", "
              (List.map
                 (fun (fname, fe) ->
-                   Printf.sprintf "%s: %s" fname (expr_str ind 0 fe))
+                   Printf.sprintf "%s: %s" (restore_ident fname)
+                     (expr_str ind 0 fe))
                 fields))
   | Field (target, fname) ->
-      Printf.sprintf "%s.%s" (expr_str ind 11 target) fname
+      Printf.sprintf "%s.%s" (expr_str ind 11 target)
+        (restore_ident fname)
   | Method_call (recv, mname, args) ->
       (* [select] is a parser reserved word; the pre-scan
          renames it to [__r2r_select] and we restore it.
@@ -831,7 +868,8 @@ let rec expr_str ind prec (e : expr) : string =
          [collect<vec___R2rInfer>]); demangle to
          [collect::<Vec<i32>>()] form. *)
       let mname =
-        if mname = "__r2r_select" then "select" else mname
+        if mname = "__r2r_select" then "select"
+        else restore_ident mname
       in
       let mname =
         match String.index_opt mname '<' with
@@ -850,7 +888,8 @@ let rec expr_str ind prec (e : expr) : string =
         (String.concat ", " (List.map (expr_str ind 0) args))
   | Assoc_call (tname, fname, args) ->
       let fname =
-        if fname = "__r2r_select" then "select" else fname
+        if fname = "__r2r_select" then "select"
+        else restore_ident fname
       in
       (* assoc turbofish rides in the member name as
          [make@<ty_mangle>] ([S::make::<i32>(x)], batch 6) *)
@@ -931,6 +970,26 @@ let rec expr_str ind prec (e : expr) : string =
   | Borrow a -> expr_str ind prec a
   | Deref a -> wrap 10 ("*" ^ expr_str ind 10 a)
   | Try a -> Printf.sprintf "%s?" (expr_str ind 11 a)
+  | Closure (params, body)
+    when (match params, body.edesc with
+          | [ cp ], Assoc_call (_, _, [ arg ]) ->
+              String.length cp.cpname > 13
+              && String.sub cp.cpname 0 13 = "__sla_assocfn"
+              && arg.edesc = Ident cp.cpname
+          | _ -> false) ->
+      (* parser desugar of an associated-fn path in value
+         position ([Self::scaled] passed as [fn(&Self, T)]);
+         the one-parameter wrapper has the wrong arity and
+         closure type, restore the written path *)
+      (match body.edesc with
+       | Assoc_call (tname, fname, _) ->
+           let tname =
+             match decode_assoc_qualifier tname with
+             | Some decoded -> decoded
+             | None -> tname
+           in
+           tname ^ "::" ^ restore_ident fname
+       | _ -> assert false)
   | Closure (params, body) ->
       let ps =
         String.concat ", "
@@ -938,9 +997,10 @@ let rec expr_str ind prec (e : expr) : string =
              (fun (cp : closure_param) ->
                 match cp.cpty with
                 | Some t ->
-                    Printf.sprintf "%s: %s" cp.cpname
+                    Printf.sprintf "%s: %s"
+                      (restore_ident cp.cpname)
                       (ty_str e.espan t)
-                | None -> cp.cpname)
+                | None -> restore_ident cp.cpname)
              params)
       in
       let ret =
@@ -1024,10 +1084,17 @@ and pattern_str (p : pattern) : string =
   match p.pdesc with
   | PWildcard -> "_"
   | PNone -> "None"
-  | PSome names -> Printf.sprintf "Some(%s)" (String.concat ", " names)
-  | POk names -> Printf.sprintf "Ok(%s)" (String.concat ", " names)
-  | PErr names -> Printf.sprintf "Err(%s)" (String.concat ", " names)
+  | PSome names ->
+      Printf.sprintf "Some(%s)"
+        (String.concat ", " (List.map restore_ident names))
+  | POk names ->
+      Printf.sprintf "Ok(%s)"
+        (String.concat ", " (List.map restore_ident names))
+  | PErr names ->
+      Printf.sprintf "Err(%s)"
+        (String.concat ", " (List.map restore_ident names))
   | PEnum (ename, vname, names) ->
+      let names = List.map restore_ident names in
       if names = [] then ename ^ "::" ^ vname
       else if
         match Hashtbl.find_opt variant_struct (ename, vname) with
@@ -1070,7 +1137,8 @@ and pattern_str (p : pattern) : string =
   | PGenericEnum (ename, targs, vname, names) ->
       Printf.sprintf "%s::<%s>::%s(%s)" ename
         (String.concat ", " (List.map (ty_str p.pspan) targs))
-        vname (String.concat ", " names)
+        vname
+        (String.concat ", " (List.map restore_ident names))
 
 and let_ty_str (s : stmt) name ty =
   match !current_registry with
@@ -1090,13 +1158,26 @@ and stmt_str ind (s : stmt) : string =
   let pad = indent_str ind in
   match s.sdesc with
   | Let (name, ty, init) ->
-      (* AST Let = Rust [let mut] under rattle_compat *)
-      pad ^ "let mut " ^ name ^ let_ty_str s name ty
-      ^ " = " ^ expr_str ind 0 init ^ ";"
+      (* AST Let = Rust [let mut] under rattle_compat;
+         [__sla_uninit()] is the parser's uninitialized-let
+         desugar: print the bare declaration (Rattle
+         accepts it, assignment follows before any read) *)
+      if init.edesc = Call ("__sla_uninit", []) then
+        pad ^ "let mut " ^ restore_ident name
+        ^ let_ty_str s name ty ^ ";"
+      else
+        pad ^ "let mut " ^ restore_ident name
+        ^ let_ty_str s name ty
+        ^ " = " ^ expr_str ind 0 init ^ ";"
   | Let_const (name, ty, init) ->
       (* AST Let_const = Rust immutable [let] *)
-      pad ^ "let " ^ name ^ let_ty_str s name ty
-      ^ " = " ^ expr_str ind 0 init ^ ";"
+      if init.edesc = Call ("__sla_uninit", []) then
+        pad ^ "let " ^ restore_ident name
+        ^ let_ty_str s name ty ^ ";"
+      else
+        pad ^ "let " ^ restore_ident name
+        ^ let_ty_str s name ty
+        ^ " = " ^ expr_str ind 0 init ^ ";"
   | Place_assign (place, None, value) ->
       pad ^ expr_str ind 0 place ^ " = " ^ expr_str ind 0 value ^ ";"
   | Place_assign (place, Some op, value) ->
@@ -1117,7 +1198,7 @@ and stmt_str ind (s : stmt) : string =
   | For (var, start, stop, body) ->
       (* AST For is the exclusive range form; the parser
          desugars other iterables before this node *)
-      pad ^ "for " ^ var ^ " in " ^ expr_str ind 0 start ^ ".."
+      pad ^ "for " ^ restore_ident var ^ " in " ^ expr_str ind 0 start ^ ".."
       ^ expr_str ind 0 stop ^ " " ^ block_str ind body
   | Break -> pad ^ "break;"
   | Continue -> pad ^ "continue;"
@@ -1209,7 +1290,7 @@ let func_str_gen ind reg (f : func_decl) (self : self_kind)
              (if Hashtbl.mem reg.fn_mut_params (f.fspan.line, p.pname)
               then "mut "
               else "")
-             p.pname
+             (restore_ident p.pname)
              (match
                 Hashtbl.find_opt reg.fn_param_types
                   (f.fspan.line, p.pname)
@@ -1268,12 +1349,16 @@ let is_derive_marker (i : impl_decl) =
 
 let decl_str reg (d : decl) : string option =
   match d with
-  | Func f -> Some (func_str 0 reg f No_self)
+  | Func f ->
+      if Hashtbl.mem reg.hoisted_fn_names f.fname then None
+      else Some (func_str 0 reg f No_self)
   | Struct s
     when (String.length s.sname > 14
           && String.sub s.sname 0 14 = "__R2rImplTrait")
          || (String.length s.sname > 10
              && String.sub s.sname 0 10 = "__R2rConst")
+         || (String.length s.sname > 11
+             && String.sub s.sname 0 11 = "__R2rFnType")
          || List.mem s.sname
               [ "__R2rUsize"; "__R2rIsize"; "__R2rInfer" ] ->
       (* pre-scan placeholder declaration for an impl-Trait
@@ -1339,7 +1424,8 @@ let decl_str reg (d : decl) : string option =
                    (match Hashtbl.find_opt pub_fields fname with
                     | Some vis -> vis ^ " "
                     | None -> "")
-                   fname (ty_str s.sspan fty))
+                   (restore_ident fname)
+                   (ty_str s.sspan fty))
               s.sfields
           in
           Some
@@ -1365,7 +1451,8 @@ let decl_str reg (d : decl) : string option =
               (String.concat ", "
                  (List.map
                     (fun (fname, fty) ->
-                       Printf.sprintf "%s: %s" fname
+                       Printf.sprintf "%s: %s"
+                         (restore_ident fname)
                          (ty_str v.vspan fty))
                     v.vfields))
               disc

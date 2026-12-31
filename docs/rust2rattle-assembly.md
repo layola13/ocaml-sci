@@ -1,0 +1,172 @@
+# symplect3d 整程序组装方案（2026-12-31，批8B 收仓）
+
+基线：rust2rattle 分支批8（8A 嵌套 fn/static 提升、const
+块、match 模式残余 + 8B fn 指针类型/字符串续行/未初始化
+元组 let/裸 `union`）；语料 symplect3d `src/` 70 个 `.rs`
+（59,426 行）；rattle = Abreto 预编译，std = 预编译 7 crate
+`.rti` 集；一律 `--unproved`，禁止证明，无 rustc。
+组装试验（最小组装 + 多 crate 形）仓外完成，结论收仓于此；
+垫片 `lib/rust2rattle/shims/{glam,rayon,png,crc32fast}.rt`。
+
+**口径待裁（未定，不预设）**：png 垫片 IDAT 为 stored
+（未压缩）DEFLATE——合法 PNG、像素/解码等价，**与 png
+crate 产物不字节等价**（png crate 默认压缩 + 自适应过滤）。
+验收若要求 PNG 字节 1:1，需真 DEFLATE 复刻 flate2/miniz
+默认档（大件）；像素等价 vs 字节等价待用户/主代理裁定。
+同类待裁：rayon 串行垫片 `worker_threads=1` 如实上报，
+info 输出与原版多线程机不同，比对口径待定；glam 比特
+等价审计未做（`shims/GLAM-CENSUS.md`）。
+
+## 1. 模块树盘点
+
+Cargo：单 package `symplect3d 0.5.0`，edition 2021，
+**无 default feature**；`wgpu`（pollster+wgpu）、
+`adult-motion` 默认关——转换 cfg 口径已按此求值。
+依赖：crc32fast 1、glam 0.30（default-features=false+std）、
+png 0.17、rayon 1.12。
+
+lib（src/lib.rs）：`pub use glam;` + 45 个 pub mod +
+3 个私有 mod（device/output/yarn）；gpu/soft_tissue cfg 关；
+doctest/test mod 剥离。子模块：math::portable、
+material::{bsdf,tables}、cloth::{contact,layered}、
+audio::asmr、qa::parity、
+scenes::{mod,snow_shore_macro,sunset_pole_clouds{,clouds}}。
+scenes 无 scenes.rs、根是 scenes/mod.rs。
+
+bin（src/main.rs）：`fn main() -> ExitCode`，自有 mod
+device/machine/output/proof——**device/output 与 lib
+私有 mod 同文件双编译**（Rust 形），machine/proof 仅 bin，
+且反向 `use crate::{...}` 依赖 main.rs 根项；bin 以
+`use symplect3d::{audio,backend,motion,qa,render,scenes}`
+消费 lib 公开面。命令面：info [--json] / list-scenes /
+render / verify / audio / benchmark / autotune / parity /
+--help / --version。
+
+## 2. 组装方案：多 crate .rti（推荐）vs 单 crate pub mod 树
+
+### 推荐：镜像 Cargo 的多 crate
+
+```text
+glam.rt ─┐
+rayon.rt ┤ 各自 interface/codegen-interface/bodies/export/object
+png.rt   ┤ → .rti/.rtc/.rtb/.rtg/.rts 五件套（同 std 预编译形）
+crc32fast.rt ┘
+lib 根（转换 lib.rs）→ symplect3d crate 五件套
+bin 根（转换 main.rs + mod device/machine/output/proof）→ build
+```
+
+理由（组装试验实测）：
+- 转换产物裸路径 `glam::/rayon::/png::/crc32fast::` 与
+  `use glam::Vec3;` 在子模块内**只对 extern crate 解析**；
+  单 crate 根 `pub mod glam;` 时子模块
+  `rayon::current_num_threads()` 报
+  `nothing named rayon is in scope`（rattle 无 Rust 2018
+  extern prelude 对本地 mod 的等价物）。
+- lib.rs `pub use glam;` 在单 crate 与 `pub mod glam;`
+  冲突（`the name glam is already taken`）；多 crate 下
+  原样成立。
+- bin/lib 双编译 device/output、bin 私有 mod 反向依赖
+  main 根项——多 crate 与 Rust 形 1:1，零改写；单 crate
+  需提升 machine/proof、剥 main 的 mod 声明、处理同名
+  与可见性。
+- 跨 crate `Box<dyn Scene + Drop>` 工厂 + 泛型
+  `par_rows<T,F: Fn+Drop>` 实测通，转换器的 +Drop
+  纪律正好满足。
+- 垫片 .rti 可缓存，lib 改动不重编垫片；代价是每 crate
+  5 步流水线（glam 五件套实测秒级）。
+
+单 crate 仍可作回退：根注入 4 个 shim mod + 转换器把
+外部路径改写 `crate::glam::` 等 + 删 `pub use glam;` +
+bin 提升。最小组装试验即此形并已跑通（§4），但改写面
+随文件数增长，不推荐为终形。
+
+### rattle build 命令形（实测）
+
+垫片/lib crate 五步（依赖的 --interface/
+--codegen-interface 逐个传，export 的 .rtg 逐个传）：
+
+```bash
+rattle interface         --crate-name glam --library-crates core,os,global,access,alloc,heap,std,glam \
+  --interface $P/core.rti ... --interface $P/std.rti \
+  --codegen-interface $P/core.rtc ... --output glam.rti glam.rt
+rattle codegen-interface ... --output glam.rtc glam.rt
+rattle bodies            ... --output glam.rtb glam.rt
+rattle export  --crate-name glam --output glam.rtg glam.rtb
+rattle object  --crate-name glam --output glam.rts glam.rtb $P/*.rtg
+```
+
+终局 build（bin crate，--unproved + 预编译 std +
+垫片/lib .rti）：
+
+```bash
+rattle build --crate-name symplect3d --output symplect3d.bin --unproved \
+  --library-crates core,os,global,access,alloc,heap,std,glam,rayon,png,crc32fast,symplect3d \
+  core="$P/core.rti" os="$P/os.rti,core" global="$P/global.rti,core" \
+  access="$P/access.rti,core,os" alloc="$P/alloc.rti,core,global" \
+  heap="$P/heap.rti,core,access,os" \
+  std="$P/std.rti,core,access,alloc,global,heap,os" \
+  glam="glam.rti,core,std" rayon="rayon.rti,core,std" \
+  png="png.rti,core,std" crc32fast="crc32fast.rti,core,std" \
+  symplect3d="symplect3d.rti,core,std,glam,rayon,png,crc32fast" \
+  "symplect3d=main.rt,core,std,symplect3d,rayon"
+```
+
+（bin 与 lib 同名 crate：rattle --crate-name 是否容忍与
+library crate 同名未测，施工时 bin 改名 symplect3d-bin
+或实测同名。）
+
+## 3. 转换现状（批8 全量复测）
+
+70 文件逐个转换：**42 OK / 28 FAIL**（顶层 34/51；
+批7 基线 36/70、30/51；8A 后 38/70；8B 新增
+audio/asmr、material/bsdf、fluid、post）。每文件首墙
+清单见 `lib/rust2rattle/README.md` 已知差距。
+
+## 4. 最小组装验证（组装试验，仓外）
+
+单 crate 形：根注入 glam/rayon/png/crc32fast 四垫片 mod
++ 转换 backend/device 原样入树 + 手写 cli bin 桩
+（main.rs 未转换，桩镜像 info/list-scenes/--version 形）。
+**rattle build --unproved 通，产物 149,320B，运行
+exit 0**：info 输出 Backend/Worker threads=1（rayon
+串行垫片经转换 backend 真调用）/CUDA/Deterministic/
+场景名；list-scenes 两名；selftest：crc32fast 校验值、
+png 编码 75B 经 python zlib 独立解码 + 逐 chunk CRC
+通过、glam length、rayon threads、device 谓词。
+
+多 crate 形：glam.rt 独立五件套 .rti，app crate
+`pub use glam;` + 子模块内裸 `glam::Vec3::new` +
+`use glam::Vec3;` 编译运行通；dynlib crate
+`Box<dyn Scene + Drop>` + 泛型 par_rows 跨 crate
+编译运行通。
+
+入树时暴露的转换产物编译缺口（转换 OK ≠ rattle 能编）：
+1. backend：`use std::sync::PoisonError` rattle std 无此
+   重导出；`queue.lock().unwrap_or_else(PoisonError::into_inner)`
+   ——rattle Mutex::lock 直接返 guard 无 poison Result。
+2. backend：`name: &'static str` 字段擦除为 String 而
+   字面量未补 .to_string()。
+3. backend：`(first..).zip(run)` for 脱糖坏（RangeFrom
+   无 len/索引）；`Ok::<_,Infallible>(())` 印成 `Ok(0)`
+   （unit 擦除）；min_by_key 闭包解构残留 `.1;` 语句。
+4. device/hdr：字节串字面量 `b"..."` 印成 &str
+   （`ChunkType(*b"cICP")` → `ChunkType(*"cICP")`，
+   与垫片 `ChunkType(pub [u8; 4])` 不合）。
+5. 单 crate 特有：`pub use glam;` 冲突、子模块裸
+   `rayon::` 不解析（多 crate 形均消失）。
+
+## 5. 冲验收剩余差距
+
+转换器：28 文件首墙（类见 README 已知差距），含
+main.rs:213 路径形、machine 未知宏、output/mesh/render
+match 模式残余、bvh 元组模式中段 `..`、proof:935
+路径形等。转换产物编译面：§4 五项 + 未知 crate 单元
+变体印 `Rgb()`（垫片已适配）、`Vec4::select` 函数指针
+形等（GLAM-CENSUS 残墙）。
+垫片：png 字节等价口径待裁（文首）；glam 比特审计
+未做；rayon 串行性能口径待裁。
+组装：bin/lib 同名 crate 未测；lib 五件套在真实 45 mod
+树上的 interface 成本/内存未测（全树 build 峰值未知）；
+info --json 依赖 machine.rs 转换；list-scenes 描述依赖
+scenes 两文件 + render Scene trait 转换；全命令面依赖
+main.rs 转换。

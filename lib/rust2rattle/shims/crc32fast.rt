@@ -1,0 +1,21 @@
+// crc32fast shim (rust2rattle batch 8B, 2026-12-31).
+// Corpus surface (symplect3d src/): only `crc32fast::hash(&[u8]) -> u32`
+// (qa.rs x2, beauty/clay rgb buffers).  Hand-written IEEE CRC-32
+// (poly 0xEDB88320, reflected, init/xorout 0xFFFFFFFF) -- bit-identical
+// to crc32fast::hash by construction (same polynomial/parameters).
+// Use: multi-crate .rti (recommended, docs/rust2rattle-assembly.md)
+// or `pub mod crc32fast;` in crate root, file as crc32fast.rt.
+
+pub fn hash(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in data.iter() {
+        crc ^= byte as u32;
+        let mut i = 0;
+        while i < 8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            i += 1;
+        }
+    }
+    crc ^ 0xFFFF_FFFF
+}
