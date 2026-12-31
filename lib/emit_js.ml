@@ -12187,17 +12187,31 @@ function __mp_escape_quoted(v) {
   }
   return out;
 }
+function __mp_slot_ok(ptr) {
+  return $t(ptr) !== 0 && __io_dest_ok(ptr, 8);
+}
+function __mp_str_ok(ptr, len) {
+  len = $t(len);
+  return len >= 0 && (len === 0 || __io_dest_ok(ptr, len));
+}
 function __mp_write_out(value, out, cap, lenPtr) {
+  if (!__mp_slot_ok(lenPtr) || $t(cap) < 0) return 1;
+  if ($t(cap) >= value.length && value.length > 0 &&
+      ($t(out) === 0 || !__io_dest_ok(out, value.length)))
+    return 1;
   $w(lenPtr, "u64", value.length);
   if ($t(cap) < value.length) return 9;
-  if (value.length > 0 && $t(out) !== 0)
+  if (value.length > 0)
     __mem.set(__ck_bytes(value), $t(out));
   return 0;
 }
 function __mp_parse(bodyPtr, bodyLen, ctPtr, ctLen, out) {
+  if (!__mp_slot_ok(out)) return 1;
+  $w(out, "u64", 0);
+  if (!__mp_str_ok(bodyPtr, bodyLen) ||
+      !__mp_str_ok(ctPtr, ctLen)) return 1;
   const body = __ck_str(bodyPtr, bodyLen);
   const ct = __ck_str(ctPtr, ctLen);
-  $w(out, "u64", 0);
   const boundary = __mp_extract_boundary(ct);
   if (boundary === null || boundary.length === 0 || boundary.length > 200)
     return 1;
@@ -12216,6 +12230,7 @@ function __mp_part(h, idx) {
   return parts[idx];
 }
 function __mp_part_field(kind, h, idx, out, cap, lenPtr) {
+  if (!__mp_slot_ok(lenPtr)) return 1;
   const p = __mp_part(h, idx);
   if (p === null) return 3;
   if (kind === 0) return __mp_write_out(p.name, out, cap, lenPtr);
@@ -12224,6 +12239,8 @@ function __mp_part_field(kind, h, idx, out, cap, lenPtr) {
   return __mp_write_out(v, out, cap, lenPtr);
 }
 function __mp_part_header(h, idx, namePtr, nameLen, out, cap, lenPtr) {
+  if (!__mp_slot_ok(lenPtr) || !__mp_str_ok(namePtr, nameLen))
+    return 1;
   const p = __mp_part(h, idx);
   if (p === null) return 3;
   const v = __mp_header_value(p.headers, __ck_str(namePtr, nameLen));
@@ -12231,6 +12248,7 @@ function __mp_part_header(h, idx, namePtr, nameLen, out, cap, lenPtr) {
   return __mp_write_out(v, out, cap, lenPtr);
 }
 function __mp_part_body(h, idx, outPtr, outLen) {
+  if (!__mp_slot_ok(outPtr) || !__mp_slot_ok(outLen)) return 1;
   const p = __mp_part(h, idx);
   if (p === null) return 3;
   $w(outPtr, "u64", $i(__ck_bytes(p.body)));
@@ -12238,6 +12256,7 @@ function __mp_part_body(h, idx, outPtr, outLen) {
   return 0;
 }
 function __mp_builder_new(out) {
+  if (!__mp_slot_ok(out)) return 1;
   const pid = (typeof process !== "undefined" && process.pid)
     ? process.pid : 0;
   const boundary = "----sa-std-multipart-" + pid + "-" +
@@ -12251,6 +12270,8 @@ function __mp_builder_add_field(h, namePtr, nameLen, valPtr, valLen) {
   const b = __mp_builders.get($t(h));
   if (!b) return 2;
   if (b.finished) return 1;
+  if (!__mp_str_ok(namePtr, nameLen) ||
+      !__mp_str_ok(valPtr, valLen)) return 1;
   b.body += "--" + b.boundary +
     "\r\nContent-Disposition: form-data; name=\"" +
     __mp_escape_quoted(__ck_str(namePtr, nameLen)) + "\"\r\n\r\n" +
@@ -12262,6 +12283,10 @@ function __mp_builder_add_file(h, namePtr, nameLen, filePtr, fileLen,
   const b = __mp_builders.get($t(h));
   if (!b) return 2;
   if (b.finished) return 1;
+  if (!__mp_str_ok(namePtr, nameLen) ||
+      !__mp_str_ok(filePtr, fileLen) ||
+      !__mp_str_ok(ctPtr, ctLen) ||
+      !__mp_str_ok(dataPtr, dataLen)) return 1;
   b.body += "--" + b.boundary +
     "\r\nContent-Disposition: form-data; name=\"" +
     __mp_escape_quoted(__ck_str(namePtr, nameLen)) + "\"; filename=\"" +
@@ -12271,6 +12296,7 @@ function __mp_builder_add_file(h, namePtr, nameLen, filePtr, fileLen,
   return 0;
 }
 function __mp_builder_boundary(kind, h, out, cap, lenPtr) {
+  if (!__mp_slot_ok(lenPtr)) return 1;
   const b = __mp_builders.get($t(h));
   if (!b) return 2;
   const v = kind === 0 ? b.boundary
@@ -12278,6 +12304,7 @@ function __mp_builder_boundary(kind, h, out, cap, lenPtr) {
   return __mp_write_out(v, out, cap, lenPtr);
 }
 function __mp_builder_finish(h, out) {
+  if (!__mp_slot_ok(out)) return 1;
   $w(out, "u64", 0);
   const b = __mp_builders.get($t(h));
   if (!b) return 2;
