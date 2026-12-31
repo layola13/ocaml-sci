@@ -31096,7 +31096,12 @@ function __ts_tree_edit(h, a, b, c, d, e, f, g, i, j) {
    readable, zero events 1 at timeout 0 and 3 above,
    close_v2 reason length before code validation with a
    negative reason length sending the bare code, free
-   closing the socket (2/5 unknown).  None of the
+   closing the socket (2/5 unknown).  OOB out slots
+   (validated by slot width) and OOB positive-length
+   inputs answer the family error (v1 2, v2 5, peer 5,
+   send_file 5/6) before any write, registration, dial
+   or consume instead of throwing uncaught RangeError
+   or partial-writing.  None of the
    family touches sa_std_last_error; sockets live in
    the net supervisor, without python3 start/accept
    fail where the interpreter would succeed. */
@@ -31120,19 +31125,21 @@ function __hsrv_reason(status) {
 }
 function __hsrv_new(out, v2) {
   out = $t(out);
-  if (v2 && out === 0) return 5;
+  if (!__http_slot_ok(out)) return v2 ? 5 : 2;
   const h = __next_handle++;
   __hsrv_servers.set(h, { id: null, maxBody: 2097152, stopped: false });
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
   $w(out, "u64", h);
   return 0;
 }
 function __hsrv_start(h, hostPtr, hostLen, port, v2) {
   hostPtr = $t(hostPtr);
   hostLen = $t(hostLen);
+  if (v2 && (hostLen === 0 || hostPtr === 0)) return 5;
+  if (hostLen > 0 && (hostPtr === 0
+      || !__io_dest_ok(hostPtr, hostLen)))
+    return v2 ? 5 : 2;
   const hostBytes = hostLen <= 0 ? new Uint8Array(0)
     : __http_bytes(hostPtr, hostLen);
-  if (v2 && (hostLen === 0 || hostPtr === 0)) return 5;
   const srv = __hsrv_servers.get($t(h));
   if (!srv) return v2 ? 5 : 2;
   const host = __http_latin1(hostBytes);
@@ -31221,7 +31228,7 @@ function __hsrv_accept(h, timeoutMs, out, mode) {
   const v2 = mode !== 0;
   out = $t(out);
   timeoutMs = $t(timeoutMs);
-  if (v2 && out === 0) return 5;
+  if (!__http_slot_ok(out)) return v2 ? 5 : 2;
   if (mode === 2 && timeoutMs === 0) return 5;
   if (v2) $w(out, "u64", 0);
   const srv = __hsrv_servers.get($t(h));
@@ -31238,11 +31245,9 @@ function __hsrv_accept(h, timeoutMs, out, mode) {
   }
   try {
     const rh = __hsrv_accept_conn(srv);
-    if (out === 0) throw new Error("sa-js: store to non-pointer");
     $w(out, "u64", rh);
     return 0;
   } catch (e) {
-    if (e && /store to non-pointer/.test(e.message)) throw e;
     return v2 ? 6 : 2;
   }
 }
@@ -31252,8 +31257,8 @@ function __hsrv_req_slice(h, outPtr, outLen, pick) {
   const bytes = pick(r);
   outPtr = $t(outPtr);
   outLen = $t(outLen);
-  if (outPtr === 0 || outLen === 0)
-    throw new Error("sa-js: store to non-pointer");
+  if (!__http_slot_ok(outPtr) || !__http_slot_ok(outLen))
+    return 2;
   $w(outPtr, "ptr", $i(bytes));
   $w(outLen, "u64", bytes.length);
   return 0;
@@ -31261,7 +31266,8 @@ function __hsrv_req_slice(h, outPtr, outLen, pick) {
 function __hsrv_req_target(h, outPtr, outLen, query) {
   outPtr = $t(outPtr);
   outLen = $t(outLen);
-  if (outPtr === 0 || outLen === 0) return 5;
+  if (!__http_slot_ok(outPtr) || !__http_slot_ok(outLen))
+    return 5;
   $w(outPtr, "u64", 0);
   $w(outLen, "u64", 0);
   const r = __hsrv_reqs.get($t(h));
@@ -31277,6 +31283,10 @@ function __hsrv_req_target(h, outPtr, outLen, query) {
   return 0;
 }
 function __hsrv_req_header(h, kPtr, kLen, outPtr, outLen) {
+  kLen = $t(kLen);
+  if (kLen > 0 && ($t(kPtr) === 0
+      || !__io_dest_ok(kPtr, kLen)))
+    return 2;
   const key = __http_latin1(__http_bytes(kPtr, kLen));
   const r = __hsrv_reqs.get($t(h));
   if (!r) return 2;
@@ -31284,8 +31294,8 @@ function __hsrv_req_header(h, kPtr, kLen, outPtr, outLen) {
   if (v === null) return 2;
   outPtr = $t(outPtr);
   outLen = $t(outLen);
-  if (outPtr === 0 || outLen === 0)
-    throw new Error("sa-js: store to non-pointer");
+  if (!__http_slot_ok(outPtr) || !__http_slot_ok(outLen))
+    return 2;
   const bytes = __http_latin1_bytes(v);
   $w(outPtr, "ptr", $i(bytes));
   $w(outLen, "u64", bytes.length);
@@ -31302,7 +31312,8 @@ function __hsrv_req_free(h, v2) {
 function __hsrv_resp_new(reqH, status, out, chunked, v2) {
   status = $t(status);
   out = $t(out);
-  if (v2 && (status < 100 || status > 599 || out === 0)) return 5;
+  if (v2 && (status < 100 || status > 599)) return 5;
+  if (!__http_slot_ok(out)) return v2 ? 5 : 2;
   if (v2) $w(out, "u64", 0);
   const r = __hsrv_reqs.get($t(reqH));
   if (!r) return v2 ? 5 : 2;
@@ -31311,7 +31322,6 @@ function __hsrv_resp_new(reqH, status, out, chunked, v2) {
     id: r.id, status: status, chunked: chunked, sent: false,
     buf: new Uint8Array(0), ended: false, ct: null, headers: []
   });
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
   $w(out, "u64", rh);
   return 0;
 }
@@ -31324,6 +31334,9 @@ function __hsrv_resp_add_header(h, nPtr, nLen, vPtr, vLen) {
   const r = __hsrv_resps.get($t(h));
   if (!r) return 5;
   if (r.sent || r.ended) return 2;
+  if ((nLen > 0 && !__io_dest_ok(nPtr, nLen))
+      || (vLen > 0 && !__io_dest_ok(vPtr, vLen)))
+    return 5;
   const hn = __http_latin1(__http_bytes(nPtr, nLen));
   const hv = vLen > 0 ? __http_latin1(__http_bytes(vPtr, vLen)) : "";
   const tokenOk = hn.length > 0
@@ -31371,6 +31384,9 @@ function __hsrv_resp_send_head(h, clen) {
 function __hsrv_resp_set_ct(h, ptr, len) {
   const r = __hsrv_resps.get($t(h));
   if (!r) return 2;
+  len = $t(len);
+  if (len > 0 && ($t(ptr) === 0 || !__io_dest_ok(ptr, len)))
+    return 2;
   r.ct = __http_latin1(__http_bytes(ptr, len));
   return 0;
 }
@@ -31381,6 +31397,8 @@ function __hsrv_resp_stream_write(h, ptr, len, v2) {
   const r = __hsrv_resps.get($t(h));
   if (!r) return v2 ? 5 : 2;
   if (r.ended) return 2;
+  if (len > 0 && ($t(ptr) === 0 || !__io_dest_ok(ptr, len)))
+    return v2 ? 5 : 2;
   if (len > 0) {
     const data = __http_bytes(ptr, len);
     const grown = new Uint8Array(r.buf.length + data.length);
@@ -31448,7 +31466,8 @@ function __hsrv_resp_send(h, ptr, len, v2) {
   if (!r) return v2 ? 5 : 2;
   if (r.ended) return 2;
   len = $t(len);
-  if (len > 0 && $t(ptr) === 0) return 2;
+  if (len > 0 && ($t(ptr) === 0 || !__io_dest_ok(ptr, len)))
+    return 2;
   const body = len > 0 ? __http_bytes(ptr, len) : new Uint8Array(0);
   const head = __hsrv_head(r,
     "Content-Length: " + body.length + "\r\n");
@@ -31516,7 +31535,9 @@ function __hsrv_req_peer_addr(h, buf, cap, outLen, outPort) {
   outLen = $t(outLen);
   outPort = $t(outPort);
   cap = $t(cap);
-  if (outLen === 0 || outPort === 0) return 5;
+  if (!__http_slot_ok(outLen)
+      || outPort === 0 || !__io_dest_ok(outPort, 4))
+    return 5;
   $w(outLen, "u64", 0);
   $w(outPort, "u32", 0);
   if (cap > 0 && $t(buf) === 0) return 5;
@@ -31528,18 +31549,18 @@ function __hsrv_req_peer_addr(h, buf, cap, outLen, outPort) {
   const text = __http_latin1(
     Buffer.from(parts[2] || "", "base64"));
   const bytes = __http_latin1_bytes(text);
+  if (cap >= bytes.length && bytes.length > 0
+      && !__io_dest_ok(buf, bytes.length))
+    return 6;
   $w(outPort, "u32", parseInt(parts[3], 10) || 0);
   $w(outLen, "u64", bytes.length);
   if (cap < bytes.length) return 4;
-  if (bytes.length > 0) {
-    try { __mem.set(bytes, $t(buf)); }
-    catch (e) { return 6; }
-  }
+  if (bytes.length > 0) __mem.set(bytes, $t(buf));
   return 0;
 }
 function __hsrv_resp_send_file(h, fileFd, offset, count, outSent) {
   outSent = $t(outSent);
-  if (outSent === 0) return 5;
+  if (!__http_slot_ok(outSent)) return 5;
   $w(outSent, "u64", 0);
   fileFd = $t(fileFd);
   offset = $t(offset);
@@ -31550,7 +31571,7 @@ function __hsrv_resp_send_file(h, fileFd, offset, count, outSent) {
   if (r.ended || r.sent) return 2;
   const fs = __node_fs();
   if (!fs) return 6;
-  if (offset < 0) return 6;
+  if (offset < 0 || count < 0) return 6;
   try { fs.fstatSync(fileFd); } catch (e) { return 6; }
   if (__net_synth.has(fileFd)) return 6;
   const head = __hsrv_head(r, "Content-Length: " + count + "\r\n");
@@ -31601,7 +31622,7 @@ function __hsrv_ws_key_ok(key) {
 function __hsrv_ws_upgrade(reqH, out, v2) {
   out = $t(out);
   const fail = v2 ? 5 : 2;
-  if (out === 0) return fail;
+  if (!__http_slot_ok(out)) return fail;
   if (v2) $w(out, "u64", 0);
   const r = __hsrv_reqs.get($t(reqH));
   if (!r) return fail;
@@ -31667,7 +31688,9 @@ function __hsrv_ws_read(h, maxLen, outOp, outPtr, outLen, v2) {
   outOp = $t(outOp);
   outPtr = $t(outPtr);
   outLen = $t(outLen);
-  if (outOp === 0 || outPtr === 0 || outLen === 0)
+  if (outOp === 0 || !__io_dest_ok(outOp, 1)
+      || !__http_slot_ok(outPtr)
+      || !__http_slot_ok(outLen))
     return v2 ? 5 : 2;
   if (v2) {
     $w(outOp, "u8", 0);
@@ -31775,7 +31798,7 @@ function __hsrv_ws_write(h, opcode, dataPtr, dataLen, out, v2) {
   dataLen = $t(dataLen);
   if (v2) {
     out = $t(out);
-    if (out === 0) return 5;
+    if (!__http_slot_ok(out)) return 5;
     $w(out, "u64", 0);
     if (dataLen > 16 * 1024 * 1024) return 4;
   }
@@ -31785,6 +31808,8 @@ function __hsrv_ws_write(h, opcode, dataPtr, dataLen, out, v2) {
   if (!entry) return v2 ? 5 : 2;
   if (entry.closed) return 2;
   if (dataLen < 0) return v2 ? 6 : 2;
+  if (dataLen > 0 && !__io_dest_ok(dataPtr, dataLen))
+    return v2 ? 5 : 2;
   const payload = dataLen === 0
     ? new Uint8Array(0) : __http_bytes(dataPtr, dataLen);
   if (!__hsrv_ws_send_frame(entry, $t(opcode) & 0x0F,
@@ -31795,7 +31820,7 @@ function __hsrv_ws_write(h, opcode, dataPtr, dataLen, out, v2) {
 }
 function __hsrv_ws_poll_v2(h, interests, timeoutMs, out) {
   out = $t(out);
-  if (out === 0) return 5;
+  if (out === 0 || !__io_dest_ok(out, 4)) return 5;
   $w(out, "u32", 0);
   const entry = __hsrv_ws.get($t(h));
   if (!entry) return 5;
@@ -31838,6 +31863,8 @@ function __hsrv_ws_close_v2(h, code, reasonPtr, reasonLen) {
                   && code !== 1005 && code !== 1006)
     || (code >= 3000 && code <= 4999);
   if (!codeOk) return 5;
+  if (reasonLen > 0 && !__io_dest_ok(reasonPtr, reasonLen))
+    return 5;
   const reason = reasonLen <= 0
     ? new Uint8Array(0) : __http_bytes(reasonPtr, reasonLen);
   const payload = new Uint8Array(2 + reason.length);
