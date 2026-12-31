@@ -7,6 +7,21 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "string_temp_trait_compat": (42, None),
+    "string_temp_ref_impl_compat": (42, None),
+    "string_temp_native": (42, None),
+    "string_temp_literal_return": (42, None),
+    "string_temp_function_compat": (42, None),
+    "string_temp_branch_compat": (42, None),
+    "string_temp_alias_compat": (42, None),
+    "string_temp_once_compat": (42, None),
+    "string_temp_pressure_compat": (42, None),
+    "string_temp_mut_compat": (42, None),
+    "string_temp_native_gate": (None, 'ref argument must be a place'),
+    "string_temp_move_reject": (None, 'UseAfterMove'),
+    "string_temp_escape_reject": (None, 'BorrowEscape'),
+    "string_temp_local_escape_reject": (None, 'BorrowEscape'),
+    "string_temp_store_escape_reject": (None, 'BorrowEscape'),
     "array_place_nested": (42, None),
     "array_place_simd": (42, None),
     "array_place_borrow": (42, None),

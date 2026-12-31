@@ -1,0 +1,8 @@
+@rattle_compat;
+fn take(s: String) -> i32 { s.len() as i32 }
+fn read(s: &String) -> i32 { s.len() as i32 }
+fn main() -> i32 {
+    let s = format!("{}", "value");
+    let n = take(s);
+    n + read(&s)
+}

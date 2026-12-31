@@ -1,0 +1,8 @@
+@rattle_compat;
+fn make() -> String { format!("{}", "value") }
+fn bad() -> Vec<&String> {
+    let mut xs: Vec<&String> = Vec::new();
+    xs.push(&make());
+    xs
+}
+fn main() -> i32 { bad().len() as i32 }

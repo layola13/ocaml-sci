@@ -104,6 +104,11 @@ jobs:
           string_pair_borrow_conflict string_pair_borrow_conflict_compat
           string_pair_rebind string_pair_rebind_compat string_pair_move_reject string_pair_move_reject_compat
           string_pair_parameter_scope string_pair_parameter_scope_compat
+          string_temp_trait_compat string_temp_function_compat string_temp_branch_compat
+          string_temp_alias_compat string_temp_once_compat string_temp_pressure_compat
+          string_temp_mut_compat string_temp_native_gate string_temp_move_reject string_temp_escape_reject
+          string_temp_ref_impl_compat string_temp_native string_temp_literal_return
+          string_temp_local_escape_reject string_temp_store_escape_reject
           process_exit_status_compat process_exit_alias_compat process_exit_zero_compat
           process_exit_negative_compat process_exit_wide_compat process_exit_flow_compat
           process_exit_drop_compat process_exit_native_gate

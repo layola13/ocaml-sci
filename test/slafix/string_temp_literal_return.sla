@@ -1,0 +1,2 @@
+fn empty() -> &[u8] { &[] }
+fn main() -> i32 { if empty().len() == 0 { 42 } else { 1 } }

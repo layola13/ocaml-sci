@@ -1327,7 +1327,19 @@ let check_borrow_escape (f : func_decl) =
   in
   let rec taint env (e : expr) =
     match e.edesc with
-    | Ref p | Ref_mut p | Borrow p -> root_taint env p
+    | Ref p | Ref_mut p ->
+        (match root_ident p with
+         | Some _ -> root_taint env p
+         | None ->
+             (* Taking the address of a computed value creates a local
+                temporary even when the value has no named owned root.
+                Literal borrows (including the static empty slice) keep
+                their existing rules. *)
+             (match p.edesc with
+              | Call _ | Assoc_call _ | Method_call _
+              | If_expr _ | Match_expr _ | Unsafe_expr _ -> Some 999
+              | _ -> None))
+    | Borrow p -> root_taint env p
     | Ident n -> (
         match lookup env n with Some (2, d) -> Some d | _ -> None)
     | Field _ | Index _ -> (
@@ -8811,6 +8823,21 @@ and ref_value_addr ctx env (place : expr) : string * ty =
            ctx.pending_temp_roots <-
              (home, ty) :: ctx.pending_temp_roots;
            (home, ty)
+       | Prim Sa_types.Ptr ->
+           (* String temporaries keep their pointer/length pair, just as
+              named String places do. Reuse the already-lowered buffer
+              and its cleanup; do not evaluate the expression twice. *)
+           let ptr = operand_text opnd in
+           let len =
+             match str_len_opt ctx ptr with
+             | Some len -> len
+             | None -> err place.espan "borrowed String temporary lost its length"
+           in
+           let slot = fresh_reg ctx in
+           emit ctx (slot ^ " = stack_alloc 16");
+           emit ctx ("store " ^ slot ^ "+0, " ^ ptr ^ " as ptr");
+           emit ctx ("store " ^ slot ^ "+8, " ^ len ^ " as u64");
+           (slot, ty)
        | Prim t ->
            let slot = fresh_reg ctx in
            emit ctx (slot ^ " = stack_alloc 8");

@@ -1,0 +1,18 @@
+@rattle_compat;
+fn make() -> String {
+    const TEXT: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    format!("{}{}{}{}{}{}{}{}", TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT)
+}
+fn read(s: &String) -> bool { s.len() == 2048 && s.as_bytes()[2047] == 120 }
+fn main() -> i32 {
+    let p = Rc::new(42);
+    for _ in 0..20000 {
+        {
+            let q = p.clone();
+            if !read(&make()) { return 1; }
+            if q.strong_count() != 2 { return 3; }
+        }
+        if p.strong_count() != 1 { return 2; }
+    }
+    42
+}

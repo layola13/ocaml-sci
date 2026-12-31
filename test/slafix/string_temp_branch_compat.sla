@@ -1,0 +1,11 @@
+@rattle_compat;
+fn make(n: i32) -> String { format!("v{}", n) }
+fn read(s: &String, want: &str) -> bool { str_eq(s.as_str(), want) && s.len() == 2 }
+fn main() -> i32 {
+    for n in 0..2 {
+        if !read(&(if n == 0 { make(3) } else { make(4) }), if n == 0 { "v3" } else { "v4" }) { return 1; }
+        if !read(&(match n { 0 => make(5), _ => make(6) }), if n == 0 { "v5" } else { "v6" }) { return 2; }
+        if !read(&{ let s = make(7); s }, "v7") { return 3; }
+    }
+    42
+}

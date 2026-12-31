@@ -1,0 +1,10 @@
+@rattle_compat;
+fn make(n: &mut i32) -> String { *n += 1; format!("v{}", *n) }
+fn read(s: &String, n: i32) -> bool { str_eq(s.as_str(), format!("v{}", n)) }
+fn main() -> i32 {
+    let mut n = 0;
+    if !read(&make(&mut n), 1) || n != 1 { return 1; }
+    let r = &make(&mut n);
+    if !read(r, 2) || n != 2 { return 2; }
+    42
+}

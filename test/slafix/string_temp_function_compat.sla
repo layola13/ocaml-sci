@@ -1,0 +1,10 @@
+@rattle_compat;
+fn make(n: i32) -> String { format!("part{}", n) }
+fn read(s: &String) -> bool { s.len() == 5 && str_eq(s.as_str(), "part7") }
+fn forward(s: &String) -> bool { read(s) }
+fn view(s: &str) -> bool { s.len() == 5 && str_eq(s, "part7") }
+fn main() -> i32 {
+    if !read(&make(7)) || !forward(&make(7)) || !view(&make(7)) { return 1; }
+    if !read(make(7)) { return 2; }
+    42
+}

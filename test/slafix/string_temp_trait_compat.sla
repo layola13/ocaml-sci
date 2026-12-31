@@ -1,0 +1,15 @@
+@rattle_compat;
+trait Piece { fn put_to(self, out: &mut String); }
+impl Piece for &str { fn put_to(self, out: &mut String) { out.push_str(self); } }
+impl Piece for &String { fn put_to(self, out: &mut String) { let s: &str = self.as_str(); s.put_to(out); } }
+fn make() -> String { format!("{}", "value") }
+fn main() -> i32 {
+    let mut out = String::new();
+    out.push('^');
+    (&make()).put_to(&mut out);
+    if out.len() != 6 || !str_eq(out, "^value") { return 1; }
+    let s = make();
+    (&s).put_to(&mut out);
+    if !str_eq(out, "^valuevalue") { return 2; }
+    42
+}

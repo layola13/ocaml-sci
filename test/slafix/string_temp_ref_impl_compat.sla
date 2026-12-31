@@ -1,0 +1,10 @@
+@rattle_compat;
+trait Piece { fn put_to(self, out: &mut String); }
+impl Piece for &String { fn put_to(self, out: &mut String) { out.push_str(self.as_str()); } }
+fn make() -> String { format!("{}", "value") }
+fn main() -> i32 {
+    let mut out = String::new();
+    (&make()).put_to(&mut out);
+    if !str_eq(out, "value") { return 1; }
+    42
+}
