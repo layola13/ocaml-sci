@@ -16072,6 +16072,45 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_proc_try_wait_arm" ], false)
       | "sa_std_pidfd_try_wait_raw" when n >= 3 ->
           Some ([ "sa_cx_proc_try_wait_arm" ], false)
+      (* segment181 (user release 2026-12-31 18:30):
+         merged small families sa_coop_*/sa_deno_*/
+         sa_js_*/sa_math_* (12 names), the
+         segment164-180 residual shape (core bodies
+         with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         finish empty-ref arm (constant "0"),
+         hypot/log2 sa_f64-ref arms (libm sqrt/log
+         via float_p/sa_f64; an empty arm drops the
+         sa_f64 definition the bodies still call,
+         measured -86B and broken C), the other 9
+         single-helper value,
+         no status arm, arity guards mirror
+         emit_core; coop_finish co-arm names
+         sa_task_deadlock_guard_arm/sa_task_yield/
+         sa_thread_yield_now are not mixed in *)
+      | "sa_coop_finish" when n >= 0 -> Some ([], false)
+      | "sa_coop_take_result" when n >= 1 ->
+          Some ([ "sa_cx_tk_coop_take_result" ], false)
+      | "sa_coop_run_main" when n >= 2 ->
+          Some ([ "sa_cx_tk_run_entry" ], false)
+      | "sa_deno_btoa" when n >= 2 ->
+          Some ([ "sa_cx_js_btoa" ], false)
+      | "sa_deno_atob" when n >= 2 ->
+          Some ([ "sa_cx_js_atob" ], false)
+      | "sa_deno_random_uuid" when n >= 0 ->
+          Some ([ "sa_cx_js_uuid" ], false)
+      | "sa_js_make_callback" when n >= 1 ->
+          Some ([ "sa_cx_js_make_callback" ], false)
+      | "sa_js_callback_poll" when n >= 3 ->
+          Some ([ "sa_cx_js_callback_poll" ], false)
+      | "sa_js_value_release" when n >= 1 ->
+          Some ([ "sa_cx_js_value_release" ], false)
+      | "sa_math_hypot" when n >= 2 ->
+          Some ([ "sa_f64" ], false)
+      | "sa_math_log2" when n >= 1 ->
+          Some ([ "sa_f64" ], false)
+      | "sa_math_random" when n >= 0 ->
+          Some ([ "sa_cx_js_random" ], false)
       | _ -> None
     in
     match arm with
