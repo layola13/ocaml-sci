@@ -1809,6 +1809,16 @@ let rec expr_str ind prec (e : expr) : string =
               in
               contains 0)
         then "&(" ^ text ^ ")"
+        else if
+          (* [Err(e)] extraction must not move the
+             scrutinee a catch-all arm re-reads *)
+          String.length text > 17
+          && String.sub text 0 17 = "__sla_match_scrut"
+          && List.exists
+               (fun (arm : match_arm) ->
+                  arm.pat.pdesc = PErr [ "e" ])
+               arms
+        then "&(" ^ text ^ ")"
         else text
       in
       Printf.sprintf "match %s {\n%s\n%s}" scrut_text
@@ -3219,7 +3229,8 @@ and block_str ind (b : block) : string =
                         || contains_sub text ".enumerate()"
                         || contains_sub text ".zip("
                         || contains_sub text ".chunks"
-                        || contains_sub text ".windows(")
+                        || contains_sub text ".windows("
+                        || contains_sub text ".filter(")
                | None, None -> None
              in
              let iter_text, subst =
