@@ -886,7 +886,8 @@
      names, [sa_std_http3_*] 11 names; no protocol
      stack linked, matching sci without
      ngtcp2/nghttp3): supported stores 0, constructors
-     zero the out slot and report -1, null out -22,
+     zero the out slot and report -1, null/OOB/negative
+     out -22,
      destroy/close of 0 succeed and of nonzero -22,
      server_listen endpoint/port validation -22 before
      -1, conn_poll/session_bind 0 at -22 and nonzero
@@ -912,7 +913,8 @@
      without python3 a connect error); [sa_std_ws_client_*]
      4 names: status json probe buffer; buffer_data/
      len/free family-scoped for both, handles from the
-     shared 1000000 counter, null out -22, free of 0
+     shared 1000000 counter, null/OOB/negative out -22,
+     free of 0
      succeeding and unknown -22, none touching
      [sa_std_last_error]),
      the mysql surface ([sa_mysql_*] 30 names: wire
@@ -22628,7 +22630,10 @@ function __dtls_buffer_free(h) {
    ngtcp2/nghttp3, so supported stores 0, constructors
    (endpoint_create, client_connect, session_create)
    zero the out slot and report -1 (UNSUPPORTED), a
-   null out slot reports -22, destroy/close of handle
+   null/OOB/negative out slot reports -22 (validated
+   before any write or handle registration; stream_read
+   validates both slots before writing either),
+   destroy/close of handle
    0 succeed and of any nonzero handle report -22 (no
    valid handle can ever be created), server_listen
    validates endpoint/port (-22) before -1, conn_poll
@@ -22650,13 +22655,13 @@ function __dtls_buffer_free(h) {
 const __quic_probe = new Map();
 function __quic_supported(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 0);
   return 0;
 }
 function __quic_create(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   return -1;
 }
@@ -22665,7 +22670,7 @@ function __quic_destroy(h) {
 }
 function __quic_server_accept(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   return -22;
 }
@@ -22681,21 +22686,23 @@ function __quic_conn_poll(conn) {
 }
 function __quic_stream_open(conn, out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "i64", -1);
   return $t(conn) === 0 ? -22 : -1;
 }
 function __quic_stream_write(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   return -22;
 }
 function __quic_stream_read(conn, outRead, outFin, isQuic) {
   outRead = $t(outRead);
-  if (outRead === 0) return -22;
-  $w(outRead, "u64", 0);
   outFin = $t(outFin);
+  if (outRead === 0 || !__io_dest_ok(outRead, 8)
+      || (outFin !== 0 && !__io_dest_ok(outFin, 4)))
+    return -22;
+  $w(outRead, "u64", 0);
   if (outFin !== 0) $w(outFin, "u32", 0);
   if ($t(conn) === 0) return -22;
   return isQuic ? -11 : -22;
@@ -22707,19 +22714,19 @@ function __http3_session_bind(sess, conn) {
 }
 function __http3_submit(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "i64", -1);
   return -22;
 }
 function __http3_response_status(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 0);
   return -22;
 }
 function __quic_json(out, text) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const h = __fs_next++;
   __quic_probe.set(h, __encoder.encode(text));
@@ -22743,8 +22750,9 @@ function __quic_buffer_free(h) {
 }
 /* HTTP2/WS_CLIENT probe surface (sa_std_http2_* 9
    names, sa_std_ws_client_* 4 names), mirroring the
-   interpreter: http2 supported stores 1 (null out
-   -22), status/constants/get_default_settings/
+   interpreter: http2 supported stores 1 (null/OOB/
+   negative out -22, validated before any write or
+   handle registration), status/constants/get_default_settings/
    sensitive_headers and ws_client status hand out
    json probe buffers from the shared 1000000 counter
    in their own families (buffer_data/len/free
@@ -22758,13 +22766,13 @@ const __http2_probe = new Map();
 const __ws_client_probe = new Map();
 function __http2_supported(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 1);
   return 0;
 }
 function __h2ws_json(map, out, text) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   const h = __fs_next++;
   map.set(h, __encoder.encode(text));
@@ -22773,7 +22781,7 @@ function __h2ws_json(map, out, text) {
 }
 function __http2_version_json(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 8)) return -22;
   $w(out, "u64", 0);
   return -22;
 }
@@ -26159,7 +26167,7 @@ function __http_ws_free(h, v2) {
    the interpreter would succeed. */
 function __ws_client_supported(out) {
   out = $t(out);
-  if (out === 0) return -22;
+  if (out === 0 || !__io_dest_ok(out, 4)) return -22;
   $w(out, "u32", 1);
   return 0;
 }
