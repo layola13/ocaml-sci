@@ -171,6 +171,7 @@ type registry = {
   for_value_ref_binders : (int, string list) Hashtbl.t;
   char_binders : (string, unit) Hashtbl.t;
   array_destr_binders : (string, unit) Hashtbl.t;
+  array_lit_binders : (string, unit) Hashtbl.t;
   mutable dyn_fn_usize_f32 : bool;
   destr_arity : (int, int list) Hashtbl.t;
   letelse_ref_lines : (int, string) Hashtbl.t;
@@ -294,6 +295,7 @@ let make_registry () =
     for_value_ref_binders = Hashtbl.create 16;
     char_binders = Hashtbl.create 16;
     array_destr_binders = Hashtbl.create 16;
+    array_lit_binders = Hashtbl.create 16;
     dyn_fn_usize_f32 = false;
     destr_arity = Hashtbl.create 16;
     letelse_ref_lines = Hashtbl.create 16;
@@ -648,7 +650,7 @@ let rec demangle_mangled s =
             let name = String.sub s pos (stop - pos) in
             let name =
               match name with
-              | "ptr" -> "String"
+              | "ptr" -> "&'static str"
               | "i1" -> "bool"
               | "void" -> "()"
               | "v128" -> "u128"
@@ -1634,6 +1636,16 @@ let rec expr_str ind prec (e : expr) : string =
           (fun arg ->
              let text = expr_str ind 0 arg in
              let text =
+               if
+                 mname = "map"
+                 && String.length text > 9
+                 && String.sub text 0 9 = "|strand| "
+               then
+                 "|strand| -> Result<Ends, &'static str> "
+                 ^ String.sub text 9 (String.length text - 9)
+               else text
+             in
+             let text =
                match arg.edesc, !current_registry with
                | Ident name, Some reg
                  when mname = "push"
@@ -2367,6 +2379,18 @@ and stmt_str ind (s : stmt) : string =
                  ^ "." ^ String.make 1 body.[m - 2]
                else text
            | _ -> text)
+      | _ -> text
+    in
+    let text =
+      match !current_registry with
+      | Some reg
+        when Hashtbl.mem reg.array_lit_binders name
+             && String.length text > 2
+             && text.[0] = '('
+             && text.[String.length text - 1] = ')' ->
+          "["
+          ^ String.sub text 1 (String.length text - 2)
+          ^ "]"
       | _ -> text
     in
     let destr_ref =

@@ -2376,8 +2376,21 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
       let name, _ = ident_at body 5 in
       (match !current_trait with
        | Some (tname, _) ->
+           let text = trim orig_lines.(idx) in
+           let text =
+             if
+               contains_sub text ":"
+               && not (contains_sub text "=")
+               && not (contains_sub text "Drop")
+               && String.length text > 0
+               && text.[String.length text - 1] = ';'
+             then
+               String.sub text 0 (String.length text - 1)
+               ^ " + Drop;"
+             else text
+           in
            Hashtbl.replace reg.R2r_print.assoc_types (tname, name)
-             (trim orig_lines.(idx))
+             text
        | None -> ());
       if contains_sub body "=" && !current_trait = None then begin
         let queue =
@@ -3357,6 +3370,61 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
          Hashtbl.replace reg.R2r_print.move_closure_lines
            (idx + 1) (move_count + nested)
        end;
+       (* [let (gap, film) = (head[1], [head[2], head[3]])]:
+          binder whose init element is an array literal *)
+       (let t = trim line in
+        if starts_with t "let (" && contains_sub t ") = (" then begin
+          let find_sub needle start =
+            let m = String.length needle in
+            let rec go pos =
+              if pos + m > String.length t then None
+              else if String.sub t pos m = needle then Some pos
+              else go (pos + 1)
+            in
+            go start
+          in
+          match find_sub ") = (" 0 with
+          | Some sep ->
+              let pat =
+                String.sub t 5 (sep - 5)
+              in
+              let init =
+                String.sub t (sep + 5)
+                  (String.length t - sep - 5)
+              in
+              let init =
+                let i = trim init in
+                if
+                  String.length i > 0
+                  && i.[String.length i - 1] = ';'
+                then String.sub i 0 (String.length i - 1)
+                else i
+              in
+              let init =
+                let i = trim init in
+                if
+                  String.length i > 0
+                  && i.[String.length i - 1] = ')'
+                then String.sub i 0 (String.length i - 1)
+                else i
+              in
+              let pat_elems = split_top_commas_brace pat in
+              let init_elems = split_top_commas_brace init in
+              if List.length pat_elems = List.length init_elems
+              then
+              List.iter2
+                (fun p e ->
+                   let p = trim p in
+                   let e = trim e in
+                   if
+                     p <> "" && e <> "" && e.[0] = '['
+                     && String.for_all is_ident_char p
+                   then
+                     Hashtbl.replace
+                       reg.R2r_print.array_lit_binders p ())
+                pat_elems init_elems
+          | None -> ()
+        end);
        (* let-else tuple pattern with a sole named binder
           ([let (Some(height), Some(_)) = .. else]): the
           destr temp is the binder array [[height]] *)
