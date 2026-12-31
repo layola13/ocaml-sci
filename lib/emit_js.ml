@@ -15031,7 +15031,11 @@ function __ui_username(self, buf, cap, outLen) {
    handles come from the shared next_handle counter.
    raw_enter on a non-tty returns 8, on a closed fd 2, with
    a null out pointer 1 (out zeroed before the handle
-   check); raw mode itself is only reachable through
+   check); every out slot here (term and fd dup/from_raw/
+   into_raw/as_raw/dup/is_terminal, epoll_wait's events
+   buffer for max_events entries) is bounds-checked first
+   and answers 1 when null or out of bounds, before any
+   write, handle registration or removal (js187); raw mode itself is only reachable through
    process.stdin.setRawMode, so a tty on any other fd
    returns 6 where the interpreter would succeed.
    winsize reads LINES/COLUMNS from the environment exactly
@@ -15186,6 +15190,7 @@ function __alloc_fd_entry(fd, src) {
   return h;
 }
 function __fd_dup_raw(fdnum, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   fdnum = $t(__num(fdnum));
   $w($t(__num(out)), "u64", 0);
   if (fdnum < 0) { __last_errno = 9; return 2; }
@@ -15230,6 +15235,7 @@ function __fd_dup_raw(fdnum, out) {
   return 0;
 }
 function __fd_from_raw(fdnum, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   fdnum = $t(__num(fdnum));
   $w($t(__num(out)), "u64", 0);
   if (fdnum < 0) return 2;
@@ -15263,6 +15269,7 @@ function __fd_from_raw(fdnum, out) {
   return 0;
 }
 function __fd_raw_common(h, out, remove) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
   h = $t(h);
   $w($t(out), "i32", -1);
   if (__pidfds.has(h)) {
@@ -15334,6 +15341,7 @@ function __fd_close_raw(fdnum) {
   return 0;
 }
 function __fd_is_terminal(h, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   const raw = __rawfd.get($t(h) - 1000000);
   if (raw) {
     $w($t(out), "u64", __isatty(raw.real) ? 1 : 0);
@@ -15345,6 +15353,7 @@ function __fd_is_terminal(h, out) {
   return 0;
 }
 function __fd_dup(h, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w($t(out), "u64", 0);
   const e = __fs_files.get($t(h));
   if (!e) {
@@ -15401,7 +15410,7 @@ function __term_fd(h) {
   return e ? e.fd : -1;
 }
 function __term_raw_enter(h, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w($t(out), "u64", 0);
   const fd = __term_fd(h);
   if (fd < 0) return 2;
@@ -15445,7 +15454,7 @@ function __ocaml_int_env(name, dflt) {
 }
 function __term_winsize(h, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const fd = __term_fd(h);
   if (fd < 0) return 2;
@@ -15455,7 +15464,7 @@ function __term_winsize(h, out) {
   return 0;
 }
 function __term_epoll_create(flags, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w($t(out), "u64", 0);
   if (($t(flags) & ~524288) !== 0) return 1;
   const h = __next_handle++;
@@ -15549,9 +15558,12 @@ function __term_epoll_wait(ep, outEvents, maxEvents, timeoutMs, outCount) {
   outEvents = $t(outEvents);
   maxEvents = $t(maxEvents);
   timeoutMs = $t(timeoutMs);
-  if (outEvents === 0 || $t(outCount) === 0) return 1;
+  if ($t(outCount) === 0 || !__io_dest_ok(outCount, 8))
+    return 1;
   $w($t(outCount), "u64", 0);
   if (maxEvents <= 0) return 1;
+  if (outEvents === 0 || !__io_dest_ok(outEvents, maxEvents * 16))
+    return 1;
   const tbl = __epolls.get(ep);
   if (!tbl) return 2;
   const entries = Array.from(tbl.values());
