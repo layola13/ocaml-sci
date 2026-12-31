@@ -14360,6 +14360,7 @@ function __chan_of(h) {
   return q;
 }
 function __chan_make(cap, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   const h = __next_handle++;
   __chans.set(h, []);
   __chan_closed.delete(h);
@@ -14371,6 +14372,7 @@ function __chan_send(h, vp) {
   h = $t(h); vp = $t(vp);
   if (__chan_closed.has(h))
     __panic(109, "sa_task: send on closed channel");
+  if (!__io_dest_ok(vp, 16)) return 1;
   const v = __load(vp, "u64");
   const second = __load(vp + 8, "u64");
   __chan_of(h).push([v, second]);
@@ -14378,6 +14380,8 @@ function __chan_send(h, vp) {
 }
 function __chan_recv(h, outv, outc) {
   h = $t(h); outv = $t(outv); outc = $t(outc);
+  if (outv === 0 || !__io_dest_ok(outv, 16)
+      || outc === 0 || !__io_dest_ok(outc, 8)) return 1;
   const q = __chan_of(h);
   if (q.length === 0) {
     $w(outv, "u64", 0);
@@ -14392,12 +14396,14 @@ function __chan_recv(h, outv, outc) {
   return 0;
 }
 function __chan_len(h, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   const q = __chans.get($t(h));
   if (!q) return 3;
   $w($t(out), "u64", q.length);
   return 0;
 }
 function __chan_cap(h, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   h = $t(h);
   if (!__chan_caps.has(h)) return 3;
   $w($t(out), "u64", __chan_caps.get(h));
@@ -14423,33 +14429,39 @@ function __chan_select(cases, ops, slots, count, hasDefault, unused,
                        outIndex, outClosed) {
   cases = $t(cases); ops = $t(ops);
   slots = $t(slots); count = $t(count);
+  if (count > 0 && (!__io_dest_ok(cases, count * 8)
+      || !__io_dest_ok(ops, count * 4)
+      || !__io_dest_ok(slots, count * 16))) return 1;
   let chosen = -1;
   for (let i = 0; i < count; i++) {
     const ch = $t(__num(__load(cases + i * 8, "u64")));
     const op = __load(ops + i * 4, "u32");
     const q = __chan_of(ch);
+    if (op !== 0 || q.length > 0) { chosen = i; break; }
+  }
+  if (chosen >= 0) {
+    if ($t(outIndex) === 0 || !__io_dest_ok(outIndex, 8)
+        || $t(outClosed) === 0 || !__io_dest_ok(outClosed, 8))
+      return 1;
+    const i = chosen;
+    const ch = $t(__num(__load(cases + i * 8, "u64")));
+    const op = __load(ops + i * 4, "u32");
+    const q = __chan_of(ch);
     if (op === 0) {
-      if (q.length > 0) {
-        const pair = q.shift();
-        $w(slots + i * 16, "u64", pair[0]);
-        $w(slots + i * 16 + 8, "u64", pair[1]);
-        chosen = i;
-        break;
-      }
+      const pair = q.shift();
+      $w(slots + i * 16, "u64", pair[0]);
+      $w(slots + i * 16 + 8, "u64", pair[1]);
     } else {
       const v = __load(slots + i * 16, "u64");
       const second = __load(slots + i * 16 + 8, "u64");
       q.push([v, second]);
-      chosen = i;
-      break;
     }
-  }
-  if (chosen >= 0) {
     $w($t(outIndex), "i64", chosen);
     $w($t(outClosed), "u64", 0);
     return 0;
   }
   if ($t(hasDefault) !== 0) {
+    if ($t(outIndex) === 0 || !__io_dest_ok(outIndex, 8)) return 1;
     $w($t(outIndex), "i64", -1);
     return 0;
   }
@@ -14489,6 +14501,7 @@ const __rwlocks = new Map();
 const __onces = new Map();
 const __waitgroups = new Map();
 function __sync_mutex_new(out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   const h = __next_handle++;
   __mutexes.set(h, false);
   $w($t(out), "u64", h);
@@ -14503,6 +14516,7 @@ function __sync_mutex_unlock(h) {
   return 0;
 }
 function __sync_mutex_try_lock(h, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
   h = $t(h);
   if (__mutexes.get(h)) {
     $w($t(out), "u32", 0);
@@ -14513,6 +14527,7 @@ function __sync_mutex_try_lock(h, out) {
   return 0;
 }
 function __sync_rwlock_new(out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   const h = __next_handle++;
   __rwlocks.set(h, 0);
   $w($t(out), "u64", h);
@@ -14545,6 +14560,7 @@ function __sync_rwlock_unlock(h) {
   return 0;
 }
 function __sync_once_new(out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   const h = __next_handle++;
   __onces.set(h, false);
   $w($t(out), "u64", h);
@@ -14561,6 +14577,7 @@ function __sync_once_do(h, entry, arg) {
   return 0;
 }
 function __sync_waitgroup_new(out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   const h = __next_handle++;
   __waitgroups.set(h, 0);
   $w($t(out), "u64", h);
@@ -14653,6 +14670,7 @@ function __mfind_u32(data, cnt, needle) {
    sa_time_* sleeps. */
 const __tasks_done = new Set();
 function __task_spawn(entry, arg, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   const f = __fns[$t(entry) - 1];
   if (!f) return 2;
   const h = __next_handle++;
@@ -14665,10 +14683,12 @@ function __task_detach(h) {
   return __tasks_done.delete($t(h)) ? 0 : 2;
 }
 function __task_store_zero(out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w($t(out), "u64", 0);
   return 0;
 }
 function __task_monitor(h, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   h = $t(h);
   out = $t(out);
   if (__tasks_done.has(h)) {
@@ -14682,6 +14702,7 @@ function __task_monitor(h, out) {
   return 2;
 }
 function __task_net_wait(h, interest, timeout, out) {
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
   $w($t(out), "u32", 0);
   interest = $t(interest);
   if (interest === 0 || (interest & ~7) !== 0) return 1;
