@@ -2294,7 +2294,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
       then begin
         if name <> "" then
           Hashtbl.replace reg.R2r_print.alias_verbatim name
-            (trim header ^ ";")
+            (impl_trait_drop (trim header) ^ ";")
       end else begin
         (* [type Name = RHS] with plain RHS *)
         match String.index_opt header '=' with

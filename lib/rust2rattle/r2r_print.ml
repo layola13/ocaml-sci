@@ -2589,12 +2589,12 @@ and block_str ind (b : block) : string =
               ([ (coll, init); (coll2, init2) ], rest2)
           | _ -> ([ (coll, init) ], rest)
         in
-        let rest =
+        let had_chunk, rest =
           match rest with
           | { sdesc = Let (chunk, _, _); _ } :: rest2
             when starts "__for_chunk_n_" chunk ->
-              rest2
-          | _ -> rest
+              (true, rest2)
+          | _ -> (false, rest)
         in
         (match rest with
          | { sdesc = For (idx, _start, _stop, body); _ } :: rest2
@@ -2731,8 +2731,63 @@ and block_str ind (b : block) : string =
                    )
                | _ -> ("", [])
              in
+             (* zip components indexed off plain places
+                ([row = &mut self.normal[idx]],
+                [v = normal.to_array()[idx]]): map each
+                distinct target place to item.N in bind
+                order; chunk/windows slice binds map via
+                the chunk key *)
+             let component_subst =
+               if had_chunk then
+                 [ ("\002" ^ idx, item); (idx, item ^ ".0") ]
+               else if
+                 other <> None
+                 || (match verbatim_iter with
+                     | Some text -> contains_sub text ".zip("
+                     | None -> false)
+               then
+                 let targets =
+                   List.fold_left
+                     (fun acc (s : stmt) ->
+                        match s.sdesc with
+                        | Let (_, _, e) | Let_const (_, _, e) ->
+                            let e =
+                              match e.edesc with
+                              | Ref a | Ref_mut a -> a
+                              | _ -> e
+                            in
+                            (match e.edesc with
+                             | Index
+                                 (target,
+                                  { edesc = Ident i; _ })
+                               when i = idx ->
+                                 let key =
+                                   match target.edesc with
+                                   | Ident name
+                                     when List.mem_assoc name
+                                            colls ->
+                                       name
+                                   | _ ->
+                                       "\000"
+                                       ^ expr_str (ind + 1) 11
+                                           target
+                                 in
+                                 if List.mem key acc then acc
+                                 else acc @ [ key ]
+                             | _ -> acc)
+                        | _ -> acc)
+                     [] body.stmts
+                 in
+                 if List.length targets >= 2 then
+                   List.mapi
+                     (fun k key ->
+                        (key, item ^ "." ^ string_of_int k))
+                     targets
+                 else []
+               else []
+             in
              let saved = !for_subst in
-             for_subst := subst @ saved;
+             for_subst := component_subst @ subst @ saved;
              let body_str = block_str (ind + 1) body in
              for_subst := saved;
              (indent_str (ind + 1) ^ "for " ^ item ^ " in "
