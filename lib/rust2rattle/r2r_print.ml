@@ -166,6 +166,14 @@ type registry = {
   letelse_ref_lines : (int, string) Hashtbl.t;
   for_iter_text : (int, string list ref) Hashtbl.t;
   destr_kinds : (int, bool list) Hashtbl.t;
+  (* pattern containers keyed by direct binder descriptors
+     (assembly batch): [(ax, bx)] vs [[ax, bx]] -- line-keyed
+     kinds misfire when the parser splits nested patterns
+     into separate destr statements whose spans drift from
+     the pattern line (bvh/fluid/blend); binder names are
+     stable.  Queue in source order: (key, is_tuple, arity),
+     arity 0 = unknown ([..] present) *)
+  destr_containers : (string * bool * int * int) list ref;
   (* [Ok::<T, E>(] / [Err::<T, E>(] turbofish ctor texts by
      line, in source order: the parser rejects the form, so
      the pre-scan rewrites it to a placeholder call and the
@@ -263,6 +271,7 @@ let make_registry () =
     letelse_ref_lines = Hashtbl.create 16;
     for_iter_text = Hashtbl.create 16;
     destr_kinds = Hashtbl.create 16;
+    destr_containers = ref [];
     turbo_ctor_lines = Hashtbl.create 8;
     tuple_lit_lines = Hashtbl.create 16;
     const_turbo = Hashtbl.create 16;
@@ -2184,10 +2193,108 @@ and block_str ind (b : block) : string =
         if List.length entries < 2 then
           stmt_str (ind + 1) destr_stmt :: process rest
         else begin
-          let kind_of d =
+          (* binder-keyed container lookup: pop the first
+             registered pattern container whose direct
+             binder descriptors match this destr's binds
+             (trailing wildcards may be missing on either
+             side); falls back to the line-keyed kinds *)
+          let rec leaf_names d =
+            List.concat_map
+              (fun (_, _, name) ->
+                 if starts "__sla_destr" name then
+                   leaf_names name
+                 else [ name ])
+              (List.sort
+                 (fun (_, a, _) (_, b, _) -> compare a b)
+                 (List.filter
+                    (fun (dd, _, _) -> dd = d) entries))
+          in
+          let container_of d =
+            let fields =
+              List.filter (fun (dd, _, _) -> dd = d) entries
+            in
+            let max_idx =
+              List.fold_left
+                (fun acc (_, k, _) -> max acc k) (-1) fields
+            in
+            let descs =
+              List.init (max_idx + 1) (fun k ->
+                  match
+                    List.find_opt
+                      (fun (_, kk, _) -> kk = k) fields
+                  with
+                  | Some (_, _, name)
+                    when starts "__sla_destr" name ->
+                      String.concat "+" (leaf_names name)
+                  | Some (_, _, name) -> name
+                  | None -> "_")
+            in
+            match !current_registry with
+            | None -> None
+            | Some reg ->
+                let matches key =
+                  let kd = String.split_on_char ',' key in
+                  let rec go a b =
+                    match a, b with
+                    | [], [] -> true
+                    | [], rest ->
+                        List.for_all
+                          (fun x -> x = "_" || x = "..") rest
+                    | rest, [] ->
+                        List.for_all
+                          (fun x -> x = "_" || x = "..") rest
+                    | x :: a', y :: b' ->
+                        (x = y || x = ".." || y = "..")
+                        && go a' b'
+                  in
+                  go descs kd
+                in
+                (* nearest registration to the destr span:
+                   same binder names recur, and some
+                   registrations are never consumed (the
+                   parser folds [let (u, v) = (e1, e2)] into
+                   plain lets), so FIFO order alone poisons
+                   later same-name patterns *)
+                let best =
+                  List.fold_left
+                    (fun best (key, is_tuple, arity, line) ->
+                       if matches key then
+                         let dist =
+                           abs (line - destr_span.line)
+                         in
+                         match best with
+                         | Some (d, _, _, _) when d <= dist ->
+                             best
+                         | _ ->
+                             Some (dist, key, is_tuple, arity)
+                       else best)
+                    None !(reg.destr_containers)
+                in
+                (match best with
+                 | Some (dist, key, is_tuple, arity)
+                   when dist <= 40 ->
+                     let rec remove = function
+                       | [] -> []
+                       | (k, t, a, l) :: rest
+                         when k = key && t = is_tuple
+                              && a = arity
+                              && abs (l - destr_span.line)
+                                 = dist ->
+                           rest
+                       | x :: rest -> x :: remove rest
+                     in
+                     reg.destr_containers :=
+                       remove !(reg.destr_containers);
+                     Some (is_tuple, arity)
+                 | _ -> None)
+          in
+          let kind_of d container =
             match init.edesc with
             | Method_call (_, "split_at_mut", _) -> true
             | _ ->
+            match container with
+            | Some (is_tuple, _) -> is_tuple
+            | None ->
             match !current_registry with
             | Some reg ->
                 (match
@@ -2211,6 +2318,7 @@ and block_str ind (b : block) : string =
             | None -> true
           in
           let rec pattern_of d =
+            let container = container_of d in
             let fields =
               List.filter (fun (dd, _, _) -> dd = d) entries
             in
@@ -2219,6 +2327,10 @@ and block_str ind (b : block) : string =
                 (fun acc (_, k, _) -> max acc k) (-1) fields
             in
             let max_idx =
+              match container with
+              | Some (_, arity) when arity > 0 ->
+                  max max_idx (arity - 1)
+              | _ ->
               match !current_registry with
               | Some reg ->
                   (match
@@ -2250,7 +2362,7 @@ and block_str ind (b : block) : string =
                   | Some (_, _, name) -> name
                   | None -> "_")
             in
-            if kind_of d then
+            if kind_of d container then
               "(" ^ String.concat ", " parts ^ ")"
             else "[" ^ String.concat ", " parts ^ "]"
           in

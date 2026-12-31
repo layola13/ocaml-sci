@@ -2758,6 +2758,381 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
     scan 0
   in
   collect_decl_fields ();
+  (* binder-keyed pattern containers (assembly batch):
+     register every tuple/array pattern container in
+     let/for/closure-param/fn-param position with its
+     direct binder descriptors, in source order, outer
+     before inner.  The printer pops by binder names, so
+     span drift and nested-pattern splitting cannot flip
+     [(a, b)] into [[a, b]] or back. *)
+  let () =
+    let s = code in
+    let n = String.length s in
+    let line_starts =
+      let acc = ref [ 0 ] in
+      String.iteri
+        (fun i c -> if c = '\n' then acc := (i + 1) :: !acc)
+        s;
+      Array.of_list (List.rev !acc)
+    in
+    let line_of pos =
+      let rec go lo hi =
+        if lo + 1 >= hi then lo + 1
+        else
+          let mid = (lo + hi) / 2 in
+          if line_starts.(mid) <= pos then go mid hi
+          else go lo mid
+      in
+      go 0 (Array.length line_starts)
+    in
+    let skip_ws j =
+      let rec go k =
+        if
+          k < n
+          && (s.[k] = ' ' || s.[k] = '\t' || s.[k] = '\n'
+              || s.[k] = '\r')
+        then go (k + 1)
+        else k
+      in
+      go j
+    in
+    let word_at j =
+      let j = skip_ws j in
+      if j < n && (is_ident_char s.[j] && not (s.[j] >= '0' && s.[j] <= '9'))
+      then
+        let rec take k =
+          if k < n && is_ident_char s.[k] then take (k + 1) else k
+        in
+        let stop = take j in
+        (String.sub s j (stop - j), stop)
+      else ("", j)
+    in
+    let matching j =
+      let open_ch = s.[j] in
+      let close_ch =
+        match open_ch with '(' -> ')' | '[' -> ']' | _ -> '}'
+      in
+      let rec go k depth =
+        if k >= n then n
+        else if s.[k] = open_ch then go (k + 1) (depth + 1)
+        else if s.[k] = close_ch then
+          if depth = 1 then k else go (k + 1) (depth - 1)
+        else go (k + 1) depth
+      in
+      go j 0
+    in
+    (* leaf binder names in a pattern fragment, in order:
+       lowercase idents except keywords, field names
+       before [:] and path segments before [::] excluded *)
+    let leaf_binders text =
+      let m = String.length text in
+      let acc = ref [] in
+      let rec go j =
+        if j < m then
+          if
+            is_ident_char text.[j]
+            && not (text.[j] >= '0' && text.[j] <= '9')
+            && (j = 0 || not (is_ident_char text.[j - 1]))
+          then begin
+            let rec take k =
+              if k < m && is_ident_char text.[k] then take (k + 1)
+              else k
+            in
+            let stop = take j in
+            let w = String.sub text j (stop - j) in
+            let rec skip k =
+              if k < m && (text.[k] = ' ' || text.[k] = '\t') then
+                skip (k + 1)
+              else k
+            in
+            let after = skip stop in
+            let excluded =
+              List.mem w
+                [ "mut"; "ref"; "Some"; "Ok"; "Err"; "true";
+                  "false"; "_" ]
+              || (after < m && text.[after] = ':')
+              || (j >= 1 && text.[j - 1] = '.')
+              || (w.[0] >= 'A' && w.[0] <= 'Z')
+            in
+            if not excluded then acc := w :: !acc;
+            go stop
+          end else go (j + 1)
+      in
+      go 0;
+      List.rev !acc
+    in
+    let descriptor text =
+      let t = trim text in
+      if t = ".." then ".."
+      else if t = "_" then "_"
+      else
+        match leaf_binders t with
+        | [] -> "_"
+        | names -> String.concat "+" names
+    in
+    let rec parse_pat j =
+      let j = skip_ws j in
+      if j >= n then j
+      else
+        match s.[j] with
+        | '&' -> parse_pat (j + 1)
+        | '(' | '[' ->
+            let is_tuple = s.[j] = '(' in
+            let close = matching j in
+            let inner =
+              String.sub s (j + 1) (max 0 (close - j - 1))
+            in
+            let elems =
+              List.filter
+                (fun e -> trim e <> "")
+                (split_top_commas_brace inner)
+            in
+            (* a parenthesised single pattern is grouping,
+               not a 1-tuple, unless it ends with a comma *)
+            let grouping =
+              is_tuple && List.length elems = 1
+              && not (contains_sub inner ",")
+            in
+            if not grouping then begin
+              let arity =
+                if
+                  List.exists (fun e -> trim e = "..") elems
+                then 0
+                else List.length elems
+              in
+              reg.R2r_print.destr_containers :=
+                !(reg.R2r_print.destr_containers)
+                @ [ ( String.concat ","
+                        (List.map descriptor elems),
+                      is_tuple, arity, line_of j ) ]
+            end;
+            List.iter
+              (fun e ->
+                 (* re-parse each element in place for nested
+                    containers: find it after the bracket *)
+                 ignore e)
+              elems;
+            parse_elems (j + 1) close;
+            close + 1
+        | '{' -> parse_elems (j + 1) (matching j); matching j + 1
+        | _ ->
+            let w, stop = word_at j in
+            if w = "mut" || w = "ref" then parse_pat stop
+            else if w <> "" then begin
+              let k = skip_ws stop in
+              if k < n && s.[k] = '@' then parse_pat (k + 1)
+              else if k < n && s.[k] = '(' then begin
+                (* enum / tuple-struct pattern: nested
+                   containers inside, this paren is not a
+                   tuple container *)
+                parse_elems (k + 1) (matching k);
+                matching k + 1
+              end else if k < n && s.[k] = '{' then begin
+                parse_elems (k + 1) (matching k);
+                matching k + 1
+              end else if
+                k + 1 < n && s.[k] = ':' && s.[k + 1] = ':'
+              then parse_pat k
+              else stop
+            end else j + 1
+    and parse_elems j close =
+      (* parse comma-separated sub-patterns in [j, close);
+         struct fields [name: pat] and typed params
+         [pat: Type] keep only the pattern side *)
+      let rec go j =
+        let j = skip_ws j in
+        if j < close then begin
+          let w, stop = word_at j in
+          let k = skip_ws stop in
+          let start =
+            if
+              w <> "" && k < close && s.[k] = ':'
+              && not (k + 1 < n && s.[k + 1] = ':')
+              && w.[0] >= 'a' && w.[0] <= 'z'
+              (* struct field: a following pattern that is
+                 not a type -- approximated by the field
+                 name being followed by a binder/container
+                 and the segment having no [=]; typed
+                 params are handled by the caller splitting
+                 on the first top-level [:] *)
+              && false
+            then k + 1
+            else j
+          in
+          let stop = parse_pat start in
+          (* skip to the next top-level comma *)
+          let rec skip k depth =
+            if k >= close then k
+            else
+              match s.[k] with
+              | '(' | '[' | '{' -> skip (k + 1) (depth + 1)
+              | ')' | ']' | '}' ->
+                  skip (k + 1) (max 0 (depth - 1))
+              | ',' when depth = 0 -> k + 1
+              | _ -> skip (k + 1) depth
+          in
+          go (skip (max stop j) 0)
+        end
+      in
+      go j
+    in
+    let parse_param_list j close =
+      (* fn/closure params: split top commas, pattern is
+         the part before the first top-level [:] *)
+      let inner = String.sub s j (max 0 (close - j)) in
+      let parts = split_top_commas_brace inner in
+      let offset = ref j in
+      List.iter
+        (fun part ->
+           let start = !offset in
+           offset := start + String.length part + 1;
+           let t = trim part in
+           if t <> "" && t <> "self" && t <> "&self"
+              && t <> "&mut self" && t <> "mut self"
+           then begin
+             (* first top-level colon *)
+             let m = String.length part in
+             let rec find k depth =
+               if k >= m then None
+               else
+                 match part.[k] with
+                 | '(' | '[' | '{' | '<' ->
+                     find (k + 1) (depth + 1)
+                 | ')' | ']' | '}' | '>' ->
+                     find (k + 1) (max 0 (depth - 1))
+                 | ':' when depth = 0
+                            && not
+                                 (k + 1 < m
+                                  && part.[k + 1] = ':') ->
+                     Some k
+                 | _ -> find (k + 1) depth
+             in
+             let pat_end =
+               match find 0 0 with
+               | Some k -> start + k
+               | None -> start + m
+             in
+             if skip_ws start < pat_end then
+               ignore (parse_pat start)
+           end)
+        parts
+    in
+    let prev_non_ws j =
+      let rec go k =
+        if k < 0 then None
+        else if
+          s.[k] = ' ' || s.[k] = '\t' || s.[k] = '\n'
+        then go (k - 1)
+        else Some k
+      in
+      go j
+    in
+    let rec scan j =
+      if j < n then begin
+        let w, stop = word_at j in
+        if w = "let" || w = "for" then begin
+          let pat_start = skip_ws stop in
+          let pat_start =
+            let w2, stop2 = word_at pat_start in
+            if w2 = "mut" then skip_ws stop2 else pat_start
+          in
+          (* only register when the pattern is followed by
+             [=] / [in] / [:] / [;], so [let x = ..] binder
+             and [for] in prose-shaped code stay clean;
+             containers are registered by parse_pat, so
+             probe first with a save/restore *)
+          let saved = !(reg.R2r_print.destr_containers) in
+          let pat_end = parse_pat pat_start in
+          let k = skip_ws pat_end in
+          let ok =
+            if w = "for" then
+              let w3, _ = word_at k in
+              w3 = "in"
+            else
+              k < n
+              && (s.[k] = ';' || s.[k] = ':'
+                  || (s.[k] = '='
+                      && not (k + 1 < n && s.[k + 1] = '=')))
+          in
+          if not ok then
+            reg.R2r_print.destr_containers := saved;
+          scan (max (j + 1) pat_end)
+        end else if w = "fn" then begin
+          let name, name_stop = word_at (skip_ws stop) in
+          if name = "" then scan stop
+          else begin
+            (* skip generics to the parameter paren *)
+            let rec find_paren k =
+              if k >= n then None
+              else if s.[k] = '(' then Some k
+              else if s.[k] = ';' || s.[k] = '{' then None
+              else find_paren (k + 1)
+            in
+            match find_paren name_stop with
+            | None -> scan name_stop
+            | Some paren ->
+                let close = matching paren in
+                (* declaration without body ([;] before [{])
+                   never destructures: do not register *)
+                let rec body_or_semi k =
+                  if k >= n then false
+                  else if s.[k] = '{' then true
+                  else if s.[k] = ';' then false
+                  else body_or_semi (k + 1)
+                in
+                if body_or_semi (close + 1) then
+                  parse_param_list (paren + 1) close;
+                scan (close + 1)
+          end
+        end else if s.[j] = '|' then begin
+          (* closure params: previous token must put us in
+             expression position, and a closing pipe must
+             follow on the same logical segment *)
+          let prev_ok =
+            match prev_non_ws (j - 1) with
+            | None -> false
+            | Some k ->
+                if is_ident_char s.[k] then begin
+                  let rec ws x =
+                    if x >= 0 && is_ident_char s.[x] then
+                      ws (x - 1)
+                    else x + 1
+                  in
+                  let start = ws k in
+                  List.mem
+                    (String.sub s start (k - start + 1))
+                    [ "return"; "move"; "else" ]
+                end else
+                  List.mem s.[k]
+                    [ '='; '('; ','; ':'; '{'; ';'; '['; '!';
+                      '&'; '?'; '>' ]
+          in
+          if
+            prev_ok
+            && not (j + 1 < n && s.[j + 1] = '|')
+          then begin
+            (* closing pipe: next [|] not part of [||] *)
+            let rec find_close k =
+              if k >= n || k > j + 400 then None
+              else if
+                s.[k] = '|'
+                && not (k + 1 < n && s.[k + 1] = '|')
+                && not (s.[k - 1] = '|')
+              then Some k
+              else if s.[k] = ';' then None
+              else find_close (k + 1)
+            in
+            match find_close (j + 1) with
+            | Some close ->
+                parse_param_list (j + 1) close;
+                scan (close + 1)
+            | None -> scan (j + 1)
+          end else scan (j + 1)
+        end else scan (j + 1)
+      end
+    in
+    scan 0
+  in
   (* tuple-pattern destructure lines (printer [.0] vs
      [[0]]).  Generated destructure spans can drift one
      line above the pattern (parser span quirk after
