@@ -396,11 +396,11 @@ let module_indexes m =
   match !sig_index_cache with
   | Some (m', sigs, consts, entries) when m' == m -> (sigs, consts, entries)
   | _ ->
-      let sigs = Hashtbl.create 64 in
+      let sigs = Hashtbl.create (max 16 (List.length m.sigs)) in
       List.iter
         (fun s -> if not (Hashtbl.mem sigs s.fname) then Hashtbl.add sigs s.fname s)
         m.sigs;
-      let consts = Hashtbl.create 64 in
+      let consts = Hashtbl.create (max 16 (List.length m.consts)) in
       List.iter
         (fun c -> if not (Hashtbl.mem consts c.cname) then Hashtbl.add consts c.cname c)
         m.consts;

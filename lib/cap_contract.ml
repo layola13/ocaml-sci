@@ -504,7 +504,8 @@ let check (m : module_) =
                   r s.fname)
          | _ -> ()
        in
-       let defined = Hashtbl.create 64 in
+       let defined =
+        Hashtbl.create (max 16 (min 8192 ((hi - lo) / 2 + 8))) in
        List.iter (fun p -> Hashtbl.replace defined p.pname ()) s.params;
        for i = lo to hi - 1 do
          match dst_of m.insts.(i).body with

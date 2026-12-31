@@ -224,6 +224,14 @@ let strip_comment line =
 (* Bounds form: (a, b) such that strip_comment_trim line is
    String.sub line a (b - a), without copying.  Hot classify
    path parses in place over [a, b). *)
+(* Top-level tail helpers: the previous local [let rec lo/hi]
+   allocated two closures per classified line. *)
+let rec strip_lo line cut a =
+  if a < cut && util_is_ws line.[a] then strip_lo line cut (a + 1) else a
+
+let rec strip_hi line a b =
+  if b > a && util_is_ws line.[b - 1] then strip_hi line a (b - 1) else b
+
 let strip_comment_trim_bounds line =
   let n = String.length line in
   let cut =
@@ -236,10 +244,8 @@ let strip_comment_trim_bounds line =
            | _ -> p)
         else strip_cut line n 0 false false
   in
-  let rec lo a = if a < cut && util_is_ws line.[a] then lo (a + 1) else a in
-  let rec hi b a = if b > a && util_is_ws line.[b - 1] then hi (b - 1) a else b in
-  let a = lo 0 in
-  (a, hi cut a)
+  let a = strip_lo line cut 0 in
+  (a, strip_hi line a cut)
 
 let strip_comment_trim line =
   let (a, b) = strip_comment_trim_bounds line in

@@ -83,8 +83,13 @@ type row = {
   fty : int;
 }
 
-let zero_row () =
+(* Rows are immutable records, so one shared zero row serves
+   every absent-register read; updates always build a fresh row
+   via [{ r with ... }].  Previously each absent read allocated. *)
+let zero_row_val =
   { mask = 0; flags = 0; okind = o_none; oid = 0; iparent = -1; fty = -1 }
+
+let zero_row () = zero_row_val
 
 type state = {
   mutable rows : row IntMap.t;
@@ -110,14 +115,27 @@ type state = {
   mutable taken : ((int * int64), unit) Hashtbl.t;
 }
 
+(* Shared empty side tables: every side-table mutation in this
+   module goes through [ensure_owned] first (audited: all
+   replace/add/remove sites on locks/atomics/children/taken), so
+   a fresh state can share these sentinels with [shared = true]
+   and pay the copy only on first actual mutation.  Previously
+   each entry state allocated four 16-bucket tables even for
+   straight-line functions that never touch them. *)
+let empty_locks : (int, int) Hashtbl.t = Hashtbl.create 1
+let empty_atomics : ((int * int64), atomic_ordering) Hashtbl.t =
+  Hashtbl.create 1
+let empty_children : (int, int list) Hashtbl.t = Hashtbl.create 1
+let empty_taken : ((int * int64), unit) Hashtbl.t = Hashtbl.create 1
+
 let new_state () =
   { rows = IntMap.empty;
     roots = IntSet.empty;
-    shared = false;
-    locks = Hashtbl.create 16;
-    atomics = Hashtbl.create 16;
-    children = Hashtbl.create 16;
-    taken = Hashtbl.create 16 }
+    shared = true;
+    locks = empty_locks;
+    atomics = empty_atomics;
+    children = empty_children;
+    taken = empty_taken }
 
 let ensure_owned st =
   if st.shared then begin
@@ -319,7 +337,8 @@ let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
   st.roots <-
     (if alloc_root && not fctx.released_anywhere.(id)
      then IntSet.add id st.roots
-     else IntSet.remove id st.roots);
+     else if IntSet.mem id st.roots then IntSet.remove id st.roots
+     else st.roots);
   (if iparent >= 0 then begin
      let cur =
        match Hashtbl.find_opt st.children iparent with Some l -> l | None -> []
@@ -1527,11 +1546,17 @@ let fail_at_label module_ fsig idx t msg reg ?expected ?actual ?func_name ?is_ff
    names that are not registers (e.g. consts) are ignored exactly
    as before. *)
 let collect_setup m fsig lo hi =
-  let seen = Hashtbl.create 64 in
+  (* One table, not two: ids are assigned in discovery order at
+     [add] time, so the old [seen] set plus the rebuilt [ids]
+     table collapse into a single presized table.  Discovery
+     order (hence reg_id assignment) is unchanged. *)
+  let ids = Hashtbl.create (max 16 (min 8192 ((hi - lo) / 2 + 8))) in
   let order = ref [] in
+  let next_id = ref 0 in
   let add name =
-    if name <> "" && not (Hashtbl.mem seen name) then begin
-      Hashtbl.replace seen name true;
+    if name <> "" && not (Hashtbl.mem ids name) then begin
+      Hashtbl.replace ids name !next_id;
+      next_id := !next_id + 1;
       order := name :: !order
     end
   in
@@ -1539,7 +1564,8 @@ let collect_setup m fsig lo hi =
   let add_base name =
     if find_const m name = None then add name
   in
-  let released_names : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  let released_names : (string, unit) Hashtbl.t =
+    Hashtbl.create (max 16 (min 2048 ((hi - lo) / 4 + 8))) in
   let set_released name = Hashtbl.replace released_names name () in
   let labels = Hashtbl.create 16 in
   let leaders = Array.make (max 0 (hi - lo)) false in
@@ -1644,8 +1670,6 @@ let collect_setup m fsig lo hi =
     | Assert_pred _ | Handle_fails _ -> ()
   done;
   let names = Array.of_list (List.rev !order) in
-  let ids = Hashtbl.create 64 in
-  Array.iteri (fun i n -> Hashtbl.replace ids n i) names;
   (names, ids, released_names, labels, leaders, !jump_targets,
    !alloc_sites, !first_fallthrough)
 
@@ -1671,7 +1695,8 @@ let verify_func module_ const_index callees fsig =
   (* loop-local allocation regions (leak-check exemption) via a
      difference array over region intervals: the old per-alloc
      List.exists over regions was O(allocs * regions) *)
-  (let max_back : (string, int) Hashtbl.t = Hashtbl.create 16 in
+  (if jump_targets <> [] then begin
+   let max_back : (string, int) Hashtbl.t = Hashtbl.create 16 in
    List.iter
      (fun (i, name) ->
         match Hashtbl.find_opt labels name with
@@ -1708,6 +1733,7 @@ let verify_func module_ const_index callees fsig =
              | Some id -> loop_locals.(id) <- true
              | None -> ()))
        alloc_sites
+   end
    end);
   (* unknown-label candidates in original order, merged with the
      fallthrough candidate by index *)

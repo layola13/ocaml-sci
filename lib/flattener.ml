@@ -2411,10 +2411,13 @@ let rec intern_eq_go x t a len j =
   || (String.unsafe_get x j = String.unsafe_get t (a + j)
       && intern_eq_go x t a len (j + 1))
 
+(* "" is the miss sentinel (interned names are never empty):
+   returning an option allocated a Some block per intern hit,
+   several per classified line. *)
 let rec intern_find t a len = function
-  | [] -> None
+  | [] -> ""
   | x :: r ->
-      if String.length x = len && intern_eq_go x t a len 0 then Some x
+      if String.length x = len && intern_eq_go x t a len 0 then x
       else intern_find t a len r
 
 let rec intern_rehash_list bigger mask = function
@@ -2437,8 +2440,8 @@ let intern_slice ctx t a b =
   let buckets = ctx.intern_buckets in
   let idx = intern_hash_go t a b 5381 land (Array.length buckets - 1) in
   match intern_find t a len buckets.(idx) with
-  | Some x -> x
-  | None ->
+  | x when x <> "" -> x
+  | _ ->
       let x = String.sub t a len in
       buckets.(idx) <- x :: buckets.(idx);
       ctx.intern_count <- ctx.intern_count + 1;
