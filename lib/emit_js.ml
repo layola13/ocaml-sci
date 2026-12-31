@@ -24530,6 +24530,14 @@ function __http_store_out(out, h) {
   if (out === 0) throw new Error("sa-js: store to non-pointer");
   $w(out, "u64", h);
 }
+function __http_slot_ok(out) {
+  out = $t(out);
+  return out !== 0 && __io_dest_ok(out, 8);
+}
+function __http_in_ok(ptr, len) {
+  len = $t(len);
+  return len >= 0 && (len === 0 || __io_dest_ok(ptr, len));
+}
 function __http_make_client(proxy, out) {
   const h = __next_handle++;
   __http_clients.set(h, proxy);
@@ -24565,24 +24573,27 @@ function __http_proxy_ok(bytes) {
   return host !== "";
 }
 function __http_client_new(out) {
-  if ($t(out) === 0) return 2;
+  if (!__http_slot_ok(out)) return 2;
   return __http_make_client(null, out);
 }
 function __http_client_new_profile(ptr, len, out) {
-  if ($t(ptr) === 0 || $t(out) === 0) return 2;
+  if ($t(ptr) === 0 || !__http_slot_ok(out)
+      || !__http_in_ok(ptr, len)) return 2;
   const profile = __http_bytes(ptr, len);
   if (profile.length === 0 || !__http_profile_ok(profile)) return 2;
   return __http_make_client(null, out);
 }
 function __http_client_new_proxy(ptr, len, out) {
-  if ($t(ptr) === 0 || $t(out) === 0) return 2;
+  if ($t(ptr) === 0 || !__http_slot_ok(out)
+      || !__http_in_ok(ptr, len)) return 2;
   const purl = __http_bytes(ptr, len);
   if (purl.length === 0 || !__http_proxy_ok(purl)) return 2;
   return __http_make_client(purl, out);
 }
 function __http_client_new_profile_proxy(pptr, plen, xptr, xlen, out) {
   if ($t(pptr) === 0 || $t(xptr) === 0
-      || $t(out) === 0) return 2;
+      || !__http_slot_ok(out) || !__http_in_ok(pptr, plen)
+      || !__http_in_ok(xptr, xlen)) return 2;
   const profile = __http_bytes(pptr, plen);
   const purl = __http_bytes(xptr, xlen);
   if (profile.length === 0 || purl.length === 0
@@ -24602,7 +24613,9 @@ function __http_make_req(client, method, url, out) {
 function __http_req_new(client, method, urlPtr, urlLen, out) {
   client = $t(client);
   method = $t(method);
-  if (!__http_clients.has(client) || method < 1 || method > 9) return 2;
+  if (!__http_clients.has(client) || method < 1 || method > 9
+      || !__http_slot_ok(out) || !__http_in_ok(urlPtr, urlLen))
+    return 2;
   const url = __http_bytes(urlPtr, urlLen);
   return __http_make_req(client, method, url, out);
 }
@@ -24612,7 +24625,8 @@ function __http_req_new_joined(client, method, tPtr, tLen, pPtr, pLen,
   method = $t(method);
   if (!__http_clients.has(client) || method < 1 || method > 9
       || $t(tPtr) === 0 || $t(pPtr) === 0
-      || $t(out) === 0) return 2;
+      || !__http_slot_ok(out) || !__http_in_ok(tPtr, tLen)
+      || !__http_in_ok(pPtr, pLen)) return 2;
   const target = __http_latin1(__http_bytes(tPtr, tLen));
   const path = __http_latin1(__http_bytes(pPtr, pLen));
   const tlen = target.length;
@@ -24658,7 +24672,7 @@ function __http_req_new_joined(client, method, tPtr, tLen, pPtr, pLen,
 function __http_req_add_openai_auth(h, keyPtr, keyLen) {
   const req = __http_reqs.get($t(h));
   if (!req) return 2;
-  if ($t(keyPtr) === 0) return 2;
+  if ($t(keyPtr) === 0 || !__http_in_ok(keyPtr, keyLen)) return 2;
   const key = __http_bytes(keyPtr, keyLen);
   if (key.length > 0) {
     const auth = new Uint8Array(7 + key.length);
@@ -24671,7 +24685,8 @@ function __http_req_add_openai_auth(h, keyPtr, keyLen) {
 }
 function __http_req_add_header(h, kPtr, kLen, vPtr, vLen) {
   const req = __http_reqs.get($t(h));
-  if (!req) return 2;
+  if (!req || !__http_in_ok(kPtr, kLen)
+      || !__http_in_ok(vPtr, vLen)) return 2;
   const key = __http_bytes(kPtr, kLen);
   const value = __http_bytes(vPtr, vLen);
   req.headers.unshift([key, value]);
@@ -24679,7 +24694,7 @@ function __http_req_add_header(h, kPtr, kLen, vPtr, vLen) {
 }
 function __http_req_set_body(h, bPtr, bLen) {
   const req = __http_reqs.get($t(h));
-  if (!req) return 2;
+  if (!req || !__http_in_ok(bPtr, bLen)) return 2;
   req.body = __http_bytes(bPtr, bLen);
   return 0;
 }
@@ -24691,9 +24706,10 @@ function __http_req_free(h) {
 }
 function __http_client_new_v2(caPtr, caLen, out) {
   out = $t(out);
-  if (out === 0) return 5;
+  if (!__http_slot_ok(out)) return 5;
   $w(out, "u64", 0);
   caLen = $t(caLen);
+  if (caLen < 0 || !__http_in_ok(caPtr, caLen)) return 5;
   if (caLen > 0 && $t(caPtr) === 0) return 5;
   if (caLen > 0) {
     const caPath = __decoder.decode(__http_bytes(caPtr, caLen));
@@ -24709,13 +24725,14 @@ function __http_client_new_v2(caPtr, caLen, out) {
 }
 function __http_req_new_v2(client, method, urlPtr, urlLen, out) {
   out = $t(out);
-  if (out === 0) return 5;
+  if (!__http_slot_ok(out)) return 5;
   $w(out, "u64", 0);
   client = $t(client);
   method = $t(method);
   urlLen = $t(urlLen);
   if (!__http_clients.has(client) || method < 1 || method > 9
-      || urlLen <= 0 || $t(urlPtr) === 0) return 5;
+      || urlLen <= 0 || $t(urlPtr) === 0
+      || !__http_in_ok(urlPtr, urlLen)) return 5;
   const url = __http_bytes(urlPtr, urlLen);
   return __http_make_req(client, method, url, out);
 }
@@ -24724,7 +24741,9 @@ function __http_req_add_header_v2(h, kPtr, kLen, vPtr, vLen) {
   if (!req) return 5;
   kLen = $t(kLen);
   vLen = $t(vLen);
-  if ((kLen > 0 && $t(kPtr) === 0)
+  if (kLen < 0 || vLen < 0 || !__http_in_ok(kPtr, kLen)
+      || !__http_in_ok(vPtr, vLen)
+      || (kLen > 0 && $t(kPtr) === 0)
       || (vLen > 0 && $t(vPtr) === 0)) return 5;
   const key = kLen === 0 ? new Uint8Array(0) : __http_bytes(kPtr, kLen);
   const value = vLen === 0 ? new Uint8Array(0) : __http_bytes(vPtr, vLen);
@@ -24740,7 +24759,8 @@ function __http_req_set_body_v2(h, bPtr, bLen) {
   const req = __http_reqs.get($t(h));
   if (!req) return 5;
   bLen = $t(bLen);
-  if (bLen > 0 && $t(bPtr) === 0) return 5;
+  if (bLen < 0 || !__http_in_ok(bPtr, bLen)
+      || (bLen > 0 && $t(bPtr) === 0)) return 5;
   req.body = bLen === 0 ? new Uint8Array(0) : __http_bytes(bPtr, bLen);
   return 0;
 }
@@ -25089,7 +25109,7 @@ function __http_do(req) {
 }
 function __http_req_send(h, out) {
   const req = __http_reqs.get($t(h));
-  if (!req) return 2;
+  if (!req || !__http_slot_ok(out)) return 2;
   try {
     const resp = __http_do(req);
     const rh = __next_handle++;
@@ -25102,7 +25122,7 @@ function __http_req_send(h, out) {
 }
 function __http_req_send_v2(h, out) {
   out = $t(out);
-  if (out === 0) return 5;
+  if (!__http_slot_ok(out)) return 5;
   $w(out, "u64", 0);
   const req = __http_reqs.get($t(h));
   if (!req) return 5;
@@ -25130,7 +25150,7 @@ function __http_resp_body_len(h) {
   return r ? r.body.length : 0;
 }
 function __http_resp_body_slice(h, outPtr, outLen) {
-  if ($t(outPtr) === 0 || $t(outLen) === 0) return 2;
+  if (!__http_slot_ok(outPtr) || !__http_slot_ok(outLen)) return 2;
   const r = __http_resps.get($t(h));
   if (!r) return 2;
   $w($t(outPtr), "ptr", $i(r.body));
@@ -25138,6 +25158,8 @@ function __http_resp_body_slice(h, outPtr, outLen) {
   return 0;
 }
 function __http_resp_get_header(h, kPtr, kLen, outPtr, outLen) {
+  if (!__http_slot_ok(outPtr) || !__http_slot_ok(outLen)
+      || !__http_in_ok(kPtr, kLen)) return 2;
   const key = __http_latin1(__http_bytes(kPtr, kLen));
   const r = __http_resps.get($t(h));
   if (!r) return 2;
@@ -25152,8 +25174,8 @@ function __http_resp_header_count(h) {
   return r ? r.headers.length : 0;
 }
 function __http_resp_header_at(h, index, namePtr, nameLen, valPtr, valLen) {
-  if ($t(namePtr) === 0 || $t(nameLen) === 0
-      || $t(valPtr) === 0 || $t(valLen) === 0)
+  if (!__http_slot_ok(namePtr) || !__http_slot_ok(nameLen)
+      || !__http_slot_ok(valPtr) || !__http_slot_ok(valLen))
     return 2;
   const r = __http_resps.get($t(h));
   index = $t(index);
@@ -25172,7 +25194,7 @@ function __http_resp_free(h) {
 }
 function __http_resp_body_reader(h, out) {
   const r = __http_resps.get($t(h));
-  if (!r) return 2;
+  if (!r || !__http_slot_ok(out)) return 2;
   const rh = __next_handle++;
   __http_readers.set(rh, { resp: r, pos: 0 });
   __http_store_out(out, rh);
@@ -25180,11 +25202,13 @@ function __http_resp_body_reader(h, out) {
 }
 function __http_resp_read_chunk(h, buf, cap, outLen) {
   const reader = __http_readers.get($t(h));
-  if (!reader) return 2;
+  if (!reader || !__http_slot_ok(outLen)) return 2;
   cap = $t(cap);
+  if (cap < 0) return 2;
   const body = reader.resp.body;
   const avail = Math.max(0, body.length - reader.pos);
   const n = Math.min(cap, avail);
+  if (n > 0 && $t(buf) !== 0 && !__io_dest_ok(buf, n)) return 2;
   if (n > 0) {
     buf = $t(buf);
     if (buf !== 0) __mem.set(body.subarray(reader.pos, reader.pos + n), buf);
@@ -25198,10 +25222,11 @@ function __http_body_reader_free(h) {
 }
 function __http_fetch_bytes(urlPtr, urlLen, buf, cap, outLen) {
   outLen = $t(outLen);
-  if (outLen === 0) return 1;
+  if (!__http_slot_ok(outLen)) return 1;
   $w(outLen, "u64", 0);
   urlLen = $t(urlLen);
   cap = $t(cap);
+  if (cap < 0 || !__http_in_ok(urlPtr, urlLen)) return 1;
   if ($t(urlPtr) === 0 || urlLen <= 0 || urlLen > 8192)
     return 1;
   const urlBytes = __http_bytes(urlPtr, urlLen);
