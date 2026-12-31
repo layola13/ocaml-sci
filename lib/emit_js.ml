@@ -28360,6 +28360,14 @@ function __pg_rows_affected(h, out) {
    raw_socket zeroes the out slot before validation
    (domain 2/10, type 3 raw or 2 dgram, protocol 0..255,
    else 1), allocates from the shared 1000000 counter
+   (js208: OOB/negative/null out slots and destination
+   buffers across this misc surface validate by width
+   before any write, registration or poll and answer the
+   family error -- sockopt/hash 6, the rest 1, reverse
+   OOB dest 6 after the length stores -- instead of
+   throwing uncaught RangeError; setsockopt negative
+   length and getsockopt negative cap answer 6 instead
+   of silent empty; documented mirrors above kept)
    into the udp table, and maps creation errno through
    fs_err_code (EPERM 4 in a sandbox); without python3
    creation reports 6.  None of the rest touches
@@ -28370,6 +28378,7 @@ function __net_sockopt_key(h, level, opt) {
 }
 function __net_setsockopt(h, level, opt, ptr, vlen) {
   vlen = $t(vlen);
+  if (vlen < 0) return 6;
   let data;
   try {
     if (vlen > 0 && $t(ptr) === 0) return 6;
@@ -28382,13 +28391,14 @@ function __net_setsockopt(h, level, opt, ptr, vlen) {
   return 0;
 }
 function __net_getsockopt(h, level, opt, buf, cap, outLen) {
+  if ($t(cap) < 0 || !__out_ok(outLen, 8)) return 6;
   const data = __net_sockopt_bytes.get(__net_sockopt_key(h, level, opt))
     || new Uint8Array(0);
   const n = Math.min($t(cap), data.length);
+  if (n > 0 && $t(buf) !== 0 && !__io_dest_ok($t(buf), n))
+    return 6;
   if (n > 0 && $t(buf) !== 0) __mem.set(data.subarray(0, n), $t(buf));
-  outLen = $t(outLen);
-  if (outLen === 0) throw new Error("sa-js: store to non-pointer");
-  $w(outLen, "u64", data.length);
+  $w($t(outLen), "u64", data.length);
   return 0;
 }
 function __net_setsockopt_int(h, level, opt, v) {
@@ -28402,14 +28412,15 @@ function __net_getsockopt_int(h, level, opt, out) {
   const d = __net_sockopt_bytes.get(__net_sockopt_key(h, level, opt));
   const v = d && d.length >= 4
     ? (d[0] | (d[1] << 8) | (d[2] << 16) | (d[3] << 24)) : 0;
-  out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
-  $w(out, "i32", v);
+  if (!__out_ok(out, 4)) return 6;
+  $w($t(out), "i32", v);
   return 0;
 }
 function __net_hash_hex(algo, need, ptr, len, buf, cap, outLen) {
+  if (!__out_ok(outLen, 8)) return 6;
+  if ($t(cap) >= need && $t(buf) !== 0
+      && !__io_dest_ok($t(buf), need)) return 6;
   outLen = $t(outLen);
-  if (outLen === 0) throw new Error("sa-js: store to non-pointer");
   $w(outLen, "u64", 0);
   if ($t(cap) < need) return 9;
   const crypto = __node_crypto();
@@ -28503,17 +28514,20 @@ function __net_error_code_name(code, buf, cap, outLen) {
   cap = $t(cap);
   const name = code >= 0 && code < __NET_ERROR_NAMES.length
     ? __NET_ERROR_NAMES[code] : "unknown";
+  if ($t(outLen) !== 0 && !__out_ok(outLen, 8)) return 1;
+  if (cap < 0) return 1;
+  const cl = Math.min(cap, name.length);
+  if (cl > 0 && $t(buf) !== 0 && !__io_dest_ok($t(buf), cl))
+    return 1;
   if ($t(outLen) !== 0) $w($t(outLen), "u64", name.length);
   if (cap === 0) return 0;
   if ($t(buf) === 0) return 1;
-  if (cap < 0) throw new Error("sa-js: negative cap");
-  const cl = Math.min(cap, name.length);
   __mem.set(__encoder.encode(name.slice(0, cl)), $t(buf));
   return cl !== name.length ? 9 : 0;
 }
 function __net_hostname(buf, cap, outLen) {
+  if (!__out_ok(outLen, 8)) return 1;
   outLen = $t(outLen);
-  if (outLen === 0) throw new Error("sa-js: store to non-pointer");
   $w(outLen, "u64", 0);
   let name = "";
   try {
@@ -28525,13 +28539,15 @@ function __net_hostname(buf, cap, outLen) {
   } catch (e) { name = ""; }
   const enc = __encoder.encode(name);
   if (enc.length > $t(cap)) return 9;
+  if ($t(buf) !== 0 && enc.length > 0
+      && !__io_dest_ok($t(buf), enc.length)) return 1;
   if ($t(buf) !== 0) __mem.set(enc, $t(buf));
   $w(outLen, "u64", enc.length);
   return 0;
 }
 function __net_ifaddrs_json(out) {
+  if (!__out_ok(out, 8)) return 1;
   out = $t(out);
-  if (out === 0) return 1;
   $w(out, "u64", 0);
   const cp = __node_cp();
   if (!cp || !cp.spawnSync) return 6;
@@ -28597,7 +28613,7 @@ function __net_ifaddrs_json(out) {
   return 0;
 }
 function __net_addr_reverse_lookup(h, buf, cap, outLen) {
-  if ($t(outLen) === 0) return __finish(1);
+  if (!__out_ok(outLen, 8)) return __finish(1);
   const na = __net_addrs.get($t(h));
   if (!na) return __finish(2);
   /* the interpreter's Unix.gethostbyaddr rejects inet6
@@ -28620,6 +28636,9 @@ function __net_addr_reverse_lookup(h, buf, cap, outLen) {
   const enc = __encoder.encode(res.stdout);
   $w($t(outLen), "u64", enc.length);
   if (enc.length > $t(cap)) return __finish(9);
+  if ($t(buf) !== 0 && enc.length > 0
+      && !__io_dest_ok($t(buf), enc.length))
+    return __finish(6);
   if ($t(buf) !== 0) __mem.set(enc, $t(buf));
   return __finish(0);
 }
@@ -28641,9 +28660,18 @@ function __net_poll_resolve(h) {
 function __net_poll_wait(handles, interests, count, timeoutMs, masks, outCount) {
   count = $t(count);
   timeoutMs = $t(timeoutMs);
-  if ($t(outCount) === 0) return 1;
+  if (!__out_ok(outCount, 8)) return 1;
+  if (count < 0 || count > 4096) {
+    $w($t(outCount), "u64", 0);
+    return 1;
+  }
+  if (count > 0 && $t(handles) !== 0 && $t(interests) !== 0
+      && $t(masks) !== 0
+      && (!__io_dest_ok($t(handles), count * 8)
+          || !__io_dest_ok($t(interests), count * 4)
+          || !__io_dest_ok($t(masks), count * 4)))
+    return 1;
   $w($t(outCount), "u64", 0);
-  if (count < 0 || count > 4096) return 1;
   if (count === 0) {
     __select_fallback([], [], timeoutMs);
     return 0;
@@ -28724,8 +28752,8 @@ function __net_poll_wait(handles, interests, count, timeoutMs, masks, outCount) 
   return 0;
 }
 function __net_raw_socket(dom, typ, proto, out) {
+  if (!__out_ok(out, 8)) return 1;
   out = $t(out);
-  if (out === 0) throw new Error("sa-js: store to non-pointer");
   $w(out, "u64", 0);
   dom = $t(dom);
   typ = $t(typ);
