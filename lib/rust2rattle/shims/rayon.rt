@@ -65,6 +65,10 @@ impl ThreadPoolBuilder {
         self
     }
 
+    pub fn build_global(self) -> Result<(), ThreadPoolBuildError> {
+        Ok(())
+    }
+
     pub fn build(self) -> Result<ThreadPool, ThreadPoolBuildError> {
         Ok(ThreadPool {
             threads: self.threads,

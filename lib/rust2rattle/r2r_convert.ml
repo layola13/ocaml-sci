@@ -3552,7 +3552,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                           q;
                         q
                   in
-                  queue := !queue @ [ (value, text) ];
+                  queue := !queue @ [ (value, text); (value, text) ];
                   scan next
               | None -> scan (pos + 1)
             end else scan (pos + 1)

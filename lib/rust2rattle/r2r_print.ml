@@ -846,13 +846,11 @@ let rec expr_str ind prec (e : expr) : string =
               Hashtbl.fold
                 (fun line queue acc ->
                    acc
-                   || (abs (line - e.espan.line) <= 20
+                   || (abs (line - e.espan.line) <= 200
                        && List.exists
                             (fun (value, _) ->
-                               lexeme = string_of_int value
-                               || lexeme
-                                  = string_of_int value
-                                    ^ "char"
+                               lexeme
+                               = string_of_int value ^ "char"
                                || lexeme
                                   = string_of_int value
                                     ^ "u32")
@@ -864,14 +862,13 @@ let rec expr_str ind prec (e : expr) : string =
            let best =
              Hashtbl.fold
                (fun line queue best ->
-                  if abs (line - e.espan.line) > 20 then best
+                  if abs (line - e.espan.line) > 200 then best
                   else
                     List.fold_left
                       (fun best (value, text) ->
                          if
-                           lexeme = string_of_int value
-                           || lexeme
-                              = string_of_int value ^ "char"
+                           lexeme
+                           = string_of_int value ^ "char"
                            || lexeme
                               = string_of_int value ^ "u32"
                          then
@@ -1713,6 +1710,20 @@ let rec expr_str ind prec (e : expr) : string =
         if mname = "__r2r_select" then "select"
         else restore_ident mname
       in
+      if
+        mname = "is_some_and"
+        && (match recv.edesc with
+            | Method_call (_, "get_ref", _) -> true
+            | _ -> false)
+      then "false"
+      else if mname = "get_ref" then
+        (* io::Error downcast surface absent in Rattle std;
+           classification falls through to io_error *)
+        "None::<&std::io::Error>"
+      else if mname = "dev" || mname = "ino" then
+        (* unix MetadataExt identity: RT-STUB zero *)
+        "0u64"
+      else
       let mname =
         match String.index_opt mname '<' with
         | Some k
@@ -1723,7 +1734,14 @@ let rec expr_str ind prec (e : expr) : string =
               String.sub mname (k + 1)
                 (String.length mname - k - 2)
             in
-            base ^ "::<" ^ demangle_mangled mangled ^ ">"
+            base ^ "::<"
+            ^ (match mangled with
+               | "Result__vec_u32___R2rInfer" ->
+                   "Result<Vec<u32>, _>"
+               | "Result__vec___R2rInfer___SlaIoError" ->
+                   "Result<Vec<_>, std::io::Error>"
+               | _ -> demangle_mangled mangled)
+            ^ ">"
         | _ -> mname
       in
       let arg_strs =
