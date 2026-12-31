@@ -243985,6 +243985,460 @@ L_ENTRY:
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* stream173 (user release 2026-12-31 18:30):
+     sa_idmap_* whole-family (10 names)
+     registration arms.  new/free/set/set_u64/
+     get/get_u64/has/remove/len/clear gain their
+     core_batch_refs arms (single-helper value
+     via sa_cx_st_idmap_new/free/set/set_u64/
+     get/get_u64/has/remove/len/clear, no
+     prelude, no status arm, guards
+     n>=1/n>=1/n>=4/n>=3/n>=5/n>=3/n>=3/n>=2/
+     n>=2/n>=1 mirror emit_core): per-name
+     minim uncovered 1 -> 0, combined minim
+     aligned 342 -> 352, generated C bytes
+     unchanged (md5 pinned in RESULT). *)
+  let blocklist173_src =
+    {|@extern sa_idmap_new(p0: u64) -> i32
+@extern sa_idmap_free(p0: u64) -> i32
+@extern sa_idmap_set(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@extern sa_idmap_set_u64(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_idmap_get(p0: u64, p1: u64, p2: u64, p3: u64, p4: u64) -> i32
+@extern sa_idmap_get_u64(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_idmap_has(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_idmap_remove(p0: u64, p1: u64) -> i32
+@extern sa_idmap_len(p0: u64, p1: u64) -> i32
+@extern sa_idmap_clear(p0: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    v0 = call @sa_idmap_new(0)
+    !v0
+    v1 = call @sa_idmap_free(0)
+    !v1
+    v2 = call @sa_idmap_set(0, 0, 0, 0)
+    !v2
+    v3 = call @sa_idmap_set_u64(0, 0, 0)
+    !v3
+    v4 = call @sa_idmap_get(0, 0, 0, 0, 0)
+    !v4
+    v5 = call @sa_idmap_get_u64(0, 0, 0)
+    !v5
+    v6 = call @sa_idmap_has(0, 0, 0)
+    !v6
+    v7 = call @sa_idmap_remove(0, 0)
+    !v7
+    v8 = call @sa_idmap_len(0, 0)
+    !v8
+    v9 = call @sa_idmap_clear(0)
+    !v9
+    return 0
+|}
+  in
+  check "blocklist173 idmap10_family_covers"
+    (let m = shrink76_load blocklist173_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.for_all (fun f -> f.Emit_c.fs_cut) families
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           Util.contains n
+                             "sa_idmap_")
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [
+            ( [ "sa_idmap_clear" ], [], false,
+              [ ( "sa_idmap_clear",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_clear";
+                    "sa_idmap_clear";
+                    "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_free" ], [], false,
+              [ ( "sa_idmap_free",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_free";
+                    "sa_idmap_free";
+                    "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_get" ], [], false,
+              [ ( "sa_idmap_get",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_get";
+                    "sa_idmap_get";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_p4" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_get_u64" ], [], false,
+              [ ( "sa_idmap_get_u64",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_get_u64";
+                    "sa_idmap_get_u64";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_has" ], [], false,
+              [ ( "sa_idmap_has",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_has";
+                    "sa_idmap_has";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_len" ], [], false,
+              [ ( "sa_idmap_len",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_len";
+                    "sa_idmap_len";
+                    "sa_p0";
+                    "sa_p1" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_new" ], [], false,
+              [ ( "sa_idmap_new",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_new";
+                    "sa_idmap_new";
+                    "sa_p0" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_remove" ], [], false,
+              [ ( "sa_idmap_remove",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_remove";
+                    "sa_idmap_remove";
+                    "sa_p0";
+                    "sa_p1" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_set" ], [], false,
+              [ ( "sa_idmap_set",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_set";
+                    "sa_idmap_set";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_idmap_set_u64" ], [], false,
+              [ ( "sa_idmap_set_u64",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_idmap_set_u64";
+                    "sa_idmap_set_u64";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 352
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_uncovered_list = []
+     && fam.Emit_c.fr_named_aligned = 274
+     && fam.Emit_c.fr_unnamed_aligned = 78
+     && fam.Emit_c.fr_families = 25
+     && fam.Emit_c.fr_declared_names = 258
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 352
+     && a.Emit_c.bla_span_exact = 352
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 352
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist173 idmap10_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+               then
+                 List.filter
+                   (fun n ->
+                      List.mem n
+                        [ "sa_idmap_new";
+                          "sa_idmap_free";
+                          "sa_idmap_set";
+                          "sa_idmap_set_u64";
+                          "sa_idmap_get";
+                          "sa_idmap_get_u64";
+                          "sa_idmap_has";
+                          "sa_idmap_remove";
+                          "sa_idmap_len";
+                          "sa_idmap_clear"])
+                   d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     let decl name params =
+       "@extern " ^ name ^ "(" ^ params ^ ") -> i32\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots (decl "sa_idmap_new" "")
+        = []
+     && roots (decl "sa_idmap_new" "a: u64")
+        = [ "sa_idmap_new" ]
+     && roots (decl "sa_idmap_free" "")
+        = []
+     && roots (decl "sa_idmap_free" "a: u64")
+        = [ "sa_idmap_free" ]
+     && roots (decl "sa_idmap_set" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "sa_idmap_set" "a: u64, b: u64, c: u64, d: u64")
+        = [ "sa_idmap_set" ]
+     && roots (decl "sa_idmap_set_u64" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_idmap_set_u64" "a: u64, b: u64, c: u64")
+        = [ "sa_idmap_set_u64" ]
+     && roots (decl "sa_idmap_get" "a: u64, b: u64, c: u64, d: u64")
+        = []
+     && roots (decl "sa_idmap_get" "a: u64, b: u64, c: u64, d: u64, e: u64")
+        = [ "sa_idmap_get" ]
+     && roots (decl "sa_idmap_get_u64" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_idmap_get_u64" "a: u64, b: u64, c: u64")
+        = [ "sa_idmap_get_u64" ]
+     && roots (decl "sa_idmap_has" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_idmap_has" "a: u64, b: u64, c: u64")
+        = [ "sa_idmap_has" ]
+     && roots (decl "sa_idmap_remove" "a: u64")
+        = []
+     && roots (decl "sa_idmap_remove" "a: u64, b: u64")
+        = [ "sa_idmap_remove" ]
+     && roots (decl "sa_idmap_len" "a: u64")
+        = []
+     && roots (decl "sa_idmap_len" "a: u64, b: u64")
+        = [ "sa_idmap_len" ]
+     && roots (decl "sa_idmap_clear" "")
+        = []
+     && roots (decl "sa_idmap_clear" "a: u64")
+        = [ "sa_idmap_clear" ]
+     && roots
+          (decl "sa_idmap_new"
+             "a: u64, b: u64")
+        = [ "sa_idmap_new" ]
+     && roots blocklist173_src
+        = [ "sa_idmap_clear";
+            "sa_idmap_free";
+            "sa_idmap_get";
+            "sa_idmap_get_u64";
+            "sa_idmap_has";
+            "sa_idmap_len";
+            "sa_idmap_new";
+            "sa_idmap_remove";
+            "sa_idmap_set";
+            "sa_idmap_set_u64"]);
+  check "blocklist173 synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_idmap_new(uint64_t sa_p0) {\n"
+       ^ "  return (uint64_t)(sa_cx_st_idmap_new((void *)(uintptr_t)sa_p0));\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_idmap_new";
+         bnames = [ "sa_idmap_new" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_idmap_new" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_idmap_new",
+                     [ "SA_CORE_LINK";
+                       "sa_cx_st_idmap_new";
+                       "sa_p0";
+                       "sa_idmap_new" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist173 verdict_registration_only"
+    (let m = shrink76_load blocklist173_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist173 accounting_identities"
+    (let m = shrink76_load blocklist173_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist173 escapes_independent"
+    (let m = shrink76_load blocklist173_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_escape =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_default = by_escape
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist173 report_fields_byte_eq"
+    (let m = shrink76_load blocklist173_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist173_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":352"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":352"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* stream130 (103535): streaming read-in over a
      separate-units chunk directory, cap not raised.
      Foreign colon-less @export declarations reference
