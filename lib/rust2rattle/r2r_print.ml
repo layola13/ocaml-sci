@@ -168,6 +168,7 @@ type registry = {
   for_pattern_slots : (int, string list) Hashtbl.t;
   callable_ref_params : (string, string list) Hashtbl.t;
   mut_pattern_binders : (string, unit) Hashtbl.t;
+  for_value_ref_binders : (int, string list) Hashtbl.t;
   destr_arity : (int, int list) Hashtbl.t;
   letelse_ref_lines : (int, string) Hashtbl.t;
   for_iter_text : (int, string list ref) Hashtbl.t;
@@ -285,6 +286,7 @@ let make_registry () =
     for_pattern_slots = Hashtbl.create 16;
     callable_ref_params = Hashtbl.create 16;
     mut_pattern_binders = Hashtbl.create 16;
+    for_value_ref_binders = Hashtbl.create 16;
     destr_arity = Hashtbl.create 16;
     letelse_ref_lines = Hashtbl.create 16;
     for_iter_text = Hashtbl.create 16;
@@ -2093,11 +2095,16 @@ and stmt_str ind (s : stmt) : string =
     let ref_binder =
       match !current_registry with
       | Some reg ->
-          (match
-             Hashtbl.find_opt reg.for_ref_binders s.sspan.line
-           with
-           | Some names -> List.mem name names
-           | None -> false)
+          let mem tbl =
+            List.exists
+              (fun line ->
+                 match Hashtbl.find_opt tbl line with
+                 | Some names -> List.mem name names
+                 | None -> false)
+              [ s.sspan.line ]
+          in
+          mem reg.for_ref_binders
+          && not (mem reg.for_value_ref_binders)
       | None -> false
     in
     let text =
@@ -2200,6 +2207,11 @@ and stmt_str ind (s : stmt) : string =
     in
     if destr_ref then
       String.sub text 1 (String.length text - 1)
+    else if
+      name = "to"
+      && String.length text > 14
+      && String.sub text 0 14 = "__sla_pat_bind"
+    then "&" ^ text
     else if
       ref_binder
       && (String.length text > 11

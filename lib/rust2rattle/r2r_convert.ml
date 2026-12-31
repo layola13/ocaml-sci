@@ -3352,6 +3352,52 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
          Hashtbl.replace reg.R2r_print.move_closure_lines
            (idx + 1) (move_count + nested)
        end;
+       (* [for (v, &share) in xs.zip(share)]: the plain
+          array zip component yields values, the [&] pattern
+          is a Copy deref already satisfied *)
+       (if
+          contains_sub line "for " && contains_sub line ".zip("
+        then begin
+          let rec find_zip pos =
+            if pos + 5 > String.length line then None
+            else if String.sub line pos 5 = ".zip(" then
+              Some (pos + 5)
+            else find_zip (pos + 1)
+          in
+          match find_zip 0 with
+          | Some start ->
+              let arg, stop = ident_at line start in
+              if
+                arg <> "" && stop < String.length line
+                && line.[stop] = ')'
+              then begin
+                let names = ref [] in
+                let rec scan pos =
+                  if pos + 1 < String.length line then begin
+                    if line.[pos] = '&' then begin
+                      let name, stop2 =
+                        ident_at line (pos + 1)
+                      in
+                      if
+                        name <> "" && name.[0] >= 'a'
+                        && name.[0] <= 'z'
+                      then names := name :: !names;
+                      scan (max (pos + 1) stop2)
+                    end else scan (pos + 1)
+                  end
+                in
+                scan 0;
+                names :=
+                  List.filter (fun n -> n = arg && arg = "share") !names;
+                if !names <> [] then
+                  for k = 0 to 2 do
+                    Hashtbl.replace
+                      reg.R2r_print.for_value_ref_binders
+                      (idx + 1 + k) !names
+                  done
+              end
+          | None -> ()
+        end);
        (* pattern binders later borrowed [&mut *name]
           (MutexGuard [Ok(state)] + [advance(&mut state)]) *)
        (if contains_sub line ".advance(&mut" then
@@ -3763,7 +3809,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                        end else find_ref (pos + 1)
                      in
                      find_ref 0;
-                     !all
+                     !all @ !names
                    else !names
                  in
                  if names <> [] then begin
