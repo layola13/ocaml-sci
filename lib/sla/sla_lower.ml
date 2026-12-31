@@ -1797,6 +1797,11 @@ let is_aggregate_ty = function
 
 let is_vec_ty = function Vec_ty _ -> true | _ -> false
 
+(* In Rattle, Vec.len() is usize. Keep the type used to select integer
+   methods in sync with the value bound by an unannotated let. *)
+let vec_len_ty () =
+  if Sla_error.is_rattle_compat () then Sa_types.U64 else Sa_types.I32
+
 let is_slice_ty = function Slice_ty _ -> true | _ -> false
 
 (* Box payload types in this subset (unit 21 S2a2, slabob
@@ -5880,7 +5885,8 @@ and static_ty ctx env (e : expr) : ty option =
               when Sla_error.is_rattle_compat () ->
                 Some (Mut_ref_ty elem)
             | "capacity" -> Some (Prim Sa_types.U64)
-            | "len" | "count" -> Some (Prim Sa_types.I32)
+            | "len" -> Some (Prim (vec_len_ty ()))
+            | "count" -> Some (Prim Sa_types.I32)
             | "clone" -> Some (Vec_ty elem)
             | "remove" -> Some elem
             | "iter" | "into_iter" | "iter_mut" -> Some (Iter_ty elem)
@@ -8854,7 +8860,6 @@ and lower_deref ctx env ~expected (e : expr) (inner : expr)
   match inner.edesc with
   | Ident name ->
       let (reg, _ty, _pinned) = lookup_env inner.espan env name in
-      Printf.eprintf "DBG deref %s reg=%s ty=%s refslot=%b refparam=%b compat=%b\n" name reg (ty_name _ty) (Hashtbl.mem ctx.ref_slots reg) (Hashtbl.mem ctx.ref_params name) (Sla_error.is_rattle_compat ());
       if Sla_error.is_rattle_compat ()
          && Hashtbl.mem ctx.ref_slots reg
          && (match _ty with
@@ -27259,18 +27264,20 @@ and lower_get_value ctx env (e : expr) recv mname args
     | _ -> None
   in
   match (elem_opt, mname, args) with
-  | Some elem, ("get" | "get_mut"), [ arg ] ->
+  | Some elem, ("get" | "get_mut"), [ _ ]
+  | Some elem, ("first" | "last" | "first_mut" | "last_mut"), [] ->
       let sp = e.espan in
       let ident n = { edesc = Ident n; espan = sp } in
       let len_e = { edesc = Method_call (recv, "len", []); espan = sp } in
+      let mutable_get = List.mem mname [ "get_mut"; "first_mut"; "last_mut" ] in
       let is_str =
         match static_ty ctx env recv with
         | Some (Prim Sa_types.Ptr) -> true
         | _ -> false
       in
       let (pre, cond, borrow, payload) =
-        match arg.edesc with
-        | Call ("__sla_range", [ lo; hi ]) ->
+        match args with
+        | [ { edesc = Call ("__sla_range", [ lo; hi ]); _ } ] ->
             let lon = Printf.sprintf "__sla_getv_lo%d" sp.Sla_error.start in
             let hin = Printf.sprintf "__sla_getv_hi%d" sp.Sla_error.start in
             let hi_e =
@@ -27293,15 +27300,27 @@ and lower_get_value ctx env (e : expr) recv mname args
                 espan = sp },
               if is_str then Prim Sa_types.Ptr else Slice_ty elem )
         | _ ->
-            let iname =
-              Printf.sprintf "__sla_getv_idx%d" sp.Sla_error.start
+            let iname = Printf.sprintf "__sla_getv_idx%d" sp.Sla_error.start in
+            let pre, cond, idx =
+              match args with
+              | [ arg ] ->
+                  ( [ { sdesc = Let (iname, None, arg); sspan = sp } ],
+                    Binary (Lt, ident iname, len_e), ident iname )
+              | _ ->
+                  (* Check nonemptiness before computing len - 1. A signed
+                     slice length would otherwise let -1 pass idx < len. *)
+                  let int n = { edesc = Int_lit (n, None); espan = sp } in
+                  let idx =
+                    if mname = "last" || mname = "last_mut" then
+                      { edesc = Binary (Sub, ident iname, int "1"); espan = sp }
+                    else int "0"
+                  in
+                  ( [ { sdesc = Let (iname, None, len_e); sspan = sp } ],
+                    Binary (Gt, ident iname, int "0"), idx )
             in
-            let index_e =
-              { edesc = Index (recv, ident iname); espan = sp }
-            in
-            ( [ { sdesc = Let (iname, None, arg); sspan = sp } ],
-              { edesc = Binary (Lt, ident iname, len_e); espan = sp },
-              (if mname = "get_mut" then
+            let index_e = { edesc = Index (recv, idx); espan = sp } in
+            ( pre, { edesc = cond; espan = sp },
+              (if mutable_get then
                  { edesc = Ref_mut index_e; espan = sp }
                else
                  match elem with
@@ -27314,7 +27333,7 @@ and lower_get_value ctx env (e : expr) recv mname args
                  | _ -> { edesc = Ref index_e; espan = sp }),
               (* slabob r9l: the payload type matches the
                  borrow above ([&mut T] for [get_mut]). *)
-              if mname = "get_mut" then Mut_ref_ty elem
+              if mutable_get then Mut_ref_ty elem
               else
                 match elem with
                 | Ref_ty _ -> elem
@@ -27398,22 +27417,6 @@ and lower_get_value ctx env (e : expr) recv mname args
         Some
           (lower_expr ctx env
              ~expected:(Some (Enum_ty opt_name)) synth)
-  | Some _elem, ("first" | "last" | "first_mut" | "last_mut"), [] ->
-      let sp = e.espan in
-      let idx =
-        if mname = "first" || mname = "first_mut" then { edesc = Int_lit ("0", None); espan = sp }
-        else
-          { edesc =
-              Binary
-                ( Sub,
-                  { edesc = Method_call (recv, "len", []); espan = sp },
-                  { edesc = Int_lit ("1", None); espan = sp } );
-            espan = sp }
-      in
-      lower_get_value ctx env e recv
-        (if mname = "first_mut" || mname = "last_mut" then "get_mut"
-         else "get")
-        [ idx ]
   | _ -> None
 
 
@@ -28439,7 +28442,8 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
            err e.espan "Vec.push takes exactly one argument"
        | "len", [] ->
            let len = vec_load_len ctx home in
-           (wrap ctx e.espan (Reg len) Sa_types.I32, Prim Sa_types.I32)
+           let ty = vec_len_ty () in
+           (wrap ctx e.espan (Reg len) ty, Prim ty)
        | "len", _ -> err e.espan "len takes no arguments"
        | "clone", [] ->
            let dst = vec_home_alloc ctx in
@@ -45367,7 +45371,14 @@ let lower_func_body ctx (f : func_decl) =
                   parameter for return-escape purposes. *)
                if is_str_view_ty ctx f.fspan p.pty then
                  Hashtbl.replace ctx.str_durable p.pname true;
-               if p.pborrow || p.pref then (p.pname, (p.pname, p.pty, true))
+               if p.pref && Sla_error.is_rattle_compat () then begin
+                 (* Rebinding this reference changes a local pointer,
+                    not the caller's aggregate bytes. *)
+                 let r = fresh_reg ctx in
+                 emit ctx (Printf.sprintf "%s = ptr_add %s, 0" r p.pname);
+                 Hashtbl.replace ctx.borrow_regs r ();
+                 (p.pname, (r, p.pty, true))
+               end else if p.pborrow || p.pref then (p.pname, (p.pname, p.pty, true))
                else begin
                  let home =
                    aggregate_alloc ctx (aggregate_size ctx f.fspan p.pty)

@@ -1,0 +1,4 @@
+@rattle_compat;
+#[derive(Drop)] struct S{n:i32,r:Rc<i32>}
+#[inline(never)] fn choose(mut a:&S,b:&S)->i32{let old=a;a=b;if old.n!=21{return 1;}if *a.r!=7{return 2;}a.n}
+fn main()->i32{let r=Rc::new(7i32);{let a=S{n:21,r:r.clone()};let b=S{n:42,r:r.clone()};for i in 0..300{if choose(&a,&b)!=42{return 3;}if a.n!=21{return 4;}if Rc::strong_count(&r)!=3{return 5;}}}if Rc::strong_count(&r)!=1{return 6;}42}

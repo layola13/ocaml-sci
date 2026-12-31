@@ -1,0 +1,22 @@
+@rattle_compat;
+struct Item { value: i32 }
+
+fn recent(known: &Vec<&Item>, item: &Item) -> i32 {
+    let mut i = known.len();
+    let end = i.saturating_sub(256);
+    while i > end {
+        i = i - 1;
+        let other = *known.at(i);
+        if other.value == item.value { return other.value; }
+    }
+    return 0;
+}
+
+fn main() -> i32 {
+    let item = Item { value: 42 };
+    let mut known: Vec<&Item> = Vec::new();
+    if recent(&known, &item) != 0 { return 1; }
+    known.put(&item);
+    if known.len().saturating_sub(2) != 0 { return 2; }
+    return recent(&known, &item);
+}

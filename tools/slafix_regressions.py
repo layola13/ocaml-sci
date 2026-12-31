@@ -7,6 +7,15 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "ref_param_rebind_enum": (42, None),
+    "vec_len_saturating_window": (42, None),
+    "empty_slice_last": (42, None),
+    "ref_param_rebind_struct": (42, None),
+    "ref_param_rebind_mut_write": (42, None),
+    "ref_param_rebind_pressure": (42, None),
+    "ref_param_rebind_owned_control": (42, None),
+    "ref_param_rebind_native": (42, None),
+
     "match_borrow_call_compat": (42, None),
     "match_borrow_call_native": (None, "match scrutinee must be an enum value, got &E"),
     "match_borrow_call_pressure": (42, None),

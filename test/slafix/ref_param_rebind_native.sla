@@ -1,0 +1,4 @@
+
+struct S{n:i32}
+#[inline(never)] fn write(a:&mut S){*a=S{n:42};}
+fn main()->i32{let mut a=S{n:21};write(&mut a);if a.n!=42{return 1;}42}

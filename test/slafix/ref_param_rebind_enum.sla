@@ -1,0 +1,4 @@
+@rattle_compat;
+#[derive(Drop)] enum E{Num(i32),Call(Vec<E>)}
+#[inline(never)] fn walk(mut e:&E)->i32{let E::Call(xs)=e else{return 1;};let Some(x)=xs.first()else{return 2;};e=x;match e{E::Num(n)=>n,_=>3}}
+fn main()->i32{let e=E::Call(vec![E::Num(21i32)]);if walk(&e)!=21{return 1;}match &e{E::Call(_)=>{},_=>return 2};if walk(&e)!=21{return 3;}42}
