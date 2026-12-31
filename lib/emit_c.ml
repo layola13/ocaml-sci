@@ -16111,6 +16111,37 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_f64" ], false)
       | "sa_math_random" when n >= 0 ->
           Some ([ "sa_cx_js_random" ], false)
+      (* segment182 (user release 2026-12-31 18:30):
+         merged small families sa_num_*/sa_assert_*/
+         sa_b64dec/sa_base64url_*/sa_crypto_*
+         (11 names), the segment164-181 residual
+         shape (core bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); all 11 single-helper value,
+         no empty-ref arm, no status arm, arity
+         guards mirror emit_core *)
+      | "sa_num_add_checked" when n >= 2 ->
+          Some ([ "sa_cx_st_num_checked" ], false)
+      | "sa_num_sub_checked" when n >= 2 ->
+          Some ([ "sa_cx_st_num_checked" ], false)
+      | "sa_num_mul_checked" when n >= 2 ->
+          Some ([ "sa_cx_st_num_checked" ], false)
+      | "sa_assert_eq_i64" when n >= 3 ->
+          Some ([ "sa_cx_js_assert_eq" ], false)
+      | "sa_assert_eq_i64_at" when n >= 3 ->
+          Some ([ "sa_cx_js_assert_eq" ], false)
+      | "sa_b64dec" when n >= 3 ->
+          Some ([ "sa_cx_b64dec" ], false)
+      | "sa_b64dec_simd" when n >= 3 ->
+          Some ([ "sa_cx_b64dec" ], false)
+      | "sa_base64url_encode" when n >= 5 ->
+          Some ([ "sa_cx_base64url_encode" ], false)
+      | "sa_base64url_decode" when n >= 5 ->
+          Some ([ "sa_cx_base64url_decode" ], false)
+      | "sa_crypto_random_bytes" when n >= 2 ->
+          Some ([ "sa_cx_cr_random" ], false)
+      | "sa_crypto_timing_safe_equal" when n >= 5 ->
+          Some ([ "sa_cx_cr_timing_equal" ], false)
       | _ -> None
     in
     match arm with
