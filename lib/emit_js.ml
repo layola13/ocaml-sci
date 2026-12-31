@@ -16479,11 +16479,14 @@ function __ws_store(ptr, ty, v) {
   $w($t(ptr), ty, v);
 }
 function __ws_accept_key(kp, klen, out, cap, outLen) {
-  if ($t(outLen) === 0) return 1;
+  if ($t(outLen) === 0 || !__io_dest_ok(outLen, 8)) return 1;
+  if ($t(klen) < 0) return 1;
+  if ($t(cap) >= 28 && $t(out) !== 0 && !__io_dest_ok(out, 28))
+    return 1;
   $w($t(outLen), "u64", 0);
   if ($t(cap) < 28) return 9;
   try {
-    const key = __ws_bytes(kp, Math.max($t(klen), 0));
+    const key = __ws_bytes(kp, $t(klen));
     const crypto = __node_crypto();
     if (!crypto) return 1;
     const guid = __encoder.encode("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
@@ -16499,6 +16502,14 @@ function __ws_accept_key(kp, klen, out, cap, outLen) {
 }
 function __ws_frame_parse(dp, dlen, finP, opP, maskedP, offP, lenP,
                           frameLenP, maskP) {
+  if ($t(finP) === 0 || !__io_dest_ok(finP, 1)
+      || $t(opP) === 0 || !__io_dest_ok(opP, 1)
+      || $t(maskedP) === 0 || !__io_dest_ok(maskedP, 1)
+      || $t(offP) === 0 || !__io_dest_ok(offP, 8)
+      || $t(lenP) === 0 || !__io_dest_ok(lenP, 8)
+      || $t(frameLenP) === 0 || !__io_dest_ok(frameLenP, 8)
+      || ($t(maskP) !== 0 && !__io_dest_ok(maskP, 4)))
+    return 9;
   try {
     const data = __ws_bytes(dp, dlen);
     const n = data.length;
@@ -16553,7 +16564,8 @@ function __ws_unmask(ptr, plen, maskP) {
 }
 function __ws_frame_build(opcode, fin, pp, plen, maskP, hasMask,
                           out, cap, outLen) {
-  if ($t(outLen) === 0) return 1;
+  if ($t(outLen) === 0 || !__io_dest_ok(outLen, 8)) return 1;
+  if ($t(plen) < 0) return 1;
   $w($t(outLen), "u64", 0);
   try {
     const payload = __ws_bytes(pp, plen);
@@ -16565,6 +16577,7 @@ function __ws_frame_build(opcode, fin, pp, plen, maskP, hasMask,
       + (masked ? 4 : 0);
     const total = headerLen + plen;
     if (total > $t(cap)) return 9;
+    if ($t(out) !== 0 && !__io_dest_ok(out, total)) return 1;
     const buf = new Uint8Array(total);
     let p = 0;
     buf[p++] = ($t(fin) !== 0 ? 0x80 : 0)
@@ -16650,6 +16663,18 @@ function __url_parse(up, ulen, sOut, sCap, sLen, hOut, hCap, hLen,
       } else { host = rest2; port = defaultPort; valid = true; }
     }
     if (!valid || host === "") return 1;
+    /* OOB len/port slots and out buffers answer 1 before
+       any copy (negative caps still never truncate and
+       truncation still leaves later slots untouched). */
+    const parts = [[scheme, sOut, sCap, sLen],
+                   [host, hOut, hCap, hLen],
+                   [path, pOut, pCap, pLen]];
+    for (const [src, out, cap, lenP] of parts) {
+      if ($t(lenP) !== 0 && !__io_dest_ok(lenP, 8)) return 1;
+      if ($t(out) !== 0 && (cap < 0 || src.length <= cap)
+          && !__io_dest_ok(out, src.length)) return 1;
+    }
+    if ($t(portP) !== 0 && !__io_dest_ok(portP, 4)) return 1;
     function copyOut(src, out, cap, lenP) {
       if ($t(lenP) !== 0) $w($t(lenP), "u64", 0);
       if ($t(out) !== 0) {
