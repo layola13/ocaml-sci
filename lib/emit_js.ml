@@ -18030,8 +18030,9 @@ function __pty_spawn_cwd(file, fileLen, argv, argvLen, cols, rows,
 function __pty_spawn_impl(file, fileLen, argv, argvLen, cols, rows,
                           cwd, cwdLen, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
+  if (cwd !== null && $t(cwdLen) < 0) return 1;
   file = $t(file);
   argv = $t(argv);
   fileLen = $t(fileLen);
@@ -18116,7 +18117,7 @@ function __pty_spawn_impl(file, fileLen, argv, argvLen, cols, rows,
 }
 function __pty_read(h, buf, cap, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   buf = $t(buf);
   if (buf === 0) return 1;
@@ -18135,7 +18136,7 @@ function __pty_read(h, buf, cap, out) {
 }
 function __pty_write(h, buf, len, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   buf = $t(buf);
   if (buf === 0) return 1;
@@ -18154,7 +18155,7 @@ function __pty_write(h, buf, len, out) {
 }
 function __pty_poll(h, timeoutMs, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 4)) return 1;
   $w(out, "u32", 0);
   const sess = __ptys.get($t(h));
   if (!sess) return 2;
@@ -18174,7 +18175,9 @@ function __pty_resize(h, cols, rows) {
 function __pty_winsize(h, outCols, outRows) {
   outCols = $t(outCols);
   outRows = $t(outRows);
-  if (outCols === 0 || outRows === 0) return 1;
+  if (outCols === 0 || outRows === 0
+      || !__io_dest_ok(outCols, 2)
+      || !__io_dest_ok(outRows, 2)) return 1;
   const sess = __ptys.get($t(h));
   if (!sess) return 2;
   const resp = __pty_cmd(sess, "winsize");
@@ -18186,7 +18189,7 @@ function __pty_winsize(h, outCols, outRows) {
 }
 function __pty_pid(h, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 4)) return 1;
   $w(out, "i32", 0);
   const sess = __ptys.get($t(h));
   if (!sess) return 2;
@@ -18202,7 +18205,9 @@ function __pty_kill(h, sig) {
 function __pty_try_wait(h, outReady, outCode) {
   outReady = $t(outReady);
   outCode = $t(outCode);
-  if (outReady === 0 || outCode === 0) return 1;
+  if (outReady === 0 || outCode === 0
+      || !__io_dest_ok(outReady, 4)
+      || !__io_dest_ok(outCode, 4)) return 1;
   $w(outReady, "u32", 0);
   $w(outCode, "i32", 0);
   const sess = __ptys.get($t(h));
@@ -18216,7 +18221,7 @@ function __pty_try_wait(h, outReady, outCode) {
 }
 function __pty_master_fd(h, out) {
   out = $t(out);
-  if (out === 0) return 1;
+  if (out === 0 || !__io_dest_ok(out, 4)) return 1;
   $w(out, "i32", -1);
   const sess = __ptys.get($t(h));
   if (!sess) return 2;
