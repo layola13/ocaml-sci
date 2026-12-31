@@ -1,0 +1,8 @@
+fn row(was: Option<&Mutex<Vec<i32>>>) -> i32 {
+    match was { Some(t) => { let g = t.lock(); *g.at(0) }, None => 0 }
+}
+fn main() -> i32 {
+    let v: Vec<i32> = vec![40];
+    let t: Mutex<Vec<i32>> = Mutex::new(v);
+    row(Some(&t))
+}

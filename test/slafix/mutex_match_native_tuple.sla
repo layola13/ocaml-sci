@@ -1,0 +1,11 @@
+fn row(was: Option<(&Mutex<i32>, i32)>) -> i32 {
+    match was {
+        Some((t, n)) => { let g = t.lock(); if *g != n { return 1; } },
+        None => return 17,
+    }
+    42
+}
+fn main() -> i32 {
+    let t: Mutex<i32> = Mutex::new(40);
+    row(Some((&t, 40)))
+}

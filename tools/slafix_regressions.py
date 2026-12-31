@@ -7,6 +7,22 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "mutex_match_nested": (42, None),
+    "mutex_match_shadow_return": (42, None),
+    "mutex_match_struct_variant": (42, None),
+    "mutex_match_option_tuple": (42, None),
+    "mutex_match_result": (42, None),
+    "mutex_match_error_payload": (42, None),
+    "mutex_match_enum": (42, None),
+    "mutex_match_generic_enum": (42, None),
+    "mutex_match_native": (42, None),
+    "mutex_match_native_tuple": (42, None),
+    "mutex_match_native_gate": (None, "Vec has no method 'at'"),
+    "mutex_match_consume_reject": (None, "Mutex::into_inner through a reference"),
+    "mutex_match_native_consume_reject": (None, "Mutex::into_inner through a reference"),
+    "mutex_match_lock_scope": (42, None),
+    "mutex_match_rows_pressure": (42, None),
+    "mutex_match_rc_cleanup": (42, None),
     "string_temp_trait_compat": (42, None),
     "string_temp_ref_impl_compat": (42, None),
     "string_temp_native": (42, None),
@@ -323,6 +339,19 @@ EXPECTED_WARNINGS = {
 }
 
 FORBIDDEN_WARNINGS = {
+    "mutex_match_nested": "Mutex lock is a serial downgrade",
+    "mutex_match_shadow_return": "Mutex lock is a serial downgrade",
+    "mutex_match_struct_variant": "Mutex lock is a serial downgrade",
+    "mutex_match_option_tuple": "Mutex lock is a serial downgrade",
+    "mutex_match_result": "Mutex lock is a serial downgrade",
+    "mutex_match_error_payload": "Mutex lock is a serial downgrade",
+    "mutex_match_enum": "Mutex lock is a serial downgrade",
+    "mutex_match_generic_enum": "Mutex lock is a serial downgrade",
+    "mutex_match_native": "Mutex lock is a serial downgrade",
+    "mutex_match_native_tuple": "Mutex lock is a serial downgrade",
+    "mutex_match_lock_scope": "Mutex lock is a serial downgrade",
+    "mutex_match_rows_pressure": "Mutex lock is a serial downgrade",
+    "mutex_match_rc_cleanup": "Mutex lock is a serial downgrade",
     "process_exit_status_compat": "exit code is not preserved",
     "process_exit_alias_compat": "exit code is not preserved",
     "process_exit_zero_compat": "exit code is not preserved",

@@ -1,0 +1,14 @@
+@rattle_compat;
+enum Job<T> { Row(T), Empty }
+fn row(was: Job<(&Mutex<Vec<i32>>, i32)>) -> i32 {
+    match was {
+        Job::Row((t, n)) => { let g = t.lock(); if *g.at(0) != n { return 1; } },
+        _ => return 17,
+    }
+    42
+}
+fn main() -> i32 {
+    let v: Vec<i32> = vec![40];
+    let t: Mutex<Vec<i32>> = Mutex::new(v);
+    row(Job::Row((&t, 40)))
+}

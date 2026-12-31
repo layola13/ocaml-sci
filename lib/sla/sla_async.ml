@@ -567,6 +567,7 @@ type ctx = {
   fns : (string, fn_info) Hashtbl.t;
   methods : (string * string, fn_info) Hashtbl.t;
   structs : (string, (string * ty) list) Hashtbl.t;
+  enums : (string, enum_decl) Hashtbl.t;
   mutable fresh : int;
   (* BT: trait name -> (method, params, ret) signatures *)
   traits :
@@ -1138,8 +1139,71 @@ and walk_stmt f_expr f_stmt (s : stmt) =
         arms
   | Break | Continue | Handle_fails _ | Using_stmt _ -> ()
 
+(* Keep variant payload identity before mono. The parser also emits small
+   identity matches to extract nested patterns; losing their result type
+   loses borrowed tuple fields (notably Mutex receivers) in the next let. *)
+let match_payload_bindings ctx sv (pat : pattern) =
+  let rec plain_ty = function
+    | Ref_ty t | Mut_ref_ty t -> plain_ty t
+    | t -> t
+  in
+  let sty = plain_ty (ty_of_vty sv) in
+  let enum_fields name targs variant =
+    match Hashtbl.find_opt ctx.enums name with
+    | Some ed when List.length ed.etparams = List.length targs -> (
+        match List.find_opt (fun v -> v.vname = variant) ed.evariants with
+        | Some v ->
+            let subst = List.combine ed.etparams targs in
+            List.map (fun (n, t) -> (n, subst_ty_vars subst t)) v.vfields
+        | None -> [])
+    | _ -> []
+  in
+  let fields_for name variant =
+    match sty with
+    | Generic_ty ("Option", [ elem ]) when variant = "Some" ->
+        [ ("0", elem) ]
+    | Generic_ty ("Result", [ ok; _ ]) when variant = "Ok" ->
+        [ ("0", ok) ]
+    | Generic_ty ("Result", [ _; error ]) when variant = "Err" ->
+        [ ("0", error) ]
+    | Generic_ty (ename, targs) -> enum_fields ename targs variant
+    | Enum_ty ename -> enum_fields ename [] variant
+    | _ -> enum_fields name [] variant
+  in
+  let names, fields =
+    match pat.pdesc with
+    | PSome names -> (names, fields_for "Option" "Some")
+    | POk names -> (names, fields_for "Result" "Ok")
+    | PErr names -> (names, fields_for "Result" "Err")
+    | PEnum (name, variant, names) ->
+        (names, fields_for name variant)
+    | PGenericEnum (name, args, variant, names) ->
+        (names, enum_fields name args variant)
+    | PWildcard | PNone -> ([], [])
+  in
+  List.filter_map
+    (fun (i, encoded) ->
+       let field, name =
+         match String.index_opt encoded '\000' with
+         | Some at ->
+             (String.sub encoded 0 at,
+              String.sub encoded (at + 1) (String.length encoded - at - 1))
+         | None -> (encoded, encoded)
+       in
+       if name = "_" then None
+       else
+         let ty =
+           match List.assoc_opt field fields with
+           | Some ty -> Some ty
+           | None -> Option.map snd (List.nth_opt fields i)
+         in
+         Option.map
+           (fun ty -> { bname = name; bvty = vty_of_ty ty; bloc = LPlain })
+           ty)
+    (List.mapi (fun i name -> (i, name)) names)
+
 (* Light type inference for cross-use hint values and
-   tuple field classification.  [None] is "not inferable
+   tuple field classification. [None] is "not inferable
    here" (the [VOther i64] placeholder convention); it
    never guesses a concrete type. *)
 let rec infer_ty ctx env (e : expr) : ty option =
@@ -3540,22 +3604,17 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
          [Option<future<T>>] (the while-let queue drain) is
          future-typed in the arm, so [name.await] resolves;
          scalar Option binders keep their element type. *)
-      let binder_vty =
-        match sv with
-        | VOptFut elem -> VFut elem
-        | VTryGuard elem -> VGuard elem
-        | VOther (Generic_ty ("Option", [ elem ])) -> vty_of_ty elem
-        | _ -> VOther i64_ty
+      let arm_bindings (arm : match_arm) =
+        match (sv, arm.pat.pdesc) with
+        | VOptFut elem, PSome [ name ] when name <> "_" ->
+            [ { bname = name; bvty = VFut elem; bloc = LPlain } ]
+        | _ -> match_payload_bindings ctx sv arm.pat
       in
       let arms' =
         List.map
           (fun (arm : match_arm) ->
              let env' =
-               match arm.pat.pdesc with
-               | (PSome [ name ] | POk [ name ]) when name <> "_" ->
-                   { bname = name; bvty = binder_vty; bloc = LPlain }
-                   :: env
-               | _ -> env
+               arm_bindings arm @ env
              in
              { arm with
                guard =
@@ -3570,9 +3629,9 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
           arms
       in
       let result_vty =
-        (* [match try_lock_result { Ok(g) => g, _ => .. }] is
-           the if-let extraction shape: the match value is the
-           guard itself. *)
+        (* Preserve parser-generated payload extraction. An arbitrary
+           match is not an extraction merely because one arm returns a
+           binder: every other arm must trap, not produce another value. *)
         match sv with
         | VTryGuard elem
           when List.exists
@@ -3583,7 +3642,24 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                     | _ -> false)
                  arms ->
             VGuard elem
-        | _ -> VOther i64_ty
+        | _ ->
+            let extracted =
+              List.map
+                (fun (arm : match_arm) ->
+                   match (arm.body.stmts, arm.body.tail) with
+                   | [], Some { edesc = Ident name; _ } ->
+                       Option.map (fun b -> Some b.bvty)
+                         (lookup (arm_bindings arm) name)
+                   | [], Some { edesc = Call ("panic", _); _ } ->
+                       Some None
+                   | _ -> None)
+                arms
+            in
+            if List.exists (( = ) None) extracted then VOther i64_ty
+            else
+              match List.filter_map Option.get extracted with
+              | v :: rest when List.for_all (( = ) v) rest -> v
+              | _ -> VOther i64_ty
       in
       (pre, expr ~span (Match_expr (scrut', arms')), result_vty)
   | Switch_expr (scrut, cases) ->
@@ -9247,7 +9323,7 @@ let transform_program (prog : program) : program =
   else begin
     let ctx =
       { fns = Hashtbl.create 16; methods = Hashtbl.create 16;
-        structs = Hashtbl.create 16; fresh = 0;
+        structs = Hashtbl.create 16; enums = Hashtbl.create 16; fresh = 0;
         traits = Hashtbl.create 8; dyn_tags = Hashtbl.create 16;
         dyn_tag_counter = Hashtbl.create 8; bt_decls = [];
         bt_mutex_elems = []; bt_mutex_hint = None;
@@ -9439,6 +9515,7 @@ let transform_program (prog : program) : program =
     List.iter
       (function
         | Struct s -> Hashtbl.replace ctx.structs s.sname s.sfields
+        | Enum e -> Hashtbl.replace ctx.enums e.ename e
         | Func f ->
             let kind_id = if f.is_async then next_kind () else 0 in
             Hashtbl.replace ctx.fn_sigs f.fname

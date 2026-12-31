@@ -75,6 +75,11 @@ jobs:
           deep_drop_param_overwrite deep_drop_box_assign deep_drop_refcell_return
           vec_tail_drop_rc vec_tail_nested_drop vec_tail_heap_churn
           mutex_vec_take_drop mutex_rows_take_churn
+          mutex_match_option_tuple mutex_match_result mutex_match_error_payload
+          mutex_match_enum mutex_match_generic_enum mutex_match_native mutex_match_native_tuple
+          mutex_match_native_gate mutex_match_consume_reject mutex_match_native_consume_reject
+          mutex_match_lock_scope mutex_match_rows_pressure mutex_match_rc_cleanup
+          mutex_match_nested mutex_match_shadow_return mutex_match_struct_variant
           vec_try_reserve_success vec_try_reserve_overflow vec_try_reserve_pressure
           drop_only_rc drop_only_use_after_move drop_only_copy_boundary drop_only_heap_pressure
           to_vec_large_packed to_vec_packed_snapshot
