@@ -1,0 +1,15 @@
+@rattle_compat;
+struct Grid { cells: [[i32; 2]; 2], p: Rc<i32> }
+fn main() -> i32 {
+    let p = Rc::new(42);
+    for _ in 0..300 {
+        {
+            let mut g = Grid { cells: [[0; 2]; 2], p: p.clone() };
+            g.cells[1][0] = 42;
+            if g.cells[1][0] != 42 || *g.p != 42 { return 1; }
+            if p.strong_count() != 2 { return 3; }
+        }
+        if p.strong_count() != 1 { return 2; }
+    }
+    42
+}

@@ -1,0 +1,12 @@
+@rattle_compat;
+fn main() -> i32 {
+    let mut a = [[1, 2]; 2];
+    a[1][0] = 42;
+    let row = a[1];
+    a[1][0] = 21;
+    if row[0] != 42 || a[1][0] != 21 { return 1; }
+    let i = 2;
+    let absent = a[i];
+    if absent[0] != 0 || absent[1] != 0 { return 2; }
+    42
+}

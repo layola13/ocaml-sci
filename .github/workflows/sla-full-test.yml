@@ -124,6 +124,10 @@ jobs:
           or_binding_owned_inside_borrow
           or_binding_smart_arg
           or_binding_smart_vec_index
+          array_place_nested array_place_simd array_place_borrow array_place_struct
+          array_place_pressure array_place_outer_oob array_place_inner_oob
+          array_place_read_zero array_place_native_gate
+          array_place_native array_place_move_reject array_place_const_reject
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

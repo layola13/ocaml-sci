@@ -11948,7 +11948,7 @@ and array_elem_home ctx env (e : expr) : string * ty =
 and array_elem_ptr ctx env (e : expr) : string * ty =
   match e.edesc with
   | Index (target, idx) ->
-      let (home, elem, n) = lower_array_value ctx env target in
+      let (home, elem, n) = lower_array_place_value ctx env target in
       (match elem with
        | Struct_ty _ | Enum_ty _ | Array_ty _ -> ()
        | _ -> err e.espan "internal: array element ptr of a non-aggregate element");
@@ -40388,6 +40388,25 @@ and elem_field_addr ctx ptr elem off =
       addr_of ctx base off
   | _ -> addr_of ctx ptr off
 
+(* Resolve nested array targets as places, not aggregate value reads:
+   an indexed array read may copy into a read-zero temporary. *)
+and lower_array_place_value ctx env (e : expr) : string * ty * int =
+  match e.edesc with
+  | Field _ | Index _ | Deref _ ->
+      let (home, ty, miss) = resolve_place ctx env e in
+      (match miss with
+       | None -> ()
+       | Some l_miss ->
+           let l_end = fresh_label ctx "ARRAY_PLACE_END" in
+           emit_terminator ctx ("jmp " ^ l_end);
+           emit_label ctx l_miss;
+           emit_terminator ctx "panic(87)";
+           emit_label ctx l_end);
+      (match ty with
+       | Array_ty (elem, n) -> (home, elem, n)
+       | _ -> err e.espan "internal: array place has a non-array type")
+  | _ -> lower_array_value ctx env e
+
 and resolve_place ctx env (e : expr) : string * ty * string option =
   (* A place rooted at a top-level const (unit 17 array
      consts included) is not writable: consts are immutable,
@@ -40462,7 +40481,7 @@ and resolve_place ctx env (e : expr) : string * ty * string option =
                              [index_addr] with its miss label, not
                              the read-flavoured [array_elem_home]. *)
                           let (home, elem, n) =
-                            lower_array_value ctx env target
+                            lower_array_place_value ctx env target
                           in
                           let (ptr, l_miss) =
                             index_addr ctx env e home elem n idx
@@ -40599,7 +40618,7 @@ and resolve_place ctx env (e : expr) : string * ty * string option =
            in
            (ptr, elem, Some l_miss)
        | _ ->
-           let (home, elem, n) = lower_array_value ctx env target in
+           let (home, elem, n) = lower_array_place_value ctx env target in
            let (ptr, l_miss) = index_addr ctx env e home elem n idx in
            (ptr, elem, Some l_miss))
   | Deref inner ->

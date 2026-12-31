@@ -1,0 +1,17 @@
+@rattle_compat;
+struct Grid { cells: [[i32; 2]; 3] }
+fn set(x: &mut i32) { *x = 42; }
+fn fill(g: &mut Grid) {
+    set(&mut g.cells[1][0]);
+    let mut row = &mut g.cells[2];
+    row[1] = 21;
+    let mut item = &mut g.cells[2][0];
+    *item = 20;
+}
+fn main() -> i32 {
+    let mut g = Grid { cells: [[0; 2]; 3] };
+    fill(&mut g);
+    if g.cells[1][0] != 42 || g.cells[2][1] != 21 || g.cells[2][0] != 20 { return 1; }
+    if g.cells[0][0] != 0 { return 2; }
+    42
+}

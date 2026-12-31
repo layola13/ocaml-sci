@@ -7,6 +7,18 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "array_place_nested": (42, None),
+    "array_place_simd": (42, None),
+    "array_place_borrow": (42, None),
+    "array_place_struct": (42, None),
+    "array_place_pressure": (42, None),
+    "array_place_outer_oob": (215, None),
+    "array_place_inner_oob": (215, None),
+    "array_place_read_zero": (42, None),
+    "array_place_native_gate": (None, 'nested array types'),
+    "array_place_native": (42, None),
+    "array_place_move_reject": (None, 'UseAfterMove'),
+    "array_place_const_reject": (None, 'const'),
     "or_binding_variant": (42, None),
     "or_binding_variant_compat": (42, None),
     "or_binding_guard": (42, None),

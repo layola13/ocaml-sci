@@ -1,0 +1,7 @@
+@rattle_compat;
+fn main() -> i32 {
+    let mut a = [[0; 2]; 2];
+    let i = 2;
+    a[i][0] = 42;
+    1
+}
