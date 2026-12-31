@@ -16018,6 +16018,35 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_probe_len" ], false)
       | "sa_std_ws_client_buffer_free" when n >= 1 ->
           Some ([ "sa_cx_probe_free" ], false)
+      (* segment179 (user release 2026-12-31 18:30):
+         the sa_std_fd_* unregistered family
+         (7 names), the segment164-178 residual
+         shape (core bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); single-helper value, no
+         prelude, no status arm (as_raw/close_raw/
+         dup/dup_raw/from_raw/into_raw/is_terminal
+         via sa_cx_fd_as_raw/close_raw/dup/dup_raw/
+         from_raw/into_raw/is_terminal, arity
+         guards mirror emit_core; bare fd_close/
+         fd_open/fd_read and sa_std_pidfd_* are
+         separate families, not mixed in;
+         dup_raw/is_terminal provider overrides
+         take precedence in provider mode) *)
+      | "sa_std_fd_as_raw" when n >= 2 ->
+          Some ([ "sa_cx_fd_as_raw" ], false)
+      | "sa_std_fd_close_raw" when n >= 1 ->
+          Some ([ "sa_cx_fd_close_raw" ], false)
+      | "sa_std_fd_dup" when n >= 2 ->
+          Some ([ "sa_cx_fd_dup" ], false)
+      | "sa_std_fd_dup_raw" when n >= 2 ->
+          Some ([ "sa_cx_fd_dup_raw" ], false)
+      | "sa_std_fd_from_raw" when n >= 2 ->
+          Some ([ "sa_cx_fd_from_raw" ], false)
+      | "sa_std_fd_into_raw" when n >= 2 ->
+          Some ([ "sa_cx_fd_into_raw" ], false)
+      | "sa_std_fd_is_terminal" when n >= 2 ->
+          Some ([ "sa_cx_fd_is_terminal" ], false)
       | _ -> None
     in
     match arm with
