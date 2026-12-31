@@ -2186,11 +2186,8 @@ and block_str ind (b : block) : string =
             match !current_registry with
             | Some reg ->
                 (match
-                   List.find_map
-                     (fun dl ->
-                        Hashtbl.find_opt reg.destr_kinds
-                          (destr_span.line + dl))
-                     [ 0; -1; 1; -2; 2 ]
+                   Hashtbl.find_opt reg.destr_kinds
+                     destr_span.line
                  with
                  | Some kinds ->
                      (match
@@ -2200,8 +2197,11 @@ and block_str ind (b : block) : string =
                       | None -> true)
                  | None ->
                      not
-                       (Hashtbl.mem reg.array_destr_lines
-                          destr_span.line
+                       (List.exists
+                          (fun dl ->
+                             Hashtbl.mem reg.array_destr_lines
+                               (destr_span.line + dl))
+                          [ 0; -1; 1; -2; 2 ]
                         && suffix_of d = 1))
             | None -> true
           in

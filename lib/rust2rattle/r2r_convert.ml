@@ -3090,6 +3090,12 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                    && (line.[q] = '(' || line.[q] = '[')
                  then first
                  else
+                   (match find_sub "|[" with
+                    | Some p -> Some (p - 1)
+                    | None ->
+                   (match find_sub "| [" with
+                    | Some p -> Some (p - 1)
+                    | None ->
                    (match find_sub ", (" with
                     | Some p -> Some (p - 1)
                     | None ->
@@ -3101,7 +3107,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                               | None ->
                                   (match find_sub "@ [" with
                                    | Some p -> Some (p + 1)
-                                   | None -> None))))
+                                   | None -> None))))))
              | None -> None)
           with
           | Some p ->
