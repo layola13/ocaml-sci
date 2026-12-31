@@ -4380,7 +4380,11 @@ function __parse_float(ptr, len) {
 }
 function __unicode_normalize(ptr, len, form, out, cap) {
   len = $t(len);
-  if (len <= 0) return 0;
+  if (len < 0)
+    __panic(1402, "sa_unicode_normalize: invalid length");
+  if (len === 0) return 0;
+  if (!__io_dest_ok(ptr, len))
+    __panic(1402, "sa_unicode_normalize: input out of bounds");
   const bytes = __bytes(ptr, len);
   form = $t(form);
   if (form < 0 || form > 3)
@@ -4393,8 +4397,11 @@ function __unicode_normalize(ptr, len, form, out, cap) {
   }
   const encoded = __encoder.encode(
     s.normalize(["NFC", "NFD", "NFKC", "NFKD"][form]));
-  if ($t(cap) >= encoded.length && $t(out) !== 0)
+  if ($t(cap) >= encoded.length && $t(out) !== 0) {
+    if (!__io_dest_ok(out, encoded.length))
+      __panic(1402, "sa_unicode_normalize: output out of bounds");
     __mem.set(encoded, $t(out));
+  }
   return encoded.length;
 }
 const __bytes_buffers = new Map();
@@ -4407,6 +4414,7 @@ function __bytes_buffer_new() {
 function __bytes_buffer_append(h, ptr, len) {
   const cur = __bytes_buffers.get($t(h));
   if (cur === undefined) return 2;
+  if ($t(len) < 0) return 1;
   try {
     __bytes_buffers.set($t(h),
                         __concat_bytes([cur, __bytes(ptr, len)]));
