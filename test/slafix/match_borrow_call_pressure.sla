@@ -1,0 +1,5 @@
+@rattle_compat;
+#[derive(Drop)] enum E{Item(Rc<i32>),Empty}
+#[inline(never)] fn view(e:&E)->&E{e}
+#[inline(never)] fn touch(e:&E){match view(e){E::Item(v)=>{if *v!=21{std::process::exit(1);}},E::Empty=>{}}}
+fn main()->i32{let a=Rc::new(21i32);{let e=E::Item(a.clone());for i in 0..300{touch(&e);if Rc::strong_count(&a)!=2{return 2;}}}if Rc::strong_count(&a)!=1{return 3;}42}

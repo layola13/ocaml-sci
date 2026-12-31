@@ -1,0 +1,6 @@
+@rattle_compat;
+#[derive(Drop)] enum E{Num(i32),Call(i32)}
+#[derive(Drop)] enum S{Assign(String,Rc<E>,usize)}
+#[inline(never)] fn get(xs:&Vec<(String,Rc<Vec<S>>)>) -> Rc<Vec<S>>{for(t,p)in xs{if t=="s"{return p.clone();}}Rc::new(Vec::new())}
+#[inline(never)] fn inspect(prog:&Vec<S>)->i32{let st=&prog[0];match st{S::Assign(_,e,_)=>{match &**e{E::Call(_)=>{},_=>return 1};let c=e.clone();match &**e{E::Call(_)=>{},_=>return 2};drop(c);}}42}
+fn main()->i32{let mut a=Rc::new(vec![S::Assign(String::from("b"),Rc::new(E::Call(21i32)),2)]);let xs=vec![(String::from("s"),a.clone())];let first=inspect(&a);if first!=42{return 3;}drop(a);let b=get(&xs);let second=inspect(&b);if second!=42{return 4;}drop(b);let c=get(&xs);inspect(&c)}

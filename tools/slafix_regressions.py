@@ -7,6 +7,36 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "match_borrow_call_compat": (42, None),
+    "match_borrow_call_native": (None, "match scrutinee must be an enum value, got &E"),
+    "match_borrow_call_pressure": (42, None),
+    "match_borrow_call_owned_control": (42, None),
+
+    "drop_builtin_cached_one": (42, None),
+    "drop_builtin_cached_stmt_scalar": (42, None),
+    "drop_builtin_cached_repeat_implicit": (42, None),
+    "drop_builtin_rc": (42, None),
+    "drop_builtin_arc": (42, None),
+    "drop_builtin_box": (42, None),
+    "drop_builtin_refcell": (42, None),
+
+    "guard_loop_break_compat": (42, None),
+    "guard_loop_break_native": (42, None),
+    "guard_loop_continue_compat": (42, None),
+    "guard_loop_continue_native": (42, None),
+    "guard_loop_outer_compat": (42, None),
+    "guard_loop_outer_native": (42, None),
+    "guard_loop_nested_compat": (42, None),
+    "guard_loop_nested_native": (42, None),
+    "guard_loop_for_compat": (42, None),
+    "guard_loop_for_native": (42, None),
+    "guard_loop_tryalias_compat": (42, None),
+    "guard_loop_tryalias_native": (42, None),
+    "guard_loop_shadow_compat": (42, None),
+    "guard_loop_shadow_native": (42, None),
+    "guard_loop_content_compat": (42, None),
+    "guard_loop_content_native": (42, None),
+
     "tail_borrow_rc": (42, None),
     "tail_borrow_arc": (42, None),
     "tail_borrow_box": (42, None),

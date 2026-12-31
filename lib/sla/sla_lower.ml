@@ -33703,8 +33703,12 @@ and lower_call ctx env ~expected (e : expr) name args =
     | [ arg ] ->
         let (opnd, ty) = lower_expr ctx env ~expected:None arg in
         (match ty with
+         | Rc_ty (kind, elem) ->
+             rc_drop_base ctx kind (operand_text opnd) elem
+         | Box_ty elem | Refcell_ty elem ->
+             release_box_base ctx (operand_text opnd) elem
          | Vec_ty _ | Struct_ty _ | Enum_ty _ | Array_ty _
-         | Box_ty _ | Refcell_ty _ | Rc_ty _ | Map_ty _
+         | Map_ty _
          | Set_ty _ ->
              release_at ctx (operand_text opnd) ty
          | _ -> ());
@@ -39792,9 +39796,10 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
        released at the join (binders/result copied+retained
        out of it); place scrutinees stay owned by their
        binding. *)
-    (match scrut.edesc with
-     | Ident _ | Field _ | Index _ -> ()
-     | _ -> release_at ctx home sty)
+    if not scrut_borrowed then
+      (match scrut.edesc with
+       | Ident _ | Field _ | Index _ -> ()
+       | _ -> release_at ctx home sty)
   end;
   result_operand result
 

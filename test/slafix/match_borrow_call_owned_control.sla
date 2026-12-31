@@ -1,0 +1,4 @@
+@rattle_compat;
+#[derive(Drop)] enum E{Item(Rc<i32>),Empty}
+#[inline(never)] fn make(a:&Rc<i32>)->E{E::Item(a.clone())}
+fn main()->i32{let a=Rc::new(21i32);for i in 0..300{match make(&a){E::Item(v)=>{if *v!=21{return 1;}},E::Empty=>return 2};if Rc::strong_count(&a)!=1{return 3;}}42}

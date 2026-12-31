@@ -1,0 +1,2 @@
+
+fn main()->i32{let m=Mutex::new(21i32);loop{let g=m.lock();if *g!=21{return 1;}break;}match m.try_lock(){Ok(g)=>{if *g!=21{return 2;}},Err(_)=>return 3};42}

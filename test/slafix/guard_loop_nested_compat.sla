@@ -1,0 +1,2 @@
+@rattle_compat;
+fn main()->i32{let a=Mutex::new(21i32);let b=Mutex::new(7i32);loop{let g=a.lock();loop{let q=b.lock();if *q!=7{return 1;}break;}match a.try_lock(){Ok(_)=>return 2,Err(_)=>{}};match b.try_lock(){Ok(q)=>{if *q!=7{return 3;}},Err(_)=>return 4};if *g!=21{return 5;}break;}match a.try_lock(){Ok(_)=>{},Err(_)=>return 6};42}
