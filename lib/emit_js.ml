@@ -11377,8 +11377,12 @@ function __ck_register(c) {
   __cookies.set(h, c);
   return h;
 }
+function __ck_slot_ok(out, n) {
+  return $t(out) !== 0 && __io_dest_ok(out, n);
+}
 function __ck_out_string(out_ptr, out_len, v) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if (!__ck_slot_ok(out_ptr, 8) ||
+      !__ck_slot_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   if (v === null) return 3;
@@ -11387,7 +11391,8 @@ function __ck_out_string(out_ptr, out_len, v) {
   return 0;
 }
 function __cookie_last_error(out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if (!__ck_slot_ok(out_ptr, 8) ||
+      !__ck_slot_ok(out_len, 8)) return 1;
   if (__cookie_err === "") {
     $w(out_ptr, "u64", 0);
     $w(out_len, "u64", 0);
@@ -11400,6 +11405,10 @@ function __cookie_last_error(out_ptr, out_len) {
 function __cookie_parse(ptr, len) {
   __cookie_err = "";
   len = $t(len);
+  if (len < 0) {
+    __cookie_err = "cookie: negative length";
+    return 0;
+  }
   if (len > 0 && $t(ptr) === 0) {
     __cookie_err = "cookie: null bytes with nonzero length";
     return 0;
@@ -11419,6 +11428,10 @@ function __cookie_parse(ptr, len) {
 function __cookie_new(nptr, nlen, vptr, vlen) {
   __cookie_err = "";
   nlen = $t(nlen); vlen = $t(vlen);
+  if (nlen < 0 || vlen < 0) {
+    __cookie_err = "cookie: negative length";
+    return 0;
+  }
   if ((nlen > 0 && $t(nptr) === 0) ||
       (vlen > 0 && $t(vptr) === 0)) return 0;
   try {
@@ -11448,7 +11461,7 @@ function __cookie_get_str(which, h, out_ptr, out_len) {
   return __ck_out_string(out_ptr, out_len, v);
 }
 function __cookie_get_expiry(which, h, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 8)) return 1;
   $w(out, "i64", 0);
   const c = __cookies.get($t(h));
   if (c === undefined) return 2;
@@ -11458,8 +11471,8 @@ function __cookie_get_expiry(which, h, out) {
   return 0;
 }
 function __cookie_flags(h, o1, o2, o3) {
-  if ($t(o1) === 0 || $t(o2) === 0 ||
-      $t(o3) === 0) return 1;
+  if (!__ck_slot_ok(o1, 4) || !__ck_slot_ok(o2, 4) ||
+      !__ck_slot_ok(o3, 4)) return 1;
   const c = __cookies.get($t(h));
   if (c === undefined) return 2;
   $w(o1, "i32", c.secure ? 1 : 0);
@@ -11468,7 +11481,7 @@ function __cookie_flags(h, o1, o2, o3) {
   return 0;
 }
 function __cookie_get_flag(which, h, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 4)) return 1;
   $w(out, "i32", 0);
   const c = __cookies.get($t(h));
   if (c === undefined) return 2;
@@ -11480,6 +11493,7 @@ function __cookie_set_domain(h, ptr, len) {
   const c = __cookies.get($t(h));
   if (c === undefined) return 2;
   len = $t(len);
+  if (len < 0) return 1;
   if (len > 0 && $t(ptr) === 0) return 1;
   try {
     const d = __ck_normalize_domain(__ck_str(ptr, len));
@@ -11493,6 +11507,7 @@ function __cookie_set_path(h, ptr, len) {
   const c = __cookies.get($t(h));
   if (c === undefined) return 2;
   len = $t(len);
+  if (len < 0) return 1;
   if (len > 0 && $t(ptr) === 0) return 1;
   try {
     const raw = __ck_str(ptr, len);
@@ -11521,7 +11536,7 @@ function __cookie_set_num(which, h, v) {
   return 0;
 }
 function __cookie_is_expired(h, now, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 4)) return 1;
   $w(out, "i32", 0);
   const c = __cookies.get($t(h));
   if (c === undefined) return 2;
@@ -11530,9 +11545,10 @@ function __cookie_is_expired(h, now, out) {
   return 0;
 }
 function __cookie_match(which, aptr, alen, bptr, blen, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 4)) return 1;
   $w(out, "i32", 0);
   alen = $t(alen); blen = $t(blen);
+  if (alen < 0 || blen < 0) return 1;
   if ((alen > 0 && $t(aptr) === 0) ||
       (blen > 0 && $t(bptr) === 0)) return 1;
   try {
@@ -11548,9 +11564,10 @@ function __cookie_match(which, aptr, alen, bptr, blen, out) {
   } catch (e) { return 1; }
 }
 function __cookie_header_count(ptr, len, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   len = $t(len);
+  if (len < 0) return 1;
   if (len > 0 && $t(ptr) === 0) return 1;
   try {
     const raw = __ck_str(ptr, len);
@@ -11570,6 +11587,7 @@ function __cookie_header_count(ptr, len, out) {
 function __cookie_header_at(ptr, len, index) {
   __cookie_err = "";
   len = $t(len);
+  if (len < 0) return 0;
   if (len > 0 && $t(ptr) === 0) return 0;
   try {
     const raw = __ck_str(ptr, len);
@@ -11855,7 +11873,7 @@ function __ck_parse_netscape(data) {
   return { entries: pending };
 }
 function __ck_jar_store_at(h, url_ptr, url_len, sc_ptr, sc_len, now, out) {
-  if (out !== null && $t(out) === 0) return 1;
+  if (out !== null && !__ck_slot_ok(out, 4)) return 1;
   const jar = __cookie_jars.get($t(h));
   if (jar === undefined) return 2;
   url_len = $t(url_len);
@@ -11874,7 +11892,8 @@ function __ck_jar_store_at(h, url_ptr, url_len, sc_ptr, sc_len, now, out) {
   } catch (e) { return 1; }
 }
 function __ck_jar_header_at(h, url_ptr, url_len, now, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if (!__ck_slot_ok(out_ptr, 8) ||
+      !__ck_slot_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const jar = __cookie_jars.get($t(h));
@@ -11904,7 +11923,7 @@ function __cookie_jar_set_policy(h, policy) {
   return 0;
 }
 function __cookie_jar_policy(h, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 4)) return 1;
   $w(out, "i32", 0);
   const jar = __cookie_jars.get($t(h));
   if (jar === undefined) return 2;
@@ -11912,7 +11931,7 @@ function __cookie_jar_policy(h, out) {
   return 0;
 }
 function __cookie_jar_count(h, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const jar = __cookie_jars.get($t(h));
   if (jar === undefined) return 2;
@@ -11935,7 +11954,7 @@ function __cookie_jar_clear(h) {
   return 0;
 }
 function __cookie_jar_evict(h, now, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const jar = __cookie_jars.get($t(h));
   if (jar === undefined) return 2;
@@ -11957,7 +11976,7 @@ function __cookie_jar_save(h, ptr, len) {
   } catch (e) { return 6; }
 }
 function __cookie_jar_load(h, ptr, len, out) {
-  if ($t(out) === 0) return 1;
+  if (!__ck_slot_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const jar = __cookie_jars.get($t(h));
   if (jar === undefined) return 2;
