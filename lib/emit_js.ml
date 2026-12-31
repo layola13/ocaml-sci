@@ -8992,7 +8992,8 @@ function __toml_new() {
   return __toml_register(root);
 }
 function __toml_last_error(out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   if (__toml_err === "") {
     $w(out_ptr, "u64", 0);
     $w(out_len, "u64", 0);
@@ -9002,11 +9003,11 @@ function __toml_last_error(out_ptr, out_len) {
   return 0;
 }
 function __toml_path_arg(ptr, len) {
-  if ($t(len) > 0 && $t(ptr) === 0) return null;
+  if ($t(len) < 0 || ($t(len) > 0 && $t(ptr) === 0)) return null;
   return __bytes(ptr, len);
 }
 function __toml_kind(h, pptr, plen, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
   $w(out, "u32", 0);
   const doc = __toml_docs.get($t(h));
   if (doc === undefined) return 2;
@@ -9024,7 +9025,8 @@ function __toml_kind(h, pptr, plen, out) {
   } catch (e) { return 1; }
 }
 function __toml_get_str(which, h, pptr, plen, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const doc = __toml_docs.get($t(h));
@@ -9040,7 +9042,8 @@ function __toml_get_str(which, h, pptr, plen, out_ptr, out_len) {
   } catch (e) { return 1; }
 }
 function __toml_get_num(which, h, pptr, plen, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 ||
+      !__io_dest_ok(out, which === 2 ? 4 : 8)) return 1;
   if (which === 1) $w(out, "f64", 0);
   else if (which === 2) $w(out, "u32", 0);
   else $w(out, "u64", 0);
@@ -9082,11 +9085,12 @@ function __toml_get_num(which, h, pptr, plen, out) {
 }
 function __toml_array_get(which, h, pptr, plen, idx, out, out_len) {
   if (which === 0) {
-    if ($t(out) === 0 || $t(out_len) === 0) return 1;
+    if ($t(out) === 0 || !__io_dest_ok(out, 8) ||
+        $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
     $w(out, "u64", 0);
     $w(out_len, "u64", 0);
   } else {
-    if ($t(out) === 0) return 1;
+    if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
     $w(out, "i64", 0);
   }
   const doc = __toml_docs.get($t(h));
@@ -9111,7 +9115,8 @@ function __toml_array_get(which, h, pptr, plen, idx, out, out_len) {
   } catch (e) { return 1; }
 }
 function __toml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const doc = __toml_docs.get($t(h));
@@ -9138,7 +9143,7 @@ function __toml_set_str(which, is_set, h, pptr, plen, vptr, vlen) {
   try {
     const path = __toml_path_arg(pptr, plen);
     if (path === null) return 1;
-    if ($t(vlen) > 0 && $t(vptr) === 0) return 1;
+    if ($t(vlen) < 0 || ($t(vlen) > 0 && $t(vptr) === 0)) return 1;
     const raw = __bytes(vptr, vlen);
     const v = __tval(which);
     v.s = raw;
@@ -9209,7 +9214,8 @@ function __toml_remove(h, pptr, plen) {
   } catch (e) { return 1; }
 }
 function __toml_stringify(h, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const doc = __toml_docs.get($t(h));
@@ -10830,7 +10836,7 @@ function __yaml_parse(ptr, len, index) {
 }
 function __yaml_count(ptr, len, out) {
   __yaml_err = "";
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   len = $t(len);
   if (len < 0 || (len > 0 && $t(ptr) === 0)) return 1;
@@ -10848,7 +10854,8 @@ function __yaml_new() {
   return __yaml_register(__yval(7));
 }
 function __yaml_last_error(out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   if (__yaml_err === "") {
     $w(out_ptr, "u64", 0);
     $w(out_len, "u64", 0);
@@ -10863,7 +10870,7 @@ function __yaml_path_arg(ptr, len) {
   return __y_latin1(__bytes(ptr, len));
 }
 function __yaml_kind(h, pptr, plen, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 4)) return 1;
   $w(out, "u32", 0);
   const doc = __yaml_docs.get($t(h));
   if (doc === undefined) return 2;
@@ -10877,7 +10884,8 @@ function __yaml_kind(h, pptr, plen, out) {
   } catch (e) { return 1; }
 }
 function __yaml_get_string(h, pptr, plen, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const doc = __yaml_docs.get($t(h));
@@ -10893,7 +10901,8 @@ function __yaml_get_string(h, pptr, plen, out_ptr, out_len) {
   } catch (e) { return 1; }
 }
 function __yaml_get_num(which, h, pptr, plen, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 ||
+      !__io_dest_ok(out, which === 2 ? 4 : 8)) return 1;
   if (which === 1) $w(out, "f64", 0);
   else if (which === 2) $w(out, "u32", 0);
   else $w(out, "u64", 0);
@@ -10930,7 +10939,8 @@ function __yaml_get_num(which, h, pptr, plen, out) {
   } catch (e) { return 1; }
 }
 function __yaml_array_get_string(h, pptr, plen, idx, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const doc = __yaml_docs.get($t(h));
@@ -10950,7 +10960,8 @@ function __yaml_array_get_string(h, pptr, plen, idx, out_ptr, out_len) {
   } catch (e) { return 1; }
 }
 function __yaml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const doc = __yaml_docs.get($t(h));
@@ -10968,7 +10979,7 @@ function __yaml_table_key_at(h, pptr, plen, idx, out_ptr, out_len) {
   } catch (e) { return 1; }
 }
 function __yaml_array_get_i64(h, pptr, plen, idx, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "i64", 0);
   const doc = __yaml_docs.get($t(h));
   if (doc === undefined) return 2;
@@ -11041,7 +11052,8 @@ function __yaml_remove(h, pptr, plen) {
   } catch (e) { return 1; }
 }
 function __yaml_stringify(is_json, h, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || !__io_dest_ok(out_ptr, 8) ||
+      $t(out_len) === 0 || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const doc = __yaml_docs.get($t(h));
