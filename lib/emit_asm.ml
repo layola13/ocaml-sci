@@ -2486,10 +2486,16 @@ let mem2reg (fsig : func_sig) (insts : instruction array) lo hi =
   then None
   else begin
     let n = hi - lo in
+    (* presize by function size: fixed 256-bucket tables x3 per
+       function dominated allocation on many-small-function units
+       (big2000: 2000 funcs x ~25 insts); these tables are only
+       probed, never iterated, so bucket count cannot change
+       output order *)
+    let tsz = max 16 (min 256 n) in
     let cands : (string, bool ref) Hashtbl.t = Hashtbl.create 16 in
-    let defs : (string, int) Hashtbl.t = Hashtbl.create 256 in
-    let defbody : (string, body) Hashtbl.t = Hashtbl.create 256 in
-    let names : (string, unit) Hashtbl.t = Hashtbl.create 256 in
+    let defs : (string, int) Hashtbl.t = Hashtbl.create tsz in
+    let defbody : (string, body) Hashtbl.t = Hashtbl.create tsz in
+    let names : (string, unit) Hashtbl.t = Hashtbl.create tsz in
     let bail = ref false in
     for i = lo to hi - 1 do
       let ins = insts.(i) in
@@ -2533,7 +2539,8 @@ let mem2reg (fsig : func_sig) (insts : instruction array) lo hi =
          Release alone does not count: the frontend releases
          every scalar temp, and home-slot provenance only
          tracks alloc roots, already excluded via ptrish. *)
-      let ptr_used : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+      let ptr_used : (string, unit) Hashtbl.t =
+        Hashtbl.create (max 16 (min 64 n)) in
       for i = lo to hi - 1 do
         match insts.(i).body with
         | Load { base; _ } | Store { base; _ }
@@ -2649,10 +2656,12 @@ let coalesce (insts : instruction array) lo hi =
   then None
   else begin
     let n = hi - lo in
-    let defs : (string, int) Hashtbl.t = Hashtbl.create 256 in
-    let uses : (string, int) Hashtbl.t = Hashtbl.create 256 in
-    let defidx : (string, int) Hashtbl.t = Hashtbl.create 256 in
-    let useidx : (string, int) Hashtbl.t = Hashtbl.create 256 in
+    (* presize by function size, probe-only tables (see mem2reg) *)
+    let tsz = max 16 (min 256 n) in
+    let defs : (string, int) Hashtbl.t = Hashtbl.create tsz in
+    let uses : (string, int) Hashtbl.t = Hashtbl.create tsz in
+    let defidx : (string, int) Hashtbl.t = Hashtbl.create tsz in
+    let useidx : (string, int) Hashtbl.t = Hashtbl.create tsz in
     let bump t r =
       Hashtbl.replace t r (1 + (try Hashtbl.find t r with Not_found -> 0))
     in

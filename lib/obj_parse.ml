@@ -1352,6 +1352,50 @@ let rec split_ops_slice src hi start k depth n shift acc =
           (shift + 8)
           (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
 
+(* Fast directive slice parse: .globl/.type alone are ~4.4k of
+   big2000's 80k lines and previously always took the generic
+   parser (several substrings + split_ops per line).  Strict
+   shapes only; anything else raises Bail and the generic parser
+   decides acceptance/errors exactly as before. *)
+let fast_directive src r hi : directive =
+  let i = scan_ident src (r + 1) hi in
+  let alo = skip_ws_fwd src i hi in
+  let label_slice lo hi =
+    if lo < hi && is_ident_start src.[lo]
+       && scan_ident src lo hi = hi
+    then String.sub src lo (hi - lo)
+    else raise Bail
+  in
+  if slice_eq src r i ".text" then
+    (if alo >= hi then D_text else raise Bail)
+  else if slice_eq src r i ".popsection" then
+    (if alo >= hi then D_popsection else raise Bail)
+  else if slice_eq src r i ".intel_syntax" then
+    (if slice_eq src alo hi "noprefix" then D_intel_syntax
+     else raise Bail)
+  else if slice_eq src r i ".globl" then D_globl (label_slice alo hi)
+  else if slice_eq src r i ".weak" then D_weak (label_slice alo hi)
+  else if slice_eq src r i ".hidden" then D_hidden (label_slice alo hi)
+  else if slice_eq src r i ".type" then begin
+    match String.index_from_opt src alo ',' with
+    | Some c when c < hi ->
+        let a = label_slice alo (skip_ws_bwd src alo c) in
+        let blo = skip_ws_fwd src (c + 1) hi in
+        (* generic split_ops would trim b and accept any text;
+           fast path only for a single @word / word token *)
+        let bend = scan_ident src (if blo < hi && src.[blo] = '@'
+                                   then blo + 1 else blo) hi in
+        if bend = hi && bend > blo
+        then D_type (a, String.sub src blo (hi - blo))
+        else raise Bail
+    | _ -> raise Bail
+  end
+  else if slice_eq src r i ".p2align" then begin
+    let v = parse_imm_slice_int src alo hi in
+    if v >= 0 && v <= 16 then D_p2align v else raise Bail
+  end
+  else raise Bail
+
 let fast_parse_line emit src lo0 hi0 line : bool =
   try
     let lo = skip_ws_fwd src lo0 hi0 in
@@ -1379,7 +1423,12 @@ let fast_parse_line emit src lo0 hi0 line : bool =
       if r >= hi then begin
         fast_labels_emit emit src hi lo; true
       end
-      else if src.[r] = '.' then raise Bail
+      else if src.[r] = '.' then begin
+        let d = fast_directive src r hi in
+        if r > lo then fast_labels_emit emit src hi lo;
+        emit (Directive d);
+        true
+      end
       else begin
         let mnem =
           let hot = hot_mnem_packed packed in
