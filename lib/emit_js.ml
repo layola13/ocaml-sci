@@ -1914,6 +1914,17 @@ function __fd_close(fd) {
 function __stat_fill(pathPtr, pathLen, out, follow) {
   pathPtr = $t(__num(pathPtr)); pathLen = $t(__num(pathLen));
   out = $t(__num(out));
+  /* js211: validate the 144-byte out slot and the path
+     bounds before any write or syscall; OOB out answered
+     -5 via the caught RangeError (partial write near the
+     arena end) and a negative/OOB path wrapped or clamped
+     through subarray to the wrong path.  -14 is EFAULT. */
+  if (out === 0 || !__io_dest_ok(out, 144)
+      || pathLen < 0
+      || (pathLen > 0 && (pathPtr === 0
+          || !__io_dest_ok(pathPtr, pathLen)))) {
+    __last_errno = 14; return -14;
+  }
   const fs = __node_fs();
   if (!fs) { __last_errno = 38; return -38; }
   try {
@@ -2062,6 +2073,13 @@ function __errno_neg(e) {
   return -__last_errno;
 }
 function __access(pathPtr, pathLen, mode) {
+  /* js211: negative/OOB/null path answers -14 (EFAULT)
+     instead of wrapping or clamping through subarray. */
+  pathPtr = $t(__num(pathPtr)); pathLen = $t(__num(pathLen));
+  if (pathLen < 0 || (pathLen > 0 && (pathPtr === 0
+      || !__io_dest_ok(pathPtr, pathLen)))) {
+    __last_errno = 14; return -14;
+  }
   const fs = __node_fs();
   if (!fs) return -38;
   try {
@@ -2073,6 +2091,12 @@ function __access(pathPtr, pathLen, mode) {
   } catch (e) { return __errno_neg(e); }
 }
 function __chmod(pathPtr, pathLen, mode) {
+  /* js211: see __access. */
+  pathPtr = $t(__num(pathPtr)); pathLen = $t(__num(pathLen));
+  if (pathLen < 0 || (pathLen > 0 && (pathPtr === 0
+      || !__io_dest_ok(pathPtr, pathLen)))) {
+    __last_errno = 14; return -14;
+  }
   const fs = __node_fs();
   if (!fs) return -38;
   try {
@@ -2094,6 +2118,10 @@ function __fchmod(fd, mode) {
 }
 function __fstat(fd, out) {
   out = $t(__num(out));
+  /* js211: see __stat_fill (144-byte out slot, -14). */
+  if (out === 0 || !__io_dest_ok(out, 144)) {
+    __last_errno = 14; return -14;
+  }
   const fs = __node_fs();
   if (!fs) return -38;
   try {
@@ -2300,7 +2328,12 @@ function __rawfd_register(fd, real, entry) {
 let __pipe_seq = 0;
 function __pipe(out, flags) {
   out = $t(__num(out)); flags = $t(__num(flags));
-  if (out === 0) { __last_errno = 14; return -14; }
+  /* js211: validate the 8-byte out slot before writing the
+     -1 pair; OOB/negative out threw uncaught RangeError
+     (first slot written when out sat at the arena end). */
+  if (out === 0 || !__io_dest_ok(out, 8)) {
+    __last_errno = 14; return -14;
+  }
   __dv.setInt32(out, -1, true);
   __dv.setInt32(out + 4, -1, true);
   if (flags & ~(524288 | 2048)) { __last_errno = 22; return -22; }
@@ -2673,6 +2706,14 @@ function __wait_try(cand, opts) {
 function __waitpid(pid, out, options) {
   pid = $t(__num(pid)); out = $t(__num(out));
   options = $t(__num(options));
+  /* js211: validate the 4-byte status slot (null allowed,
+     as in the kernel) before looking up or consuming a
+     child; OOB/negative out previously reaped the child
+     and then threw uncaught RangeError at the store,
+     losing the status.  -14 is EFAULT. */
+  if (out !== 0 && !__io_dest_ok(out, 4)) {
+    __last_errno = 14; return -14;
+  }
   if (options & ~11) { __last_errno = 22; return -22; }
   const opts = options & 10;
   const cands = __wait_candidates(pid);
@@ -2680,7 +2721,7 @@ function __waitpid(pid, out, options) {
   for (const cand of cands) {
     const r = __wait_try(cand, opts);
     if (r && r.ready) {
-      __dv.setInt32(out, r.raw, true);
+      if (out) __dv.setInt32(out, r.raw, true);
       return cand.pid;
     }
   }
@@ -2691,13 +2732,13 @@ function __waitpid(pid, out, options) {
     if (!resp || resp === "err") { __last_errno = 10; return -10; }
     const raw = parseInt(resp.split(" ")[1], 10) || 0;
     if ((raw & 0xff) !== 0x7f) cand.st.status = raw;
-    __dv.setInt32(out, raw, true);
+    if (out) __dv.setInt32(out, raw, true);
     return cand.pid;
   }
   for (;;) {
     const r = __wait_try(cand, opts);
     if (r && r.ready) {
-      __dv.setInt32(out, r.raw, true);
+      if (out) __dv.setInt32(out, r.raw, true);
       return cand.pid;
     }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
