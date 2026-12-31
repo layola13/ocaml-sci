@@ -65,6 +65,7 @@ impl BVec4 {
     pub fn all(self) -> bool { self.x && self.y && self.z && self.w }
     pub fn any(self) -> bool { self.x || self.y || self.z || self.w }
     pub fn bitmask(self) -> u32 { (self.x as u32) | (self.y as u32) << 1 | (self.z as u32) << 2 | (self.w as u32) << 3 }
+    pub fn test(self, index: usize) -> bool { match index { 0 => self.x, 1 => self.y, 2 => self.z, _ => self.w } }
 }
 impl BitAnd for BVec4 { type Output = Self; fn bitand(self, other: Self) -> Self { Self { x: self.x & other.x, y: self.y & other.y, z: self.z & other.z, w: self.w & other.w } } }
 impl BitOr for BVec4 { type Output = Self; fn bitor(self, other: Self) -> Self { Self { x: self.x | other.x, y: self.y | other.y, z: self.z | other.z, w: self.w | other.w } } }

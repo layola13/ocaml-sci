@@ -932,8 +932,7 @@ let rec expr_str ind prec (e : expr) : string =
         else if
           List.mem name
             [ "println"; "print"; "eprintln"; "eprint"; "format";
-              "vec"; "assert"; "assert_eq"; "assert_ne"; "panic";
-              "write"; "writeln"; "todo"; "unimplemented" ]
+              "vec"; "panic" ]
         then (name, "!")
         else (name, "")
       in
