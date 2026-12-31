@@ -1633,13 +1633,17 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
       let n = String.length s in
       let rec find pos =
         if pos + 4 > n then None
-        else if String.sub s pos 4 = "dyn " then Some pos
+        else if String.sub s pos 4 = "dyn " then Some (pos, 4)
+        else if
+          pos + 5 <= n && String.sub s pos 5 = "impl "
+          && (pos = 0 || not (is_ident_char s.[pos - 1]))
+        then Some (pos, 5)
         else find (pos + 1)
       in
       match find 0 with
       | None -> s
-      | Some pos ->
-          let p = ref (pos + 4) in
+      | Some (pos, kw_len) ->
+          let p = ref (pos + kw_len) in
           let rec path () =
             let _, stop = ident_at s !p in
             p := stop;
@@ -1715,10 +1719,7 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
             end
           in
           bounds ();
-          if
-            !has_drop
-            || (pos >= 1 && s.[pos - 1] = '&')
-          then s
+          if !has_drop then s
           else
             go
               (String.sub s 0 !p ^ " + Drop"
@@ -1739,6 +1740,36 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
           let w =
             if w <> "" && w.[String.length w - 1] = ',' then
               trim (String.sub w 0 (String.length w - 1))
+            else w
+          in
+          (* where bounds gain Drop like generic params:
+             [F: Fn(..)] in a where clause otherwise leaves
+             [impl-Fn] without Drop at call sites *)
+          let w =
+            if starts_with w "where " then
+              let clauses =
+                String.sub w 6 (String.length w - 6)
+              in
+              let clauses =
+                List.map
+                  (fun c ->
+                     let c = trim c in
+                     if
+                       c = "" || contains_sub c "Drop"
+                       || not (contains_sub c ":")
+                       || contains_sub c " = "
+                     then c
+                     else
+                       let name = trim (List.hd (String.split_on_char ':' c)) in
+                       if
+                         name <> ""
+                         && name.[0] >= 'A' && name.[0] <= 'Z'
+                         && String.for_all is_ident_char name
+                       then c ^ " + Drop"
+                       else c)
+                  (split_top_commas clauses)
+              in
+              "where " ^ String.concat ", " clauses
             else w
           in
           Hashtbl.replace reg.R2r_print.decl_where line_no w
@@ -2099,6 +2130,30 @@ let prescan ~filename ?(verbatim_consts = []) ?(keep_self_crate = false) src =
                     end
               in
               go text
+            in
+            (* verbatim decl generics gain Drop bounds like
+               captured generics ([struct Rock<'a, R>]) *)
+            let text =
+              let rec find_lt pos =
+                if pos >= String.length text then None
+                else if text.[pos] = '<' then Some pos
+                else if text.[pos] = '{' || text.[pos] = '('
+                        || text.[pos] = ';' then None
+                else find_lt (pos + 1)
+              in
+              match find_lt 0 with
+              | Some lt ->
+                  (match balanced_angle text lt with
+                   | Some e ->
+                       let generics =
+                         String.sub text lt (e - lt)
+                       in
+                       String.sub text 0 lt
+                       ^ add_drop_bounds generics
+                       ^ String.sub text e
+                           (String.length text - e)
+                   | None -> text)
+              | None -> text
             in
             if starts_with body "struct " then
               Hashtbl.replace reg.R2r_print.struct_verbatim

@@ -3389,9 +3389,11 @@ let decl_str reg (d : decl) : string option =
         Some
           (attrs_line reg 0 i.ispan.line ^ pub_prefix reg tname
            ^ "trait " ^ tname ^ generics
-           ^ (match supers with
-              | [] -> ""
-              | _ -> ": " ^ String.concat " + " supers)
+           ^ (let supers =
+                if List.mem "Drop" supers then supers
+                else supers @ [ "Drop" ]
+              in
+              ": " ^ String.concat " + " supers)
            ^ where_clause ^ " {\n" ^ String.concat "\n\n" items
            ^ "\n}")
       end else
