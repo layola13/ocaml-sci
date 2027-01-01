@@ -5174,7 +5174,12 @@ function __env_set_var(kp, kl, vp, vl) {
   if (!__env_key_ok(k)) return 1;
   const v = __env_str(vp, vl);
   if (v === null) return 1;
-  __env_overrides.set(k, v);
+  /* js233: store the raw value bytes -- the interpreter
+     keeps bytes_of_ptr as-is, and a latin1 string through
+     __desc_text's TextEncoder double-encoded bytes >= 0x80
+     on get/home/temp/xdg/vars_json.  Process-env values
+     stay strings (UTF-8 at the descriptor). */
+  __env_overrides.set(k, __bytes(vp, vl).slice());
   return 0;
 }
 function __env_remove_var(ptr, len) {
@@ -5202,7 +5207,8 @@ function __env_set_current_dir(ptr, len) {
 function __env_temp_dir() {
   for (const k of ["TMPDIR", "TMP", "TEMP"]) {
     const v = __env_lookup(k);
-    if (v !== null && v !== "") return __desc_text(v);
+    if (v !== null && v !== "" && v.length !== 0)
+      return __desc_text(v);
   }
   return __desc_text("/tmp");
 }
@@ -5240,23 +5246,53 @@ function __env_args() {
 function __env_args_json() { return __desc_text(__json_str_array(__env_args())); }
 function __env_argc() { return __env_args().length; }
 function __env_vars_json() {
-  const base = [];
+  /* js233: byte-level like the interpreter's json_kv_array;
+     override values are raw bytes and override keys are
+     latin1 byte strings, process-env strings encode UTF-8. */
+  const parts = [new Uint8Array([0x5b])];
+  let first = true;
+  const esc = (seg) => {
+    const out = [0x22];
+    for (const c of seg) {
+      if (c === 0x22) out.push(0x5c, 0x22);
+      else if (c === 0x5c) out.push(0x5c, 0x5c);
+      else if (c === 0x0a) out.push(0x5c, 0x6e);
+      else if (c === 0x0d) out.push(0x5c, 0x72);
+      else if (c === 0x09) out.push(0x5c, 0x74);
+      else if (c < 0x20) {
+        const h = c.toString(16).padStart(4, "0");
+        out.push(0x5c, 0x75);
+        for (let i = 0; i < 4; i++) out.push(h.charCodeAt(i));
+      } else out.push(c);
+    }
+    out.push(0x22);
+    return new Uint8Array(out);
+  };
+  const push = (k, v, latin1Key) => {
+    if (!first) parts.push(new Uint8Array([0x2c]));
+    first = false;
+    parts.push(__encoder.encode("{\"key\":"));
+    parts.push(esc(latin1Key
+      ? Uint8Array.from(k, (c) => c.charCodeAt(0) & 0xff)
+      : __encoder.encode(k)));
+    parts.push(__encoder.encode(",\"value\":"));
+    parts.push(esc(typeof v === "string" ? __encoder.encode(v) : v));
+    parts.push(new Uint8Array([0x7d]));
+  };
   const seen = new Set();
   for (const [k, raw] of Object.entries(__env_base())) {
     if (k === "") continue;
     seen.add(k);
     if (__env_overrides.has(k)) {
       const v = __env_overrides.get(k);
-      if (v !== null) base.push([k, v]);
-    } else base.push([k, String(raw)]);
+      if (v !== null) push(k, v, false);
+    } else push(k, String(raw), false);
   }
   for (const [k, v] of __env_overrides) {
-    if (v !== null && !seen.has(k)) base.push([k, v]);
+    if (v !== null && !seen.has(k)) push(k, v, true);
   }
-  const body = base.map(([k, v]) =>
-    "{\"key\":" + __json_escape(k) + ",\"value\":" + __json_escape(v) + "}"
-  ).join(",");
-  return __desc_text("[" + body + "]");
+  parts.push(new Uint8Array([0x5d]));
+  return __desc_text(__concat_bytes(parts));
 }
 function __env_split_paths(ptr, len) {
   /* js232: byte-level, mirroring the interpreter -- the old
@@ -5380,15 +5416,23 @@ function __env_join_paths(ptr, len) {
 }
 function __env_xdg_home(key, subdir) {
   const v = __env_lookup(key);
-  if (v !== null && v !== "") return __desc_text(v);
+  if (v !== null && v !== "" && v.length !== 0)
+    return __desc_text(v);
   const home = __env_lookup("HOME");
   if (home === null) return 0;
-  const h = home === "" ? "/" : home;
-  return __desc_text(h.endsWith("/") ? h + subdir : h + "/" + subdir);
+  /* js233: byte-level join; an override HOME is raw bytes. */
+  const hb = typeof home === "string"
+    ? __encoder.encode(home === "" ? "/" : home)
+    : (home.length === 0 ? new Uint8Array([0x2f]) : home);
+  const sep = hb[hb.length - 1] === 0x2f
+    ? new Uint8Array(0) : new Uint8Array([0x2f]);
+  return __desc_text(__concat_bytes(
+    [hb, sep, __encoder.encode(subdir)]));
 }
 function __env_xdg_dirs(key, dflt) {
   const v = __env_lookup(key);
-  return __desc_text(v !== null && v !== "" ? v : dflt);
+  return __desc_text(
+    v !== null && v !== "" && v.length !== 0 ? v : dflt);
 }
 function __env_buffer_free(h) {
   __fmt_buffers.delete($t(h));
