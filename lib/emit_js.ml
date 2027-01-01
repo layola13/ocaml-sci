@@ -4144,11 +4144,11 @@ function __realloc(ptr, n) {
    negative length was a no-op and an OOB range copied
    or filled partially then answered success; memcmp
    read undefined past the end (NaN difference) and
-   strlen from a negative/OOB start scanned to the end
-   of memory.  Validate the whole range before any
-   write and throw loudly, like __bytes.  Zero length
-   stays a no-op and sa_mem_copy keeps the
-   interpreter's count>0 guard (negative = no-op). */
+   strlen from a null/negative/OOB start scanned to
+   the end of memory.  Validate the whole range before
+   any write and throw loudly, like __bytes.  Zero
+   length stays a no-op and sa_mem_copy keeps the
+   interpreter count>0 guard (negative = no-op). */
 function __mem_range(ptr, n, what) {
   ptr = $t(__num(ptr)); n = $t(__num(n));
   if (ptr < 0 || ptr + n > __mem.length)
@@ -37967,7 +37967,16 @@ let alias_rename_body body =
                   (not (Hashtbl.mem used name))
                   && not
                        (List.mem name
-                          [ "do"; "if"; "in"; "of"; "as" ])
+                          [ "do"; "if"; "in"; "of"; "as";
+                            (* js224: reserved for the
+                               exn-throw helper/catch/
+                               sentinel; allocating one
+                               here trips its guard and
+                               silently disables the
+                               whole dispatch-strip
+                               cascade (+381 KB on
+                               connect) *)
+                            "$A"; "$B"; "$E"; "$X" ])
                 then pool := name :: !pool)
               (alpha ^ "0123456789"))
           alpha;
@@ -37993,14 +38002,18 @@ let alias_rename_body body =
             end)
           (take 200 cands)
       end;
-      (* Frequent-helper alias: top-10 [__*] by saving. *)
+      (* Frequent-helper alias: top-10 [__*] by saving.
+         Pool excludes $A/$E/$X (exn-throw reserved,
+         see f-rename pool above). *)
       if helper_rename then begin
         let pool = ref [] in
         String.iter
           (fun a ->
             let name = "$" ^ String.make 1 a in
-            if not (Hashtbl.mem used name) then
-              pool := name :: !pool)
+            if
+              (not (Hashtbl.mem used name))
+              && not (List.mem name [ "$A"; "$B"; "$C"; "$D"; "$E"; "$F"; "$G"; "$H"; "$I"; "$J"; "$K"; "$L"; "$M"; "$N"; "$O"; "$P"; "$Q"; "$R"; "$S"; "$T"; "$U"; "$V"; "$W"; "$X"; "$Y"; "$Z" ])
+            then pool := name :: !pool)
           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
         let pool = Array.of_list (List.rev !pool) in
         let cands =
@@ -38072,7 +38085,8 @@ let alias_rename_body body =
             let name = "$" ^ String.make 1 a in
             if
               (not (Hashtbl.mem used name))
-              && not (Hashtbl.mem taken name)
+              && (not (Hashtbl.mem taken name))
+              && not (List.mem name [ "$A"; "$B"; "$C"; "$D"; "$E"; "$F"; "$G"; "$H"; "$I"; "$J"; "$K"; "$L"; "$M"; "$N"; "$O"; "$P"; "$Q"; "$R"; "$S"; "$T"; "$U"; "$V"; "$W"; "$X"; "$Y"; "$Z" ])
             then pool := name :: !pool)
           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
         let pool = Array.of_list (List.rev !pool) in
