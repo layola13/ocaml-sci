@@ -1871,10 +1871,98 @@ let rec expr_str ind prec (e : expr) : string =
         && (match recv.edesc with
             | Method_call (_, "get_ref", _) -> true
             | _ -> false)
-      then "false"
+      then
+        (* io::Error downcast: Rattle std Error has no
+           get_ref/is::<T>, but Error::new keeps the
+           payload's Display+Debug text and its Debug form
+           is [Custom { kind: .., error: T(..) }], so the
+           classification check is recovered from that
+           anchor (split_once, so a string payload merely
+           mentioning the anchor text does not classify;
+           a context rewrap loses it, as in Rust).
+           Residual: same-named payload types from
+           different modules are conflated, and a manual
+           Debug impl not printing the type name reads as
+           no match.  Other closure shapes keep the old
+           [false]. *)
+        (match recv.edesc, args with
+         | Method_call (err, "get_ref", _),
+           [ { edesc =
+                 Closure
+                   ( [ cp ],
+                     { edesc =
+                         Method_call
+                           ( { edesc = Ident param; _ },
+                             is_name,
+                             [] );
+                       _ } );
+               _ } ]
+           when param = cp.cpname
+                && String.length is_name > 4
+                && String.sub is_name 0 3 = "is<"
+                && is_name.[String.length is_name - 1] = '>' ->
+             let inner =
+               String.sub is_name 3 (String.length is_name - 4)
+             in
+             (* last path segment: [proof__VerifyFailure]
+                or [proof::VerifyFailure] -> [VerifyFailure] *)
+             let rec last_seg s =
+               match String.index_opt s ':' with
+               | Some k when k + 1 < String.length s
+                             && s.[k + 1] = ':' ->
+                   last_seg
+                     (String.sub s (k + 2)
+                        (String.length s - k - 2))
+               | _ ->
+                   (match
+                      let rec find i =
+                        if i + 1 >= String.length s then None
+                        else if
+                          s.[i] = '_' && s.[i + 1] = '_'
+                        then
+                          match find (i + 2) with
+                          | Some _ as hit -> hit
+                          | None -> Some i
+                        else find (i + 1)
+                      in
+                      find 0
+                    with
+                    | Some k ->
+                        String.sub s (k + 2)
+                          (String.length s - k - 2)
+                    | None -> s)
+             in
+             let tname = restore_ident (last_seg inner) in
+             let is_ident =
+               String.length tname > 0
+               && (let c = tname.[0] in
+                   (c >= 'A' && c <= 'Z')
+                   || (c >= 'a' && c <= 'z') || c = '_')
+               && String.for_all
+                    (fun c ->
+                       (c >= 'A' && c <= 'Z')
+                       || (c >= 'a' && c <= 'z')
+                       || (c >= '0' && c <= '9') || c = '_')
+                    tname
+             in
+             if is_ident then
+               Printf.sprintf
+                 "{ let __r2r_dbg = format!(\"{:?}\", %s); \
+                  __r2r_dbg.split_once(\", error: \")\
+                  .map_or(false, |__r2r_parts| \
+                  __r2r_parts.0.starts_with(\
+                  \"Custom { kind: \") && \
+                  (__r2r_parts.1.starts_with(\"%s(\") || \
+                  __r2r_parts.1.starts_with(\"%s {\") || \
+                  __r2r_parts.1 == \"%s }\")) }"
+                 (expr_str ind 0 err) tname tname tname
+             else "false"
+         | _ -> "false")
       else if mname = "get_ref" then
         (* io::Error downcast surface absent in Rattle std;
-           classification falls through to io_error *)
+           a bare get_ref value stays None (only the
+           is_some_and(is::<T>) classification shape above
+           is recovered) *)
         "None::<&std::io::Error>"
       else
       (* dev/ino/mode: rattle std os::unix::fs::MetadataExt

@@ -299,3 +299,26 @@ downcast 桩，§6 已登记，verify_failed/invalid_proof/
 qa_failed 不区分）；build cpu_features=[]（rattle 基线，
 detected 列表正常）；verify note 打印请求线程数而实际
 串行（语料文本，proof/progress 记录 1）。
+
+## 8. 停点登记（2027-01-01，用户令暂停）
+
+- 本地树已同步远程 `0dbc0cb`（求助文档笔，父 `649f0dc`）；
+  杂文件 `probe82_a.txt`/`probe82_b.txt`（各 1B，probe82
+  在 cwd 写出）已删，未入仓。
+- `--errors json` 分类残余已修（探针级验证）：转换器把
+  `e.get_ref().is_some_and(|inner| inner.is::<T>())` 印为
+  Rattle `io::Error` Debug 锚点检查
+  （`Custom { kind: .., error: T(..) }`，split_once 锚定，
+  伪造串不分类、context 重包丢分类与 Rust 同形）。
+  probe102 新增（qa/verify/invalid/plain/伪造/重包/
+  invalid_arguments 七行），探针全集 43/43 PASS
+  （rattle --unproved + 预编译 std，2027-01-01）。
+  残余：同名 payload 类型跨模块合并；手工 Debug 不印
+  类型名则不匹配；裸 `get_ref()` 值仍印 None。
+- **未验证**：整引擎组装复跑在 lib interface 阶段失败
+  4 错（`&ChunksMut`/`&Copied<Iter>` 不实现 IntoIterator，
+  math.rt:831、render.rt:674 的 `.zip(&..)` 借用插入形），
+  与本次 downcast 改动无关面；是批 1/2 语法扩面回归还是
+  语料漂移未判，暂停未修。续作先判此 4 错（对照
+  `6153b35` 转换器同语料组装），再验 `--errors json`
+  三类码与命令面 7/8、geo_hash 不变。

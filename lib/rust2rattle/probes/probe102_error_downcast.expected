@@ -1,0 +1,7 @@
+qa_failed picture is wrong
+verify_failed verification failed with 3 problems
+invalid_proof invalid proof: bad hash
+io_error NotFound
+io_error x, error: QaFailure(y)
+io_error render: boom
+invalid_arguments bad flag
