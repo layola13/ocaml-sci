@@ -267,10 +267,11 @@ use std::collections::HashMap;
                     let close = self.str_piece("]");
                     self.str_concat(acc, close)
                 }
-                TY_F64 if !nested => {
-                    // top-level {:?} float = {} (oracle);
-                    // nested f64 fields stay rc2 (oracle
-                    // rejects f64 aggregate fields)
+                TY_F32 | TY_F64 => {
+                    // {:?} float = {} formatting, top-level
+                    // and nested in aggregates (stage1
+                    // extension); f32 values ride as f64
+                    // bits in their slot, same as locals
                     self.need_f64 = true; self.need_dbg = true;
                     let v = self.load_word(base, off, TY_F64);
                     let r = self.fresh();
@@ -281,13 +282,6 @@ use std::collections::HashMap;
                     self.emit(&format!(
                         "{} = call @sla_str_len(&{})", l, r));
                     let mut o = val(r, TY_STR); o.reg2 = l; o
-                }
-                TY_F32 | TY_F64 => {
-                    self.fail(nd, String::from(
-                        "debug formatting of float values \
-                         is outside the sart build-sla \
-                         subset"));
-                    self.str_piece("")
                 }
                 _ => {
                     // integer scalar

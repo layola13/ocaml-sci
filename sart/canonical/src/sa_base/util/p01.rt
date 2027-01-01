@@ -101,6 +101,51 @@ use std::sync::{LazyLock, Mutex};
         TplCache { text: unsafe { String::from_utf8_unchecked(out) },
                    offs }
     }
+    // sart-next2 seq521: template 332 (client websocket) left
+    // out slots untouched on failure: connect kept a stale
+    // handle in *out_ws, read left *out_ptr null/stale, and a
+    // caller loading data[0] segfaulted in ASM (interp panics
+    // 105; the C backend pre-initializes outs to 0/""/0).
+    // Mirror the C contract in the emitted ASM: connect zeroes
+    // *out_ws, read zeroes opcode/len and points *out_ptr at a
+    // static empty buffer, and an empty delivered message also
+    // points there instead of null. Canonical-only patch:
+    // regen from monolith overwrites tpl_push, so port this to
+    // the template source (or tpl_patch) when regenerating;
+    // a missing anchor panics instead of silently regressing.
+    pub fn tpl_replace_once(seg: &str, from: &str, to: &str)
+        -> String {
+        let b = seg.as_bytes();
+        let f = from.as_bytes();
+        let mut hit: usize = b.len();
+        let mut i: usize = 0;
+        while i + f.len() <= b.len() {
+            let mut j: usize = 0;
+            while j < f.len() && b[i + j] == f[j] { j += 1; }
+            if j == f.len() { hit = i; break; }
+            i += 1;
+        }
+        if hit == b.len() {
+            panic!("tpl patch anchor missing");
+        }
+        let mut out = String::from(&seg[..hit]);
+        out.push_str(to);
+        out.push_str(&seg[hit + f.len()..]);
+        out
+    }
+    pub fn tpl_patch_332(seg: &str) -> String {
+        let s1 = tpl_replace_once(seg,
+            "    test rcx, rcx\n    jz .Lws_c_fail\n    mov rcx, rdi\n",
+            "    test rcx, rcx\n    jz .Lws_c_fail\n    mov qword ptr [rcx], 0\n    mov rcx, rdi\n");
+        let s2 = tpl_replace_once(&s1,
+            "    test r8, r8\n    jz .Lws_r_fail\n",
+            "    test r8, r8\n    jz .Lws_r_fail\n    mov byte ptr [rdx], 0\n    lea rax, [rip + sa_ws_empty]\n    mov qword ptr [rcx], rax\n    mov qword ptr [r8], 0\n");
+        let s3 = tpl_replace_once(&s2,
+            ".Lws_r_empty:\n    mov qword ptr [rax], 0\n",
+            ".Lws_r_empty:\n    lea rcx, [rip + sa_ws_empty]\n    mov qword ptr [rax], rcx\n");
+        tpl_replace_once(&s3, "sa_ws_b64tab:\n",
+            "sa_ws_empty:\n    .zero 64\nsa_ws_b64tab:\n")
+    }
     pub fn tpl_push(buf: &mut String, id: i64) {
         let mut g = TPL_CACHE_T.lock();
         if g.is_none() {
@@ -109,7 +154,11 @@ use std::sync::{LazyLock, Mutex};
         let c = g.as_ref().unwrap();
         let a = c.offs[id as usize];
         let b = c.offs[(id + 1) as usize];
-        buf.push_str(&c.text[a..b]);
+        if id == 332 {
+            buf.push_str(&tpl_patch_332(&c.text[a..b]));
+        } else {
+            buf.push_str(&c.text[a..b]);
+        }
         buf.push('\n');
     }
     pub fn expand_t(id: i64) -> String {

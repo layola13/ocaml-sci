@@ -25,8 +25,13 @@ pub fn ej_sanitize(s: &str) -> String {
 }
 
 pub fn ej_imm(v: i64) -> String {
-    // Canonical unsigned slot pattern as a BigInt literal.
-    format!("{}n", v as u64)
+    // Dual rep: Number literal when the signed value is a
+    // safe integer, else the unsigned pattern as BigInt.
+    if v >= -9007199254740991 && v <= 9007199254740991 {
+        format!("{}", v)
+    } else {
+        format!("{}n", v as u64)
+    }
 }
 
 #[derive(Clone, Drop)]
@@ -73,10 +78,10 @@ pub fn ej_is_builtin_extern(name: &str) -> bool {
 // Name a builtin extern is defined/called under (aliases collapse).
 pub fn ej_builtin_js_name(name: &str) -> &'static str {
     match name {
-        sa_base::__INTERN_163 | sa_base::__INTERN_515 => sa_base::__INTERN_163,
-        sa_base::__INTERN_383 | sa_base::__INTERN_318 => sa_base::__INTERN_383,
-        sa_base::__INTERN_319 => sa_base::__INTERN_319,
-        sa_base::__INTERN_514 => sa_base::__INTERN_514,
+        sa_base::__INTERN_163 | sa_base::__INTERN_515 => "sa_dprint_bytes",
+        sa_base::__INTERN_383 | sa_base::__INTERN_318 => "sa_dsys_exit",
+        sa_base::__INTERN_319 => "sa_dsys_argc",
+        sa_base::__INTERN_514 => "sa_dsys_argv",
         _ => "",
     }
 }
@@ -90,10 +95,11 @@ let sa_dv = new DataView(sa_mem.buffer);\n\
 let sa_heap = SA_HEAP_START;\n\
 const sa_scratch = new DataView(new ArrayBuffer(8));\n\
 function sa_bits(d) { sa_scratch.setFloat64(0, d, true); return sa_scratch.getBigUint64(0, true); }\n\
-function sa_f64(x) { sa_scratch.setBigUint64(0, x & SA_MASK, true); return sa_scratch.getFloat64(0, true); }\n\
-function sa_f32(x) { sa_scratch.setUint32(0, Number(x & 0xffffffffn), true); return sa_scratch.getFloat32(0, true); }\n\
+function sa_f64(x) { sa_scratch.setBigUint64(0, (typeof x === \"number\" ? BigInt(x) : x) & SA_MASK, true); return sa_scratch.getFloat64(0, true); }\n\
+function sa_f32(x) { sa_scratch.setUint32(0, Number((typeof x === \"number\" ? BigInt(x) : x) & 0xffffffffn), true); return sa_scratch.getFloat32(0, true); }\n\
 function sa_bits32(f) { sa_scratch.setFloat32(0, Math.fround(f), true); return BigInt(sa_scratch.getUint32(0, true)); }\n\
 function sa_int_f32(x, signed) {\n\
+  if (typeof x === \"number\") x = BigInt(x) & SA_MASK;\n\
   let v = signed ? SA_S64(x) : (x & SA_MASK);\n\
   const neg = v < 0n; if (neg) v = -v;\n\
   if (v === 0n) return sa_bits(neg ? -0 : 0);\n\
@@ -107,12 +113,13 @@ function sa_int_f32(x, signed) {\n\
   if (kept === (1n << 24n)) { kept >>= 1n; shift += 1n; }\n\
   return sa_bits((neg ? -1 : 1) * Number(kept) * 2 ** Number(shift));\n\
 }\n\
-function sa_sext(x, bits) { return BigInt.asUintN(64, BigInt.asIntN(bits, x)); }\n\
+function sa_sext(x, bits) { return BigInt.asUintN(64, BigInt.asIntN(bits, typeof x === \"number\" ? BigInt(x) : x)); }\n\
 function sa_exit(c) { if (typeof process !== \"undefined\" && process.exit) process.exit(c); throw new Error(\"sa exit \" + c); }\n\
 function sa_write_err(s) { if (typeof process !== \"undefined\" && process.stderr) process.stderr.write(s); else console.error(s); }\n\
 function sa_panic_user(code, msg) {\n\
-  sa_write_err(\"PANIC: code=\" + SA_S64(code).toString() + \" \" + msg + \"\\n\");\n\
-  sa_exit(128 + Number(code & 127n));\n\
+  const c = typeof code === \"number\" ? BigInt(code) : code;\n\
+  sa_write_err(\"PANIC: code=\" + SA_S64(c).toString() + \" \" + msg + \"\\n\");\n\
+  sa_exit(128 + Number(c & 127n));\n\
 }\n\
 function sa_panic(code) {\n\
   const msgs = {100: \"division by zero\", 101: \"memory access out of bounds\",\n\
@@ -121,6 +128,11 @@ function sa_panic(code) {\n\
   sa_panic_user(code, msgs[Number(code)] || \"panic\");\n\
 }\n\
 function sa_chk(a, n) {\n\
+  if (typeof a === \"number\") {\n\
+    if (a === 0) sa_panic(105n);\n\
+    if (!(a > 0) || a + n > sa_mem.length) sa_panic(101n);\n\
+    return a;\n\
+  }\n\
   if (a === 0n) sa_panic(105n);\n\
   const p = Number(a);\n\
   if (!(p >= 0) || p + n > sa_mem.length) sa_panic(101n);\n\
@@ -133,9 +145,10 @@ function sa_grow(need) {\n\
   nm.set(sa_mem);\n\
   sa_mem = nm;\n\
   sa_dv = new DataView(sa_mem.buffer);\n\
+  sa_m32 = new Uint32Array(sa_mem.buffer);\n\
 }\n\
 function sa_alloc(n) {\n\
-  const sz = Number(n & SA_MASK);\n\
+  const sz = typeof n === \"number\" ? (n < 0 ? 269484033 : n) : Number(n & SA_MASK);\n\
   if (!(sz >= 0) || sz > 269484032) sa_panic(107n);\n\
   const p = sa_heap;\n\
   const need = p + Math.max(sz, 1) + 64;\n\
@@ -153,23 +166,23 @@ function sa_ld(a, bytes, signed) {\n\
 }\n\
 function sa_st(a, bytes, v) {\n\
   const p = sa_chk(a, bytes);\n\
-  if (bytes === 8) sa_dv.setBigUint64(p, v & SA_MASK, true);\n\
-  else if (bytes === 4) sa_dv.setUint32(p, Number(v & 0xffffffffn), true);\n\
-  else if (bytes === 2) sa_dv.setUint16(p, Number(v & 0xffffn), true);\n\
-  else sa_mem[p] = Number(v & 0xffn);\n\
+  if (bytes === 8) sa_dv.setBigUint64(p, typeof v === \"number\" ? BigInt(v) : v, true);\n\
+  else if (bytes === 4) sa_dv.setUint32(p, typeof v === \"number\" ? v >>> 0 : Number(v & 0xffffffffn), true);\n\
+  else if (bytes === 2) sa_dv.setUint16(p, typeof v === \"number\" ? v & 0xffff : Number(v & 0xffffn), true);\n\
+  else sa_mem[p] = typeof v === \"number\" ? v & 0xff : Number(v & 0xffn);\n\
 }\n\
 function sa_sdiv(a, b) {\n\
-  const x = SA_S64(a), y = SA_S64(b);\n\
+  const x = typeof a === \"number\" ? BigInt(a) : SA_S64(a), y = typeof b === \"number\" ? BigInt(b) : SA_S64(b);\n\
   if (y === 0n) sa_panic(100n);\n\
   return (x / y) & SA_MASK;\n\
 }\n\
 function sa_srem(a, b) {\n\
-  const x = SA_S64(a), y = SA_S64(b);\n\
+  const x = typeof a === \"number\" ? BigInt(a) : SA_S64(a), y = typeof b === \"number\" ? BigInt(b) : SA_S64(b);\n\
   if (y === 0n) sa_panic(100n);\n\
   return (x % y) & SA_MASK;\n\
 }\n\
-function sa_udiv(a, b) { if ((b & SA_MASK) === 0n) sa_panic(100n); return (a & SA_MASK) / (b & SA_MASK); }\n\
-function sa_urem(a, b) { if ((b & SA_MASK) === 0n) sa_panic(100n); return (a & SA_MASK) % (b & SA_MASK); }\n\
+function sa_udiv(a, b) { a = sa_big(a); b = sa_big(b); if (b === 0n) sa_panic(100n); return a / b; }\n\
+function sa_urem(a, b) { a = sa_big(a); b = sa_big(b); if (b === 0n) sa_panic(100n); return a % b; }\n\
 function sa_fptosi(x) {\n\
   const d = sa_f64(x);\n\
   if (d < 18446744073709551616 && d >= -9223372036854775808)\n\
@@ -177,6 +190,7 @@ function sa_fptosi(x) {\n\
   return 9223372036854775808n;\n\
 }\n\
 function sa_memcpy(dst, src, n) {\n\
+  dst = sa_big(dst); src = sa_big(src); n = sa_big(n);\n\
   const c = Number(n & SA_MASK);\n\
   if (!(c >= 0) || c > 1073741824) sa_panic(101n);\n\
   if (c === 0) return;\n\
@@ -184,6 +198,7 @@ function sa_memcpy(dst, src, n) {\n\
   sa_mem.set(sa_mem.subarray(s, s + c), d);\n\
 }\n\
 function sa_memmove(dst, src, n) {\n\
+  dst = sa_big(dst); src = sa_big(src); n = sa_big(n);\n\
   const c = Number(n & SA_MASK);\n\
   if (!(c >= 0) || c > 1073741824) sa_panic(101n);\n\
   if (c === 0) return;\n\
@@ -191,6 +206,7 @@ function sa_memmove(dst, src, n) {\n\
   sa_mem.copyWithin(d, s, s + c);\n\
 }\n\
 function sa_memset(dst, val, n) {\n\
+  dst = sa_big(dst); val = sa_big(val); n = sa_big(n);\n\
   const c = Number(n & SA_MASK);\n\
   if (!(c >= 0) || c > 1073741824) sa_panic(101n);\n\
   if (c === 0) return;\n\
@@ -210,7 +226,7 @@ function sa_text(bytes) {\n\
   return p;\n\
 }\n\
 function sa_print_bytes(msg, len) {\n\
-  const n = Number(SA_S64(len));\n\
+  const n = typeof len === \"number\" ? len : Number(SA_S64(len));\n\
   if (n > 1073741824) sa_panic(101n);\n\
   if (n <= 0) return;\n\
   const p = sa_chk(msg, n);\n\
@@ -218,10 +234,10 @@ function sa_print_bytes(msg, len) {\n\
     process.stdout.write(Buffer.from(sa_mem.subarray(p, p + n)));\n\
   else console.log(new TextDecoder().decode(sa_mem.subarray(p, p + n)));\n\
 }\n\
-function sys_exit(code) { sa_exit(Number(code & 255n)); }\n\
+function sys_exit(code) { sa_exit(typeof code === \"number\" ? code & 255 : Number(code & 255n)); }\n\
 function sys_argc() { return BigInt(sa_argv_ptrs.length); }\n\
 function sys_argv(i) {\n\
-  const k = Number(SA_S64(i));\n\
+  const k = typeof i === \"number\" ? i : Number(SA_S64(i));\n\
   if (k < 0 || k >= sa_argv_ptrs.length) return 0n;\n\
   return sa_argv_ptrs[k];\n\
 }\n\
@@ -236,6 +252,227 @@ function sa_init_argv() {\n\
   }\n\
 }\n";
 
+pub const EJ_DUAL_PRELUDE: &str = r#"
+// Dual scalar representation (next2 jsbigint): a JS Number is
+// the signed value (|v| <= 2^53-1, exact); a BigInt is the
+// unsigned 64-bit pattern. Generated code uses sa_d* helpers;
+// extern shards keep the BigInt contract (sa_alloc/sa_ld/
+// sa_st/sys_* unchanged in/out, args/results converted in
+// sa_ext_* wrappers). v128 stays BigInt [0, 2^128).
+const SA_LIM = 9007199254740991;
+const SA_LIM_B = 9007199254740991n;
+let sa_m32 = new Uint32Array(sa_mem.buffer);
+function sa_big(v) { return typeof v === "number" ? BigInt(v) & SA_MASK : v; }
+function sa_dual(p) {
+  if (typeof p === "number") return p;
+  const s = SA_S64(p);
+  return (s <= SA_LIM_B && s >= -SA_LIM_B) ? Number(s) : p;
+}
+function sa_sval(v) { return typeof v === "number" ? BigInt(v) : SA_S64(v); }
+function sa_dadd(a, b) {
+  if (typeof a === "number" && typeof b === "number") {
+    const r = a + b;
+    if (r <= SA_LIM && r >= -SA_LIM) return r;
+  }
+  return sa_dual(BigInt.asUintN(64, sa_big(a) + sa_big(b)));
+}
+function sa_dsub(a, b) {
+  if (typeof a === "number" && typeof b === "number") {
+    const r = a - b;
+    if (r <= SA_LIM && r >= -SA_LIM) return r;
+  }
+  return sa_dual(BigInt.asUintN(64, sa_big(a) - sa_big(b)));
+}
+function sa_dmul(a, b) {
+  if (typeof a === "number" && typeof b === "number") {
+    const r = a * b;
+    if (Number.isSafeInteger(r)) return r === 0 ? 0 : r;
+  }
+  return sa_dual(BigInt.asUintN(64, sa_big(a) * sa_big(b)));
+}
+function sa_dneg(a) {
+  if (typeof a === "number") return a === 0 ? 0 : -a;
+  return sa_dual(BigInt.asUintN(64, -a));
+}
+function sa_di32(a, b) {
+  return typeof a === "number" && typeof b === "number"
+    && a >= -2147483648 && a <= 2147483647
+    && b >= -2147483648 && b <= 2147483647;
+}
+function sa_dand(a, b) { return sa_di32(a, b) ? a & b : sa_dual(sa_big(a) & sa_big(b)); }
+function sa_dor(a, b) { return sa_di32(a, b) ? a | b : sa_dual(sa_big(a) | sa_big(b)); }
+function sa_dxor(a, b) { return sa_di32(a, b) ? a ^ b : sa_dual(sa_big(a) ^ sa_big(b)); }
+function sa_dnot(a) {
+  if (typeof a === "number" && a >= -2147483648 && a <= 2147483647) return ~a;
+  return sa_dual(BigInt.asUintN(64, ~sa_big(a)));
+}
+function sa_dsh(b) { return typeof b === "number" ? b & 63 : Number(b & 63n); }
+function sa_dshl(a, b) {
+  const sh = sa_dsh(b);
+  if (typeof a === "number") {
+    const r = a * 2 ** sh;
+    if (Number.isSafeInteger(r)) return r === 0 ? 0 : r;
+  }
+  return sa_dual(BigInt.asUintN(64, sa_big(a) << BigInt(sh)));
+}
+function sa_dlshr(a, b) {
+  const sh = sa_dsh(b);
+  if (typeof a === "number" && a >= 0) return Math.floor(a / 2 ** sh);
+  return sa_dual(sa_big(a) >> BigInt(sh));
+}
+function sa_dashr(a, b) {
+  const sh = sa_dsh(b);
+  if (typeof a === "number") return Math.floor(a / 2 ** sh);
+  return sa_dual(BigInt.asUintN(64, SA_S64(a) >> BigInt(sh)));
+}
+function sa_dsdiv(a, b) {
+  if (b === 0 || b === 0n) sa_panic(100n);
+  return sa_dual(BigInt.asUintN(64, sa_sval(a) / sa_sval(b)));
+}
+function sa_dsrem(a, b) {
+  if (b === 0 || b === 0n) sa_panic(100n);
+  return sa_dual(BigInt.asUintN(64, sa_sval(a) % sa_sval(b)));
+}
+function sa_dudiv(a, b) {
+  if (b === 0 || b === 0n) sa_panic(100n);
+  return sa_dual(sa_big(a) / sa_big(b));
+}
+function sa_durem(a, b) {
+  if (b === 0 || b === 0n) sa_panic(100n);
+  return sa_dual(sa_big(a) % sa_big(b));
+}
+function sa_deq(a, b) {
+  if (typeof a === "number" && typeof b === "number") return a === b ? 1 : 0;
+  return sa_big(a) === sa_big(b) ? 1 : 0;
+}
+function sa_dne(a, b) { return sa_deq(a, b) ? 0 : 1; }
+function sa_dslt(a, b) { return (typeof a === "number" && typeof b === "number" ? a < b : sa_sval(a) < sa_sval(b)) ? 1 : 0; }
+function sa_dsle(a, b) { return (typeof a === "number" && typeof b === "number" ? a <= b : sa_sval(a) <= sa_sval(b)) ? 1 : 0; }
+function sa_dsgt(a, b) { return (typeof a === "number" && typeof b === "number" ? a > b : sa_sval(a) > sa_sval(b)) ? 1 : 0; }
+function sa_dsge(a, b) { return (typeof a === "number" && typeof b === "number" ? a >= b : sa_sval(a) >= sa_sval(b)) ? 1 : 0; }
+function sa_dult(a, b) { return (typeof a === "number" && typeof b === "number" && a >= 0 && b >= 0 ? a < b : sa_big(a) < sa_big(b)) ? 1 : 0; }
+function sa_dule(a, b) { return (typeof a === "number" && typeof b === "number" && a >= 0 && b >= 0 ? a <= b : sa_big(a) <= sa_big(b)) ? 1 : 0; }
+function sa_dugt(a, b) { return (typeof a === "number" && typeof b === "number" && a >= 0 && b >= 0 ? a > b : sa_big(a) > sa_big(b)) ? 1 : 0; }
+function sa_duge(a, b) { return (typeof a === "number" && typeof b === "number" && a >= 0 && b >= 0 ? a >= b : sa_big(a) >= sa_big(b)) ? 1 : 0; }
+function sa_daddr(base, off) {
+  if (typeof base === "number" && typeof off === "number") return base + off;
+  return sa_big(base) + (typeof off === "number" ? BigInt(off) : off);
+}
+function sa_dchk(a, n) {
+  if (typeof a === "number") {
+    if (a === 0) sa_panic(105n);
+    if (!(a > 0) || a + n > sa_mem.length) sa_panic(101n);
+    return a;
+  }
+  return sa_chk(a, n);
+}
+function sa_dld64p(p) {
+  if ((p & 3) === 0) {
+    const lo = sa_m32[p >> 2], hi = sa_m32[(p >> 2) + 1];
+    if (hi < 2097152) return lo + hi * 4294967296;
+    if (hi >= 4292870145) return lo + (hi - 4294967296) * 4294967296;
+    return sa_dv.getBigUint64(p, true);
+  }
+  return sa_dual(sa_dv.getBigUint64(p, true));
+}
+function sa_dld64(base, off) { return sa_dld64p(sa_dchk(sa_daddr(base, off), 8)); }
+function sa_dld(base, off, bytes, signed) {
+  const p = sa_dchk(sa_daddr(base, off), bytes);
+  if (bytes === 8) return sa_dld64p(p);
+  if (bytes === 4) return signed ? sa_dv.getInt32(p, true) : sa_dv.getUint32(p, true);
+  if (bytes === 2) return signed ? sa_dv.getInt16(p, true) : sa_dv.getUint16(p, true);
+  return signed ? sa_dv.getInt8(p) : sa_mem[p];
+}
+function sa_dst64p(p, v) {
+  if (typeof v === "number" && (p & 3) === 0) {
+    sa_m32[p >> 2] = v >>> 0;
+    sa_m32[(p >> 2) + 1] = Math.floor(v / 4294967296) >>> 0;
+    return;
+  }
+  sa_dv.setBigUint64(p, sa_big(v), true);
+}
+function sa_dst64(base, off, v) { sa_dst64p(sa_dchk(sa_daddr(base, off), 8), v); }
+function sa_dst(base, off, bytes, v) {
+  const p = sa_dchk(sa_daddr(base, off), bytes);
+  if (bytes === 8) { sa_dst64p(p, v); return; }
+  if (bytes === 4) sa_dv.setUint32(p, typeof v === "number" ? v >>> 0 : Number(v & 0xffffffffn), true);
+  else if (bytes === 2) sa_dv.setUint16(p, typeof v === "number" ? v & 0xffff : Number(v & 0xffffn), true);
+  else sa_mem[p] = typeof v === "number" ? v & 0xff : Number(v & 0xffn);
+}
+function sa_dldf64(base, off) { return sa_bits(sa_dv.getFloat64(sa_dchk(sa_daddr(base, off), 8), true)); }
+function sa_dldf32(base, off) { return sa_bits(sa_dv.getFloat32(sa_dchk(sa_daddr(base, off), 4), true)); }
+function sa_dstf64(base, off, v) { sa_dv.setFloat64(sa_dchk(sa_daddr(base, off), 8), sa_f64(v), true); }
+function sa_dstf32(base, off, v) { sa_dv.setFloat32(sa_dchk(sa_daddr(base, off), 4), sa_f64(v), true); }
+function sa_dalloc(n) { return Number(sa_alloc(sa_big(n))); }
+function sa_dtext(bytes) { return Number(sa_text(bytes)); }
+function sa_dmemcpy(d, s, n) { sa_memcpy(sa_big(d), sa_big(s), sa_big(n)); }
+function sa_dmemmove(d, s, n) { sa_memmove(sa_big(d), sa_big(s), sa_big(n)); }
+function sa_dmemset(d, v, n) { sa_memset(sa_big(d), sa_big(v), sa_big(n)); }
+function sa_dloadp(p, bytes) {
+  if (bytes === 8) return sa_dv.getBigUint64(p, true);
+  if (bytes === 4) return BigInt(sa_dv.getUint32(p, true));
+  if (bytes === 2) return BigInt(sa_dv.getUint16(p, true));
+  return BigInt(sa_mem[p]);
+}
+function sa_dstorep(p, bytes, v) {
+  if (bytes === 8) sa_dv.setBigUint64(p, v, true);
+  else if (bytes === 4) sa_dv.setUint32(p, Number(v & 0xffffffffn), true);
+  else if (bytes === 2) sa_dv.setUint16(p, Number(v & 0xffffn), true);
+  else sa_mem[p] = Number(v & 0xffn);
+}
+function sa_dtyped(cur, bytes, signed) {
+  return bytes < 8 && signed ? sa_sext(cur, bytes * 8) : cur;
+}
+function sa_dcmpxchg(base, off, bytes, signed, expected, nv) {
+  const p = sa_dchk(sa_daddr(base, off), bytes);
+  const cur = sa_dloadp(p, bytes);
+  const mask = (1n << BigInt(bytes * 8)) - 1n;
+  const ok = (cur & mask) === (sa_big(expected) & mask);
+  if (ok) sa_dstorep(p, bytes, sa_big(nv));
+  return [sa_dual(sa_dtyped(cur, bytes, signed)), ok ? 1 : 0];
+}
+function sa_drmw(base, off, bytes, signed, op, v) {
+  const p = sa_dchk(sa_daddr(base, off), bytes);
+  const cur = sa_dtyped(sa_dloadp(p, bytes), bytes, signed);
+  const mask = (1n << BigInt(bytes * 8)) - 1n;
+  const nv = bytes < 8 && signed ? sa_sext(sa_big(v), bytes * 8)
+    : (bytes >= 8 ? sa_big(v) : sa_big(v) & mask);
+  let r;
+  if (op === 0) r = BigInt.asUintN(64, cur + nv);
+  else if (op === 1) r = BigInt.asUintN(64, cur - nv);
+  else if (op === 2) r = cur & nv;
+  else if (op === 3) r = cur | nv;
+  else if (op === 4) r = cur ^ nv;
+  else if (op === 5) r = nv;
+  else if (op === 6) r = SA_S64(cur) < SA_S64(nv) ? cur : nv;
+  else if (op === 7) r = SA_S64(cur) > SA_S64(nv) ? cur : nv;
+  else if (op === 8) r = cur < nv ? cur : nv;
+  else r = cur > nv ? cur : nv;
+  sa_dstorep(p, bytes, r);
+  return sa_dual(cur);
+}
+function sa_dfptosi(x) {
+  const d = sa_f64(x);
+  if (d < 18446744073709551616 && d >= -9223372036854775808) {
+    const t = Math.trunc(d);
+    if (t <= SA_LIM && t >= -SA_LIM) return t === 0 ? 0 : t;
+    return BigInt(t) & SA_MASK;
+  }
+  return 9223372036854775808n;
+}
+function sa_dext_ret(r) {
+  return Array.isArray(r) ? [sa_dual(r[0]), sa_dual(r[1])] : sa_dual(r);
+}
+function sa_dsys_exit(c) { sa_exit(typeof c === "number" ? c & 255 : Number(c & 255n)); }
+function sa_dsys_argc() { return sa_argv_ptrs.length; }
+function sa_dsys_argv(i) {
+  const k = typeof i === "number" ? i : Number(SA_S64(i));
+  if (k < 0 || k >= sa_argv_ptrs.length) return 0;
+  return Number(sa_argv_ptrs[k]);
+}
+function sa_dprint_bytes(msg, len) { sa_print_bytes(sa_big(msg), sa_big(len)); }
+"#;
+
 // round22 line4: v128 helpers, emitted only when the module
 // uses v128 (ej_module_uses_v128), so non-v128 JS output is
 // byte-unchanged. A v128 value is a BigInt in [0, 2^128);
@@ -243,13 +480,13 @@ function sa_init_argv() {\n\
 // the helpers: bits = lane width, fl = 1 for float lanes.
 pub const EJ_V128_PRELUDE: &str = "\
 const SA_MASK128 = (1n << 128n) - 1n;\n\
-function sa_ld128(a) {\n\
-  const p = sa_chk(a, 16);\n\
+function sa_ld128(base, off) {\n\
+  const p = sa_dchk(sa_daddr(base, off), 16);\n\
   return sa_dv.getBigUint64(p, true) |\n\
     (sa_dv.getBigUint64(p + 8, true) << 64n);\n\
 }\n\
-function sa_st128(a, v) {\n\
-  const p = sa_chk(a, 16);\n\
+function sa_st128(base, off, v) {\n\
+  const p = sa_dchk(sa_daddr(base, off), 16);\n\
   sa_dv.setBigUint64(p, v & SA_MASK, true);\n\
   sa_dv.setBigUint64(p + 8, (v >> 64n) & SA_MASK, true);\n\
 }\n\
@@ -282,13 +519,13 @@ function sa_v128_extract(v, lane, bits, signed, fl) {\n\
   const raw = sa_v128_lane(v, lane, bits);\n\
   if (fl && bits === 32) return sa_bits(sa_f32(raw));\n\
   if (fl) return raw;\n\
-  return signed ? sa_sext(raw, bits) : raw;\n\
+  return sa_dual(signed ? sa_sext(raw, bits) : raw);\n\
 }\n\
 function sa_v128_insert(v, x, lane, bits, fl) {\n\
   const mask = (1n << BigInt(bits)) - 1n;\n\
   const sh = BigInt(lane * bits);\n\
   let lane_v;\n\
-  if (fl && bits === 32) lane_v = sa_bits32(sa_f64(x));\n  else lane_v = x & mask;\n\
+  if (fl && bits === 32) lane_v = sa_bits32(sa_f64(x));\n  else lane_v = sa_big(x) & mask;\n\
   return (v & ~(mask << sh)) | (lane_v << sh);\n\
 }\n\
 function sa_v128_shuffle(a, b, mask) {\n\
@@ -493,33 +730,31 @@ pub fn ej_op_expr(op: syntax::OpKind, a: &str, b: &str, c: &str,
         None => 64,
     };
     let r = match op {
-        Op_add => format!("(({} + {}) & SA_MASK)", a, b),
-        Op_sub => format!("(({} - {}) & SA_MASK)", a, b),
-        Op_mul => format!("(({} * {}) & SA_MASK)", a, b),
-        Op_sdiv | Op_div => format!("sa_sdiv({}, {})", a, b),
-        Op_udiv => format!("sa_udiv({}, {})", a, b),
-        Op_srem | Op_rem => format!("sa_srem({}, {})", a, b),
-        Op_urem => format!("sa_urem({}, {})", a, b),
-        Op_neg => format!("((-{}) & SA_MASK)", a),
-        Op_and => format!("({} & {})", a, b),
-        Op_or => format!("({} | {})", a, b),
-        Op_xor => format!("({} ^ {})", a, b),
-        Op_shl => format!("(({} << ({} & 63n)) & SA_MASK)", a, b),
-        Op_lshr | Op_shr => format!("(({} & SA_MASK) >> ({} & 63n))", a, b),
-        Op_ashr => format!("((SA_S64({}) >> ({} & 63n)) & SA_MASK)", a, b),
-        Op_not => format!("((~{}) & SA_MASK)", a),
-        Op_eq => format!("({} === {} ? 1n : 0n)", a, b),
-        Op_ne => format!("({} !== {} ? 1n : 0n)", a, b),
-        Op_slt | Op_lt => format!(
-            "(SA_S64({}) < SA_S64({}) ? 1n : 0n)", a, b),
-        Op_sle => format!("(SA_S64({}) <= SA_S64({}) ? 1n : 0n)", a, b),
-        Op_sgt | Op_gt => format!(
-            "(SA_S64({}) > SA_S64({}) ? 1n : 0n)", a, b),
-        Op_sge => format!("(SA_S64({}) >= SA_S64({}) ? 1n : 0n)", a, b),
-        Op_ult => format!("(({} & SA_MASK) < ({} & SA_MASK) ? 1n : 0n)", a, b),
-        Op_ule => format!("(({} & SA_MASK) <= ({} & SA_MASK) ? 1n : 0n)", a, b),
-        Op_ugt => format!("(({} & SA_MASK) > ({} & SA_MASK) ? 1n : 0n)", a, b),
-        Op_uge => format!("(({} & SA_MASK) >= ({} & SA_MASK) ? 1n : 0n)", a, b),
+        Op_add => format!("sa_dadd({}, {})", a, b),
+        Op_sub => format!("sa_dsub({}, {})", a, b),
+        Op_mul => format!("sa_dmul({}, {})", a, b),
+        Op_sdiv | Op_div => format!("sa_dsdiv({}, {})", a, b),
+        Op_udiv => format!("sa_dudiv({}, {})", a, b),
+        Op_srem | Op_rem => format!("sa_dsrem({}, {})", a, b),
+        Op_urem => format!("sa_durem({}, {})", a, b),
+        Op_neg => format!("sa_dneg({})", a),
+        Op_and => format!("sa_dand({}, {})", a, b),
+        Op_or => format!("sa_dor({}, {})", a, b),
+        Op_xor => format!("sa_dxor({}, {})", a, b),
+        Op_shl => format!("sa_dshl({}, {})", a, b),
+        Op_lshr | Op_shr => format!("sa_dlshr({}, {})", a, b),
+        Op_ashr => format!("sa_dashr({}, {})", a, b),
+        Op_not => format!("sa_dnot({})", a),
+        Op_eq => format!("sa_deq({}, {})", a, b),
+        Op_ne => format!("sa_dne({}, {})", a, b),
+        Op_slt | Op_lt => format!("sa_dslt({}, {})", a, b),
+        Op_sle => format!("sa_dsle({}, {})", a, b),
+        Op_sgt | Op_gt => format!("sa_dsgt({}, {})", a, b),
+        Op_sge => format!("sa_dsge({}, {})", a, b),
+        Op_ult => format!("sa_dult({}, {})", a, b),
+        Op_ule => format!("sa_dule({}, {})", a, b),
+        Op_ugt => format!("sa_dugt({}, {})", a, b),
+        Op_uge => format!("sa_duge({}, {})", a, b),
         Op_fadd | Op_fsub | Op_fmul | Op_fdiv => {
             let sym = match op {
                 Op_fadd => "+", Op_fsub => "-",
@@ -540,48 +775,52 @@ pub fn ej_op_expr(op: syntax::OpKind, a: &str, b: &str, c: &str,
                 format!("sa_bits(-sa_f64({}))", a)
             }
         }
-        Op_fcmp_eq => format!("(sa_f64({}) === sa_f64({}) ? 1n : 0n)", a, b),
-        Op_fcmp_ne => format!("(sa_f64({}) !== sa_f64({}) ? 1n : 0n)", a, b),
-        Op_fcmp_lt => format!("(sa_f64({}) < sa_f64({}) ? 1n : 0n)", a, b),
-        Op_fcmp_le => format!("(sa_f64({}) <= sa_f64({}) ? 1n : 0n)", a, b),
-        Op_fcmp_gt => format!("(sa_f64({}) > sa_f64({}) ? 1n : 0n)", a, b),
-        Op_fcmp_ge => format!("(sa_f64({}) >= sa_f64({}) ? 1n : 0n)", a, b),
+        Op_fcmp_eq => format!("(sa_f64({}) === sa_f64({}) ? 1 : 0)", a, b),
+        Op_fcmp_ne => format!("(sa_f64({}) !== sa_f64({}) ? 1 : 0)", a, b),
+        Op_fcmp_lt => format!("(sa_f64({}) < sa_f64({}) ? 1 : 0)", a, b),
+        Op_fcmp_le => format!("(sa_f64({}) <= sa_f64({}) ? 1 : 0)", a, b),
+        Op_fcmp_gt => format!("(sa_f64({}) > sa_f64({}) ? 1 : 0)", a, b),
+        Op_fcmp_ge => format!("(sa_f64({}) >= sa_f64({}) ? 1 : 0)", a, b),
         Op_trunc => {
-            if bits >= 64 { format!("({} & SA_MASK)", a) }
+            if bits >= 64 { format!("sa_dual(sa_big({}))", a) }
             else if bits == 32 && *target == Some(sa_types::PrimType::F32) {
                 format!("sa_bits32(sa_f32({}))", a)
             } else {
                 match target {
                     Some(t) if ej_ty_signed(*t) =>
-                        format!("sa_sext({}, {})", a, bits),
-                    _ => format!("({} & {}n)", a, (1i64 << bits) - 1),
+                        format!("sa_dual(sa_sext({}, {}))", a, bits),
+                    _ => format!("sa_dual(sa_big({}) & {}n)",
+                                 a, (1i64 << bits) - 1),
                 }
             }
         }
         Op_zext => {
-            if bits >= 64 { format!("({} & SA_MASK)", a) }
-            else { format!("({} & {}n)", a, (1i64 << bits) - 1) }
+            if bits >= 64 { format!("sa_dual(sa_big({}))", a) }
+            else {
+                format!("sa_dual(sa_big({}) & {}n)",
+                        a, (1i64 << bits) - 1)
+            }
         }
-        Op_sext => format!("sa_sext({}, {})", a, bits),
-        Op_fptosi => format!("sa_fptosi({})", a),
+        Op_sext => format!("sa_dual(sa_sext({}, {}))", a, bits),
+        Op_fptosi => format!("sa_dfptosi({})", a),
         Op_sitofp => {
             if *target == Some(sa_types::PrimType::F32) {
                 format!("sa_int_f32({}, true)", a)
             } else {
-                format!("sa_bits(Number(SA_S64({})))", a)
+                format!("sa_bits(Number(sa_sval({})))", a)
             }
         }
         Op_uitofp => {
             if *target == Some(sa_types::PrimType::F32) {
                 format!("sa_int_f32({}, false)", a)
             } else {
-                format!("sa_bits(Number({} & SA_MASK))", a)
+                format!("sa_bits(Number(sa_big({})))", a)
             }
         }
         Op_fptrunc => format!("sa_bits(Math.fround(sa_f64({})))", a),
         Op_fpext => format!("sa_bits(sa_f32({}))", a),
-        Op_bitcast => format!("({} & SA_MASK)", a),
-        Op_ctsel | Op_ctsel_mask => format!("({} !== 0n ? {} : {})", a, b, c),
+        Op_bitcast => format!("({})", a),
+        Op_ctsel | Op_ctsel_mask => format!("({} ? {} : {})", a, b, c),
         _ => return Err(format!(
             "emit_js core: unsupported op {}",
             syntax::op_kind_name(op))),
@@ -589,48 +828,59 @@ pub fn ej_op_expr(op: syntax::OpKind, a: &str, b: &str, c: &str,
     Ok(r)
 }
 
+pub fn ej_off_lit(offset: i64) -> String {
+    if offset >= -9007199254740991
+        && offset <= 9007199254740991 {
+        format!("{}", offset)
+    } else {
+        format!("{}n", offset)
+    }
+}
+
 pub fn ej_load_expr(base: &str, offset: i64, ty: sa_types::PrimType)
     -> String {
-    let addr = format!("({} + {}n)", base, offset);
+    let off = ej_off_lit(offset);
     match ty {
         sa_types::PrimType::F64 => format!(
-            "sa_bits(sa_dv.getFloat64(sa_chk({}, 8), true))", addr),
+            "sa_dldf64({}, {})", base, off),
         sa_types::PrimType::F32 => format!(
-            "sa_bits(sa_dv.getFloat32(sa_chk({}, 4), true))", addr),
-        sa_types::PrimType::V128 => format!("sa_ld128({})", addr),
+            "sa_dldf32({}, {})", base, off),
+        sa_types::PrimType::V128 => format!(
+            "sa_ld128({}, {})", base, off),
         // i1 loads as an unsigned byte (interp/WASM), not
         // sign-extended like i8.
         sa_types::PrimType::I1 => format!(
-            "sa_ld({}, 1, false)", addr),
+            "sa_dld({}, {}, 1, false)", base, off),
         sa_types::PrimType::Ptr | sa_types::PrimType::Blob_handle
         | sa_types::PrimType::U64
-        | sa_types::PrimType::I64 => format!("sa_ld({}, 8, false)", addr),
+        | sa_types::PrimType::I64 => format!(
+            "sa_dld64({}, {})", base, off),
         _ => {
             let bytes = ej_ty_bits(ty) / 8;
             let bytes = if bytes < 1 { 1 } else { bytes };
-            format!("sa_ld({}, {}, {})", addr, bytes, ej_ty_signed(ty))
+            format!("sa_dld({}, {}, {}, {})",
+                    base, off, bytes, ej_ty_signed(ty))
         }
     }
 }
 
 pub fn ej_store_stmt(base: &str, offset: i64, val: &str,
                  ty: &Option<sa_types::PrimType>) -> String {
-    let addr = format!("({} + {}n)", base, offset);
+    let off = ej_off_lit(offset);
     match ty {
         Some(sa_types::PrimType::V128) => format!(
-            "sa_st128({}, {});\n", addr, val),
+            "sa_st128({}, {}, {});\n", base, off, val),
         Some(sa_types::PrimType::F64) => format!(
-            "sa_dv.setFloat64(sa_chk({}, 8), sa_f64({}), true);\n",
-            addr, val),
+            "sa_dstf64({}, {}, {});\n", base, off, val),
         Some(sa_types::PrimType::F32) => format!(
-            "sa_dv.setFloat32(sa_chk({}, 4), sa_f64({}), true);\n",
-            addr, val),
+            "sa_dstf32({}, {}, {});\n", base, off, val),
         Some(t) if ej_ty_bits(*t) < 64 => {
             let bytes = ej_ty_bits(*t) / 8;
             let bytes = if bytes < 1 { 1 } else { bytes };
-            format!("sa_st({}, {}, {});\n", addr, bytes, val)
+            format!("sa_dst({}, {}, {}, {});\n",
+                    base, off, bytes, val)
         }
-        _ => format!("sa_st({}, 8, {});\n", addr, val),
+        _ => format!("sa_dst64({}, {}, {});\n", base, off, val),
     }
 }
 

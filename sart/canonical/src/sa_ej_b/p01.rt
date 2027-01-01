@@ -113,8 +113,8 @@ pub fn ej_value(ctx: &EjCtx, v: &syntax::Value) -> String {
         syntax::Value::Reg(r__id) => { let r = sa_base::syntax::name_str(*r__id); ej_reg(r) },
         syntax::Value::Const_ref(c__id) => { let c = sa_base::syntax::name_str(*c__id); 
             match ej_lookup(&ctx.const_off, c) {
-                Some(off) => format!("{}n", off),
-                None => String::from(sa_base::__INTERN_2176),
+                Some(off) => format!("{}", off),
+                None => String::from("0"),
             }
         }
         syntax::Value::Imm(n) => ej_imm(*n),
@@ -133,7 +133,7 @@ pub fn ej_value(ctx: &EjCtx, v: &syntax::Value) -> String {
             // Interned at runtime (sa_text caches by content),
             // so no pre-scan of every Value position is needed.
             let bytes = t.as_bytes();
-            let mut out = String::from("sa_text([");
+            let mut out = String::from("sa_dtext([");
             let mut i: usize = 0;
             while i < bytes.len() {
                 if i > 0 { out.push_str(","); }
@@ -214,8 +214,9 @@ pub fn ej_extern_def(m: &syntax::Module, name: &str) -> String {
         Some(s) => (s.return_fallible, ej_retkind(s)),
         None => (false, sa_base::__INTERN_2227),
     };
+    // Dual rep boundary: shards take/return BigInt patterns.
     format!(
-        "function {}(...a) {{ return sa_extern(\"{}\", a, {}, \"{}\"); }}\n",
+        "function {}(...a) {{ return sa_dext_ret(sa_extern(\"{}\", a.map(sa_big), {}, \"{}\")); }}\n",
         ej_ext_name(name), name, fallible, retkind)
 }
 
@@ -398,7 +399,7 @@ pub fn ej_return_stmt(s: &syntax::FuncSig, ctx: &EjCtx,
                   val: &Option<syntax::Value>) -> String {
     let v = match val {
         Some(x) => ej_value(ctx, x),
-        None => String::from(sa_base::__INTERN_2176),
+        None => String::from("0"),
     };
     if s.return_fallible {
         if let Some(syntax::Value::Reg(r__id)) = val { let r = sa_base::syntax::name_str(*r__id); 
@@ -407,10 +408,10 @@ pub fn ej_return_stmt(s: &syntax::FuncSig, ctx: &EjCtx,
                     ej_reg(r), ej_reg(r));
             }
         }
-        return format!("return [0n, {}];\n", v);
+        return format!("return [0, {}];\n", v);
     }
     if s.return_ty == sa_types::PrimType::Void {
-        return String::from(sa_base::__INTERN_1790);
+        return String::from("return 0;\n");
     }
     format!("return {};\n", v)
 }

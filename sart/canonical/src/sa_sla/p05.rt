@@ -183,9 +183,6 @@ use std::collections::HashMap;
                         "{} expects one argument", name));
                 }
                 let v = self.gen_expr(node.kids[0]);
-                if ty_is_float(v.ty) {
-                    self.fail(nd, format!("fields of type '{}' are not in the sla unit 9 subset (integer/bool/string fields, fixed arrays, and declared struct/enum types; float fields are a later unit)", ty_name(v.ty)));
-                }
                 let at = tstr_of(v.ty, &v.sname, v.elem, v.len);
                 let et = if name == sa_base::__INTERN_2183 {
                     format!("Option<{}>", at)

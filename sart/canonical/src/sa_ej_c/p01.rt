@@ -15,7 +15,7 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
     };
     let out = match b {
         Alloc { dst, size, stack: _, arena: _, nozero: _ } => format!(
-            "{} = sa_alloc({});\n", ej_reg(dst), ej_value(ctx, size)),
+            "{} = sa_dalloc({});\n", ej_reg(dst), ej_value(ctx, size)),
         Load { dst, base, offset, ty, is_take: _ } => {
             if ctx.fallible_regs.contains(base) && *offset == 0 {
                 format!("{} = {}__status;\n",
@@ -43,24 +43,19 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
                 Some(t) => *t,
                 None => sa_types::PrimType::U64,
             };
-            let ok_stmt = match sa_base::syntax::name_opt_str(*ok) { Some(o) => format!("{} = sa_ok ? 1n : 0n; ",
+            let bytes = ej_ty_bits(t) / 8;
+            let bytes = if bytes < 1 { 1 } else { bytes };
+            let ok_stmt = match sa_base::syntax::name_opt_str(*ok) { Some(o) => format!("{} = sa_r[1]; ",
                     ej_reg(o)),
                 None => String::new(),
             };
             // Single-threaded JS: compare-and-swap is atomic
-            // by construction. Compare on the typed width.
-            let bits = ej_ty_bits(t);
-            let mask = if bits >= 64 {
-                String::from("SA_MASK")
-            } else {
-                format!("{}n", (1i64 << bits) - 1)
-            };
-            format!("{{ const sa_cur = {}; const sa_ok = (sa_cur & {}) === (({}) & {}); if (sa_ok) {} {} = sa_cur; {} }}\n",
-                ej_load_expr(&ej_reg(base), *offset, t), mask,
-                ej_value(ctx, expected), mask,
-                ej_store_stmt(&ej_reg(base), *offset,
-                    &ej_value(ctx, new_value), &Some(t)),
-                ej_reg(dst), ok_stmt)
+            // by construction. Compare on the typed width
+            // (sa_dcmpxchg, dual rep).
+            format!("{{ const sa_r = sa_dcmpxchg({}, {}, {}, {}, {}, {}); {} = sa_r[0]; {} }}\n",
+                ej_reg(base), ej_off_lit(*offset), bytes,
+                ej_ty_signed(t), ej_value(ctx, expected),
+                ej_value(ctx, new_value), ej_reg(dst), ok_stmt)
         }
         Atomic_rmw { dst, base, offset, value, rmw_op,
                      ordering: _, ty } => {
@@ -68,51 +63,27 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
                 Some(t) => *t,
                 None => sa_types::PrimType::U64,
             };
-            let cur = ej_load_expr(&ej_reg(base), *offset, t);
-            let v = ej_value(ctx, value);
-            // Normalise the operand to the atomic width
-            // before combining (interp norm / wasm
-            // normalize_atomic): mask, then sign-extend
-            // I8/I16/I32. Without this min/max compare the
-            // raw operand (200 as i8 is -56, 300 as u8 is
-            // 44) and select/store the wrong side.
-            let bits = ej_ty_bits(t);
-            let norm = match t {
-                sa_types::PrimType::I8
-                | sa_types::PrimType::I16
-                | sa_types::PrimType::I32 => format!(
-                    "sa_sext({}, {})", v, bits),
-                _ if bits >= 64 => format!("({} & SA_MASK)", v),
-                _ => format!("({} & {}n)", v, (1i64 << bits) - 1),
-            };
+            // Operand normalised to the atomic width inside
+            // sa_drmw (mask, then sign-extend I8/I16/I32).
+            let bytes = ej_ty_bits(t) / 8;
+            let bytes = if bytes < 1 { 1 } else { bytes };
             use sa_base::sa_types::AtomicRmwOp::*;
-            let newv = match rmw_op {
-                Rmw_add => String::from("((sa_cur + sa_v) & SA_MASK)"),
-                Rmw_sub => String::from("((sa_cur - sa_v) & SA_MASK)"),
-                Rmw_and => String::from("(sa_cur & sa_v)"),
-                Rmw_or => String::from("(sa_cur | sa_v)"),
-                Rmw_xor => String::from("(sa_cur ^ sa_v)"),
-                Rmw_xchg => String::from("(sa_v)"),
-                Rmw_min => String::from(
-                    "(SA_S64(sa_cur) < SA_S64(sa_v) ? sa_cur : sa_v)"),
-                Rmw_max => String::from(
-                    "(SA_S64(sa_cur) > SA_S64(sa_v) ? sa_cur : sa_v)"),
-                Rmw_umin => String::from(
-                    "((sa_cur & SA_MASK) < (sa_v & SA_MASK) ? sa_cur : sa_v)"),
-                Rmw_umax => String::from(
-                    "((sa_cur & SA_MASK) > (sa_v & SA_MASK) ? sa_cur : sa_v)"),
+            let opc = match rmw_op {
+                Rmw_add => 0, Rmw_sub => 1, Rmw_and => 2,
+                Rmw_or => 3, Rmw_xor => 4, Rmw_xchg => 5,
+                Rmw_min => 6, Rmw_max => 7,
+                Rmw_umin => 8, Rmw_umax => 9,
             };
-            format!(
-                "{{ const sa_cur = {}; const sa_v = {}; {} {} = sa_cur; }}\n",
-                cur, norm,
-                ej_store_stmt(&ej_reg(base), *offset, &newv, &Some(t)),
-                ej_reg(dst))
+            format!("{} = sa_drmw({}, {}, {}, {}, {}, {});\n",
+                ej_reg(dst), ej_reg(base), ej_off_lit(*offset),
+                bytes, ej_ty_signed(t), opc,
+                ej_value(ctx, value))
         }
         Fence(_) => String::from(sa_base::__INTERN_2355),
         Borrow { dst, src, mut_: _ } => format!(
             "{} = {};\n", ej_reg(dst),
             match ej_lookup(&ctx.const_off, src) {
-                Some(off) => format!("{}n", off),
+                Some(off) => format!("{}", off),
                 None => ej_reg(src),
             }),
         Move_inst(_) | Release(_) | Transfer { .. } =>
@@ -128,33 +99,132 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
             let ae = ej_value(ctx, a);
             let be = match b {
                 Some(x) => ej_value(ctx, x),
-                None => String::from(sa_base::__INTERN_2176),
+                None => String::from("0"),
             };
             let ce = match c {
                 Some(x) => ej_value(ctx, x),
-                None => String::from(sa_base::__INTERN_2176),
+                None => String::from("0"),
             };
             if *op == syntax::OpKind::Op_bitcast {
                 if let syntax::Value::Reg(r__id) = a { let r = sa_base::syntax::name_str(*r__id); 
                     if ctx.f32_regs.contains(&String::from(r)) {
                         return Ok(format!(
-                            "{} = sa_bits32(sa_f64({}));\n",
+                            "{} = sa_dual(sa_bits32(sa_f64({})));\n",
                             ej_reg(dst), ae));
                     }
                 }
             }
-            format!("{} = {};\n", ej_reg(dst),
-                ej_op_expr(*op, &ae, &be, &ce, target_ty)?)
+            // Inline Number fast path when one side is a
+            // register and the other a small immediate (the
+            // hot loop shape); helper call otherwise. The
+            // typeof/bounds guard keeps i64 wrap exact: any
+            // non-Number or out-of-safe-range case falls to
+            // the sa_d* helper (BigInt pattern path).
+            let imm_of = |v: &Option<syntax::Value>| -> Option<i64> {
+                match v {
+                    Some(syntax::Value::Imm(n))
+                    | Some(syntax::Value::Imm_u(n))
+                        if *n >= -2147483648 && *n <= 2147483647 =>
+                        Some(*n),
+                    _ => None,
+                }
+            };
+            let a_reg = matches!(a, syntax::Value::Reg(_));
+            let b_reg = match b {
+                Some(syntax::Value::Reg(_)) => true,
+                _ => false,
+            };
+            let a_imm = imm_of(&Some(a.clone()));
+            let b_imm = imm_of(b);
+            use sa_base::syntax::OpKind::*;
+            let lim: i64 = 9007199254740991;
+            let inline: Option<String> = match (*op, a_reg, b_imm, b_reg, a_imm) {
+                (Op_add, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} <= {} && {} >= {}) ? {} + {} : sa_dadd({}, {});\n",
+                    ej_reg(dst), ae, ae, lim - k, ae, -lim - k,
+                    ae, k, ae, be)),
+                (Op_add, _, _, true, Some(k)) => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} <= {} && {} >= {}) ? {} + {} : sa_dadd({}, {});\n",
+                    ej_reg(dst), be, be, lim - k, be, -lim - k,
+                    be, k, ae, be)),
+                (Op_sub, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} <= {} && {} >= {}) ? {} - {} : sa_dsub({}, {});\n",
+                    ej_reg(dst), ae, ae, lim + k, ae, -lim + k,
+                    ae, k, ae, be)),
+                (Op_mul, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\" && Number.isSafeInteger({} * {})) ? (({} * {}) || 0) : sa_dmul({}, {});\n",
+                    ej_reg(dst), ae, ae, k, ae, k, ae, be)),
+                (Op_mul, _, _, true, Some(k)) => Some(format!(
+                    "{} = (typeof {} === \"number\" && Number.isSafeInteger({} * {})) ? (({} * {}) || 0) : sa_dmul({}, {});\n",
+                    ej_reg(dst), be, be, k, be, k, ae, be)),
+                (Op_and, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} >= -2147483648 && {} <= 2147483647) ? {} & {} : sa_dand({}, {});\n",
+                    ej_reg(dst), ae, ae, ae, ae, k, ae, be)),
+                (Op_or, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} >= -2147483648 && {} <= 2147483647) ? {} | {} : sa_dor({}, {});\n",
+                    ej_reg(dst), ae, ae, ae, ae, k, ae, be)),
+                (Op_xor, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} >= -2147483648 && {} <= 2147483647) ? {} ^ {} : sa_dxor({}, {});\n",
+                    ej_reg(dst), ae, ae, ae, ae, k, ae, be)),
+                (Op_eq, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\") ? ({} === {} ? 1 : 0) : sa_deq({}, {});\n",
+                    ej_reg(dst), ae, ae, k, ae, be)),
+                (Op_ne, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\") ? ({} !== {} ? 1 : 0) : sa_dne({}, {});\n",
+                    ej_reg(dst), ae, ae, k, ae, be)),
+                (Op_slt | Op_lt, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\") ? ({} < {} ? 1 : 0) : sa_dslt({}, {});\n",
+                    ej_reg(dst), ae, ae, k, ae, be)),
+                (Op_sle, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\") ? ({} <= {} ? 1 : 0) : sa_dsle({}, {});\n",
+                    ej_reg(dst), ae, ae, k, ae, be)),
+                (Op_sgt | Op_gt, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\") ? ({} > {} ? 1 : 0) : sa_dsgt({}, {});\n",
+                    ej_reg(dst), ae, ae, k, ae, be)),
+                (Op_sge, true, Some(k), _, _) => Some(format!(
+                    "{} = (typeof {} === \"number\") ? ({} >= {} ? 1 : 0) : sa_dsge({}, {});\n",
+                    ej_reg(dst), ae, ae, k, ae, be)),
+                (Op_ult, true, Some(k), _, _) if k >= 0 => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} >= 0) ? ({} < {} ? 1 : 0) : sa_dult({}, {});\n",
+                    ej_reg(dst), ae, ae, ae, k, ae, be)),
+                (Op_ule, true, Some(k), _, _) if k >= 0 => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} >= 0) ? ({} <= {} ? 1 : 0) : sa_dule({}, {});\n",
+                    ej_reg(dst), ae, ae, ae, k, ae, be)),
+                (Op_ugt, true, Some(k), _, _) if k >= 0 => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} >= 0) ? ({} > {} ? 1 : 0) : sa_dugt({}, {});\n",
+                    ej_reg(dst), ae, ae, ae, k, ae, be)),
+                (Op_uge, true, Some(k), _, _) if k >= 0 => Some(format!(
+                    "{} = (typeof {} === \"number\" && {} >= 0) ? ({} >= {} ? 1 : 0) : sa_duge({}, {});\n",
+                    ej_reg(dst), ae, ae, ae, k, ae, be)),
+                _ => None,
+            };
+            match inline {
+                Some(s) => s,
+                None => format!("{} = {};\n", ej_reg(dst),
+                    ej_op_expr(*op, &ae, &be, &ce, target_ty)?),
+            }
         }
-        Ptr_add { dst, base, off } => format!(
-            "{} = (({} + {}) & SA_MASK);\n", ej_reg(dst),
-            ej_reg(base), ej_value(ctx, off)),
+        Ptr_add { dst, base, off } => {
+            let be = ej_reg(base);
+            match off {
+                syntax::Value::Imm(k) | syntax::Value::Imm_u(k)
+                    if *k >= -2147483648 && *k <= 2147483647 => {
+                    let lim: i64 = 9007199254740991;
+                    format!(
+                        "{} = (typeof {} === \"number\" && {} <= {} && {} >= {}) ? {} + {} : sa_dadd({}, {});\n",
+                        ej_reg(dst), be, be, lim - k, be,
+                        -lim - k, be, k, be, ej_value(ctx, off))
+                }
+                _ => format!("{} = sa_dadd({}, {});\n",
+                    ej_reg(dst), be, ej_value(ctx, off)),
+            }
+        }
         Jmp(l) => format!("{}\n", pc_of(l)),
         Br { cond, then_label, else_label } => format!(
-            "if ({} !== 0n) {{ {} }} else {{ {} }}\n",
+            "if ({}) {{ {} }} else {{ {} }}\n",
             ej_reg(cond), pc_of(then_label), pc_of(else_label)),
         Br_null { reg, null_label, notnull_label } => format!(
-            "if ({} === 0n) {{ {} }} else {{ {} }}\n",
+            "if (!{}) {{ {} }} else {{ {} }}\n",
             ej_reg(reg), pc_of(null_label), pc_of(notnull_label)),
         Call { dst, func, args } => {
             let (call, fallible, is_void) =
@@ -165,7 +235,7 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
                         format!("{{ const sa_r = {}; {}__status = sa_r[0]; {} = sa_r[1]; }}\n",
                             call, ej_reg(d), ej_reg(d))
                     } else if is_void {
-                        format!("{}; {} = 0n;\n", call, ej_reg(d))
+                        format!("{}; {} = 0;\n", call, ej_reg(d))
                     } else {
                         format!("{} = {};\n", ej_reg(d), call)
                     }
@@ -190,26 +260,26 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
         }
         Try_op { dst, src } => {
             if s.return_fallible {
-                format!("if ({}__status !== 0n) {{ return [{}__status, 0n]; }} {} = {};\n",
+                format!("if ({}__status) {{ return [{}__status, 0]; }} {} = {};\n",
                     ej_reg(src), ej_reg(src),
                     ej_reg(dst), ej_reg(src))
             } else if s.return_ty == sa_types::PrimType::Void {
-                format!("if ({}__status !== 0n) {{ return 0n; }} {} = {};\n",
+                format!("if ({}__status) {{ return 0; }} {} = {};\n",
                     ej_reg(src), ej_reg(dst), ej_reg(src))
             } else {
-                format!("if ({}__status !== 0n) {{ return {}__status; }} {} = {};\n",
+                format!("if ({}__status) {{ return {}__status; }} {} = {};\n",
                     ej_reg(src), ej_reg(src), ej_reg(dst), ej_reg(src))
             }
         }
         Try_bare(src) => {
             if s.return_fallible {
-                format!("if ({}__status !== 0n) {{ return [{}__status, 0n]; }}\n",
+                format!("if ({}__status) {{ return [{}__status, 0]; }}\n",
                     ej_reg(src), ej_reg(src))
             } else if s.return_ty == sa_types::PrimType::Void {
-                format!("if ({}__status !== 0n) {{ return 0n; }}\n",
+                format!("if ({}__status) {{ return 0; }}\n",
                     ej_reg(src))
             } else {
-                format!("if ({}__status !== 0n) {{ return {}__status; }}\n",
+                format!("if ({}__status) {{ return {}__status; }}\n",
                     ej_reg(src), ej_reg(src))
             }
         }
@@ -217,11 +287,11 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
         // non-void -> value 1 (was [0,0]/0: error lost)
         Early_return => {
             if s.return_fallible {
-                String::from("return [1n, 0n];\n")
+                String::from("return [1, 0];\n")
             } else if s.return_ty == sa_types::PrimType::Void {
                 String::from(sa_base::__INTERN_1790)
             } else {
-                String::from("return 1n;\n")
+                String::from("return 1;\n")
             }
         }
         Panic(code) => format!("sa_panic({});\n", ej_value(ctx, code)),
@@ -229,11 +299,11 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
             // msg is a memory ptr + len; decode at runtime.
             let msg_e = match msg {
                 Some(v) => ej_value(ctx, v),
-                None => String::from(sa_base::__INTERN_2176),
+                None => String::from("0"),
             };
             let len_e = match len {
                 Some(v) => ej_value(ctx, v),
-                None => String::from("-1n"),
+                None => String::from("-1"),
             };
             format!("sa_panic_msg({}, {}, {});\n",
                 ej_value(ctx, code), msg_e, len_e)
@@ -243,16 +313,16 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
         | Assume_borrow { dst, src, mut_: _ } => format!(
             "{} = {};\n", ej_reg(dst), ej_reg(src)),
         Assert_pred { reg, op, bound } => {
-            let cmp = match op.as_str() {
-                sa_base::__INTERN_2030 => "<",
-                sa_base::__INTERN_1874 => sa_base::__INTERN_1932,
-                sa_base::__INTERN_2027 => ">",
-                sa_base::__INTERN_1943 => sa_base::__INTERN_2014,
-                sa_base::__INTERN_1656 => "===",
-                _ => "!==",
+            let helper = match op.as_str() {
+                sa_base::__INTERN_2030 => "sa_dslt",
+                sa_base::__INTERN_1874 => "sa_dsle",
+                sa_base::__INTERN_2027 => "sa_dsgt",
+                sa_base::__INTERN_1943 => "sa_dsge",
+                sa_base::__INTERN_1656 => "sa_deq",
+                _ => "sa_dne",
             };
-            format!("if (!(SA_S64({}) {} SA_S64({}))) sa_panic_user(63n, \"assert_pred {} {} failed\");\n",
-                ej_reg(reg), cmp, ej_value(ctx, bound),
+            format!("if (!{}({}, {})) sa_panic_user(63, \"assert_pred {} {} failed\");\n",
+                helper, ej_reg(reg), ej_value(ctx, bound),
                 ej_sanitize(reg), ej_sanitize(op))
         }
         Assume_cap { .. } | Assert_cap { .. }
@@ -260,17 +330,17 @@ pub fn ej_inst(ctx: &EjCtx, m: &syntax::Module, s: &syntax::FuncSig,
         | Handle_fails { .. } =>
             String::from(sa_base::__INTERN_2355),
         Memcpy { dst, src, n } => format!(
-            "sa_memcpy({}, {}, {});\n",
+            "sa_dmemcpy({}, {}, {});\n",
             ej_value(ctx, dst), ej_value(ctx, src), ej_value(ctx, n)),
         Memset { dst, val_byte, n } => format!(
-            "sa_memset({}, {}, {});\n",
+            "sa_dmemset({}, {}, {});\n",
             ej_value(ctx, dst), ej_value(ctx, val_byte),
             ej_value(ctx, n)),
         Memmove { dst, src, n } => format!(
-            "sa_memmove({}, {}, {});\n",
+            "sa_dmemmove({}, {}, {});\n",
             ej_value(ctx, dst), ej_value(ctx, src), ej_value(ctx, n)),
         Rdtsc(dst) => format!(
-            "{} = BigInt(Math.floor(performance.now() * 1000000));\n",
+            "{} = Math.floor(performance.now() * 1000000);\n",
             ej_reg(dst)),
         Label(_) => String::from(sa_base::__INTERN_2355),
         Va_op { what, operands: _ } => return Err(format!(
@@ -387,14 +457,14 @@ pub fn ej_emit_function(ctx0: &EjCtx, m: &syntax::Module,
         ej_fn_name(&s.fname), params);
     i = 0;
     while i < s.params.len() {
-        out.push_str(&format!("let {}__status = 0n;\n",
+        out.push_str(&format!("let {}__status = 0;\n",
             ej_reg(&s.params[i].pname)));
         i += 1;
     }
     let regs = ej_collect_regs(m, lo, hi, s);
     i = 0;
     while i < regs.len() {
-        out.push_str(&format!("let {} = 0n, {}__status = 0n;\n",
+        out.push_str(&format!("let {} = 0, {}__status = 0;\n",
             regs[i], regs[i]));
         i += 1;
     }
@@ -412,9 +482,9 @@ pub fn ej_emit_function(ctx0: &EjCtx, m: &syntax::Module,
         if bi + 1 < blocks.len() {
             out.push_str(&format!("pc = {}; break;\n", bi + 1));
         } else if s.return_fallible {
-            out.push_str("return [0n, 0n];\n");
+            out.push_str("return [0, 0];\n");
         } else {
-            out.push_str(sa_base::__INTERN_1790);
+            out.push_str("return 0;\n");
         }
         out.push_str(sa_base::__INTERN_2402);
         bi += 1;
@@ -770,18 +840,19 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     let mut out = EJ_PRELUDE
         .replace("SA_MEM_INIT", &format!("{}", ctx.mem_init))
         .replace("SA_HEAP_START", &format!("{}", ctx.heap_start));
+    out.push_str(EJ_DUAL_PRELUDE);
     if ej_module_uses_v128(m) {
         out.push_str(EJ_V128_PRELUDE);
     }
     out.push_str(
         "function sa_panic_msg(code, msg, len) {\n\
          let text = \"panic\";\n\
-         const n = Number(SA_S64(len));\n\
-         if (msg !== 0n && n > 0 && n <= 1073741824) {\n\
+         const n = typeof len === \"number\" ? len : Number(SA_S64(len));\n\
+         if (msg && n > 0 && n <= 1073741824) {\n\
            const p = sa_chk(msg, n);\n\
            text = new TextDecoder().decode(sa_mem.subarray(p, p + n));\n\
-         } else if (msg !== 0n && n < 0) {\n\
-           let p = Number(msg), e = p;\n\
+         } else if (msg && n < 0) {\n\
+           let p = typeof msg === \"number\" ? msg : Number(msg), e = p;\n\
            while (e < sa_mem.length && sa_mem[e] !== 0) e++;\n\
            text = new TextDecoder().decode(sa_mem.subarray(p, e));\n\
          }\n\
@@ -841,12 +912,12 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     out.push_str("];\n");
     out.push_str(
         "function sa_call_indirect(fn, args) {\n\
-         const k = Number(fn & SA_MASK);\n\
+         const k = typeof fn === \"number\" ? fn : Number(fn & SA_MASK);\n\
          const f = SA_FNS[k];\n\
          if (!f) { sa_write_err('error[Runtime]: call_indirect target is not a function pointer\\n'); sa_exit(1); }\n\
          const r = f(...args);\n\
-         if (Array.isArray(r)) return r[1];\n\
-         return r === undefined ? 0n : r;\n\
+         if (Array.isArray(r)) return sa_big(r[1]);\n\
+         return r === undefined ? 0n : sa_big(r);\n\
          }\n");
     // Const init + argv + main.
     out.push_str("function sa_init_consts() {\n");
@@ -864,20 +935,20 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
             let mut margs: Vec<String> = Vec::new();
             let mut mi: usize = 0;
             while mi < main_sig.params.len() {
-                margs.push(String::from(sa_base::__INTERN_2176));
+                margs.push(String::from("0"));
                 mi += 1;
             }
             let mcall = format!("sa_fn_main({})", margs.join(sa_base::__INTERN_92));
             if main_sig.return_fallible {
                 out.push_str(&format!(
-                    "{{ const sa_r = {}; sa_exit(Number((sa_r[0] !== 0n ? sa_r[0] : sa_r[1]) & 255n)); }}\n",
+                    "{{ const sa_r = {}; const sa_c = sa_r[0] ? sa_r[0] : sa_r[1]; sa_exit(typeof sa_c === \"number\" ? sa_c & 255 : Number(sa_c & 255n)); }}\n",
                     mcall));
             } else if main_sig.return_ty
                 == sa_types::PrimType::Void {
                 out.push_str(&format!("{};\n", mcall));
             } else {
                 out.push_str(&format!(
-                    "sa_exit(Number({} & 255n));\n", mcall));
+                    "{{ const sa_c = {}; sa_exit(typeof sa_c === \"number\" ? sa_c & 255 : Number(sa_c & 255n)); }}\n", mcall));
             }
         }
     }
@@ -885,12 +956,17 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         // Oracle `run` shape for a module with no @main.
         out.push_str("sa_write_err(\"error[Runtime]: no @main function found\\n\");\nsa_exit(1);\n");
     }
+    // Exported main keeps the BigInt-pattern contract:
+    // host args may be BigInt patterns or Numbers, the
+    // result is converted back to a pattern (or pair).
+    let main_wrap = "typeof sa_fn_main === \"function\" ? (...a) => { const r = sa_fn_main(...a.map(x => typeof x === \"bigint\" ? sa_dual(x & SA_MASK) : x)); return Array.isArray(r) ? [sa_big(r[0]), sa_big(r[1])] : sa_big(r); } : null";
     if cjs {
-        out.push_str(
-            "if (typeof module !== \"undefined\" && module.exports) module.exports = { main: typeof sa_fn_main === \"function\" ? sa_fn_main : null };\n");
+        out.push_str(&format!(
+            "if (typeof module !== \"undefined\" && module.exports) module.exports = {{ main: {} }};\n",
+            main_wrap));
     } else {
-        out.push_str(
-            "export const main = typeof sa_fn_main === \"function\" ? sa_fn_main : null;\n");
+        out.push_str(&format!(
+            "export const main = {};\n", main_wrap));
     }
     Ok(out)
 }

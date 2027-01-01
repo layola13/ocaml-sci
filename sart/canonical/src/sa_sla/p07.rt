@@ -179,36 +179,8 @@ use std::collections::HashMap;
             Ok(()) => {}
             Err(msg) => return Err(msg),
         }
-        // oracle unit 9: float struct fields / enum
-        // payloads rejected (fixed arrays exempt)
-        for st in &lo.structs {
-            for f in &st.fields {
-                if ty_is_float(f.ty) {
-                    return Err(format!(
-                        "1:1: fields of type '{}' are not in \
-                         the sla unit 9 subset (integer/\
-                         bool/string fields, fixed arrays, \
-                         and declared struct/enum types; \
-                         float fields are a later unit)",
-                        ty_name(f.ty)));
-                }
-            }
-        }
-        for en in &lo.enums {
-            for v in &en.variants {
-                for pl in &v.payload {
-                    if pl == sa_base::__INTERN_1416 || pl == sa_base::__INTERN_1706 {
-                        return Err(format!(
-                            "1:1: fields of type '{}' are \
-                             not in the sla unit 9 subset \
-                             (integer/bool/string fields, \
-                             fixed arrays, and declared \
-                             struct/enum types; float \
-                             fields are a later unit)", pl));
-                    }
-                }
-            }
-        }
+        // float struct fields / enum payloads allowed
+        // (stage1 extension; see parse_type note in p02)
         // validate declared types
         let mut si: usize = 0;
         while si < lo.sigs.len() {
