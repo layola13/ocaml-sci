@@ -17255,6 +17255,49 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_mp_part_field" ], false)
       | "sa_std_multipart_part_header" when n >= 7 ->
           Some ([ "sa_cx_mp_part_header" ], false)
+      (* segment210 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_multipart_part_name/
+         sa_std_net_addr_format/
+         sa_std_net_addr_list_free/
+         sa_std_net_addr_list_next/
+         sa_std_net_addr_list_remaining/
+         sa_std_net_addr_list_reset/
+         sa_std_net_addr_reverse_lookup/
+         sa_std_net_error_code_from_native_error/
+         sa_std_net_error_code_from_posix_errno/
+         sa_std_net_error_code_from_status
+         (10 names, residual order after
+         sa_std_multipart_part_header),
+         the segment164-209 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_multipart_part_name" when n >= 5 ->
+          Some ([ "sa_cx_mp_part_field" ], false)
+      | "sa_std_net_addr_format" when n >= 4 ->
+          Some ([ "sa_cx_net_addr_format" ], false)
+      | "sa_std_net_addr_list_free" when n >= 1 ->
+          Some ([ "sa_cx_net_alist_free" ], false)
+      | "sa_std_net_addr_list_next" when n >= 3 ->
+          Some ([ "sa_cx_net_alist_next" ], false)
+      | "sa_std_net_addr_list_remaining" when n >= 2 ->
+          Some ([ "sa_cx_net_alist_remaining" ], false)
+      | "sa_std_net_addr_list_reset" when n >= 1 ->
+          Some ([ "sa_cx_net_alist_reset" ], false)
+      | "sa_std_net_addr_reverse_lookup" when n >= 4 ->
+          Some ([ "sa_cx_net_addr_reverse" ], false)
+      | "sa_std_net_error_code_from_native_error"
+        when n >= 1 ->
+          Some ([ "sa_cx_net_err_from_posix" ], false)
+      | "sa_std_net_error_code_from_posix_errno"
+        when n >= 1 ->
+          Some ([ "sa_cx_net_err_from_posix" ], false)
+      | "sa_std_net_error_code_from_status" when n >= 1 ->
+          Some ([ "sa_cx_net_err_from_status" ], false)
       | _ -> None
     in
     match arm with
