@@ -17213,6 +17213,48 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
         when n >= 4 ->
           Some
             ([ "sa_cx_mp_builder_content_type" ], false)
+      (* segment209 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_multipart_builder_finish/
+         sa_std_multipart_builder_free/
+         sa_std_multipart_builder_new/
+         sa_std_multipart_count/
+         sa_std_multipart_free/
+         sa_std_multipart_parse/
+         sa_std_multipart_part_body/
+         sa_std_multipart_part_content_type/
+         sa_std_multipart_part_filename/
+         sa_std_multipart_part_header
+         (10 names, residual order after
+         sa_std_multipart_builder_content_type),
+         the segment164-208 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_multipart_builder_finish" when n >= 2 ->
+          Some ([ "sa_cx_mp_builder_finish" ], false)
+      | "sa_std_multipart_builder_free" when n >= 1 ->
+          Some ([ "sa_cx_mp_builder_free" ], false)
+      | "sa_std_multipart_builder_new" when n >= 1 ->
+          Some ([ "sa_cx_mp_builder_new" ], false)
+      | "sa_std_multipart_count" when n >= 1 ->
+          Some ([ "sa_cx_mp_count" ], false)
+      | "sa_std_multipart_free" when n >= 1 ->
+          Some ([ "sa_cx_mp_free_doc" ], false)
+      | "sa_std_multipart_parse" when n >= 5 ->
+          Some ([ "sa_cx_mp_parse" ], false)
+      | "sa_std_multipart_part_body" when n >= 4 ->
+          Some ([ "sa_cx_mp_part_body" ], false)
+      | "sa_std_multipart_part_content_type"
+        when n >= 5 ->
+          Some ([ "sa_cx_mp_part_field" ], false)
+      | "sa_std_multipart_part_filename" when n >= 5 ->
+          Some ([ "sa_cx_mp_part_field" ], false)
+      | "sa_std_multipart_part_header" when n >= 7 ->
+          Some ([ "sa_cx_mp_part_header" ], false)
       | _ -> None
     in
     match arm with
