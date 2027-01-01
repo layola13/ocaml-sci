@@ -4120,14 +4120,18 @@ const __alloc0 = $m;
 $m = function (n) { const p = __alloc0(n); __alloc_sizes.set(p, Math.max(8, Math.ceil($t(__num(n)) / 8) * 8)); return p; };
 function __malloc(n) {
   n = $t(__num(n));
-  if (n < 0) __panic(107, "malloc size negative");
+  /* js224: mirror the interpreter's alloc_size_checked
+     cap (1GiB) instead of growing linear memory. */
+  if (n < 0 || n > 1073741824)
+    __panic(107, "allocation size out of range");
   const p = $m(Math.max(1, n));
   __mem.fill(0, p, p + Math.max(0, n));
   return p;
 }
 function __realloc(ptr, n) {
   ptr = $t(__num(ptr)); n = $t(__num(n));
-  if (n < 0) __panic(1704, "realloc size negative");
+  if (n < 0 || n > 1073741824)
+    __panic(1704, "allocation size out of range");
   const p = __malloc(Math.max(1, n));
   if (ptr) {
     const old = __alloc_sizes.get(ptr) || 0;
@@ -4135,11 +4139,61 @@ function __realloc(ptr, n) {
   }
   return p;
 }
+/* js224 mem-core bounds: memcpy/memmove/memset were
+   inline copyWithin/fill, which silently clamp -- a
+   negative length was a no-op and an OOB range copied
+   or filled partially then answered success; memcmp
+   read undefined past the end (NaN difference) and
+   strlen from a negative/OOB start scanned to the end
+   of memory.  Validate the whole range before any
+   write and throw loudly, like __bytes.  Zero length
+   stays a no-op and sa_mem_copy keeps the
+   interpreter's count>0 guard (negative = no-op). */
+function __mem_range(ptr, n, what) {
+  ptr = $t(__num(ptr)); n = $t(__num(n));
+  if (ptr < 0 || ptr + n > __mem.length)
+    throw new Error("sa-js: " + what + " out of bounds");
+  return ptr;
+}
+function __memcpy(dst, src, n) {
+  n = $t(__num(n));
+  if (n < 0) throw new Error("sa-js: memcpy length negative");
+  if (n === 0) return dst;
+  dst = __mem_range(dst, n, "memcpy destination");
+  src = __mem_range(src, n, "memcpy source");
+  __mem.copyWithin(dst, src, src + n);
+  return dst;
+}
+function __mem_copy(dst, src, n) {
+  n = $t(__num(n));
+  if (n <= 0) return 0;
+  dst = __mem_range(dst, n, "sa_mem_copy destination");
+  src = __mem_range(src, n, "sa_mem_copy source");
+  __mem.copyWithin(dst, src, src + n);
+  return 0;
+}
+function __memset(dst, v, n) {
+  n = $t(__num(n));
+  if (n < 0) throw new Error("sa-js: memset length negative");
+  if (n === 0) return dst;
+  dst = __mem_range(dst, n, "memset destination");
+  __mem.fill($t(__num(v)), dst, dst + n);
+  return dst;
+}
 function __memcmp(a, b, n) {
+  n = $t(__num(n));
+  if (n <= 0) return 0;
+  a = __mem_range(a, n, "memcmp operand");
+  b = __mem_range(b, n, "memcmp operand");
   for (let i = 0; i < n; i++) { const d = __mem[a + i] - __mem[b + i]; if (d) return d; }
   return 0;
 }
-function __strlen(ptr) { let n = 0; while (__mem[ptr + n]) n++; return n; }
+function __strlen(ptr) {
+  ptr = $t(__num(ptr));
+  if (ptr <= 0 || ptr >= __mem.length)
+    throw new Error("sa-js: strlen pointer out of bounds");
+  let n = 0; while (__mem[ptr + n]) n++; return n;
+}
 function __checked(op, a, b) {
   const x = __i64(a), y = __i64(b);
   const r = op === 0 ? x + y : op === 1 ? x - y : x * y;
@@ -54276,16 +54330,15 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__realloc(%s, %s)" (arg 0) (arg 1))
        | "memcpy" | "memmove" ->
            assign
-             (Printf.sprintf
-                "(__mem.copyWithin(%s, %s, %s + %s), %s)" (arg 0) (arg 1)
-                (arg 1) (arg 2) (arg 0))
+             (Printf.sprintf "__memcpy(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
        | "sa_mem_copy" | "sa_mem_copy_nonoverlapping" ->
-           Printf.sprintf "__mem.copyWithin(%s, %s, %s + %s); %s" (arg 0)
-             (arg 1) (arg 1) (arg 2) (assign "0")
+           Printf.sprintf "__mem_copy(%s, %s, %s); %s" (arg 0) (arg 1)
+             (arg 2) (assign "0")
        | "memset" ->
            assign
-             (Printf.sprintf "(__mem.fill(%s, %s, %s + %s), %s)" (arg 1)
-                (arg 0) (arg 0) (arg 2) (arg 0))
+             (Printf.sprintf "__memset(%s, %s, %s)" (arg 0) (arg 1)
+                (arg 2))
        | "memcmp" ->
            assign
              (Printf.sprintf "__memcmp(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
