@@ -1,11 +1,15 @@
 # BEAR CI for branches without defcache suites: test_sci + obj_encode_test only.
 # Adapted from bear-defcache-all100-20261225 bear-ci.yml (which also runs
 # def_cache_test/defcache_all100 and TEST_SCI_SHARD, absent on these branches).
+# sart (2027-01-01): push to sart also triggers; OCaml suites run as-is and
+# the sart-audit job below checks canonical sources only. The rattle
+# toolchain + std .rti precompile are NOT in this repo, so CI cannot build
+# the sart binary or run the 541 gate; audit green != sart compiles/runs.
 name: bear-ci
 
 on:
   push:
-    branches: ["bear-**"]
+    branches: ["bear-**", "sart"]
   workflow_dispatch:
 
 concurrency:
@@ -85,3 +89,63 @@ jobs:
           name: log-${{ matrix.exe }}-${{ strategy.job-index }}
           path: test-output.log
           if-no-files-found: ignore
+
+  sart-audit:
+    # Source audit only, sart branch only (push or manual dispatch on sart).
+    # No rattle toolchain / std .rti in repo: this job does NOT compile
+    # sart, does NOT run gate541, byte-eq or run-diff. See RESULT note in
+    # the step summary; green here only means the checks below passed.
+    name: sart-audit
+    if: github.ref == 'refs/heads/sart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit sart/canonical sources
+        run: |
+          python3 - <<'PY'
+          import ast, collections, os, pathlib, sys
+          root = pathlib.Path("sart/canonical")
+          if not root.is_dir():
+              print("::error::sart/canonical missing on sart branch")
+              sys.exit(1)
+          files = sorted(p for p in root.rglob("*") if p.is_file())
+          by_ext = collections.Counter(p.suffix or "(none)" for p in files)
+          rt = [p for p in files if p.suffix == ".rt"]
+          py = [p for p in files if p.suffix == ".py"]
+          print(f"canonical files: {len(files)}  by ext: {dict(sorted(by_ext.items()))}")
+          print(f".rt files: {len(rt)}  .py files: {len(py)}")
+          if not rt:
+              print("::error::no .rt files under sart/canonical")
+              sys.exit(1)
+          over, sizes = [], []
+          for p in rt:
+              n = len(p.read_text(encoding="utf-8", errors="strict").splitlines())
+              sizes.append((n, str(p)))
+              if n > 1000:
+                  over.append((n, str(p)))
+          sizes.sort(reverse=True)
+          print(f".rt total lines: {sum(n for n, _ in sizes)}  max: {sizes[0][0]} ({sizes[0][1]})")
+          for n, p in sizes[:5]:
+              print(f"  top {n:5d}  {p}")
+          for n, p in over:
+              print(f"::error::{p} has {n} lines (> 1000 cap)")
+          bad_py = []
+          for p in py:
+              try:
+                  ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+              except SyntaxError as e:
+                  bad_py.append(p)
+                  print(f"::error::{p}: {e}")
+          print(f"python syntax: {len(py) - len(bad_py)}/{len(py)} ok (ast.parse only, not executed)")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as f:
+                  f.write("## sart-audit (source audit only)\n\n")
+                  f.write(f"- canonical files: {len(files)} ({dict(sorted(by_ext.items()))})\n")
+                  f.write(f"- .rt: {len(rt)} files, max {sizes[0][0]} lines, cap 1000, over: {len(over)}\n")
+                  f.write(f"- python syntax: {len(py) - len(bad_py)}/{len(py)} ok\n")
+                  f.write("- NOT verified in CI: rattle compile of sart bin, gate541, "
+                          ".s byte-eq, run diff (toolchain + std .rti not in repo)\n")
+          sys.exit(1 if (over or bad_py) else 0)
+          PY
