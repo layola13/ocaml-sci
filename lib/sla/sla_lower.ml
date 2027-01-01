@@ -15885,10 +15885,13 @@ and lower_vec_retain ctx env (e : expr) home elem c
   emit_label ctx l_drop;
   (* slabob r9q: a retained-out Box/RefCell element
      releases pointee + block; kept slots word-move down,
-     so the final length cut drops nothing twice. *)
-  (match elem with
-   | Box_ty _ | Refcell_ty _ -> release_at ctx addr elem
-   | _ -> ());
+     so the final length cut drops nothing twice.
+     pipe20 shard3 B2: every releasable element type, not
+     just Box/RefCell -- struct/Vec/String/enum/Rc interiors
+     of retained-out elements leaked (Vec<Mesh>.retain
+     20000 rounds exhausted the arena). *)
+  if has_releasable_interior ctx elem then
+    release_at ctx addr elem;
   emit_terminator ctx ("jmp " ^ l_next);
   emit_label ctx l_keep;
   let same = fresh_reg ctx in
@@ -17552,8 +17555,17 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
             emit ctx ((lslot) ^ " = " ^ (lv))
         | None -> ())
    | (Struct_ty _ | Enum_ty _), _, Some dst ->
-       copy_aggregate ctx e.espan dst addr elem
-   | Vec_ty inner, _, Some dst -> vec_copy_into ctx e.espan dst addr inner
+       (* pipe20 shard3 B2: byte-move transfer, not deep copy.
+          The slot leaves the Vec (length cut / tail shift), so
+          its interiors transfer to the result; deep-copying
+          leaked the slot's original interiors every pop/remove. *)
+       copy_bytes ctx dst addr (aggregate_size ctx e.espan elem)
+   | Vec_ty _inner, _, Some dst ->
+       let oldbuf = vec_load_buf ctx dst in
+       ctx.need_mem_free_extern <- true;
+       emit ctx ("call @sa_mem_free(" ^ oldbuf ^ ")");
+       emit ctx ("!" ^ oldbuf);
+       copy_bytes ctx dst addr 32
    | (Rc_ty _ | Box_ty _ | Refcell_ty _), Some slot, _ ->
        (* BC/r9q: pop transfers the handle/alloc base;
           length already decremented, so the Vec no longer
@@ -17663,8 +17675,10 @@ and vec_pop_option ctx (e : expr) home elem : operand * ty =
          ((v) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name t)));
        emit ctx
          ("store " ^ (dst) ^ "+0, " ^ (v) ^ " as " ^ ((prim_name t)))
-   | Struct_ty _ | Enum_ty _ -> copy_aggregate ctx e.espan dst addr elem
-   | Vec_ty inner -> vec_copy_into ctx e.espan dst addr inner
+   | Struct_ty _ | Enum_ty _ ->
+       (* pipe20 shard3 B2: byte-move transfer (see pop). *)
+       copy_bytes ctx dst addr (aggregate_size ctx e.espan elem)
+   | Vec_ty _inner -> copy_bytes ctx dst addr 32
    | Rc_ty _ | Ref_ty _ | Box_ty _ | Refcell_ty _ ->
        (* r9q: the Option payload takes the alloc base;
           the decremented Vec no longer owns the pointee. *)
@@ -17799,8 +17813,17 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
             emit ctx ((lslot) ^ " = " ^ (lv))
         | None -> ())
    | (Struct_ty _ | Enum_ty _), _, Some dst ->
-       copy_aggregate ctx e.espan dst addr elem
-   | Vec_ty inner, _, Some dst -> vec_copy_into ctx e.espan dst addr inner
+       (* pipe20 shard3 B2: byte-move transfer, not deep copy.
+          The slot leaves the Vec (length cut / tail shift), so
+          its interiors transfer to the result; deep-copying
+          leaked the slot's original interiors every pop/remove. *)
+       copy_bytes ctx dst addr (aggregate_size ctx e.espan elem)
+   | Vec_ty _inner, _, Some dst ->
+       let oldbuf = vec_load_buf ctx dst in
+       ctx.need_mem_free_extern <- true;
+       emit ctx ("call @sa_mem_free(" ^ oldbuf ^ ")");
+       emit ctx ("!" ^ oldbuf);
+       copy_bytes ctx dst addr 32
    | (Rc_ty _ | Ref_ty _ | Box_ty _ | Refcell_ty _), Some slot, _ ->
        (* r9q: remove transfers the alloc base out; the
           tail shift below word-moves the rest, so no slot
@@ -17832,13 +17855,13 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
   emit ctx ((soff) ^ " = mul " ^ (next) ^ ", " ^ string_of_int (stride));
   let sp = fresh_reg ctx in
   emit ctx (Printf.sprintf "%s = ptr_add %s, %s" sp buf soff);
-  (match elem with
-   | Rc_ty _ | Box_ty _ | Refcell_ty _ ->
-       (* word move: ownership shifts with the slot *)
-       let w = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" w sp);
-       emit ctx (Printf.sprintf "store %s+0, %s as ptr" dp w)
-   | _ -> vec_copy_elem ctx e.espan dp sp elem);
+  (* pipe20 shard3 B2: byte-move shift for every element type.
+     Deep-copying each shifted element (vec_copy_elem) leaked
+     both the overwritten slot's and the source slot's
+     interiors, O(len) per remove.  Ownership shifts with the
+     slot bytes; the stale tail slot is excluded by the
+     length cut. *)
+  copy_bytes ctx dp sp stride;
   emit ctx (Printf.sprintf "!%s" sp);
   emit ctx (Printf.sprintf "!%s" dp);
   emit ctx (Printf.sprintf "%s = add %s, 1" i i);
@@ -29049,13 +29072,21 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
                 emit ctx
                   (Printf.sprintf "store %s+0, %s as ptr" tmp word)
             | Struct_ty _ | Enum_ty _ ->
-                let (src, sty) = aggregate_home ctx env elem_expr in
+                let (src, sty, fresh) =
+                  aggregate_home_mv ctx env elem_expr
+                in
                 if sty <> elem then
                   err arg.espan
                     (Printf.sprintf
                        "contains argument has type %s, expected &%s"
                        (ty_name sty) (ty_name elem));
-                copy_aggregate ctx arg.espan tmp src elem
+                copy_aggregate ctx arg.espan tmp src elem;
+                (* A fresh temporary argument ([&make(1)]) is a
+                   staging home nobody else releases; the deep
+                   copy above is independent, so release the
+                   staging interior now.  A place argument stays
+                   owned by its binding. *)
+                if fresh then release_at ctx src elem
             | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
                 (* r9q: [&Box<T>] argument; the tmp slot
                    holds its alloc base for the pointee
@@ -29103,6 +29134,13 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
            emit ctx (i ^ " = add " ^ i ^ ", 1");
            emit_terminator ctx ("jmp " ^ l_cond);
            emit_label ctx l_done;
+           (* pipe20 shard3 leak4: the struct/enum tmp above is a
+              deep copy ([copy_aggregate]) owning duplicated
+              interiors; release it after the scan or every
+              [contains] leaks one element interior. *)
+           (match elem with
+            | Struct_ty _ | Enum_ty _ -> release_at ctx tmp elem
+            | _ -> ());
            (Reg result, Prim Sa_types.I1)
        | "contains", _ ->
            err e.espan "Vec.contains takes exactly one argument"
@@ -29146,7 +29184,13 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
               would clone a Box block and leak the original. *)
            let move_elem dst src =
              match elem with
-             | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
+             | Struct_ty _ | Enum_ty _ | Vec_ty _
+             | Prim Sa_types.Ptr ->
+                 (* pipe20 shard3 leak2: a String element rotates
+                    by pair byte-move like an aggregate;
+                    [vec_copy_elem] heap-duplicates the bytes and
+                    the overwritten originals leak O(len) per
+                    insert. *)
                  copy_bytes ctx dst src
                    (vec_elem_stride ctx e.espan elem)
              | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
@@ -38131,11 +38175,12 @@ and copy_string_into ctx buf (text, len_text) =
   | Some (_len, content) ->
       (* fn-size outlining: long literal content copies from
          the [@const] blob via [__sla_copy_bytes]. *)
-      if String.length content > 8 then
+      if String.length content > 8 then begin
+        ctx.need_str_build <- true;
         emit ctx
           ("call @__sla_copy_bytes(" ^ (buf) ^ ", " ^ (text)
            ^ ", " ^ string_of_int (String.length content) ^ ")")
-      else
+      end else
         String.iteri
           (fun i c ->
              emit ctx
@@ -42795,7 +42840,20 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                 (match ty with
                  | Array_ty (elem, n) ->
                      (* Whole-array assignment copies into the
-                        existing home. *)
+                        existing home.  pipe20 shard3 B2: with
+                        releasable element interiors, build into a
+                        temp home first, then release the old
+                        elements and byte-copy in -- writing over
+                        the home leaked every old element interior
+                        (and read freed interiors when the RHS
+                        referenced the array itself). *)
+                     let saved_home = old_reg in
+                     let old_reg =
+                       if has_releasable_interior ctx ty then
+                         array_home ctx s.sspan elem n
+                       else old_reg
+                     in
+                     let result =
                      (match value.edesc with
                       | Array_lit elems ->
                           let elem' =
@@ -42904,6 +42962,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                  (ty_name ty));
                           array_copy ctx s.sspan old_reg src elem n;
                           (env, false))
+                     in
+                     if old_reg <> saved_home then begin
+                       release_overwritten ctx name saved_home ty;
+                       copy_bytes ctx saved_home old_reg
+                         (aggregate_size ctx s.sspan ty)
+                     end;
+                     result
                  | Struct_ty _ | Enum_ty _ ->
                      (* Whole-aggregate assignment copies into
                         the existing home.  Assignment-site
@@ -43070,6 +43135,23 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                     "assignment to '%s' has type \
                                      %s, expected %s"
                                     name (ty_name sty) (ty_name ty)));
+                          (* pipe20 shard3 leak7: whole-binding
+                             Map/Set assignment released nothing;
+                             the old entry buffer, string keys and
+                             value interiors leaked per overwrite.
+                             Release the old home before the copy
+                             overwrites it, unless the source is
+                             the home itself or reads through it
+                             (then the copy still needs the old
+                             entries; that shape keeps the leak
+                             rather than freeing under the copy). *)
+                          if
+                            src <> old_reg
+                            && not
+                                 (List.mem name
+                                    (expr_root_name value))
+                          then
+                            release_overwritten ctx name old_reg ty;
                           coll_copy_into ctx s.sspan old_reg src ty;
                           (env, false))
                  | Prim Sa_types.Ptr ->
@@ -43453,15 +43535,32 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let (addr, fty, miss) = resolve_place ctx env place in
            (match compound with
             | None ->
-                (match (place_of_expr place, expr_root_name place) with
-                 | Some target, [ root ]
-                   when fty <> Prim Sa_types.Ptr
-                        && place_of_expr value <> Some target
-                        && not (Hashtbl.mem ctx.place_moved target)
-                        && not (Hashtbl.mem ctx.fn_params root)
-                        && not (Hashtbl.mem ctx.ref_params root) ->
-                     release_at ctx addr fty
-                 | _ -> ());
+                let will_release =
+                  match (place_of_expr place, expr_root_name place) with
+                  | Some target, [ root ]
+                    when fty <> Prim Sa_types.Ptr
+                         && place_of_expr value <> Some target
+                         && not (Hashtbl.mem ctx.place_moved target)
+                         (* pipe20 shard3 leak5: a [&]/[&mut]
+                            parameter root binds the caller's
+                            home, so the overwritten field is a
+                            real owned slot and its old interior
+                            must release (snapshot branch below
+                            materialises the RHS first, B1).
+                            Exempting it leaked the old Vec/Map
+                            interiors on every [m.rows = v]
+                            through a parameter.  A by-value
+                            parameter root stays exempt: its
+                            entry-copy interiors are duplicated
+                            and need the dup-release flavour. *)
+                         && not
+                              (Hashtbl.mem ctx.fn_params root
+                               && not
+                                    (Hashtbl.mem ctx.ref_params
+                                       root)) ->
+                      true
+                  | _ -> false
+                in
                 (match (place.edesc, fty) with
                  | _, Prim Sa_types.Ptr ->
                      let release_old =
@@ -43476,7 +43575,36 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                        (Printf.sprintf "%s = load %s+0 as ptr" old addr);
                      store_value_at ctx env s.sspan addr 0 fty value;
                      rc_drop_base ctx kind old elem
-                 | _ -> store_value_at ctx env s.sspan addr 0 fty value);
+                 | _
+                   when will_release
+                        && has_releasable_interior ctx fty ->
+                     (* pipe20 shard3 B1: materialise the RHS
+                        into a temp home BEFORE releasing the old
+                        value.  Releasing first was a use-after-free
+                        when the RHS reads the place being
+                        overwritten ([m.verts = xform(&m.verts)],
+                        [v[i] = v[j].clone()] with i=j): the old
+                        buffer/block was freed, then the RHS read
+                        it.  The temp's interiors transfer to the
+                        place by byte copy; the temp home itself
+                        is frame storage and is never released. *)
+                     let (tmp, size) =
+                       match fty with
+                       | Vec_ty _ | Map_ty _ | Set_ty _ ->
+                           (vec_home_alloc ctx, 32)
+                       | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
+                           (aggregate_alloc ctx 8, 8)
+                       | Struct_ty _ | Enum_ty _ | Array_ty _ ->
+                           let size = aggregate_size ctx s.sspan fty in
+                           (aggregate_alloc ctx size, size)
+                       | _ -> (aggregate_alloc ctx 16, 16)
+                     in
+                     store_value_at ctx env s.sspan tmp 0 fty value;
+                     release_at ctx addr fty;
+                     copy_bytes ctx addr tmp size
+                 | _ ->
+                     if will_release then release_at ctx addr fty;
+                     store_value_at ctx env s.sspan addr 0 fty value);
                 (* [h.s = m] / [h.inner = Holder{...}]: register
                    the stored view origins under the place.  An
                    index place ([v[0] = m], [v[0].s = m],
