@@ -1,0 +1,4 @@
+@rattle_compat;
+struct Dice { x: u64 }
+impl Dice { fn ask(&mut self) -> Ask { Ask::Leave } }
+fn main() -> i32 { 42 }

@@ -1,0 +1,5 @@
+@rattle_compat;
+struct Holder { r: &mut i32 }
+struct Item { v: i32 }
+impl Item { fn get(&mut self) -> Holder { Holder { r: &mut self.v } } }
+fn main() -> i32 { 42 }

@@ -44907,21 +44907,31 @@ let lower_func_body ctx (f : func_decl) =
                  (display_fname f.fname) origin)));
   (* Returning a wrapper is not the receiver-only exception. Walk
      materialised layouts too: Option/Result and generic structs may
-     conceal a mutable borrow several levels below the return type. *)
+     conceal a mutable borrow several levels below the return type.
+     A name found in neither table is not evidence of a mutable
+     borrow: it is an undeclared (or not-yet-linked imported) type,
+     e.g. FangEngine [-> Run] / [-> Ask] in a single-file probe, and
+     the layout checks below reject it as not declared.  Assuming
+     [&mut] there misreports the frozen-return rule.  A name found
+     in the other table (compat receiver typing) is still walked. *)
   let rec carries_mut seen = function
     | Mut_ref_ty _ -> true
     | Ref_ty t | Array_ty (t, _) | Vec_ty t | Slice_ty t | Box_ty t
     | Refcell_ty t | Rc_ty (_, t) | Iter_ty t | Future_ty t | Task_ty t ->
         carries_mut seen t
-    | Struct_ty n when not (List.mem ("s:" ^ n) seen) ->
+    | (Struct_ty n | Enum_ty n) when not (List.mem n seen) ->
+        let seen = n :: seen in
         (match Hashtbl.find_opt ctx.structs n with
-         | Some l -> List.exists (fun (_, t, _) -> carries_mut (("s:" ^ n) :: seen) t) l.sl_fields
-         | None -> true)
-    | Enum_ty n when not (List.mem ("e:" ^ n) seen) ->
-        (match Hashtbl.find_opt ctx.enums n with
-         | Some l -> List.exists (fun (_, _, fs, _) ->
-             List.exists (fun (_, t, _) -> carries_mut (("e:" ^ n) :: seen) t) fs) l.el_variants
-         | None -> true)
+         | Some l ->
+             List.exists (fun (_, t, _) -> carries_mut seen t) l.sl_fields
+         | None ->
+             (match Hashtbl.find_opt ctx.enums n with
+              | Some l ->
+                  List.exists
+                    (fun (_, _, fs, _) ->
+                       List.exists (fun (_, t, _) -> carries_mut seen t) fs)
+                    l.el_variants
+              | None -> false))
     | Closure_ty (args, ret) -> List.exists (carries_mut seen) (ret :: args)
     | Generic_ty (_, args) -> List.exists (carries_mut seen) args
     | _ -> false

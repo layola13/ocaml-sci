@@ -7,6 +7,9 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "mutret_unknown_struct_return": (None, "type 'Run' is not declared"),
+    "mutret_unknown_enum_return": (None, "type 'Ask' is not declared"),
+    "mutret_known_holder_return": (None, "&mut return values are frozen"),
     "ref_param_rebind_enum": (42, None),
     "vec_len_saturating_window": (42, None),
     "empty_slice_last": (42, None),
@@ -436,6 +439,8 @@ EXPECTED_WARNINGS = {
 }
 
 FORBIDDEN_WARNINGS = {
+    "mutret_unknown_struct_return": "&mut return values are frozen",
+    "mutret_unknown_enum_return": "&mut return values are frozen",
     "mutex_match_nested": "Mutex lock is a serial downgrade",
     "mutex_match_shadow_return": "Mutex lock is a serial downgrade",
     "mutex_match_struct_variant": "Mutex lock is a serial downgrade",
