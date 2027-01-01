@@ -16754,6 +16754,59 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_json_object_set" ], false)
       | "sa_json_object_set_string" when n >= 5 ->
           Some ([ "sa_cx_json_object_set" ], false)
+      (* segment199 (user release 2026-12-31 18:30):
+         merged small families
+         sa_json_parse/
+         sa_json_scanner_end_input/
+         sa_json_scanner_feed/
+         sa_json_scanner_free/
+         sa_json_scanner_new/
+         sa_json_scanner_next/
+         sa_json_stream_free/
+         sa_json_stream_get_slice_len/
+         sa_json_stream_get_slice_ptr/
+         sa_json_stream_new
+         (10 names, residual order after
+         sa_json_object_set_string), the
+         segment164-198 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 8 single-helper value
+         arms + scanner_free/stream_free
+         three-ref arms mirroring their
+         sa_cx_json_stream_free_in(table,
+         table_n, ...) bodies, no empty-ref,
+         no conditional ref, no status (no
+         real sa_fr), arity guards mirror
+         emit_core *)
+      | "sa_json_parse" when n >= 2 ->
+          Some ([ "sa_cx_json_parse" ], false)
+      | "sa_json_scanner_end_input" when n >= 1 ->
+          Some ([ "sa_cx_json_scanner_end_input" ], false)
+      | "sa_json_scanner_feed" when n >= 3 ->
+          Some ([ "sa_cx_json_scanner_feed" ], false)
+      | "sa_json_scanner_free" when n >= 1 ->
+          Some
+            ( [ "sa_cx_json_stream_free_in";
+                "sa_cx_json_scanners";
+                "sa_cx_json_scanners_n" ],
+              false )
+      | "sa_json_scanner_new" when n >= 1 ->
+          Some ([ "sa_cx_json_scanner_new" ], false)
+      | "sa_json_scanner_next" when n >= 2 ->
+          Some ([ "sa_cx_json_scanner_next" ], false)
+      | "sa_json_stream_free" when n >= 1 ->
+          Some
+            ( [ "sa_cx_json_stream_free_in";
+                "sa_cx_json_streams";
+                "sa_cx_json_streams_n" ],
+              false )
+      | "sa_json_stream_get_slice_len" when n >= 1 ->
+          Some ([ "sa_cx_json_stream_slice_len" ], false)
+      | "sa_json_stream_get_slice_ptr" when n >= 1 ->
+          Some ([ "sa_cx_json_stream_slice_ptr" ], false)
+      | "sa_json_stream_new" when n >= 2 ->
+          Some ([ "sa_cx_json_stream_new" ], false)
       | _ -> None
     in
     match arm with
