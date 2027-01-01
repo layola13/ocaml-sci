@@ -18116,6 +18116,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_process_exit_status_core_dumped"
         when n >= 1 ->
           Some ([ "sa_cx_proc_status_field" ], false)
+      (* segment227 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_process_exit_status_signal/
+         sa_std_process_exit_status_stopped_signal/
+         sa_std_process_group_id/
+         sa_std_process_into_pidfd/
+         sa_std_process_kill/
+         sa_std_process_kill_process_group/
+         sa_std_process_parent_id/
+         sa_std_process_pidfd/
+         sa_std_process_read_stderr/
+         sa_std_process_read_stdout
+         (10 names, residual order after
+         sa_std_process_exit_status_core_dumped),
+         the segment164-226 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_process_exit_status_signal"
+        when n >= 1 ->
+          Some ([ "sa_cx_proc_status_field" ], false)
+      | "sa_std_process_exit_status_stopped_signal"
+        when n >= 1 ->
+          Some ([ "sa_cx_proc_status_field" ], false)
+      | "sa_std_process_group_id"
+        when n >= 0 ->
+          Some ([ "sa_cx_proc_id_field" ], false)
+      | "sa_std_process_into_pidfd"
+        when n >= 2 ->
+          Some ([ "sa_cx_proc_pidfd" ], false)
+      | "sa_std_process_kill"
+        when n >= 1 ->
+          Some ([ "sa_cx_proc_signal" ], false)
+      | "sa_std_process_kill_process_group"
+        when n >= 1 ->
+          Some ([ "sa_cx_proc_signal" ], false)
+      | "sa_std_process_parent_id"
+        when n >= 0 ->
+          Some ([ "sa_cx_proc_id_field" ], false)
+      | "sa_std_process_pidfd"
+        when n >= 2 ->
+          Some ([ "sa_cx_proc_pidfd" ], false)
+      | "sa_std_process_read_stderr"
+        when n >= 4 ->
+          Some ([ "sa_cx_proc_read_pipe" ], false)
+      | "sa_std_process_read_stdout"
+        when n >= 4 ->
+          Some ([ "sa_cx_proc_read_pipe" ], false)
       | _ -> None
     in
     match arm with
