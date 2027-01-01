@@ -16807,6 +16807,47 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_json_stream_slice_ptr" ], false)
       | "sa_json_stream_new" when n >= 2 ->
           Some ([ "sa_cx_json_stream_new" ], false)
+      (* segment200 (user release 2026-12-31 18:30):
+         merged small families
+         sa_json_stream_next/
+         sa_json_string_len/
+         sa_json_string_ptr/
+         sa_json_stringify/
+         sa_json_value_count/
+         sa_json_writer_begin_array/
+         sa_json_writer_begin_object/
+         sa_json_writer_end_array/
+         sa_json_writer_end_object/
+         sa_json_writer_field_bool
+         (10 names, residual order after
+         sa_json_stream_new), the
+         segment164-199 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core *)
+      | "sa_json_stream_next" when n >= 1 ->
+          Some ([ "sa_cx_json_stream_next" ], false)
+      | "sa_json_string_len" when n >= 1 ->
+          Some ([ "sa_cx_json_string_len" ], false)
+      | "sa_json_string_ptr" when n >= 1 ->
+          Some ([ "sa_cx_json_string_ptr" ], false)
+      | "sa_json_stringify" when n >= 2 ->
+          Some ([ "sa_cx_json_stringify_node" ], false)
+      | "sa_json_value_count" when n >= 2 ->
+          Some ([ "sa_cx_json_value_count" ], false)
+      | "sa_json_writer_begin_array" when n >= 1 ->
+          Some ([ "sa_cx_json_writer_write" ], false)
+      | "sa_json_writer_begin_object" when n >= 1 ->
+          Some ([ "sa_cx_json_writer_write" ], false)
+      | "sa_json_writer_end_array" when n >= 1 ->
+          Some ([ "sa_cx_json_writer_end" ], false)
+      | "sa_json_writer_end_object" when n >= 1 ->
+          Some ([ "sa_cx_json_writer_end" ], false)
+      | "sa_json_writer_field_bool" when n >= 4 ->
+          Some ([ "sa_cx_json_writer_field" ], false)
       | _ -> None
     in
     match arm with
