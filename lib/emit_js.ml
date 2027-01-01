@@ -5183,6 +5183,49 @@ function __env_base() {
 }
 function __env_lookup(k) {
   if (__env_overrides.has(k)) return __env_overrides.get(k);
+  /* js246: process.env is Unicode-decoded by Node, so a
+     non-UTF-8 environment value came back with U+FFFD
+     and a UTF-8 key name (latin1 here) never matched,
+     where the interpreter's getenv sees raw bytes both
+     ways.  Parse /proc/self/environ once for raw
+     key/value bytes (entries without '=' or with an
+     empty key skipped, like the interpreter's
+     vars_json; first match wins, like getenv); fall
+     back to process.env where /proc is unavailable,
+     e.g. the browser.  Host-side process.env mutations
+     after process start are not seen on the /proc path
+     -- disclosed; SA-side set/remove go through the
+     overrides table above. */
+  if (__env_lookup.entries === undefined) {
+    __env_lookup.entries = null;
+    try {
+      const fs = __node_fs();
+      if (fs) {
+        const raw = fs.readFileSync("/proc/self/environ");
+        const entries = [];
+        let start = 0;
+        for (let i = 0; i <= raw.length; i++) {
+          if (i === raw.length || raw[i] === 0) {
+            if (i > start) {
+              const seg = raw.subarray(start, i);
+              const eq = seg.indexOf(61);
+              if (eq > 0)
+                entries.push([__latin1(seg.subarray(0, eq)),
+                  new Uint8Array(seg.subarray(eq + 1))]);
+            }
+            start = i + 1;
+          }
+        }
+        __env_lookup.entries = entries;
+      }
+    } catch (e) { /* fall through to process.env */ }
+  }
+  const entries = __env_lookup.entries;
+  if (entries) {
+    for (const entry of entries)
+      if (entry[0] === k) return entry[1];
+    return null;
+  }
   const e = __env_base();
   return Object.prototype.hasOwnProperty.call(e, k) ? String(e[k]) : null;
 }
@@ -5420,13 +5463,29 @@ function __env_vars_json() {
     parts.push(new Uint8Array([0x7d]));
   };
   const seen = new Set();
-  for (const [k, raw] of Object.entries(__env_base())) {
-    if (k === "") continue;
-    seen.add(k);
-    if (__env_overrides.has(k)) {
-      const v = __env_overrides.get(k);
-      if (v !== null) push(k, v, false);
-    } else push(k, String(raw), false);
+  /* js246: raw environ entries when available (keys are
+     latin1 byte strings, values raw bytes, duplicate
+     keys kept like the interpreter); the lookup call
+     populates the cache. */
+  __env_lookup("\0");
+  const procEntries = __env_lookup.entries;
+  if (procEntries) {
+    for (const [k, raw] of procEntries) {
+      seen.add(k);
+      if (__env_overrides.has(k)) {
+        const v = __env_overrides.get(k);
+        if (v !== null) push(k, v, true);
+      } else push(k, raw, true);
+    }
+  } else {
+    for (const [k, raw] of Object.entries(__env_base())) {
+      if (k === "") continue;
+      seen.add(k);
+      if (__env_overrides.has(k)) {
+        const v = __env_overrides.get(k);
+        if (v !== null) push(k, v, false);
+      } else push(k, String(raw), false);
+    }
   }
   for (const [k, v] of __env_overrides) {
     if (v !== null && !seen.has(k)) push(k, v, true);
