@@ -16361,8 +16361,11 @@ function __term_epoll_close(h) {
    over a fed queue plus stdin.  Handles come from the
    shared next_handle counter (100000), at most 16 live
    sessions (create then reports 5); supported stores
-   u32 15; status codes 0 ok, 1 invalid, 2 bad handle,
-   3 out of range, 5 capacity, 9 render cap too small
+   u32 191 (js220: bracketed paste 2004 enter/leave,
+   paste kind 5/6, xterm CSI 8t and SIGWINCH resize
+   kind 3, cursor 128); status codes 0 ok, 1 invalid,
+   2 bad handle, 3 out of range, 5 capacity, 9 render
+   cap too small
    (out_len still written, diff not committed).  Slot
    discipline mirrors the interpreter: create/write_
    text/render zero their out slot before validating
@@ -16422,14 +16425,21 @@ function __tui_write_fd1(bytes) {
 }
 function __tui_enter_seq() {
   return __encoder.encode(
-    "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[2J\x1b[H");
+    "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?25l\x1b[2J\x1b[H");
 }
 function __tui_leave_seq() {
-  return __encoder.encode("\x1b[?25h\x1b[?1006l\x1b[?1000l\x1b[?1049l");
+  return __encoder.encode(
+    "\x1b[?25h\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?1049l");
 }
+let __tui_winch_users = 0;
 function __tui_leave(s) {
   if (!s.entered) return 0;
   s.entered = false;
+  __tui_winch_users--;
+  if (__tui_winch_users <= 0) {
+    __tui_winch_users = 0;
+    __signal_default(28);
+  }
   let rc = 0;
   try { __tui_write_fd1(__tui_leave_seq()); } catch (e) { rc = 6; }
   if (typeof process !== "undefined" && process.stdin
@@ -16440,7 +16450,7 @@ function __tui_leave(s) {
 }
 function __tui_supported(out) {
   if (!__out_ok(out, 4)) return 1;
-  $w($t(out), "u32", 15);
+  $w($t(out), "u32", 191);
   return 0;
 }
 function __tui_create(cols, rows, out) {
@@ -16455,7 +16465,8 @@ function __tui_create(cols, rows, out) {
     cols: cols, rows: rows,
     cur: __tui_cells(cols * rows, __tui_default_cell),
     prev: __tui_cells(cols * rows, __tui_invalid_cell),
-    entered: false, queue: new Uint8Array(0), cursor: null
+    entered: false, queue: new Uint8Array(0), cursor: null,
+    ttyCols: 0, ttyRows: 0, winchPending: null
   });
   $w(out, "u64", h);
   return 0;
@@ -16482,6 +16493,8 @@ function __tui_enter(h) {
     return 6;
   }
   s.entered = true;
+  if (__tui_winch_users === 0) __signal_watch(28);
+  __tui_winch_users++;
   __tui_invalidate(s);
   return 0;
 }
@@ -16767,8 +16780,19 @@ function __tui_parse_queue(s) {
       else if (p0 === 21n) code = 1020;
       else if (p0 === 23n) code = 1021;
       else if (p0 === 24n) code = 1022;
+      else if (p0 === 200n) code = -5;
+      else if (p0 === 201n) code = -6;
+    }
+    if (final === "t" && nth(0, 0) === 8n) {
+      if (nth(1, 0) <= 0n || nth(2, 0) <= 0n) return __tui_no_event();
+      return { kind: 3, code: 0,
+               x: nth(2, 0) > 512n ? 512 : Number(nth(2, 0)),
+               y: nth(1, 0) > 256n ? 256 : Number(nth(1, 0)),
+               mods: 0, button: 0 };
     }
     if (code === 0) return __tui_no_event();
+    if (code < 0)
+      return { kind: -code, code: 0, x: 0, y: 0, mods: 0, button: 0 };
     return __tui_key_event(code, final === "Z" ? mods | 1 : mods);
   }
   if (q[1] === 79) {
@@ -16793,6 +16817,36 @@ function __tui_parse_queue(s) {
   __tui_consume(s, 1 + dec[1]);
   return __tui_key_event(dec[0], 2);
 }
+function __tui_select_winsize(waitMs) {
+  /* One python3 spawn: select fd 0 for waitMs, then report
+     TIOCGWINSZ (fd 0, else fd 1) as "ready cols rows".
+     Node's cached columns do not refresh while synchronous
+     poll blocks the event loop.  Null when unavailable. */
+  const cp = __node_cp();
+  if (!cp || !cp.spawnSync) return null;
+  const script = "import select,sys,fcntl,termios,struct\n"
+    + "r,_,_=select.select([3],[],[]," + String(waitMs / 1000) + ")\n"
+    + "cols=rows=0\n"
+    + "for fd in (3,4):\n"
+    + " try:\n"
+    + "  d=fcntl.ioctl(fd,termios.TIOCGWINSZ,bytes(8))\n"
+    + "  rows,cols=struct.unpack('HHHH',d)[:2]\n"
+    + "  if cols>0 and rows>0: break\n"
+    + " except Exception: pass\n"
+    + "sys.stdout.write('%d %d %d'%(1 if r else 0,cols,rows))\n";
+  let res;
+  try {
+    res = cp.spawnSync("python3", ["-c", script],
+      { stdio: ["ignore", "pipe", "ignore", 0, 1],
+        encoding: "utf8", timeout: waitMs + 10000 });
+  } catch (e) { return null; }
+  if (res.error || res.status !== 0 || typeof res.stdout !== "string")
+    return null;
+  const m = /^([01]) (\d+) (\d+)$/.exec(res.stdout.trim());
+  if (!m) return null;
+  return { ready: m[1] === "1", cols: Number(m[2]),
+           rows: Number(m[3]) };
+}
 function __tui_poll_event(h, timeoutMs, out) {
   const s = __tui_session(h);
   if (!s) return 2;
@@ -16807,6 +16861,25 @@ function __tui_poll_event(h, timeoutMs, out) {
   for (;;) {
     const parsed = __tui_parse_queue(s);
     if (parsed) { ev = parsed; break; }
+    if (s.entered
+        && ((__sig_pending_mask & (1n << 27n)) !== 0n
+            || s.winchPending)) {
+      /* Synchronous poll blocks node's event loop, so the
+         SIGWINCH handler may not run until poll returns;
+         the select helper also reports tty size changes
+         (winchPending) as the same resize event. */
+      __sig_pending_mask &= ~(1n << 27n);
+      let cols = s.winchPending ? s.winchPending[0] : 0;
+      let rows = s.winchPending ? s.winchPending[1] : 0;
+      s.winchPending = null;
+      if (!(cols > 0 && rows > 0)) { cols = s.cols; rows = s.rows; }
+      s.ttyCols = cols; s.ttyRows = rows;
+      ev = { kind: 3, code: 0,
+             x: Math.min(512, Math.max(1, cols)),
+             y: Math.min(256, Math.max(1, rows)),
+             mods: 0, button: 0 };
+      break;
+    }
     const wait = deadline === null ? -1 : deadline - Date.now();
     if (deadline !== null && wait <= 0) {
       if (s.queue.length > 0 && s.queue[0] === 27) {
@@ -16815,9 +16888,29 @@ function __tui_poll_event(h, timeoutMs, out) {
       }
       break;
     }
-    const sel = __select_ready([0], [], wait);
-    if (!sel.r.has(0)) {
-      if (deadline === null) { rc = 6; break; }
+    const selWait = s.entered
+      ? (wait < 0 ? 50 : Math.min(wait, 50)) : wait;
+    let selReady;
+    if (s.entered) {
+      const sw = __tui_select_winsize(selWait);
+      if (sw) {
+        selReady = sw.ready;
+        if (sw.cols > 0 && sw.rows > 0) {
+          if (!(s.ttyCols > 0)) {
+            s.ttyCols = sw.cols; s.ttyRows = sw.rows;
+          } else if (sw.cols !== s.ttyCols
+                     || sw.rows !== s.ttyRows) {
+            s.winchPending = [sw.cols, sw.rows];
+          }
+        }
+      } else {
+        selReady = __select_ready([0], [], selWait).r.has(0);
+      }
+    } else {
+      selReady = __select_ready([0], [], selWait).r.has(0);
+    }
+    if (!selReady) {
+      if (deadline === null && !s.entered) { rc = 6; break; }
       const remain = deadline - Date.now();
       if (remain > 0) {
         const sab = new SharedArrayBuffer(4);
