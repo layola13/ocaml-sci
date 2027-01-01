@@ -268755,6 +268755,462 @@ SA_CORE_LINK uint64_t sa_std_net_unix_stream_set_passcred(void) {
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* stream227 (user release 2026-12-31 18:30):
+     merged small families
+     sa_std_process_exit_status_signal/
+     sa_std_process_exit_status_stopped_signal/
+     sa_std_process_group_id/
+     sa_std_process_into_pidfd/
+     sa_std_process_kill/
+     sa_std_process_kill_process_group/
+     sa_std_process_parent_id/
+     sa_std_process_pidfd/
+     sa_std_process_read_stderr/
+     sa_std_process_read_stdout
+     (10 names, residual order after
+     sa_std_process_exit_status_core_dumped)
+     registration arms.  10 single-helper
+     value arms, no
+     conditional ref, no status, guards
+     mirror emit_core: per-name minim
+     uncovered 1 -> 0, combined minim
+     aligned 843 -> 853, generated C
+     bytes unchanged (md5 pinned in
+     RESULT). *)
+
+  let blocklist227_src =
+    {|@extern sa_std_process_exit_status_signal(p0: u64) -> i32
+@extern sa_std_process_exit_status_stopped_signal(p0: u64) -> i32
+@extern sa_std_process_group_id() -> i32
+@extern sa_std_process_into_pidfd(p0: u64, p1: u64) -> i32
+@extern sa_std_process_kill(p0: u64) -> i32
+@extern sa_std_process_kill_process_group(p0: u64) -> i32
+@extern sa_std_process_parent_id() -> i32
+@extern sa_std_process_pidfd(p0: u64, p1: u64) -> i32
+@extern sa_std_process_read_stderr(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@extern sa_std_process_read_stdout(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    v0 = call @sa_std_process_exit_status_signal(0)
+    !v0
+    v1 = call @sa_std_process_exit_status_stopped_signal(0)
+    !v1
+    v2 = call @sa_std_process_group_id()
+    !v2
+    v3 = call @sa_std_process_into_pidfd(0, 0)
+    !v3
+    v4 = call @sa_std_process_kill(0)
+    !v4
+    v5 = call @sa_std_process_kill_process_group(0)
+    !v5
+    v6 = call @sa_std_process_parent_id()
+    !v6
+    v7 = call @sa_std_process_pidfd(0, 0)
+    !v7
+    v8 = call @sa_std_process_read_stderr(0, 0, 0, 0)
+    !v8
+    v9 = call @sa_std_process_read_stdout(0, 0, 0, 0)
+    !v9
+    return 0
+|}
+  in
+  check "blocklist227 merged10_family_covers"
+    (let m = shrink76_load blocklist227_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.for_all (fun f -> f.Emit_c.fs_cut) families
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           List.mem n
+                             [ "sa_std_process_exit_status_signal"; "sa_std_process_exit_status_stopped_signal"; "sa_std_process_group_id"; "sa_std_process_into_pidfd"; "sa_std_process_kill"; "sa_std_process_kill_process_group"; "sa_std_process_parent_id"; "sa_std_process_pidfd"; "sa_std_process_read_stderr"; "sa_std_process_read_stdout" ])
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [
+            ( [ "sa_std_process_exit_status_signal" ], [], false,
+              [ ( "sa_std_process_exit_status_signal",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_status_field";
+                    "sa_p0";
+                    "sa_std_process_exit_status_signal" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_exit_status_stopped_signal" ], [], false,
+              [ ( "sa_std_process_exit_status_stopped_signal",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_status_field";
+                    "sa_p0";
+                    "sa_std_process_exit_status_stopped_signal" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_group_id" ], [], false,
+              [ ( "sa_std_process_group_id",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_id_field";
+                    "sa_std_process_group_id" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_into_pidfd" ], [], false,
+              [ ( "sa_std_process_into_pidfd",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_pidfd";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_std_process_into_pidfd" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_kill" ], [], false,
+              [ ( "sa_std_process_kill",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_signal";
+                    "sa_p0";
+                    "sa_std_process_kill" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_kill_process_group" ], [], false,
+              [ ( "sa_std_process_kill_process_group",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_signal";
+                    "sa_p0";
+                    "sa_std_process_kill_process_group" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_parent_id" ], [], false,
+              [ ( "sa_std_process_parent_id",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_id_field";
+                    "sa_std_process_parent_id" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_pidfd" ], [], false,
+              [ ( "sa_std_process_pidfd",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_pidfd";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_std_process_pidfd" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_read_stderr" ], [], false,
+              [ ( "sa_std_process_read_stderr",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_read_pipe";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_std_process_read_stderr" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_process_read_stdout" ], [], false,
+              [ ( "sa_std_process_read_stdout",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_proc_read_pipe";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_std_process_read_stdout" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 853
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_uncovered_list = []
+     && fam.Emit_c.fr_named_aligned = 487
+     && fam.Emit_c.fr_unnamed_aligned = 366
+     && fam.Emit_c.fr_families = 24
+     && fam.Emit_c.fr_declared_names = 468
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 853
+     && a.Emit_c.bla_span_exact = 853
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 853
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist227 merged10_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+               then
+                 List.filter
+                   (fun n ->
+                      List.mem n
+                        [ "sa_std_process_exit_status_signal";
+                          "sa_std_process_exit_status_stopped_signal";
+                          "sa_std_process_group_id";
+                          "sa_std_process_into_pidfd";
+                          "sa_std_process_kill";
+                          "sa_std_process_kill_process_group";
+                          "sa_std_process_parent_id";
+                          "sa_std_process_pidfd";
+                          "sa_std_process_read_stderr";
+                          "sa_std_process_read_stdout"])
+                   d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     let decl name params =
+       "@extern " ^ name ^ "(" ^ params ^ ") -> i32\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots (decl "sa_std_process_exit_status_signal" "")
+        = []
+     && roots (decl "sa_std_process_exit_status_signal" "a: u64")
+        = [ "sa_std_process_exit_status_signal" ]
+     && roots (decl "sa_std_process_exit_status_stopped_signal" "")
+        = []
+     && roots (decl "sa_std_process_exit_status_stopped_signal" "a: u64")
+        = [ "sa_std_process_exit_status_stopped_signal" ]
+     && roots (decl "sa_std_process_group_id" "")
+        = [ "sa_std_process_group_id" ]
+     && roots (decl "sa_std_process_group_id" "a: u64")
+        = [ "sa_std_process_group_id" ]
+     && roots (decl "sa_std_process_into_pidfd" "a: u64")
+        = []
+     && roots (decl "sa_std_process_into_pidfd" "a: u64, b: u64")
+        = [ "sa_std_process_into_pidfd" ]
+     && roots (decl "sa_std_process_kill" "")
+        = []
+     && roots (decl "sa_std_process_kill" "a: u64")
+        = [ "sa_std_process_kill" ]
+     && roots (decl "sa_std_process_kill_process_group" "")
+        = []
+     && roots (decl "sa_std_process_kill_process_group" "a: u64")
+        = [ "sa_std_process_kill_process_group" ]
+     && roots (decl "sa_std_process_parent_id" "")
+        = [ "sa_std_process_parent_id" ]
+     && roots (decl "sa_std_process_parent_id" "a: u64")
+        = [ "sa_std_process_parent_id" ]
+     && roots (decl "sa_std_process_pidfd" "a: u64")
+        = []
+     && roots (decl "sa_std_process_pidfd" "a: u64, b: u64")
+        = [ "sa_std_process_pidfd" ]
+     && roots (decl "sa_std_process_read_stderr" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "sa_std_process_read_stderr" "a: u64, b: u64, c: u64, d: u64")
+        = [ "sa_std_process_read_stderr" ]
+     && roots (decl "sa_std_process_read_stdout" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "sa_std_process_read_stdout" "a: u64, b: u64, c: u64, d: u64")
+        = [ "sa_std_process_read_stdout" ]
+     && roots
+          (decl "sa_std_process_read_stdout"
+             "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64")
+        = [ "sa_std_process_read_stdout" ]
+     && roots blocklist227_src
+        = [ "sa_std_process_exit_status_signal";
+            "sa_std_process_exit_status_stopped_signal";
+            "sa_std_process_group_id";
+            "sa_std_process_into_pidfd";
+            "sa_std_process_kill";
+            "sa_std_process_kill_process_group";
+            "sa_std_process_parent_id";
+            "sa_std_process_pidfd";
+            "sa_std_process_read_stderr";
+            "sa_std_process_read_stdout"]);
+  check "blocklist227 synthetic_shadow_uncut"
+    (let text =
+       "
+SA_CORE_LINK uint64_t sa_std_process_exit_status_signal(void) {
+"
+       ^ "  return (uint64_t)(0);
+}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_std_process_exit_status_signal";
+         bnames = [ "sa_std_process_exit_status_signal" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_std_process_exit_status_signal" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_std_process_exit_status_signal",
+                     [ "SA_CORE_LINK";
+                       "sa_std_process_exit_status_signal" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist227 verdict_registration_only"
+    (let m = shrink76_load blocklist227_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist227 accounting_identities"
+    (let m = shrink76_load blocklist227_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist227 escapes_independent"
+    (let m = shrink76_load blocklist227_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_escape =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_default = by_escape
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist227 report_fields_byte_eq"
+    (let m = shrink76_load blocklist227_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist227_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":853"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":853"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* stream130 (103535): streaming read-in over a
      separate-units chunk directory, cap not raised.
      Foreign colon-less @export declarations reference
