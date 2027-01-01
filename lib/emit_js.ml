@@ -5383,8 +5383,23 @@ function __env_current_dir() {
      readlink /proc/self/cwd as a Buffer keeps them raw. */
   try {
     const fs = __node_fs();
-    if (fs) return __desc_text(
-      fs.readlinkSync("/proc/self/cwd", { encoding: "buffer" }));
+    if (fs) {
+      const p = fs.readlinkSync("/proc/self/cwd",
+        { encoding: "buffer" });
+      /* js254: a deleted cwd readlinks as "path (deleted)"
+         where the interpreter's Unix.getcwd fails and
+         current_dir answers the empty descriptor; the
+         suffix alone is ambiguous (a live directory may
+         really be named that), so confirm by inode: the
+         named path must still be "." itself. */
+      try {
+        const dot = fs.statSync(".", { bigint: true });
+        const named = fs.statSync(p, { bigint: true });
+        if (dot.dev !== named.dev || dot.ino !== named.ino)
+          return __desc_text("");
+      } catch (e) { return __desc_text(""); }
+      return __desc_text(p);
+    }
   } catch (e) {}
   let d = "";
   try { d = process.cwd(); } catch (e) { d = ""; }
