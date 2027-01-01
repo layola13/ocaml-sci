@@ -4263,10 +4263,13 @@ function __fmt_data(h) {
 }
 function __fmt_len(h) { const b = __fmt_buffers.get(h); return b ? b.length : 0; }
 function __fmt_free(h) { __fmt_ptrs.delete(h); __fmt_buffers.delete(h); return 0; }
-function __fmt_i64(v, base) {
+function __fmt_i64(v, base, into) {
   const x = __i64(v);
   if (base === 16) return BigInt.asUintN(64, x).toString(16);
-  if (base === 8) return BigInt.asUintN(64, x).toString(8);
+  /* js231: the interpreter's sa_fmt_i64_into only
+     special-cases base 16; base 8 there is decimal,
+     unlike sa_fmt_i64 which prints octal. */
+  if (base === 8 && !into) return BigInt.asUintN(64, x).toString(8);
   return x.toString();
 }
 function __fmt_u64(v, base) {
@@ -54465,7 +54468,7 @@ let call_js ctx dst func args =
        | "sa_fmt_i64_into" ->
            assign
              (Printf.sprintf
-                "__fmt_into(__encoder.encode(__fmt_i64(%s, %s)), %s, %s, %s)"
+                "__fmt_into(__encoder.encode(__fmt_i64(%s, %s, 1)), %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | "sa_fmt_u64_into" ->
            assign
