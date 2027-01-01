@@ -1793,15 +1793,23 @@ function __thr_cond_signal(p) {
 }
 function __thr_cond_wait(cond, mutex, timeoutMs) {
   timeoutMs = $t(__num(timeoutMs));
-  /* Release the mutex while waiting and re-acquire it
-     after, mirroring the interpreter; a bad mutex pointer
-     is left alone (the wait itself is the observable). */
-  const relock = __out_ok(mutex, 16);
-  if (relock) __thr_mutex_unlock(mutex);
+  /* js221: bad cond/mutex pointers answer -22 before any
+     write, like the other thr sync ops (js215); previously
+     the cond was never checked and a bad mutex was left
+     alone.  Release the mutex while waiting and re-acquire
+     it after, mirroring the interpreter.  A timed wait
+     that sees no signal answers -110 (ETIMEDOUT), as the
+     interpreter does; previously it slept and answered 0.
+     A signal is a seq-word change while the queued threads
+     run; a signal from before the wait does not count. */
+  if (!__out_ok(cond, 8) || !__out_ok(mutex, 16)) return -22;
+  cond = $t(__num(cond));
+  const seq = __dv.getBigInt64(cond, true);
+  __thr_mutex_unlock(mutex);
   try {
     if (__thr_queue.length > 0) {
       __thr_run_queue();
-      return 0;
+      if (__dv.getBigInt64(cond, true) !== seq) return 0;
     }
     if (timeoutMs < 0) {
       if (__thr_tid !== __thr_main_tid) throw new __ThrBlocked();
@@ -1809,13 +1817,11 @@ function __thr_cond_wait(cond, mutex, timeoutMs) {
     }
     if (timeoutMs > 0)
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, timeoutMs);
-    return 0;
+    return -110;
   } finally {
-    if (relock) {
-      const p = $t(__num(mutex));
-      __dv.setBigInt64(p, 1n, true);
-      __dv.setBigInt64(p + 8, BigInt(__thr_tid), true);
-    }
+    const p = $t(__num(mutex));
+    __dv.setBigInt64(p, 1n, true);
+    __dv.setBigInt64(p + 8, BigInt(__thr_tid), true);
   }
 }
 function __thr_create(entry, arg, stackBytes, outPtr) {
