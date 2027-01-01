@@ -17962,6 +17962,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_unix_datagram_peer_addr"
         when n >= 2 ->
           Some ([ "sa_cx_net_unix_peer_addr" ], false)
+      (* segment224 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_unix_datagram_peer_cred/
+         sa_std_net_unix_datagram_recv_from/
+         sa_std_net_unix_datagram_send_to/
+         sa_std_net_unix_datagram_send_to_addr/
+         sa_std_net_unix_datagram_set_mark/
+         sa_std_net_unix_datagram_set_passcred/
+         sa_std_net_unix_datagram_shutdown/
+         sa_std_net_unix_datagram_try_clone/
+         sa_std_net_unix_datagram_unbound/
+         sa_std_net_unix_listen_addr
+         (10 names, residual order after
+         sa_std_net_unix_datagram_peer_addr),
+         the segment164-223 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_unix_datagram_peer_cred"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_unix_peer_cred" ], false)
+      | "sa_std_net_unix_datagram_recv_from"
+        when n >= 5 ->
+          Some ([ "sa_cx_net_unix_datagram_recv_from" ], false)
+      | "sa_std_net_unix_datagram_send_to"
+        when n >= 6 ->
+          Some ([ "sa_cx_net_unix_datagram_send_to" ], false)
+      | "sa_std_net_unix_datagram_send_to_addr"
+        when n >= 5 ->
+          Some ([ "sa_cx_net_unix_datagram_send_to_addr" ], false)
+      | "sa_std_net_unix_datagram_set_mark"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_unix_datagram_set_passcred"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_unix_datagram_shutdown"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_datagram_shutdown" ], false)
+      | "sa_std_net_unix_datagram_try_clone"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_try_clone" ], false)
+      | "sa_std_net_unix_datagram_unbound"
+        when n >= 1 ->
+          Some ([ "sa_cx_net_unix_datagram_unbound" ], false)
+      | "sa_std_net_unix_listen_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_listen_addr" ], false)
       | _ -> None
     in
     match arm with
