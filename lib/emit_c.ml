@@ -16951,6 +16951,47 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_rx_buffer_len" ], false)
       | "sa_regex_compile" when n >= 3 ->
           Some ([ "sa_cx_rx_compile" ], false)
+      (* segment203 (user release 2026-12-31 18:30):
+         merged small families
+         sa_regex_free/
+         sa_regex_group_count/
+         sa_regex_group_len/
+         sa_regex_group_ptr/
+         sa_regex_group_start/
+         sa_regex_match/
+         sa_regex_match_all/
+         sa_regex_match_free/
+         sa_regex_match_list_at/
+         sa_regex_match_list_count
+         (10 names, residual order after
+         sa_regex_compile), the
+         segment164-202 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core *)
+      | "sa_regex_free" when n >= 1 ->
+          Some ([ "sa_cx_rx_free_prog" ], false)
+      | "sa_regex_group_count" when n >= 1 ->
+          Some ([ "sa_cx_rx_group_count" ], false)
+      | "sa_regex_group_len" when n >= 2 ->
+          Some ([ "sa_cx_rx_group_len" ], false)
+      | "sa_regex_group_ptr" when n >= 2 ->
+          Some ([ "sa_cx_rx_group_ptr" ], false)
+      | "sa_regex_group_start" when n >= 2 ->
+          Some ([ "sa_cx_rx_group_start" ], false)
+      | "sa_regex_match" when n >= 3 ->
+          Some ([ "sa_cx_rx_do_match" ], false)
+      | "sa_regex_match_all" when n >= 3 ->
+          Some ([ "sa_cx_rx_match_all" ], false)
+      | "sa_regex_match_free" when n >= 1 ->
+          Some ([ "sa_cx_rx_free_match" ], false)
+      | "sa_regex_match_list_at" when n >= 2 ->
+          Some ([ "sa_cx_rx_list_at" ], false)
+      | "sa_regex_match_list_count" when n >= 1 ->
+          Some ([ "sa_cx_rx_list_count" ], false)
       | _ -> None
     in
     match arm with
