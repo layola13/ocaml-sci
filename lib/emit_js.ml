@@ -2629,29 +2629,39 @@ function __pipe(out, flags) {
   if (flags & ~(524288 | 2048)) { __last_errno = 22; return -22; }
   const fs = __node_fs(), cp = __node_cp();
   if (!fs || !cp || !cp.spawnSync) { __last_errno = 38; return -38; }
-  let tmpdir = "/tmp";
-  try {
-    const osm = typeof process !== "undefined"
-      && process.getBuiltinModule
-      ? process.getBuiltinModule("node:os")
-      : (typeof require !== "undefined" ? require("node:os") : null);
-    if (osm && osm.tmpdir) tmpdir = osm.tmpdir();
-  } catch (e) {}
-  const dirs = tmpdir === "/tmp" ? ["/tmp"] : [tmpdir, "/tmp"];
+  /* js248: os.tmpdir() is a lossily decoded string, so a
+     non-UTF-8 TMPDIR named a directory that does not exist
+     (EF BF BD) and the fifo silently fell back to /tmp;
+     take the raw TMPDIR/TMP/TEMP bytes like __env_temp_dir
+     (js233/js246) and carry the fifo path as a Buffer,
+     base64 into the mkfifo helper (js236). */
+  let tmpB = null;
+  for (const k of ["TMPDIR", "TMP", "TEMP"]) {
+    const v = __env_lookup(k);
+    if (v !== null && v !== "" && v.length !== 0) {
+      tmpB = typeof v === "string" ? __encoder.encode(v) : v;
+      break;
+    }
+  }
+  if (tmpB === null) tmpB = __encoder.encode("/tmp");
+  const isTmp = tmpB.length === 4 && tmpB[0] === 47
+    && tmpB[1] === 116 && tmpB[2] === 109 && tmpB[3] === 112;
+  const dirs = isTmp ? [tmpB] : [tmpB, __encoder.encode("/tmp")];
   const c = fs.constants;
   let lastErr = 5;
   for (const dir of dirs) {
     for (let attempt = 0; attempt < 8; attempt++) {
-      const path = dir + "/sa-pipe-"
+      const path = Buffer.concat([dir, __encoder.encode(
+        "/sa-pipe-"
         + (typeof process !== "undefined" ? process.pid : 0)
         + "-" + (++__pipe_seq) + "-"
-        + Math.floor(Math.random() * 0xffffffff).toString(16);
+        + Math.floor(Math.random() * 0xffffffff).toString(16))]);
       const mk = cp.spawnSync("python3",
         ["-c",
-         "import os,sys\n"
-         + "try:\n os.mkfifo(sys.argv[1],0o600)\n"
+         "import base64,os,sys\n"
+         + "try:\n os.mkfifo(base64.b64decode(sys.argv[1]),0o600)\n"
          + "except OSError as e:\n print(e.errno)\n",
-         path],
+         Buffer.from(path).toString("base64")],
         { encoding: "utf8", timeout: 60000 });
       if (mk.error || mk.status !== 0) { lastErr = 38; continue; }
       const mkErr = parseInt(mk.stdout, 10);
