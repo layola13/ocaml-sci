@@ -21458,7 +21458,14 @@ function __net_udp_recv_from(sh, buf, cap, out, addrOut) {
    from_raw_fd file entries reading/writing through
    the tcp forms and failing the udp/shutdown/peek/
    address forms, none of the family touching
-   sa_std_last_error.  Sockets live in the same
+   sa_std_last_error.  Destination buffers (tcp
+   read/read_exact/peek, udp recv/peek/recv_from/
+   peek_from) and the recv_from/peek_from address
+   slot are validated before any byte or datagram is
+   consumed (js223), answering 6/-6 with the data
+   still queued where the copy-after-transfer order
+   consumed it first; a null buffer still drops the
+   data and cap 0 keeps its shape.  Sockets live in the same
    python3 supervisor; without python3 the creating
    calls fail where the interpreter would succeed. */
 function __legacy_host_bytes(ptr, len) {
@@ -21541,6 +21548,7 @@ function __legacy_tcp_read(sh, buf, cap) {
   if (id === undefined) return [2, 0];
   cap = $t(cap);
   if (cap <= 0) return [0, 0];
+  if ($t(buf) !== 0 && !__io_dest_ok(buf, cap)) return [6, 0];
   const data = __net_entry_read(id, cap);
   if (data === null) return [6, 0];
   if (!__legacy_copy(buf, data)) return [6, 0];
@@ -21563,6 +21571,7 @@ function __legacy_tcp_read_exact(sh, buf, len) {
   len = $t(len);
   if (len < 0) return [6, 0];
   if (len === 0) return [0, 0];
+  if ($t(buf) !== 0 && !__io_dest_ok(buf, len)) return [6, 0];
   const acc = new Uint8Array(len);
   let got = 0;
   while (got < len) {
@@ -21579,6 +21588,8 @@ function __legacy_tcp_peek(sh, buf, cap) {
   if (id === undefined) return -2;
   cap = $t(cap);
   if (cap < 0) return -6;
+  if (cap > 0 && $t(buf) !== 0 && !__io_dest_ok(buf, cap))
+    return -6;
   if (typeof id !== "number") return -6;
   if (cap === 0) {
     /* recv(MSG_PEEK) with a zero cap waits for data or
@@ -21681,6 +21692,9 @@ function __legacy_udp_recv_from(sh, buf, cap, outAddr, peek) {
   if (id === undefined) return -2;
   cap = $t(cap);
   if (cap < 0) return -6;
+  if (cap > 0 && $t(buf) !== 0 && !__io_dest_ok(buf, cap))
+    return -6;
+  if ($t(outAddr) !== 0 && !__out_ok(outAddr, 8)) return -6;
   if (typeof id !== "number") return -6;
   const resp = __net_cmd((peek ? "upeekfrom " : "urecvfrom ")
                          + id + " " + cap);
