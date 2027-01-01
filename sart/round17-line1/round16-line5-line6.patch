@@ -1,0 +1,272 @@
+diff --git a/work/build.py b/work/build.py
+index ad5de66..dcfdcd6 100644
+--- a/work/build.py
++++ b/work/build.py
+@@ -68,6 +68,7 @@ import unicode_patch
+ import perf13_patch
+ import perf14_patch
+ import bugfix_patch
++import intern_patch
+ import importlib.util as _ilu
+ _spec = _ilu.spec_from_file_location(
+     "r9t1_perf_patch",
+@@ -375,18 +376,22 @@ def assemble():
+                  "70_emit_c_jar_proc_thr.rtfrag",
+                  "71_emit_c_ee_hash_os.rtfrag"]:
+         parts.append((B / "src_t3" / frag).read_text())
+-    app = sla_patch.apply_sla(unicode_patch.apply_unicode(
++    # round16 line6: rodata intern outermost (after
++    # every other patch, so literals they introduce
++    # also intern)
++    app = intern_patch.apply_intern(sla_patch.apply_sla(
++        unicode_patch.apply_unicode(
+         js_patch.apply_js(wasm_patch.apply_wasm(
+             bugfix_patch.apply_bugfix(perf14_patch.apply_perf14(
+             perf13_patch.apply_perf13(
+             regalloc_patch.apply_regalloc(
+             interp_patch.apply_interp(integrate_patch.apply_t5(
+                 perf6_patch.apply_perf6(
+-                    perf_patch.apply_perf("\n".join(parts)))))))))))))
++                    perf_patch.apply_perf("\n".join(parts))))))))))))))
+     BUILD.mkdir(exist_ok=True)
+     (BUILD / "app.rt").write_text(app)
+     for _n, _t in _OBJS.items():
+-        (BUILD / _n).write_text(_t)
++        (BUILD / _n).write_text(intern_patch.apply_intern(_t, _n))
+     print("merge: " + "; ".join(_MERGE_LOG))
+     return app
+ 
+diff --git a/work/src_sla/52_sla_lower.rtfrag b/work/src_sla/52_sla_lower.rtfrag
+index 005c6f5..4381d78 100644
+--- a/work/src_sla/52_sla_lower.rtfrag
++++ b/work/src_sla/52_sla_lower.rtfrag
+@@ -91,6 +91,7 @@
+         pub impl_nodes: Vec<i64>,
+         pub hash_sites: i64,
+         pub need_dbg: bool,
++        pub need_f64: bool,
+         pub need_noop: bool,
+         pub assoc_bound: Vec<String>,
+     }
+diff --git a/work/src_sla/54_sla_stmt.rtfrag b/work/src_sla/54_sla_stmt.rtfrag
+index 35db331..a47db86 100644
+--- a/work/src_sla/54_sla_stmt.rtfrag
++++ b/work/src_sla/54_sla_stmt.rtfrag
+@@ -14,51 +14,49 @@
+         pub fn gen_println(&mut self, nd: i64,
+                            node: &Node) -> Val {
+             if node.kids.is_empty() {
+-                self.print_const("\n");
+-                let r = self.fresh();
++                self.print_const("\n"); let r = self.fresh();
+                 self.emit(&format!("{} = add 0, 0", r));
+                 return val(r, TY_VOID);
+             }
+             let first = self.nodes[node.kids[0] as usize].clone();
+-            if first.kind == K_STR && node.kids.len() > 1 {
+-                // fmt form: {} placeholders; oracle evaluates
+-                // all arguments before printing any segment
+-                let mut arg_vals: Vec<Val> = Vec::new();
+-                let mut av: usize = 1;
++            if first.kind == K_STR {
++                // fmt form (also single literal: oracle checks
++                // placeholders/escapes with 0 arguments);
++                // arguments evaluate before any segment prints
++                let mut arg_vals: Vec<Val> = Vec::new(); let mut av: usize = 1;
+                 while av < node.kids.len() {
+                     arg_vals.push(self.gen_expr(node.kids[av]));
+                     av += 1;
+                 }
+-                let fmt = first.s.clone();
++                let chars: Vec<char> = first.s.chars().collect();
+                 let mut seg = String::new();
+-                let mut argi: usize = 1;
+-                let chars: Vec<char> = fmt.chars().collect();
+-                let mut i: usize = 0;
++                let mut argi: usize = 1; let mut i: usize = 0;
+                 while i < chars.len() {
+-                    if chars[i] == '{' && i + 3 < chars.len() && chars[i + 1] == ':' && chars[i + 2] == '?' && chars[i + 3] == '}' {
++                    let c = chars[i];
++                    let n1 = if i + 1 < chars.len() { chars[i + 1] } else { '\0' };
++                    if c == '{' && n1 == '{' { seg.push('{'); i += 2; continue; }
++                    if c == '}' && n1 == '}' { seg.push('}'); i += 2; continue; }
++                    if c == '}' {
++                        self.fail(nd, String::from("unmatched '}' in format string (write }} for a literal brace)"));
++                        break;
++                    }
++                    if c == '{' && i + 3 < chars.len() && n1 == ':' && chars[i + 2] == '?' && chars[i + 3] == '}' {
+                         self.print_const(&seg); seg = String::new();
+                         if argi >= node.kids.len() { self.fail(nd, String::from("println format has more placeholders than arguments")); break; }
+                         let v = arg_vals[argi - 1].clone(); argi += 1; self.print_debug(nd, v);
+                         i += 4; continue;
+                     }
+-                    if chars[i] == '{' && i + 1 < chars.len()
+-                        && chars[i + 1] == '}' {
+-                        self.print_const(&seg);
+-                        seg = String::new();
+-                        if argi >= node.kids.len() {
+-                            self.fail(nd, String::from(
+-                                "println format has more {} \
+-                                 placeholders than arguments"));
+-                            break;
+-                        }
+-                        let v = arg_vals[argi - 1].clone();
+-                        argi += 1;
+-                        self.print_value(nd, v);
+-                        i += 2;
+-                        continue;
++                    if c == '{' && n1 == '}' {
++                        self.print_const(&seg); seg = String::new();
++                        if argi >= node.kids.len() { self.fail(nd, String::from("println format has more {} placeholders than arguments")); break; }
++                        let v = arg_vals[argi - 1].clone(); argi += 1; self.print_value(nd, v);
++                        i += 2; continue;
+                     }
+-                    seg.push(chars[i]);
+-                    i += 1;
++                    if c == '{' {
++                        self.fail(nd, String::from("format placeholder is not in the sla unit 7 subset (only {} and {:?} placeholders)"));
++                        break;
++                    }
++                    seg.push(c); i += 1;
+                 }
+                 self.print_const(&seg);
+                 if argi < node.kids.len() {
+@@ -82,8 +80,7 @@
+                     "println with multiple arguments needs a \
+                      format string with {} placeholders"));
+             }
+-            let r = self.fresh();
+-            self.emit(&format!("{} = add 0, 0", r));
++            let r = self.fresh(); self.emit(&format!("{} = add 0, 0", r));
+             val(r, TY_VOID)
+         }
+         pub fn print_value(&mut self, nd: i64, v0: Val) {
+@@ -95,8 +92,7 @@
+                     self.release_val(&v);
+                 }
+                 TY_BOOL => {
+-                    let l_t = self.fresh_label("PR_T");
+-                    let l_f = self.fresh_label("PR_F");
++                    let l_t = self.fresh_label("PR_T"); let l_f = self.fresh_label("PR_F");
+                     let l_j = self.fresh_label("PR_J");
+                     self.emit(&format!("br {} -> {}, {}", v.reg,
+                                        l_t, l_f));
+@@ -110,10 +106,13 @@
+                     self.emit(&format!("jmp {}", l_j));
+                     self.emit_label(&l_j);
+                 }
+-                TY_F32 | TY_F64 => {
+-                    self.fail(nd, String::from(
+-                        "println of float values is outside \
+-                         the sart build-sla core subset"));
++                TY_F64 => {
++                    self.need_f64 = true;
++                    self.emit(&format!("call @sla_print_f64({})", v.reg));
++                    self.release_val(&v);
++                }
++                TY_F32 => {
++                    self.fail(nd, String::from("println of f32 values is outside the sart build-sla core subset"));
+                     self.release_val(&v);
+                 }
+                 TY_STRUCT | TY_ENUM | TY_OPTION | TY_RESULT | TY_ARRAY | TY_VEC => {
+diff --git a/work/src_sla/55_sla_prog.rtfrag b/work/src_sla/55_sla_prog.rtfrag
+index 16ea987..0c90bb4 100644
+--- a/work/src_sla/55_sla_prog.rtfrag
++++ b/work/src_sla/55_sla_prog.rtfrag
+@@ -358,7 +358,7 @@
+             methods: HashMap::new(),
+             trait_methods: HashMap::new(),
+             traits: HashMap::new(), impl_nodes: Vec::new(),
+-            hash_sites: 0, need_dbg: false,
++            hash_sites: 0, need_dbg: false, need_f64: false,
+             need_noop: false, assoc_bound: Vec::new(),
+         };
+         // collect declarations
+@@ -573,6 +573,9 @@
+         let mut head = String::new();
+         head.push_str(
+             "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n");
++        if lo.need_f64 {
++            head.push_str("@extern sa_fmt_f64_shortest_into(v: f64, &buf: ptr, cap: u64, &len: ptr) -> void\n");
++        }
+         let mut ei: usize = 0;
+         while ei < lo.sigs.len() {
+             let sg = lo.sigs[ei].clone();
+@@ -628,6 +631,9 @@
+         if lo.need_noop {
+             sa.push_str(NOOP_SA);
+         }
++        if lo.need_f64 {
++            sa.push_str(F64_SA);
++        }
+         Ok(sa)
+     }
+ 
+diff --git a/work/src_sla/64_sla_debug.rtfrag b/work/src_sla/64_sla_debug.rtfrag
+index 2a650a4..2d4b6a0 100644
+--- a/work/src_sla/64_sla_debug.rtfrag
++++ b/work/src_sla/64_sla_debug.rtfrag
+@@ -234,6 +234,21 @@
+                     let close = self.str_piece("]");
+                     self.str_concat(acc, close)
+                 }
++                TY_F64 if !nested => {
++                    // top-level {:?} float = {} (oracle);
++                    // nested f64 fields stay rc2 (oracle
++                    // rejects f64 aggregate fields)
++                    self.need_f64 = true; self.need_dbg = true;
++                    let v = self.load_word(base, off, TY_F64);
++                    let r = self.fresh();
++                    self.emit(&format!(
++                        "{} = call @sla_f64_str({})", r, v.reg));
++                    self.release_val(&v);
++                    let l = self.fresh();
++                    self.emit(&format!(
++                        "{} = call @sla_str_len(&{})", l, r));
++                    let mut o = val(r, TY_STR); o.reg2 = l; o
++                }
+                 TY_F32 | TY_F64 => {
+                     self.fail(nd, String::from(
+                         "debug formatting of float values \
+diff --git a/work/src_sla/66_sla_dbg_sa.rtfrag b/work/src_sla/66_sla_dbg_sa.rtfrag
+index d08cedd..f36ac05 100644
+--- a/work/src_sla/66_sla_dbg_sa.rtfrag
++++ b/work/src_sla/66_sla_dbg_sa.rtfrag
+@@ -147,4 +147,37 @@ L_FIN:
+ 
+ ";
+     pub const NOOP_SA: &str = "@sla_noop() -> void:\nL_ENTRY:\n    return\n\n";
++    // round16: f64 fmt via backend shortest runtime (same
++    // core the oracle uses, incl. its large/inf/nan quirks)
++    pub const F64_SA: &str = "\
++@sla_print_f64(v: f64) -> void:
++L_ENTRY:
++    buf = stack_alloc 64
++    lenp = stack_alloc 8
++    store lenp+0, 0 as i64
++    call @sa_fmt_f64_shortest_into(v, &buf, 64, &lenp)
++    !v
++    len = load lenp+0 as i64
++    call @sa_print_bytes(&buf, len)
++    !len
++    !lenp
++    !buf
++    return
++
++@sla_f64_str(v: f64) -> ptr:
++L_ENTRY:
++    buf = alloc 64
++    lenp = stack_alloc 8
++    store lenp+0, 0 as i64
++    call @sa_fmt_f64_shortest_into(v, &buf, 64, &lenp)
++    !v
++    len = load lenp+0 as i64
++    p = ptr_add buf, len
++    store p+0, 0 as u8
++    !p
++    !len
++    !lenp
++    return buf
++
++";
+ }
