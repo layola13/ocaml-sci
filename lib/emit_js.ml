@@ -28901,7 +28901,12 @@ function __my_result_value(h, row, col, outPtr, outLen, outNull) {
    merged-stderr shape (Parse/Runtime error near line N). */
 const __sqlite_handles = new Map();
 let __sqlite_next = 1;
-const __sqlite_worker_src = [
+/* js238: [_HELPER] suffix puts the worker source in the
+   pure-helper prune shape, so programs that never reach
+   the sqlite externs do not carry its ~8 KB (non-function
+   chunks are otherwise kept verbatim); referenced, it is
+   kept exactly as before. */
+const __sqlite_worker_HELPER = [
   "const fs = require('node:fs');",
   "let DatabaseSync = null;",
   "try { DatabaseSync = require('node:sqlite').DatabaseSync; }",
@@ -29011,9 +29016,7 @@ const __sqlite_worker_src = [
   "      else if (name === 'quit') { quit = true; break; }",
   "      else {",
   "        status = 3;",
-  "        parts.push(Buffer.from('Error: unsupported dot-command: .'"
-  ,
-  "          + (name || item.dot.slice(1)) + '\\n'));",
+  "        parts.push(Buffer.from('Error: unsupported dot-command: .' + (name || item.dot.slice(1)) + '\\n'));",
   "        break;",
   "      }",
   "      continue;",
@@ -29140,7 +29143,7 @@ function __sqlite_spawn(h) {
   h.resp = h.dir + "/resp";
   h.req = h.dir + "/req";
   h.child = cp.spawn(process.execPath,
-    ["-e", __sqlite_worker_src, h.req],
+    ["-e", __sqlite_worker_HELPER, h.req],
     { stdio: ["pipe", "ignore", "ignore"] });
   h.child.unref();
   if (h.child.stdin) h.child.stdin.unref();
