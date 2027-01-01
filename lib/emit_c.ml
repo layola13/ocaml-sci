@@ -17125,6 +17125,50 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_fs_open_read" ], false)
       | "sa_std_fs_open_write" when n >= 4 ->
           Some ([ "sa_cx_fs_open_write" ], false)
+      (* segment207 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_fs_read_dir_entries/
+         sa_std_fs_read_dir_json/
+         sa_std_fs_read_file/
+         sa_std_fs_read_file_base64/
+         sa_std_fs_read_link/
+         sa_std_fs_read_to_string/
+         sa_std_fs_remove/
+         sa_std_fs_try_exists/
+         sa_std_http2_constants_json/
+         sa_std_http2_get_default_settings_json
+         (10 names, residual order after
+         sa_std_fs_open_write), the
+         segment164-206 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_fs_read_dir_entries" when n >= 4 ->
+          Some ([ "sa_cx_fs_std_read_dir" ], false)
+      | "sa_std_fs_read_dir_json" when n >= 4 ->
+          Some ([ "sa_cx_fs_std_read_dir" ], false)
+      | "sa_std_fs_read_file" when n >= 4 ->
+          Some ([ "sa_cx_fs_std_read_whole" ], false)
+      | "sa_std_fs_read_file_base64" when n >= 4 ->
+          Some
+            ([ "sa_cx_fs_std_read_whole" ], false)
+      | "sa_std_fs_read_link" when n >= 3 ->
+          Some ([ "sa_cx_fs_read_link" ], false)
+      | "sa_std_fs_read_to_string" when n >= 4 ->
+          Some
+            ([ "sa_cx_fs_std_read_whole" ], false)
+      | "sa_std_fs_remove" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false)
+      | "sa_std_fs_try_exists" when n >= 3 ->
+          Some ([ "sa_cx_fs_exists" ], false)
+      | "sa_std_http2_constants_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
+      | "sa_std_http2_get_default_settings_json"
+        when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
       | _ -> None
     in
     match arm with
