@@ -7,8 +7,6 @@
 // interface/bodies --crate-name rattle_sla with the 7 precompiled
 // std .rti/.rtc, --unproved, no proofs, no rustc.
 // Known missing modules referenced by siblings (BEAR question):
-// crate::compiler_version + crate::duck_db (sla_def_cache; the
-// real tree's only 2 interface/bodies errors, 2027-01-01 batch 2),
 // crate::interp (sla_frontend run_main; bodies-only, behind the
 // def_cache wall in the real tree), and the SA-side
 // util/sab/flattener/referee behind compile.rt.  assemble.sh diag
@@ -19,6 +17,14 @@
 pub mod sa_types;
 pub mod syntax;
 pub mod compile;
+pub mod compiler_version;
+pub mod duck_db;
+// duck_db's 4 parts, declared at crate root (flat src/ layout,
+// sla_lower precedent); duck_db.rt is the re-export shim.
+pub mod duck_db_part1;
+pub mod duck_db_part2;
+pub mod duck_db_part3;
+pub mod duck_db_part4;
 
 pub mod sla_ast;
 pub mod sla_async;

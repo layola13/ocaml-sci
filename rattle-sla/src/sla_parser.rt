@@ -109,7 +109,7 @@ use self::Binder::*;
 use self::ExtPat::*;
 
 // Payload kind of an enum variant (OCaml [`Unit|`Struct|`Tuple]).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Drop)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Drop)]
 pub enum PayloadKind { Unit, Struct, Tuple, Unknown }
 
 // OCaml stdlib `Exit` exception, raised/caught in const prescan.
@@ -8961,7 +8961,7 @@ pub fn synthesize_derive_enum_impl(st: &mut State, ed: EnumDecl, names: Vec<Stri
     derive_marker_impl(ed.espan, ed.etparams.clone(), ed.ename.clone(), default_tail,
       names.clone())
   } } else {
-    match sla_derive::synthesize_enum(derive_ctx, true, None, None, None, ed.clone(), names.clone()).as_slice() {
+    match sla_derive::synthesize_enum(derive_ctx, true, ed.ename.clone(), ed.ename.clone(), Enum_ty(ed.ename.clone()), ed.clone(), names.clone()).as_slice() {
      [] => { Vec::new() },
      ms => { vec![Impl(sla_ast::ImplDecl { itype: ed.ename.clone(), itype_args: Vec::new(), imethods: ms.to_vec(), ispan: ed.espan })] },
 } }

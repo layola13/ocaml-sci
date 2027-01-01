@@ -10021,6 +10021,15 @@ pub fn surface_encode(surface: &StoredSurface) -> String {
                     sla_parser::PayloadKind::Unit => {
                         "u\n".to_string()
                     },
+                    // TODO-RS: Unknown cannot occur in a stored
+                    // surface (scan/decode yield Struct/Tuple/Unit
+                    // only; OCaml kind type has exactly those 3).
+                    // Emit a tag surface_decode rejects, so the
+                    // manifest loads as None (whole re-mint) rather
+                    // than silently re-tagging the variant kind.
+                    sla_parser::PayloadKind::Unknown => {
+                        "?\n".to_string()
+                    },
                 }))
             }, variants)
         },

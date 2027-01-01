@@ -1146,15 +1146,15 @@ pub fn derive_ctx(ctx: &mut Ctx) -> sla_derive::Ctx {
             _ => None,
         }),
         opt_ty: Box::new(|t| Enum_ty(opt_enum_name(&t))),
-        res_ty: Box::new(|t| Box::new(move |e| Enum_ty(res_enum_name(&t, &e)))),
-        some_pat: Box::new(|t| { let n = opt_enum_name(&t); Box::new(move |b| PEnum(n.clone(), "Some".to_string(), vec![b])) }),
+        res_ty: Box::new(|t, e| Enum_ty(res_enum_name(&t, &e))),
+        some_pat: Box::new(|t, b| PEnum(opt_enum_name(&t), "Some".to_string(), vec![b])),
         none_pat: Box::new(|t| PEnum(opt_enum_name(&t), "None".to_string(), vec![])),
-        ok_pat: Box::new(|t| Box::new(move |e| { let n = res_enum_name(&t, &e); Box::new(move |b| PEnum(n.clone(), "Ok".to_string(), vec![b])) })),
-        err_pat: Box::new(|t| Box::new(move |e| { let n = res_enum_name(&t, &e); Box::new(move |b| PEnum(n.clone(), "Err".to_string(), vec![b])) })),
-        some_ctor: Box::new(|t| { let n = opt_enum_name(&t); Box::new(move |e| Enum_lit(n.clone(), "Some".to_string(), vec![("0".to_string(), e)])) }),
+        ok_pat: Box::new(|t, e, b| PEnum(res_enum_name(&t, &e), "Ok".to_string(), vec![b])),
+        err_pat: Box::new(|t, e, b| PEnum(res_enum_name(&t, &e), "Err".to_string(), vec![b])),
+        some_ctor: Box::new(|t, e| Enum_lit(opt_enum_name(&t), "Some".to_string(), vec![("0".to_string(), e)])),
         none_ctor: Box::new(|t| Enum_lit(opt_enum_name(&t), "None".to_string(), vec![])),
-        ok_ctor: Box::new(|t| Box::new(move |e| { let n = res_enum_name(&t, &e); Box::new(move |v| Enum_lit(n.clone(), "Ok".to_string(), vec![("0".to_string(), v)])) })),
-        err_ctor: Box::new(|t| Box::new(move |e| { let n = res_enum_name(&t, &e); Box::new(move |v| Enum_lit(n.clone(), "Err".to_string(), vec![("0".to_string(), v)])) })),
+        ok_ctor: Box::new(|t, e, v| Enum_lit(res_enum_name(&t, &e), "Ok".to_string(), vec![("0".to_string(), v)])),
+        err_ctor: Box::new(|t, e, v| Enum_lit(res_enum_name(&t, &e), "Err".to_string(), vec![("0".to_string(), v)])),
     }
 }
 
@@ -1172,7 +1172,7 @@ pub fn derive_instantiation(ctx: &mut Ctx, span: Span, name: String, mangled: St
             }, derives);
             if concrete {
                 list_iter(|derive| list_iter(|(fname, fty)| {
-                    if !sla_derive::supported(derive_ctx(ctx), derive.clone(), fty.clone()) {
+                    if !{ let __dctx = derive_ctx(ctx); sla_derive::supported(&__dctx, derive.as_str(), fty.clone()) } {
                         err(span, format!("@derive({}) on generic struct '{}': field '{}' of instantiation '{}' has a type outside the sla unit 21 S4d derive subset {}", derive.clone(), name.clone(), fname.clone(), mangled.clone(), sla_derive::subset_note))
                     }
                 }, fields.clone()), names.clone())
@@ -1208,7 +1208,7 @@ pub fn derive_enum_instantiation(ctx: &mut Ctx, span: Span, name: String, mangle
             }, derives);
             if concrete {
                 list_iter(|derive| list_iter(|v: EnumVariant| list_iter(|(fname, fty)| {
-                    if !sla_derive::supported(derive_ctx(ctx), derive.clone(), fty.clone()) {
+                    if !{ let __dctx = derive_ctx(ctx); sla_derive::supported(&__dctx, derive.as_str(), fty.clone()) } {
                         err(span, format!("@derive({}) on generic enum '{}': field '{}' of variant '{}' of instantiation '{}' has a type outside the sla unit 21 S4d derive subset {}", derive.clone(), name.clone(), fname.clone(), v.vname.clone(), mangled.clone(), sla_derive::subset_note))
                     }
                 }, v.vfields), variants.clone()), names.clone())

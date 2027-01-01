@@ -13946,7 +13946,7 @@ pub fn transform_program(prog: Program) -> Program {
                                 } else {
                                     {
                                         let runtime = if ctx.go_chan_used {
-                                            (sla_parser::parse_source(go_chan_runtime_src().to_string())).decls
+                                            (sla_parser::parse_source(None, None, None, go_chan_runtime_src().to_string())).decls
                                         } else {
                                             Vec::new()
                                         };
@@ -14084,7 +14084,7 @@ pub fn transform_program(prog: Program) -> Program {
                                                 )
                                             ]
                                         );
-                                        list_append(externs, (sla_parser::parse_source(io_runtime_src().to_string())).decls)
+                                        list_append(externs, (sla_parser::parse_source(None, None, None, io_runtime_src().to_string())).decls)
                                     }
                                 };
                                 Program {

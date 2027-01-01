@@ -1,0 +1,15 @@
+// duck_db: bounded table engine, transcribed from
+// lib/duck_db.ml (11632 OCaml lines) into 4 parts by top-level
+// declaration order.  Public surface (sla_def_cache.rt +
+// assemble.sh diag placeholder): Db, Value::Text, load,
+// open_db, table_names, create_table, create_index,
+// select_all, lookup_many_by, delete_where,
+// upsert_changed_rows, insert, save (owned parameters).
+// Wiring: parts are crate-root modules (duck_db_part1..4,
+// declared by the crate root); each part glob-imports its
+// siblings, mirroring the single OCaml module.  This file is
+// the re-export shim for `crate::duck_db::*`.
+pub use crate::duck_db_part1::*;
+pub use crate::duck_db_part2::*;
+pub use crate::duck_db_part3::*;
+pub use crate::duck_db_part4::*;
