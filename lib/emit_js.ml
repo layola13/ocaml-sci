@@ -5714,7 +5714,15 @@ function __fs_err(e) {
     default: return 6;
   }
 }
-function __fs_path(ptr, len) { return __decoder.decode(__bytes(ptr, len)); }
+function __fs_path(ptr, len) {
+  /* js235: raw path bytes like the interpreter's
+     bytes_of_ptr; TextDecoder turned invalid UTF-8 path
+     bytes into U+FFFD, opening/creating the wrong file.
+     Node fs accepts Buffer paths.  The touch/mkfifo
+     child-process branches decode explicitly and stay
+     lossy for non-UTF-8 paths, as disclosed there. */
+  return Buffer.from(__bytes(ptr, len));
+}
 function __fs_slot_ok(ptr, n) {
   return $t(ptr) !== 0 && __io_dest_ok(ptr, n);
 }
@@ -6377,7 +6385,7 @@ function __fs_set_times_ms(ptr, len, accessedMs, modifiedMs) {
     { __last_errno = 22; return 1; }
   const cp = __node_cp();
   if (!cp) { __last_errno = 38; return 6; }
-  const path = __fs_path(ptr, len);
+  const path = __decoder.decode(__bytes(ptr, len));
   const sides = [["-a", accessedMs], ["-m", modifiedMs]];
   for (const side of sides) {
     try {
@@ -6466,7 +6474,8 @@ function __fs_mkfifo(ptr, len, mode) {
   const eff = ($t(mode) & 0o7777) & ~umask;
   try {
     cp.execFileSync("mkfifo",
-      ["-m", (eff & 0o777).toString(8), "--", __fs_path(ptr, len)],
+      ["-m", (eff & 0o777).toString(8), "--",
+       __decoder.decode(__bytes(ptr, len))],
       { stdio: "ignore" });
   } catch (e) {
     try { fs.lstatSync(p); __last_errno = 17; return 6; } catch (_) {}
