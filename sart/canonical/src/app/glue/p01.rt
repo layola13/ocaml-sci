@@ -1,4 +1,4 @@
-// sart round17 line5 regen: app::glue piece 1/46
+// sart round21 line3: app piece 1/6 (item-level move from app::glue)
 use super::*;
 use std::collections::HashMap;
 use sa_base::{capability, release_prov,
@@ -23,31 +23,14 @@ use crate::{emit_wasm, sla_front};
 pub static BATCH_PARALLEL: std::sync::Mutex<bool> =
     std::sync::Mutex::new(false);
 
-// sart round11 (2027-01-01) thread6/8: sa_regalloc conversion,
-// part A of 4. Source (read-only): sart-wt/lib/sa_regalloc.ml
-// (2466 lines) lines 1-868: env gates/globals, registers, line
-// parse/render, slot/opinfo memos, reg_rw effects, CFG helpers,
-// register liveness, zero_pass, make_cand, fwd_pass, dse_pass.
-// --strip density tier: post-emission pass over one function's
-// Intel-syntax text (slot forwarding, dead slot stores, register
-// copy propagation, promotion, frame/peep passes in parts B-D).
-// Type mapping: OCaml int -> i64, string array -> Vec<String>,
-// line array -> Vec<Line>, Hashtbl -> HashMap, ref globals ->
-// Mutex statics. Line carries a uid so optimize's physical-
-// equality change check (==) is reproduced exactly: clones keep
-// the uid, mk/parse mint a fresh one, promote's in-place rewrite
-// keeps it. Per-line info cache is dropped: info_of recomputes
-// from the global opinfo memo, and a promoted operand (plain
-// register name) recomputes to exactly the prebuilt reg_opinfo
-// entry the OCaml patches in (source 1379-1382 comment).
-// Default immutable; let mut only where OCaml has ref/mutable.
-
 pub fn env_is(name: &str, val: &str) -> bool {
     match std::env::var(name) { Ok(v) => v == val, Err(_) => false }
 }
+
 pub fn env_set(name: &str) -> bool {
     match std::env::var(name) { Ok(v) => v != "" && v != "0", Err(_) => false }
 }
+
 pub fn now_s() -> f64 {
     match std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH) {
@@ -55,8 +38,9 @@ pub fn now_s() -> f64 {
         Err(_) => 0.0,
     }
 }
+
 pub fn heap_bytes() -> i64 {
-    match std::env::var(sa_base::__INTERN_2246) {
+    match std::env::var(sa_base::__INTERN_2270) {
         Ok(v) if v != "" => {
             match parse_ocaml_int(&v) {
                 Some(mb) if mb >= 4 && mb <= 8192 => mb * 1048576,
@@ -67,11 +51,13 @@ pub fn heap_bytes() -> i64 {
         _ => 268435456,
     }
 }
+
 pub fn str_contains(v: &Vec<String>, s: &str) -> bool {
     let mut i: usize = 0;
     while i < v.len() { if v[i] == s { return true; } i += 1; }
     false
 }
+
 pub fn cannot_open_exit(path: &str, e: &std::io::Error) -> ! {
     // OCaml Sys_error msg form: "<path>: <strerror>" (probed).
     match std::fs::metadata(path) {
@@ -84,16 +70,19 @@ pub fn cannot_open_exit(path: &str, e: &std::io::Error) -> ! {
     }
     std::process::exit(1)
 }
+
 pub fn err2(msg: String) -> ! {
     eprintln!("error: {}", msg);
     std::process::exit(2)
 }
+
 pub fn emit_error_exit(msg: String) -> ! {
     if !*sa_base::trap::BATCH_MODE.lock() {
         eprintln!("error: build-asm: {}", msg);
     }
     std::process::exit(1)
 }
+
 pub fn parse_ocaml_int(v: &str) -> Option<i64> {
     let b = v.as_bytes();
     if b.is_empty() { return None; }
@@ -213,7 +202,6 @@ pub fn pure_callees(m: &syntax::Module) -> HashMap<String, bool> {
     pure
 }
 
-
 // mode: 0=Whole 1=Object 2=Runtime; link dynamic bool.
 pub fn shipping_opts(m: &syntax::Module, dynamic: bool, object_mode: bool,
                  crate_ns: &Option<String>) -> emit_function::EmitOpts {
@@ -230,30 +218,30 @@ pub fn shipping_opts(m: &syntax::Module, dynamic: bool, object_mode: bool,
     o.bool_tag = !env_is("SA_BOOL_TAG", "0");
     o.alloc_st_mode = if env_set("SA_NO_ALLOC_ST_INLINE") {
         emit_function::AllocStMode::Off
-    } else if env_is(sa_base::__INTERN_456, "all")
-        || env_is(sa_base::__INTERN_456, "1") {
+    } else if env_is(sa_base::__INTERN_457, "all")
+        || env_is(sa_base::__INTERN_457, "1") {
         emit_function::AllocStMode::All
-    } else if env_is(sa_base::__INTERN_456, "loop") {
+    } else if env_is(sa_base::__INTERN_457, "loop") {
         emit_function::AllocStMode::Loop
-    } else if env_is(sa_base::__INTERN_456, sa_base::__INTERN_2064)
-        || env_is(sa_base::__INTERN_456, "0") {
+    } else if env_is(sa_base::__INTERN_457, sa_base::__INTERN_2084)
+        || env_is(sa_base::__INTERN_457, "0") {
         emit_function::AllocStMode::Off
     } else { emit_function::AllocStMode::Hot };
     emit_function::set_alloc_st_census_on(env_set("SA_ALLOC_ST_CENSUS"));
     emit_function::alloc_st_census_reset();
-    o.alloc_die_on = env_is(sa_base::__INTERN_2159, "1");
-    o.zero_elide_on = !env_is(sa_base::__INTERN_1233, "0")
-        && (env_is(sa_base::__INTERN_392, "1") || env_is(sa_base::__INTERN_1233, "1"));
+    o.alloc_die_on = env_is(sa_base::__INTERN_2181, "1");
+    o.zero_elide_on = !env_is(sa_base::__INTERN_1240, "0")
+        && (env_is(sa_base::__INTERN_393, "1") || env_is(sa_base::__INTERN_1240, "1"));
     o.constprop = constprop_asm::enabled();
-    o.mem2reg_on = !env_is(sa_base::__INTERN_1853, "0");
+    o.mem2reg_on = !env_is(sa_base::__INTERN_1865, "0");
     o.index_fusion_on = !env_is("SA_INDEX_FUSION", "0");
     o.heap_bytes = if object_mode { 268435456 } else { heap_bytes() };
-    o.imm32_mov_on = env_is(sa_base::__INTERN_1688, "1");
-    o.memcpy_call_on = env_is(sa_base::__INTERN_2096, "1");
-    o.slot_share = env_is(sa_base::__INTERN_2128, "1");
+    o.imm32_mov_on = env_is(sa_base::__INTERN_1697, "1");
+    o.memcpy_call_on = env_is(sa_base::__INTERN_2118, "1");
+    o.slot_share = env_is(sa_base::__INTERN_2149, "1");
     o.cs_preserve_all = sa_regalloc::cs_preserve_all()
-        && (env_is(sa_base::__INTERN_392, "1")
-            || env_is(sa_base::__INTERN_2095, "1"));
+        && (env_is(sa_base::__INTERN_393, "1")
+            || env_is(sa_base::__INTERN_2117, "1"));
     o.pure_callees = if object_mode || dynamic || true {
         pure_callees(m) } else { HashMap::new() };
     o
@@ -296,7 +284,7 @@ pub fn tail_asm(dynamic: bool, tui_needed: bool) -> String {
             continue;
         }
         if line == "    .section .note.GNU-stack,\"\",@progbits" {
-            out.push_str(sa_base::__INTERN_1637);
+            out.push_str(sa_base::__INTERN_1645);
             out.push_str("    .globl __dso_handle\n");
             out.push_str("    .hidden __dso_handle\n");
             out.push_str("__dso_handle: .quad __dso_handle\n");

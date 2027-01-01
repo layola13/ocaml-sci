@@ -17,7 +17,7 @@ impl Interp {
         -> Option<Result<TValue, Flow>> {
         let r = (|| -> Result<TValue, Flow> {
             match name {
-                sa_base::__INTERN_2200 => {
+                sa_base::__INTERN_2223 => {
                     let cap = self.nhc_ai(name, args, 0)?;
                     let reactors =
                         self.nhc_ai(name, args, 1)?;
@@ -46,7 +46,7 @@ impl Interp {
                     });
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_2123 => {
+                sa_base::__INTERN_2143 => {
                     let (init, listened) = {
                         let g = R10.lock();
                         match g.netx.get(&self.nhc_id) {
@@ -130,10 +130,10 @@ impl Interp {
                         None => Ok(TValue::VInt(2)),
                     }
                 }
-                sa_base::__INTERN_1893 => {
+                sa_base::__INTERN_1912 => {
                     self.r10_netx_recv(name, args)
                 }
-                sa_base::__INTERN_1161 | sa_base::__INTERN_1962 => {
+                sa_base::__INTERN_1167 | sa_base::__INTERN_1980 => {
                     let reactor =
                         self.nhc_ai(name, args, 0)?;
                     let (init, reactors) = {
@@ -151,7 +151,7 @@ impl Interp {
                         return Ok(TValue::VInt(2));
                     }
                     let (slots, msg_idx, mlen) = if name
-                        == sa_base::__INTERN_1161
+                        == sa_base::__INTERN_1167
                     {
                         (vec![self.nhc_ai(name, args, 1)?],
                          2usize,
@@ -246,7 +246,7 @@ impl Interp {
                     }
                     Ok(TValue::VInt(if bad { 2 } else { 0 }))
                 }
-                sa_base::__INTERN_1943 => {
+                sa_base::__INTERN_1960 => {
                     let slot = self.nhc_ai(name, args, 0)?;
                     let mut g = R10.lock();
                     match g.netx.get_mut(&self.nhc_id) {
@@ -259,7 +259,7 @@ impl Interp {
                         _ => Ok(TValue::VInt(2)),
                     }
                 }
-                sa_base::__INTERN_2019 => {
+                sa_base::__INTERN_2038 => {
                     let mut g = R10.lock();
                     match g.netx.get_mut(&self.nhc_id) {
                         Some(nx) if nx.initialized => {

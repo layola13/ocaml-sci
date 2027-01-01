@@ -220,7 +220,7 @@ impl Interp {
             match name {
                 sa_base::__INTERN_246
                 | sa_base::__INTERN_300
-                | sa_base::__INTERN_444 => {
+                | sa_base::__INTERN_445 => {
                     let (proxy, out_idx): (Option<String>,
                                            usize) =
                         if name
@@ -298,28 +298,28 @@ impl Interp {
                 | sa_base::__INTERN_96 => {
                     self.r10_ws_connect_arm(name, args)
                 }
-                sa_base::__INTERN_1029
-                | sa_base::__INTERN_377 => {
+                sa_base::__INTERN_1033
+                | sa_base::__INTERN_378 => {
                     self.r10_ws_write_arm(name, args)
                 }
-                sa_base::__INTERN_1106
-                | sa_base::__INTERN_436 => {
+                sa_base::__INTERN_1110
+                | sa_base::__INTERN_437 => {
                     self.r10_ws_read_arm(name, args)
                 }
-                sa_base::__INTERN_435 => {
+                sa_base::__INTERN_436 => {
                     self.r10_ws_poll_arm(name, args)
                 }
-                sa_base::__INTERN_376 => {
+                sa_base::__INTERN_377 => {
                     self.r10_ws_close_arm(name, args)
                 }
-                sa_base::__INTERN_1105
-                | sa_base::__INTERN_434 => {
+                sa_base::__INTERN_1109
+                | sa_base::__INTERN_435 => {
                     let h = self.nhc_ai(name, args, 0)?;
                     let ws = R10.lock().ws
                         .remove(&(self.nhc_id, h));
                     match ws {
                         None => Ok(TValue::VInt(
-                            if name.ends_with(sa_base::__INTERN_457) {
+                            if name.ends_with(sa_base::__INTERN_458) {
                                 5
                             } else {
                                 2
@@ -566,7 +566,7 @@ impl Interp {
     pub fn r10_ws_write_arm(&mut self, name: &str,
                         args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         if v2 {
             if self.nhc_null(name, args, 4)? {
                 return Ok(TValue::VInt(5));
@@ -630,7 +630,7 @@ impl Interp {
     pub fn r10_ws_read_arm(&mut self, name: &str,
                        args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         let h = self.nhc_ai(name, args, 0)?;
         let exists = R10.lock().ws
             .contains_key(&(self.nhc_id, h));

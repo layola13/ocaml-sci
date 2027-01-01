@@ -31,7 +31,7 @@ import re
 import sys
 
 B = pathlib.Path(__file__).parent
-WORK = B / "work"
+WORK = B.parent / "work"  # r19: assembled work
 SRC = B / "layout" / "src"
 LIMIT = 920          # chunk body lines; header adds a few
 sys.path.insert(0, str(WORK))
@@ -45,7 +45,6 @@ TOK = re.compile(r"""
   | '(?:\\.|[^'\\])'              # char literal
   | [{}]
 """, re.X | re.S)
-
 
 def line_depths(text):
     """(lines, depth at end of each line, masked lines with
@@ -67,7 +66,6 @@ def line_depths(text):
         end_depth.append(depth)
     assert depth == 0, depth
     return lines, end_depth, mlines
-
 
 def split_items(lines, end_depth, base, mlines=None,
                 arm_mode=False):
@@ -218,7 +216,10 @@ def split_impl(item, base):
     header, footer = lines[:hdr_end + 1], lines[foot:foot + 1]
     body = lines[hdr_end + 1:foot]
     body_ed = ed[hdr_end + 1:foot]
-    methods = [pubify(m) for m in
+    # r22: trait impl methods must not gain pub (FxHasher)
+    _trait = any(re.match(r"\s*impl\b.*\bfor\b", l)
+                 for l in header)
+    methods = [(m if _trait else pubify(m)) for m in
                split_items(body, body_ed, 1, _ml[hdr_end + 1:foot])]
     out, cur = [], []
     budget = LIMIT - len(header) - len(footer)
@@ -514,9 +515,9 @@ def split_big_str_fn(item):
     assert m, item[head_i]
     indent, name = m.group(1), m.group(3)
     open_i = head_i + 1
-    om = re.search(r"String::from\(r(#*)\"", item[open_i])
+    om = re.search(r"(String::from|[\w:]*expand_t)\(r(#*)\"", item[open_i])
     assert om, item[open_i]
-    hashes = om.group(1)
+    callee, hashes = om.group(1), om.group(2)  # r23 dedent
     cands = [i for i in range(len(item))
              if item[i].rstrip().endswith('"' + hashes + ")")]
     assert cands, name
@@ -547,9 +548,11 @@ def split_big_str_fn(item):
     fmt = "\\n".join(["{}"] * len(pieces))
     args = ", ".join(f"{upper}_{k}"
                      for k in range(1, len(pieces) + 1))
+    join = f"format!(\"{fmt}\", {args})"
+    if callee != "String::from": join = f"{callee}(&{join})"
     out.append(item[:head_i] + [
         f"{indent}pub fn {name}() -> String {{\n",
-        f"{indent}    format!(\"{fmt}\", {args})\n",
+        f"{indent}    {join}\n",
         f"{indent}}}\n"])
     print(f"big str fn split: {name} -> {len(pieces)} pieces")
     return out
@@ -622,7 +625,7 @@ def split_big_consts(items):
                 if f"const {name}_" in l or \
                         l.strip().startswith("//"):
                     continue
-                if not re.match(r"^\s*e\([^,]+,\s*" + name +
+                if not re.match(r"^\s*e(_t)?\([^,]+,\s*" + name +
                                 r"\);", l):
                     modes[name] = "lazy"
     # lazy definitions appended after pieces
@@ -644,14 +647,11 @@ def split_big_consts(items):
             done = False
             for name, (k, _ind) in splits.items():
                 if modes[name] == "e":
-                    mm = re.match(r"^(\s*)e\(([^,]+),\s*" + name +
-                                  r"\);(.*)$", l.rstrip("\n"))
+                    mm = re.match(r"^(\s*)(e_t|e)\(([^,]+),\s*" + name + r"\);(.*)$", l.rstrip("\n"))
                     if mm:
                         for j in range(1, k + 1):
-                            tail = mm.group(3) if j == k else ""
-                            new.append(
-                                f"{mm.group(1)}e({mm.group(2)}, "
-                                f"{name}_{j});{tail}\n")
+                            tail = mm.group(4) if j == k else ""
+                            new.append(f"{mm.group(1)}{mm.group(2)}({mm.group(3)}, {name}_{j});{tail}\n")
                         done = True
                         break
                 else:

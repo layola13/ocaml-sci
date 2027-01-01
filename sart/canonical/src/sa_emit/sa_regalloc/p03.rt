@@ -68,12 +68,12 @@ pub fn promote_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
                     uses.insert(s, u + 1);
                     let modelled = kinds[i] == Kind::KOk
                         && (str_mem(&vec![
-                            sa_base::__INTERN_217, sa_base::__INTERN_1861, sa_base::__INTERN_2259, sa_base::__INTERN_2187, sa_base::__INTERN_1508,
-                            sa_base::__INTERN_800, sa_base::__INTERN_1140, sa_base::__INTERN_908, sa_base::__INTERN_1234, sa_base::__INTERN_1931, sa_base::__INTERN_1550,
-                            "adc", "sbb", sa_base::__INTERN_2011, sa_base::__INTERN_2296, sa_base::__INTERN_2298, "inc",
-                            "dec", sa_base::__INTERN_2071, sa_base::__INTERN_2072, sa_base::__INTERN_2202, "rol", "ror"],
+                            sa_base::__INTERN_217, sa_base::__INTERN_1876, sa_base::__INTERN_2284, sa_base::__INTERN_2212, sa_base::__INTERN_1517,
+                            sa_base::__INTERN_804, sa_base::__INTERN_944, sa_base::__INTERN_863, sa_base::__INTERN_1146, sa_base::__INTERN_1879, sa_base::__INTERN_1439,
+                            "adc", "sbb", sa_base::__INTERN_2028, sa_base::__INTERN_2321, sa_base::__INTERN_2323, "inc",
+                            "dec", sa_base::__INTERN_2091, sa_base::__INTERN_2092, sa_base::__INTERN_2225, "rol", "ror"],
                             &op)
-                            || starts(sa_base::__INTERN_2343, &op)
+                            || starts(sa_base::__INTERN_2368, &op)
                             || starts("set", &op))
                         && (if info[k].o_size == 0
                                 || info[k].o_size == -2 {
@@ -95,7 +95,7 @@ pub fn promote_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
                         }
                         other
                     };
-                    let writes = k == 0 && op != sa_base::__INTERN_1508 && op != sa_base::__INTERN_800;
+                    let writes = k == 0 && op != sa_base::__INTERN_1517 && op != sa_base::__INTERN_804;
                     let cls = if k == 0 && op == sa_base::__INTERN_217
                         && a[i].ops.len() == 2
                         && (full64_info(&info[1]) || info[k].o_qword) {
@@ -429,7 +429,7 @@ pub fn flags_dead(labels: &HashMap<String, i64>, a: &Vec<Line>,
             continue;
         }
         let op = a[j].op.as_str();
-        if op == sa_base::__INTERN_1511 {
+        if op == sa_base::__INTERN_1521 {
             if a[j].ops.len() == 1
                 && labels.contains_key(&a[j].ops[0]) {
                 j = labels[&a[j].ops[0]] as usize;
@@ -439,28 +439,28 @@ pub fn flags_dead(labels: &HashMap<String, i64>, a: &Vec<Line>,
             return false;
         }
         if (!op.is_empty() && op.as_bytes()[0] == b'j')
-            || starts("set", op) || starts(sa_base::__INTERN_2343, op)
-            || str_mem(&vec!["adc", "sbb", sa_base::__INTERN_2261, sa_base::__INTERN_2193,
+            || starts("set", op) || starts(sa_base::__INTERN_2368, op)
+            || str_mem(&vec!["adc", "sbb", sa_base::__INTERN_2286, sa_base::__INTERN_2216,
                              "lahf", "syscall", "rcl", "rcr"], op) {
             return false;
         }
-        if op == sa_base::__INTERN_1094 && a[j].ops.len() == 1
-            && (starts(sa_base::__INTERN_1912, &a[j].ops[0])
-                || starts(sa_base::__INTERN_2016, &a[j].ops[0])) {
+        if op == sa_base::__INTERN_1098 && a[j].ops.len() == 1
+            && (starts(sa_base::__INTERN_1931, &a[j].ops[0])
+                || starts(sa_base::__INTERN_2035, &a[j].ops[0])) {
             // clear helper preserves flags: keep scanning
             // (source rescans from i+1, sic)
             j = i + 1;
             steps += 1;
             continue;
         }
-        if op == sa_base::__INTERN_1094 || op == sa_base::__INTERN_1515 || op == "ud2" { return true; }
-        if str_mem(&vec![sa_base::__INTERN_1508, sa_base::__INTERN_800, sa_base::__INTERN_1140, sa_base::__INTERN_908, sa_base::__INTERN_1234, sa_base::__INTERN_1931,
-                         sa_base::__INTERN_1550, sa_base::__INTERN_2296, sa_base::__INTERN_2011], op) {
+        if op == sa_base::__INTERN_1098 || op == sa_base::__INTERN_1524 || op == "ud2" { return true; }
+        if str_mem(&vec![sa_base::__INTERN_1517, sa_base::__INTERN_804, sa_base::__INTERN_944, sa_base::__INTERN_863, sa_base::__INTERN_1146, sa_base::__INTERN_1879,
+                         sa_base::__INTERN_1439, sa_base::__INTERN_2321, sa_base::__INTERN_2028], op) {
             return true;
         }
-        if str_mem(&vec![sa_base::__INTERN_217, sa_base::__INTERN_1861, sa_base::__INTERN_2259, sa_base::__INTERN_2187, sa_base::__INTERN_1406,
-                         sa_base::__INTERN_459, sa_base::__INTERN_1142, sa_base::__INTERN_1062, sa_base::__INTERN_2076, sa_base::__INTERN_1702,
-                         sa_base::__INTERN_1860, sa_base::__INTERN_2364, sa_base::__INTERN_2298, "nop"], op) {
+        if str_mem(&vec![sa_base::__INTERN_217, sa_base::__INTERN_1876, sa_base::__INTERN_2284, sa_base::__INTERN_2212, sa_base::__INTERN_1415,
+                         sa_base::__INTERN_460, sa_base::__INTERN_1149, sa_base::__INTERN_1066, sa_base::__INTERN_2097, sa_base::__INTERN_1713,
+                         sa_base::__INTERN_1875, sa_base::__INTERN_2387, sa_base::__INTERN_2323, "nop"], op) {
             j += 1;
             steps += 1;
             continue;
@@ -489,7 +489,7 @@ pub fn dead_pass(a: &Vec<Line>) -> Vec<Line> {
     i = 0;
     while i < a.len() {
         if a[i].tag == 0 {
-            if !starts(sa_base::__INTERN_2327, &a[i].name)
+            if !starts(sa_base::__INTERN_2352, &a[i].name)
                 || refd.contains_key(&a[i].name) {
                 live = true;
                 out.push(a[i].clone());
@@ -500,7 +500,7 @@ pub fn dead_pass(a: &Vec<Line>) -> Vec<Line> {
             out.push(a[i].clone());
         } else if live {
             out.push(a[i].clone());
-            if a[i].op == sa_base::__INTERN_1511 || a[i].op == sa_base::__INTERN_1515
+            if a[i].op == sa_base::__INTERN_1521 || a[i].op == sa_base::__INTERN_1524
                 || a[i].op == "ud2" {
                 live = false;
             }
@@ -535,15 +535,15 @@ pub struct RematRefs {
     pub rd: Vec<i64>, pub bad: bool,
 }
 pub fn remat_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
-    if env_is(sa_base::__INTERN_2336, "0") { return a.clone(); }
+    if env_is(sa_base::__INTERN_2361, "0") { return a.clone(); }
     let n = a.len();
     let mut fsz: Option<i64> = None;
     {
         let lim = if n - 1 < 12 { n - 1 } else { 12 };
         let mut i: usize = 0;
         while i <= lim && n > 0 {
-            if a[i].tag == 1 && a[i].op == sa_base::__INTERN_908
-                && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1408 {
+            if a[i].tag == 1 && a[i].op == sa_base::__INTERN_863
+                && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1417 {
                 fsz = parse_ocaml_int(&a[i].ops[1]);
                 break;
             }
@@ -588,17 +588,17 @@ pub fn remat_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
                         if op == sa_base::__INTERN_217 && nops == 2 && k == 0
                             && slot_exact(&o) == Some(s)
                             && (is_full64(&a[i].ops[1])
-                                || (starts(sa_base::__INTERN_1622, &o)
+                                || (starts(sa_base::__INTERN_1630, &o)
                                     && parse_ocaml_int(&a[i].ops[1])
                                         .is_some())) {
                             let mut lea_src: Option<i64> = None;
                             if i > 0 && is_full64(&a[i].ops[1])
                                 && a[i - 1].tag == 1
-                                && a[i - 1].op == sa_base::__INTERN_1406
+                                && a[i - 1].op == sa_base::__INTERN_1415
                                 && a[i - 1].ops.len() == 2
                                 && a[i - 1].ops[0] == a[i].ops[1] {
                                 let src = a[i - 1].ops[1].clone();
-                                if starts(sa_base::__INTERN_1503, &src)
+                                if starts(sa_base::__INTERN_1512, &src)
                                     && src.as_bytes()[src.len() - 1]
                                         == b']' {
                                     match slot_in(&src) {
@@ -628,12 +628,12 @@ pub fn remat_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
                             refs.get_mut(&s).unwrap()
                                 .ld.insert(0, i as i64);
                         } else if (k == nops - 1 && nops == 2
-                                   && (op == sa_base::__INTERN_1508 || op == sa_base::__INTERN_800))
+                                   && (op == sa_base::__INTERN_1517 || op == sa_base::__INTERN_804))
                             || (op == sa_base::__INTERN_217 && nops == 2 && k == 1)
-                            || (op == sa_base::__INTERN_459 && nops == 1) {
+                            || (op == sa_base::__INTERN_460 && nops == 1) {
                             refs.get_mut(&s).unwrap()
                                 .rd.insert(0, i as i64);
-                        } else if op == sa_base::__INTERN_1508 && nops == 2 && k == 0 {
+                        } else if op == sa_base::__INTERN_1517 && nops == 2 && k == 0 {
                             refs.get_mut(&s).unwrap()
                                 .rd.insert(0, i as i64);
                         } else {
@@ -783,7 +783,7 @@ pub fn remat_pass(cand: &mut Cand, a: &mut Vec<Line>) -> Vec<Line> {
         } else {
             match rew.get(&(i as i64)) {
                 Some(ar) if a[i].tag == 1 && !a[i].ops.is_empty() => {
-                    out.push(mk(sa_base::__INTERN_1406,
+                    out.push(mk(sa_base::__INTERN_1415,
                         vec![a[i].ops[0].clone(),
                              format!("[rbp-{}]", ar)]));
                 }
@@ -810,35 +810,35 @@ pub fn noframe_pass(a: &Vec<Line>) -> Vec<Line> {
     let mut seen_push = false;
     let mut i: usize = 0;
     while i < n {
-        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_459 && a[i].ops.len() == 1
-            && a[i].ops[0] == sa_base::__INTERN_1064 {
+        if a[i].tag == 1 && a[i].op == sa_base::__INTERN_460 && a[i].ops.len() == 1
+            && a[i].ops[0] == sa_base::__INTERN_1068 {
             if seen_push { ok = false; } else { seen_push = true; }
         } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_217
-            && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1064
-            && a[i].ops[1] == sa_base::__INTERN_1408 {
+            && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1068
+            && a[i].ops[1] == sa_base::__INTERN_1417 {
             if mov_i >= 0 { ok = false; } else { mov_i = i as i64; }
-        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_908
-            && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1408
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_863
+            && a[i].ops.len() == 2 && a[i].ops[0] == sa_base::__INTERN_1417
             && mov_i >= 0 && sub_i < 0
             && (i as i64) == mov_i + 1
             && parse_ocaml_int(&a[i].ops[1]).is_some() {
             sub_i = i as i64;
-        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1062
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1066
             && a[i].ops.is_empty() {
             // ok
         } else if a[i].tag == 1
-            && (a[i].op == sa_base::__INTERN_459 || a[i].op == sa_base::__INTERN_1142)
-            && a[i].ops.len() == 1 && a[i].ops[0] != sa_base::__INTERN_1064
-            && a[i].ops[0] != sa_base::__INTERN_1408 && !a[i].ops[0].contains('[') {
+            && (a[i].op == sa_base::__INTERN_460 || a[i].op == sa_base::__INTERN_1149)
+            && a[i].ops.len() == 1 && a[i].ops[0] != sa_base::__INTERN_1068
+            && a[i].ops[0] != sa_base::__INTERN_1417 && !a[i].ops[0].contains('[') {
             // ok
-        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1142
-            && a[i].ops.len() == 1 && a[i].ops[0] == sa_base::__INTERN_1064 {
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1149
+            && a[i].ops.len() == 1 && a[i].ops[0] == sa_base::__INTERN_1068 {
             ok = false;
         } else if a[i].tag == 1 {
             let op = a[i].op.as_str();
-            let mut bad = op == "enter" || op == sa_base::__INTERN_2261
-                || op == "popf" || op == sa_base::__INTERN_2193 || op == "popfq"
-                || op == sa_base::__INTERN_459 || op == sa_base::__INTERN_1142;
+            let mut bad = op == "enter" || op == sa_base::__INTERN_2286
+                || op == "popf" || op == sa_base::__INTERN_2216 || op == "popfq"
+                || op == sa_base::__INTERN_460 || op == sa_base::__INTERN_1149;
             let mut oi: usize = 0;
             while oi < a[i].ops.len() {
                 if regs_of(&a[i].ops[oi])
@@ -865,9 +865,9 @@ pub fn noframe_pass(a: &Vec<Line>) -> Vec<Line> {
     while i < n {
         if (i as i64) == mov_i || (i as i64) == sub_i {
             // dropped
-        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1062
+        } else if a[i].tag == 1 && a[i].op == sa_base::__INTERN_1066
             && a[i].ops.is_empty() {
-            out.push(mk(sa_base::__INTERN_1142, vec![String::from(sa_base::__INTERN_1064)]));
+            out.push(mk(sa_base::__INTERN_1149, vec![String::from(sa_base::__INTERN_1068)]));
         } else {
             out.push(a[i].clone());
         }

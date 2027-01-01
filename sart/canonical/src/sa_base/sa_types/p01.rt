@@ -19,23 +19,23 @@ use super::*;
         14 => Some(PrimType::V128), _ => None } }
 
     pub fn prim_type_name(t: PrimType) -> &'static str { match t {
-        PrimType::Void => crate::__INTERN_621, PrimType::I1 => "i1", PrimType::I8 => crate::__INTERN_2257,
-        PrimType::I16 => crate::__INTERN_2062, PrimType::I32 => crate::__INTERN_1827, PrimType::I64 => crate::__INTERN_812,
-        PrimType::U8 => crate::__INTERN_2271, PrimType::U16 => crate::__INTERN_2073, PrimType::U32 => crate::__INTERN_1949,
-        PrimType::U64 => crate::__INTERN_2074, PrimType::F32 => crate::__INTERN_1922, PrimType::F64 => crate::__INTERN_1620,
-        PrimType::Ptr => crate::__INTERN_2065, PrimType::Blob_handle => crate::__INTERN_2223,
-        PrimType::V128 => crate::__INTERN_2207 } }
+        PrimType::Void => crate::__INTERN_624, PrimType::I1 => "i1", PrimType::I8 => crate::__INTERN_2282,
+        PrimType::I16 => crate::__INTERN_2081, PrimType::I32 => crate::__INTERN_1839, PrimType::I64 => crate::__INTERN_547,
+        PrimType::U8 => crate::__INTERN_2296, PrimType::U16 => crate::__INTERN_2094, PrimType::U32 => crate::__INTERN_1967,
+        PrimType::U64 => crate::__INTERN_2095, PrimType::F32 => crate::__INTERN_1706, PrimType::F64 => crate::__INTERN_1412,
+        PrimType::Ptr => crate::__INTERN_2085, PrimType::Blob_handle => crate::__INTERN_2247,
+        PrimType::V128 => crate::__INTERN_2232 } }
 
     pub fn parse_prim_type(s: &str) -> Option<PrimType> { match s.trim() {
-        crate::__INTERN_621 => Some(PrimType::Void), "i1" => Some(PrimType::I1),
-        crate::__INTERN_2257 => Some(PrimType::I8), crate::__INTERN_2062 => Some(PrimType::I16),
-        crate::__INTERN_1827 => Some(PrimType::I32), crate::__INTERN_812 => Some(PrimType::I64),
-        crate::__INTERN_2271 => Some(PrimType::U8), crate::__INTERN_2073 => Some(PrimType::U16),
-        crate::__INTERN_1949 => Some(PrimType::U32), crate::__INTERN_2074 => Some(PrimType::U64),
-        crate::__INTERN_1922 => Some(PrimType::F32), crate::__INTERN_1620 => Some(PrimType::F64),
-        crate::__INTERN_2065 => Some(PrimType::Ptr), crate::__INTERN_2223 => Some(PrimType::Blob_handle),
-        crate::__INTERN_2207 => Some(PrimType::V128),
-        "string" => Some(PrimType::Ptr), crate::__INTERN_2168 => Some(PrimType::I1),
+        crate::__INTERN_624 => Some(PrimType::Void), "i1" => Some(PrimType::I1),
+        crate::__INTERN_2282 => Some(PrimType::I8), crate::__INTERN_2081 => Some(PrimType::I16),
+        crate::__INTERN_1839 => Some(PrimType::I32), crate::__INTERN_547 => Some(PrimType::I64),
+        crate::__INTERN_2296 => Some(PrimType::U8), crate::__INTERN_2094 => Some(PrimType::U16),
+        crate::__INTERN_1967 => Some(PrimType::U32), crate::__INTERN_2095 => Some(PrimType::U64),
+        crate::__INTERN_1706 => Some(PrimType::F32), crate::__INTERN_1412 => Some(PrimType::F64),
+        crate::__INTERN_2085 => Some(PrimType::Ptr), crate::__INTERN_2247 => Some(PrimType::Blob_handle),
+        crate::__INTERN_2232 => Some(PrimType::V128),
+        crate::__INTERN_1965 => Some(PrimType::Ptr), crate::__INTERN_2190 => Some(PrimType::I1),
         _ => None } }
 
     pub fn prim_type_bits(t: PrimType) -> i64 { match t {
@@ -150,12 +150,12 @@ use super::*;
         4 => Some(AtomicOrdering::Seq_cst), _ => None } }
     pub fn ordering_name(o: AtomicOrdering) -> &'static str { match o {
         AtomicOrdering::Relaxed => "relaxed", AtomicOrdering::Acquire => "acquire",
-        AtomicOrdering::Release => crate::__INTERN_2118, AtomicOrdering::Acq_rel => "acq_rel",
+        AtomicOrdering::Release => crate::__INTERN_2138, AtomicOrdering::Acq_rel => "acq_rel",
         AtomicOrdering::Seq_cst => "seq_cst" } }
     pub fn parse_ordering(s: &str) -> Option<AtomicOrdering> { match s {
         "relaxed" => Some(AtomicOrdering::Relaxed),
         "acquire" => Some(AtomicOrdering::Acquire),
-        crate::__INTERN_2118 => Some(AtomicOrdering::Release),
+        crate::__INTERN_2138 => Some(AtomicOrdering::Release),
         "acq_rel" => Some(AtomicOrdering::Acq_rel),
         "seq_cst" => Some(AtomicOrdering::Seq_cst), _ => None } }
 
@@ -176,15 +176,15 @@ use super::*;
         8 => Some(AtomicRmwOp::Rmw_umin), 9 => Some(AtomicRmwOp::Rmw_umax),
         _ => None } }
     pub fn rmw_name(o: AtomicRmwOp) -> &'static str { match o {
-        AtomicRmwOp::Rmw_add => crate::__INTERN_1140, AtomicRmwOp::Rmw_sub => crate::__INTERN_908,
-        AtomicRmwOp::Rmw_and => crate::__INTERN_1234, AtomicRmwOp::Rmw_or => crate::__INTERN_1931,
-        AtomicRmwOp::Rmw_xor => crate::__INTERN_1550, AtomicRmwOp::Rmw_xchg => crate::__INTERN_2380,
+        AtomicRmwOp::Rmw_add => crate::__INTERN_944, AtomicRmwOp::Rmw_sub => crate::__INTERN_863,
+        AtomicRmwOp::Rmw_and => crate::__INTERN_1146, AtomicRmwOp::Rmw_or => crate::__INTERN_1879,
+        AtomicRmwOp::Rmw_xor => crate::__INTERN_1439, AtomicRmwOp::Rmw_xchg => crate::__INTERN_2401,
         AtomicRmwOp::Rmw_min => "min", AtomicRmwOp::Rmw_max => "max",
         AtomicRmwOp::Rmw_umin => "umin", AtomicRmwOp::Rmw_umax => "umax" } }
     pub fn parse_rmw_op(s: &str) -> Option<AtomicRmwOp> { match s {
-        crate::__INTERN_1140 => Some(AtomicRmwOp::Rmw_add), crate::__INTERN_908 => Some(AtomicRmwOp::Rmw_sub),
-        crate::__INTERN_1234 => Some(AtomicRmwOp::Rmw_and), crate::__INTERN_1931 => Some(AtomicRmwOp::Rmw_or),
-        crate::__INTERN_1550 => Some(AtomicRmwOp::Rmw_xor), crate::__INTERN_2380 => Some(AtomicRmwOp::Rmw_xchg),
+        crate::__INTERN_944 => Some(AtomicRmwOp::Rmw_add), crate::__INTERN_863 => Some(AtomicRmwOp::Rmw_sub),
+        crate::__INTERN_1146 => Some(AtomicRmwOp::Rmw_and), crate::__INTERN_1879 => Some(AtomicRmwOp::Rmw_or),
+        crate::__INTERN_1439 => Some(AtomicRmwOp::Rmw_xor), crate::__INTERN_2401 => Some(AtomicRmwOp::Rmw_xchg),
         "min" | "smin" => Some(AtomicRmwOp::Rmw_min),
         "max" | "smax" => Some(AtomicRmwOp::Rmw_max),
         "umin" => Some(AtomicRmwOp::Rmw_umin),

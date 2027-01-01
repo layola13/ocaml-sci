@@ -20,7 +20,7 @@ impl Interp {
         -> Result<TValue, Flow> {
         let iid = self.nhc_id;
         match name {
-            sa_base::__INTERN_1200 => {
+            sa_base::__INTERN_1206 => {
                 if self.nhc_null(name, args, 0)?
                     || self.nhc_null(name, args, 1)?
                 {
@@ -47,7 +47,7 @@ impl Interp {
                     Ok(TValue::VInt(0))
                 }
             }
-            sa_base::__INTERN_867 => {
+            sa_base::__INTERN_871 => {
                 {
                     let mut g = R8.lock();
                     g.cookie_err.insert(iid, Vec::new());
@@ -84,7 +84,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1648 => {
+            sa_base::__INTERN_1657 => {
                 {
                     let mut g = R8.lock();
                     g.cookie_err.insert(iid, Vec::new());
@@ -120,7 +120,7 @@ impl Interp {
                     ck_new_cookie(cname, value));
                 Ok(TValue::VInt(h))
             }
-            sa_base::__INTERN_1588 => {
+            sa_base::__INTERN_1597 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut g = R8.lock();
                 if g.cookies.remove(&(iid, h)).is_some() {
@@ -129,9 +129,9 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1146 | sa_base::__INTERN_1065
-            | sa_base::__INTERN_950 | sa_base::__INTERN_1147
-            | sa_base::__INTERN_751 | sa_base::__INTERN_953 => {
+            sa_base::__INTERN_1152 | sa_base::__INTERN_1069
+            | sa_base::__INTERN_954 | sa_base::__INTERN_1153
+            | sa_base::__INTERN_754 | sa_base::__INTERN_957 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let c: Option<R8Cookie> = {
                     let g = R8.lock();
@@ -141,13 +141,13 @@ impl Interp {
                     None => Ok(TValue::VInt(2)),
                     Some(c) => {
                         let v: Option<Vec<u8>> = match name {
-                            sa_base::__INTERN_1146 => Some(c.name.clone()),
-                            sa_base::__INTERN_1065 => {
+                            sa_base::__INTERN_1152 => Some(c.name.clone()),
+                            sa_base::__INTERN_1069 => {
                                 Some(c.value.clone())
                             }
-                            sa_base::__INTERN_950 => c.domain.clone(),
-                            sa_base::__INTERN_1147 => c.path.clone(),
-                            sa_base::__INTERN_751 => {
+                            sa_base::__INTERN_954 => c.domain.clone(),
+                            sa_base::__INTERN_1153 => c.path.clone(),
+                            sa_base::__INTERN_754 => {
                                 Some(ck_serialize(&c, false))
                             }
                             _ => Some(ck_serialize(&c, true)),
@@ -156,7 +156,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_892 | sa_base::__INTERN_1369 => {
+            sa_base::__INTERN_896 | sa_base::__INTERN_1376 => {
                 if self.nhc_null(name, args, 1)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -169,7 +169,7 @@ impl Interp {
                 match c {
                     None => Ok(TValue::VInt(2)),
                     Some(c) => {
-                        let v = if name == sa_base::__INTERN_892 {
+                        let v = if name == sa_base::__INTERN_896 {
                             c.expires
                         } else {
                             c.max_age
@@ -186,7 +186,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1516 => {
+            sa_base::__INTERN_1525 => {
                 if self.nhc_null(name, args, 1)?
                     || self.nhc_null(name, args, 2)?
                     || self.nhc_null(name, args, 3)?
@@ -211,7 +211,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_750 | sa_base::__INTERN_1099 => {
+            sa_base::__INTERN_753 | sa_base::__INTERN_1103 => {
                 if self.nhc_null(name, args, 1)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -224,7 +224,7 @@ impl Interp {
                 match c {
                     None => Ok(TValue::VInt(2)),
                     Some(c) => {
-                        let v = if name == sa_base::__INTERN_750 {
+                        let v = if name == sa_base::__INTERN_753 {
                             c.same_site
                         } else if c.host_only {
                             1
@@ -237,7 +237,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_683 | sa_base::__INTERN_1307 => {
+            sa_base::__INTERN_686 | sa_base::__INTERN_1314 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let exists = {
                     let g = R8.lock();
@@ -254,7 +254,7 @@ impl Interp {
                     Ok(v) => v,
                     Err(_) => return Ok(TValue::VInt(1)),
                 };
-                if name == sa_base::__INTERN_683 {
+                if name == sa_base::__INTERN_686 {
                     match ck_normalize_domain(&raw) {
                         None => Ok(TValue::VInt(1)),
                         Some(d) => {
@@ -282,11 +282,11 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_625 | sa_base::__INTERN_626
-            | sa_base::__INTERN_279 | sa_base::__INTERN_684
-            | sa_base::__INTERN_501
-            | sa_base::__INTERN_911
-            | sa_base::__INTERN_502 => {
+            sa_base::__INTERN_628 | sa_base::__INTERN_629
+            | sa_base::__INTERN_279 | sa_base::__INTERN_687
+            | sa_base::__INTERN_502
+            | sa_base::__INTERN_914
+            | sa_base::__INTERN_503 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let exists = {
                     let g = R8.lock();
@@ -295,7 +295,7 @@ impl Interp {
                 if !exists {
                     return Ok(TValue::VInt(2));
                 }
-                if name == sa_base::__INTERN_502 {
+                if name == sa_base::__INTERN_503 {
                     let mode =
                         self.nhc_ai(name, args, 1)? & 0xFFFFFFFF;
                     if mode > 3 {
@@ -315,20 +315,20 @@ impl Interp {
                 let mut g = R8.lock();
                 if let Some(c) = g.cookies.get_mut(&(iid, h)) {
                     match name {
-                        sa_base::__INTERN_625 => {
+                        sa_base::__INTERN_628 => {
                             c.expires = Some(v)
                         }
-                        sa_base::__INTERN_626 => {
+                        sa_base::__INTERN_629 => {
                             c.max_age = Some(v)
                         }
                         sa_base::__INTERN_279 => {
                             c.expires = None;
                             c.max_age = None;
                         }
-                        sa_base::__INTERN_684 => {
+                        sa_base::__INTERN_687 => {
                             c.secure = v != 0
                         }
-                        sa_base::__INTERN_501 => {
+                        sa_base::__INTERN_502 => {
                             c.http_only = v != 0
                         }
                         _ => c.partitioned = v != 0,
@@ -336,7 +336,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1197 => {
+            sa_base::__INTERN_1203 => {
                 if self.nhc_null(name, args, 2)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -361,7 +361,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_546 | sa_base::__INTERN_1201 => {
+            sa_base::__INTERN_548 | sa_base::__INTERN_1207 => {
                 if self.nhc_null(name, args, 4)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -381,7 +381,7 @@ impl Interp {
                     Ok(v) => v,
                     Err(_) => return Ok(TValue::VInt(1)),
                 };
-                let flag = if name == sa_base::__INTERN_546 {
+                let flag = if name == sa_base::__INTERN_548 {
                     let d: Vec<u8> = if !a.is_empty()
                         && a[0] == b'.'
                     {
@@ -397,7 +397,7 @@ impl Interp {
                                if flag { 1 } else { 0 })?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_815 => {
+            sa_base::__INTERN_818 => {
                 if self.nhc_null(name, args, 2)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -429,7 +429,7 @@ impl Interp {
                     Ok(TValue::VInt(0))
                 }
             }
-            sa_base::__INTERN_951 => {
+            sa_base::__INTERN_955 => {
                 {
                     let mut g = R8.lock();
                     g.cookie_err.insert(iid, Vec::new());
@@ -468,7 +468,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1368 => {
+            sa_base::__INTERN_1375 => {
                 let h = self.next_handle;
                 self.next_handle += 1;
                 let mut g = R8.lock();
@@ -477,7 +477,7 @@ impl Interp {
                 });
                 Ok(TValue::VInt(h))
             }
-            sa_base::__INTERN_1304 => {
+            sa_base::__INTERN_1311 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut g = R8.lock();
                 if g.jars.remove(&(iid, h)).is_some() {
@@ -486,7 +486,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_952 => {
+            sa_base::__INTERN_956 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let exists = {
                     let g = R8.lock();
@@ -506,7 +506,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1199 => {
+            sa_base::__INTERN_1205 => {
                 if self.nhc_null(name, args, 1)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -525,11 +525,11 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1263 => {
+            sa_base::__INTERN_1269 => {
                 let now = self.nhc_ai(name, args, 5)?;
                 self.r8_jar_store_at(name, args, now, 6)
             }
-            sa_base::__INTERN_774 => {
+            sa_base::__INTERN_778 => {
                 // outcome discarded; scratch out slot like original
                 let scratch = self.next_block;
                 self.next_block += 1;
@@ -581,15 +581,15 @@ impl Interp {
                                &TValue::VInt(result))?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1198 => {
+            sa_base::__INTERN_1204 => {
                 let now = self.nhc_ai(name, args, 3)?;
                 self.r8_jar_header_at(name, args, now, 4, 5)
             }
-            sa_base::__INTERN_773 => {
+            sa_base::__INTERN_777 => {
                 let now = r8_now_s();
                 self.r8_jar_header_at(name, args, now, 3, 4)
             }
-            sa_base::__INTERN_1262 => {
+            sa_base::__INTERN_1268 => {
                 if self.nhc_null(name, args, 1)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -609,7 +609,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1449 => {
+            sa_base::__INTERN_1458 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let index = self.nhc_ai(name, args, 1)?;
                 let entry: Option<R8Cookie> = {
@@ -637,7 +637,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1261 => {
+            sa_base::__INTERN_1267 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut g = R8.lock();
                 match g.jars.get_mut(&(iid, h)) {
@@ -648,7 +648,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_816 => {
+            sa_base::__INTERN_819 => {
                 if self.nhc_null(name, args, 2)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -669,7 +669,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1306 => {
+            sa_base::__INTERN_1313 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let jar: Option<R8Jar> = {
                     let g = R8.lock();
@@ -696,7 +696,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(6)),
                 }
             }
-            sa_base::__INTERN_1305 => {
+            sa_base::__INTERN_1312 => {
                 if self.nhc_null(name, args, 3)? {
                     return Ok(TValue::VInt(1));
                 }

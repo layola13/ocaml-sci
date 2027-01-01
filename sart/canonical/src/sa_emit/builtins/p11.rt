@@ -1,802 +1,802 @@
 // sart round17 line5 regen: sa_emit::builtins piece 11/197
 use super::*;
-    pub const T0106_1: &str = r##"    # .Lsa_json_node_new: rdi=kind -> rax node|0
+    pub const T0106_1: &str = r##"	# .Lsa_json_node_new: rdi=kind -> rax node|0
 .Lsa_json_node_new:
-    push r12
-    sub rsp, 8
-    mov r12, rdi
-    mov edi, 64
-    call .Lsa_heap_alloc
-    test rax, rax
-    jz .Ljnn_done
-    mov qword ptr [rax], 0
-    mov qword ptr [rax + 8], 0
-    mov qword ptr [rax + 16], 0
-    mov qword ptr [rax + 24], 0
-    mov qword ptr [rax + 32], 0
-    mov qword ptr [rax + 40], 0
-    mov qword ptr [rax + 48], 0
-    mov [rax], r12
-    mov qword ptr [rax + 56], 1313821514
+	push r12
+	sub rsp, 8
+	mov r12, rdi
+	mov edi, 64
+	call .Lsa_heap_alloc
+	test rax, rax
+	jz .Ljnn_done
+	mov qword ptr [rax], 0
+	mov qword ptr [rax + 8], 0
+	mov qword ptr [rax + 16], 0
+	mov qword ptr [rax + 24], 0
+	mov qword ptr [rax + 32], 0
+	mov qword ptr [rax + 40], 0
+	mov qword ptr [rax + 48], 0
+	mov [rax], r12
+	mov qword ptr [rax + 56], 1313821514
 .Ljnn_done:
-    add rsp, 8
-    pop r12
-    ret
-    # .Lsa_json_str_dup: rdi=ptr rsi=len -> rax copy|0 (len 0 -> non-null alloc1)
+	add rsp, 8
+	pop r12
+	ret
+	# .Lsa_json_str_dup: rdi=ptr rsi=len -> rax copy|0 (len 0 -> non-null alloc1)
 .Lsa_json_str_dup:
-    push r12
-    push r13
-    sub rsp, 8
-    mov r12, rsi
-    mov r13, rdi
-    cmp r12, SA_HEAP_BYTES
-    ja .Ljsd_fail
-    lea rdi, [r12+16]
-    call .Lsa_heap_alloc
-    test rax, rax
-    jz .Ljsd_done
-    test r12, r12
-    jz .Ljsd_done
-    test r13, r13
-    jz .Ljsd_null
-    mov rsi, r13
-    mov rdi, rax
-    mov rcx, r12
-    cld
-    rep movsb
-    jmp .Ljsd_done
+	push r12
+	push r13
+	sub rsp, 8
+	mov r12, rsi
+	mov r13, rdi
+	cmp r12, SA_HEAP_BYTES
+	ja .Ljsd_fail
+	lea rdi, [r12+16]
+	call .Lsa_heap_alloc
+	test rax, rax
+	jz .Ljsd_done
+	test r12, r12
+	jz .Ljsd_done
+	test r13, r13
+	jz .Ljsd_null
+	mov rsi, r13
+	mov rdi, rax
+	mov rcx, r12
+	cld
+	rep movsb
+	jmp .Ljsd_done
 .Ljsd_null:
-    xor eax, eax
-    jmp .Ljsd_done
+	xor eax, eax
+	jmp .Ljsd_done
 .Ljsd_fail:
-    xor eax, eax
+	xor eax, eax
 .Ljsd_done:
-    add rsp, 8
-    pop r13
-    pop r12
-    ret
-    # .Lsa_json_skip_ws: rdi=state {ptr,len,pos,...}  pos in [rdi+16]
+	add rsp, 8
+	pop r13
+	pop r12
+	ret
+	# .Lsa_json_skip_ws: rdi=state {ptr,len,pos,...}  pos in [rdi+16]
 .Lsa_json_skip_ws:
-    mov rax, [rdi + 16]
-    mov rcx, [rdi]
-    mov rdx, [rdi + 8]
+	mov rax, [rdi + 16]
+	mov rcx, [rdi]
+	mov rdx, [rdi + 8]
 .Ljsw_loop:
-    cmp rax, rdx
-    jae .Ljsw_done
-    movzx r8d, byte ptr [rcx + rax]
-    cmp r8d, 32
-    je .Ljsw_ws
-    cmp r8d, 9
-    je .Ljsw_ws
-    cmp r8d, 10
-    je .Ljsw_ws
-    cmp r8d, 13
-    je .Ljsw_ws
-    jmp .Ljsw_done
+	cmp rax, rdx
+	jae .Ljsw_done
+	movzx r8d, byte ptr [rcx + rax]
+	cmp r8d, 32
+	je .Ljsw_ws
+	cmp r8d, 9
+	je .Ljsw_ws
+	cmp r8d, 10
+	je .Ljsw_ws
+	cmp r8d, 13
+	je .Ljsw_ws
+	jmp .Ljsw_done
 .Ljsw_ws:
-    inc rax
-    jmp .Ljsw_loop
+	inc rax
+	jmp .Ljsw_loop
 .Ljsw_done:
-    mov [rdi + 16], rax
-    ret
-    # .Lsa_json_hex4: rdi=state -> eax cp or -1 (advances pos 4 on success)
+	mov [rdi + 16], rax
+	ret
+	# .Lsa_json_hex4: rdi=state -> eax cp or -1 (advances pos 4 on success)
 .Lsa_json_hex4:
-    push r12
-    sub rsp, 8
-    mov r12, rdi
-    mov rax, [r12 + 16]
-    add rax, 4
-    cmp rax, [r12 + 8]
-    ja .Ljh4_fail
-    mov rcx, [r12]
-    mov rdx, [r12 + 16]
-    xor r8d, r8d
-    xor r9d, r9d
+	push r12
+	sub rsp, 8
+	mov r12, rdi
+	mov rax, [r12 + 16]
+	add rax, 4
+	cmp rax, [r12 + 8]
+	ja .Ljh4_fail
+	mov rcx, [r12]
+	mov rdx, [r12 + 16]
+	xor r8d, r8d
+	xor r9d, r9d
 .Ljh4_loop:
-    cmp r8, 4
-    jae .Ljh4_ok
-    movzx eax, byte ptr [rcx + rdx]
-    inc rdx
-    cmp eax, 48
-    jb .Ljh4_fail
-    cmp eax, 57
-    jbe .Ljh4_digit
-    cmp eax, 97
-    jb .Ljh4_upper
-    cmp eax, 102
-    ja .Ljh4_fail
-    sub eax, 87
-    jmp .Ljh4_acc
+	cmp r8, 4
+	jae .Ljh4_ok
+	movzx eax, byte ptr [rcx + rdx]
+	inc rdx
+	cmp eax, 48
+	jb .Ljh4_fail
+	cmp eax, 57
+	jbe .Ljh4_digit
+	cmp eax, 97
+	jb .Ljh4_upper
+	cmp eax, 102
+	ja .Ljh4_fail
+	sub eax, 87
+	jmp .Ljh4_acc
 .Ljh4_upper:
-    cmp eax, 65
-    jb .Ljh4_fail
-    cmp eax, 70
-    ja .Ljh4_fail
-    sub eax, 55
-    jmp .Ljh4_acc
+	cmp eax, 65
+	jb .Ljh4_fail
+	cmp eax, 70
+	ja .Ljh4_fail
+	sub eax, 55
+	jmp .Ljh4_acc
 .Ljh4_digit:
-    sub eax, 48
+	sub eax, 48
 .Ljh4_acc:
-    shl r9d, 4
-    or r9d, eax
-    inc r8
-    jmp .Ljh4_loop
+	shl r9d, 4
+	or r9d, eax
+	inc r8
+	jmp .Ljh4_loop
 .Ljh4_ok:
-    mov [r12 + 16], rdx
-    mov eax, r9d
-    jmp .Ljh4_done
+	mov [r12 + 16], rdx
+	mov eax, r9d
+	jmp .Ljh4_done
 .Ljh4_fail:
-    mov eax, -1
+	mov eax, -1
 .Ljh4_done:
-    add rsp, 8
-    pop r12
-    ret
-    # .Lsa_json_expect_lit: rdi=state rsi=lit rdx=len -> eax 0 ok(advance) 1 fail
+	add rsp, 8
+	pop r12
+	ret
+	# .Lsa_json_expect_lit: rdi=state rsi=lit rdx=len -> eax 0 ok(advance) 1 fail
 .Lsa_json_expect_lit:
-    push r12
-    push r13
-    sub rsp, 8
-    mov r12, rdi
-    mov r13, rsi
-    mov rax, [r12 + 16]
-    add rax, rdx
-    cmp rax, [r12 + 8]
-    ja .Ljel_fail
-    mov rsi, r13
-    mov rdi, [r12]
-    add rdi, [r12 + 16]
-    mov rcx, rdx
-    cld
-    repe cmpsb
-    jne .Ljel_fail
-    add [r12 + 16], rdx
-    xor eax, eax
-    jmp .Ljel_done
+	push r12
+	push r13
+	sub rsp, 8
+	mov r12, rdi
+	mov r13, rsi
+	mov rax, [r12 + 16]
+	add rax, rdx
+	cmp rax, [r12 + 8]
+	ja .Ljel_fail
+	mov rsi, r13
+	mov rdi, [r12]
+	add rdi, [r12 + 16]
+	mov rcx, rdx
+	cld
+	repe cmpsb
+	jne .Ljel_fail
+	add [r12 + 16], rdx
+	xor eax, eax
+	jmp .Ljel_done
 .Ljel_fail:
-    mov eax, 1
+	mov eax, 1
 .Ljel_done:
-    add rsp, 8
-    pop r13
-    pop r12
-    ret
-    # .Lsa_json_parse_string: rdi=state -> rax decoded buf|0, [state+48]=len. state pos at '"'.
+	add rsp, 8
+	pop r13
+	pop r12
+	ret
+	# .Lsa_json_parse_string: rdi=state -> rax decoded buf|0, [state+48]=len. state pos at '"'.
 .Lsa_json_parse_string:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    xor r13d, r13d
-    mov r12, rdi
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljps_fail
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 34
-    jne .Ljps_fail
-    inc qword ptr [r12 + 16]
-    mov rax, [r12 + 8]
-    sub rax, [r12 + 16]
-    cmp rax, SA_HEAP_BYTES
-    ja .Ljps_fail
-    lea rdi, [rax+16]
-    call .Lsa_heap_alloc
-    test rax, rax
-    jz .Ljps_fail
-    mov r13, rax
-    mov r14, rax
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	xor r13d, r13d
+	mov r12, rdi
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljps_fail
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 34
+	jne .Ljps_fail
+	inc qword ptr [r12 + 16]
+	mov rax, [r12 + 8]
+	sub rax, [r12 + 16]
+	cmp rax, SA_HEAP_BYTES
+	ja .Ljps_fail
+	lea rdi, [rax+16]
+	call .Lsa_heap_alloc
+	test rax, rax
+	jz .Ljps_fail
+	mov r13, rax
+	mov r14, rax
 .Ljps_loop:
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljps_fail
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 34
-    je .Ljps_done
-    cmp eax, 92
-    je .Ljps_escape
-    cmp eax, 32
-    jb .Ljps_fail
-    mov [r14], al
-    inc r14
-    inc qword ptr [r12 + 16]
-    jmp .Ljps_loop
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljps_fail
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 34
+	je .Ljps_done
+	cmp eax, 92
+	je .Ljps_escape
+	cmp eax, 32
+	jb .Ljps_fail
+	mov [r14], al
+	inc r14
+	inc qword ptr [r12 + 16]
+	jmp .Ljps_loop
 .Ljps_done:
-    inc qword ptr [r12 + 16]
-    mov rax, r14
-    sub rax, r13
-    mov [r12 + 48], rax
-    mov rax, r13
-    jmp .Ljps_out
+	inc qword ptr [r12 + 16]
+	mov rax, r14
+	sub rax, r13
+	mov [r12 + 48], rax
+	mov rax, r13
+	jmp .Ljps_out
 .Ljps_escape:
-    inc qword ptr [r12 + 16]
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljps_fail
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    inc qword ptr [r12 + 16]
-    cmp eax, 34
-    je .Ljps_simple34
-    cmp eax, 92
-    je .Ljps_simple92
-    cmp eax, 47
-    je .Ljps_simple47
-    cmp eax, 98
-    je .Ljps_simple8
-    cmp eax, 102
-    je .Ljps_simple12
-    cmp eax, 110
-    je .Ljps_simple10
-    cmp eax, 114
-    je .Ljps_simple13
-    cmp eax, 116
-    je .Ljps_simple9
-    cmp eax, 117
-    jne .Ljps_fail
-    mov rdi, r12
-    call .Lsa_json_hex4
-    cmp eax, -1
-    je .Ljps_fail
-    mov r15d, eax
-    mov [rsp], r15d
-    cmp r15d, 55296
-    jb .Ljps_cp
-    cmp r15d, 56319
-    ja .Ljps_cp_check_low
-    # high surrogate: expect \uXXXX low
-    mov rax, [r12 + 16]
-    add rax, 2
-    cmp rax, [r12 + 8]
-    ja .Ljps_fail
-    mov rcx, [r12]
-    mov rax, [r12 + 16]
-    movzx edx, byte ptr [rcx + rax]
-    cmp edx, 92
-    jne .Ljps_fail
-    inc rax
-    movzx edx, byte ptr [rcx + rax]
-    cmp edx, 117
-    jne .Ljps_fail
-    add qword ptr [r12 + 16], 2
-    mov rdi, r12
-    call .Lsa_json_hex4
-    cmp eax, -1
-    je .Ljps_fail
-    cmp eax, 56320
-    jb .Ljps_fail
-    cmp eax, 57343
-    ja .Ljps_fail
-    mov r8d, eax
-    sub r8d, 56320
-    mov eax, [rsp]
-    sub eax, 55296
-    shl eax, 10
-    add eax, 65536
-    add eax, r8d
-    mov r15d, eax
-    jmp .Ljps_cp
+	inc qword ptr [r12 + 16]
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljps_fail
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	inc qword ptr [r12 + 16]
+	cmp eax, 34
+	je .Ljps_simple34
+	cmp eax, 92
+	je .Ljps_simple92
+	cmp eax, 47
+	je .Ljps_simple47
+	cmp eax, 98
+	je .Ljps_simple8
+	cmp eax, 102
+	je .Ljps_simple12
+	cmp eax, 110
+	je .Ljps_simple10
+	cmp eax, 114
+	je .Ljps_simple13
+	cmp eax, 116
+	je .Ljps_simple9
+	cmp eax, 117
+	jne .Ljps_fail
+	mov rdi, r12
+	call .Lsa_json_hex4
+	cmp eax, -1
+	je .Ljps_fail
+	mov r15d, eax
+	mov [rsp], r15d
+	cmp r15d, 55296
+	jb .Ljps_cp
+	cmp r15d, 56319
+	ja .Ljps_cp_check_low
+	# high surrogate: expect \uXXXX low
+	mov rax, [r12 + 16]
+	add rax, 2
+	cmp rax, [r12 + 8]
+	ja .Ljps_fail
+	mov rcx, [r12]
+	mov rax, [r12 + 16]
+	movzx edx, byte ptr [rcx + rax]
+	cmp edx, 92
+	jne .Ljps_fail
+	inc rax
+	movzx edx, byte ptr [rcx + rax]
+	cmp edx, 117
+	jne .Ljps_fail
+	add qword ptr [r12 + 16], 2
+	mov rdi, r12
+	call .Lsa_json_hex4
+	cmp eax, -1
+	je .Ljps_fail
+	cmp eax, 56320
+	jb .Ljps_fail
+	cmp eax, 57343
+	ja .Ljps_fail
+	mov r8d, eax
+	sub r8d, 56320
+	mov eax, [rsp]
+	sub eax, 55296
+	shl eax, 10
+	add eax, 65536
+	add eax, r8d
+	mov r15d, eax
+	jmp .Ljps_cp
 .Ljps_cp_check_low:
-    cmp r15d, 57343
-    ja .Ljps_cp
-    jmp .Ljps_fail
+	cmp r15d, 57343
+	ja .Ljps_cp
+	jmp .Ljps_fail
 .Ljps_cp:
-    cmp r15d, 128
-    jb .Ljps_enc1
-    cmp r15d, 2048
-    jb .Ljps_enc2
-    cmp r15d, 65536
-    jb .Ljps_enc3
-    jmp .Ljps_enc4
+	cmp r15d, 128
+	jb .Ljps_enc1
+	cmp r15d, 2048
+	jb .Ljps_enc2
+	cmp r15d, 65536
+	jb .Ljps_enc3
+	jmp .Ljps_enc4
 .Ljps_enc1:
-    mov [r14], r15b
-    inc r14
-    jmp .Ljps_loop
+	mov [r14], r15b
+	inc r14
+	jmp .Ljps_loop
 .Ljps_enc2:
-    mov eax, r15d
-    shr eax, 6
-    or eax, 192
-    mov [r14], al
-    inc r14
-    mov eax, r15d
-    and eax, 63
-    or eax, 128
-    mov [r14], al
-    inc r14
-    jmp .Ljps_loop
+	mov eax, r15d
+	shr eax, 6
+	or eax, 192
+	mov [r14], al
+	inc r14
+	mov eax, r15d
+	and eax, 63
+	or eax, 128
+	mov [r14], al
+	inc r14
+	jmp .Ljps_loop
 .Ljps_enc3:
-    mov eax, r15d
-    shr eax, 12
-    or eax, 224
-    mov [r14], al
-    inc r14
-    mov eax, r15d
-    shr eax, 6
-    and eax, 63
-    or eax, 128
-    mov [r14], al
-    inc r14
-    mov eax, r15d
-    and eax, 63
-    or eax, 128
-    mov [r14], al
-    inc r14
-    jmp .Ljps_loop
+	mov eax, r15d
+	shr eax, 12
+	or eax, 224
+	mov [r14], al
+	inc r14
+	mov eax, r15d
+	shr eax, 6
+	and eax, 63
+	or eax, 128
+	mov [r14], al
+	inc r14
+	mov eax, r15d
+	and eax, 63
+	or eax, 128
+	mov [r14], al
+	inc r14
+	jmp .Ljps_loop
 .Ljps_enc4:
-    mov eax, r15d
-    shr eax, 18
-    or eax, 240
-    mov [r14], al
-    inc r14
-    mov eax, r15d
-    shr eax, 12
-    and eax, 63
-    or eax, 128
-    mov [r14], al
-    inc r14
-    mov eax, r15d
-    shr eax, 6
-    and eax, 63
-    or eax, 128
-    mov [r14], al
-    inc r14
-    mov eax, r15d
-    and eax, 63
-    or eax, 128
-    mov [r14], al
-    inc r14
-    jmp .Ljps_loop
+	mov eax, r15d
+	shr eax, 18
+	or eax, 240
+	mov [r14], al
+	inc r14
+	mov eax, r15d
+	shr eax, 12
+	and eax, 63
+	or eax, 128
+	mov [r14], al
+	inc r14
+	mov eax, r15d
+	shr eax, 6
+	and eax, 63
+	or eax, 128
+	mov [r14], al
+	inc r14
+	mov eax, r15d
+	and eax, 63
+	or eax, 128
+	mov [r14], al
+	inc r14
+	jmp .Ljps_loop
 .Ljps_simple34:
-    mov byte ptr [r14], 34
-    inc r14
-    jmp .Ljps_loop
+	mov byte ptr [r14], 34
+	inc r14
+	jmp .Ljps_loop
 .Ljps_simple92:
-    mov byte ptr [r14], 92
-    inc r14
-    jmp .Ljps_loop
+	mov byte ptr [r14], 92
+	inc r14
+	jmp .Ljps_loop
 .Ljps_simple47:
-    mov byte ptr [r14], 47
-    inc r14
-    jmp .Ljps_loop
+	mov byte ptr [r14], 47
+	inc r14
+	jmp .Ljps_loop
 .Ljps_simple8:
-    mov byte ptr [r14], 8
-    inc r14
-    jmp .Ljps_loop
+	mov byte ptr [r14], 8
+	inc r14
+	jmp .Ljps_loop
 .Ljps_simple12:
-    mov byte ptr [r14], 12
-    inc r14
-    jmp .Ljps_loop
+	mov byte ptr [r14], 12
+	inc r14
+	jmp .Ljps_loop
 .Ljps_simple10:
-    mov byte ptr [r14], 10
-    inc r14
-    jmp .Ljps_loop
+	mov byte ptr [r14], 10
+	inc r14
+	jmp .Ljps_loop
 .Ljps_simple13:
-    mov byte ptr [r14], 13
-    inc r14
-    jmp .Ljps_loop
+	mov byte ptr [r14], 13
+	inc r14
+	jmp .Ljps_loop
 .Ljps_simple9:
-    mov byte ptr [r14], 9
-    inc r14
-    jmp .Ljps_loop
+	mov byte ptr [r14], 9
+	inc r14
+	jmp .Ljps_loop
 .Ljps_fail:
-    mov rdi, r13
-    call .Lsa_heap_free
-    xor eax, eax
+	mov rdi, r13
+	call .Lsa_heap_free
+	xor eax, eax
 .Ljps_out:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
-    # .Lsa_json_parse_number: rdi=state -> rax node|0
-    # frame: [rsp]=state [rsp+8]=neg [rsp+16]=is_float [rsp+24]=frac_digits [rsp+32]=exp_val [rsp+40]=acc [rsp+48]=overflow ; mantissa f64 in xmm12
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
+	# .Lsa_json_parse_number: rdi=state -> rax node|0
+	# frame: [rsp]=state [rsp+8]=neg [rsp+16]=is_float [rsp+24]=frac_digits [rsp+32]=exp_val [rsp+40]=acc [rsp+48]=overflow ; mantissa f64 in xmm12
 .Lsa_json_parse_number:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 64
-    mov r12, rdi
-    mov qword ptr [rsp], r12
-    mov qword ptr [rsp+8], 0
-    mov qword ptr [rsp+16], 0
-    mov qword ptr [rsp+24], 0
-    mov qword ptr [rsp+32], 0
-    mov qword ptr [rsp+40], 0
-    mov qword ptr [rsp+48], 0
-    xorps xmm12, xmm12
-    mov r14d, 1
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_fail
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 45
-    jne .Ljpn_intstart
-    mov qword ptr [rsp+8], 1
-    inc qword ptr [r12 + 16]
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 64
+	mov r12, rdi
+	mov qword ptr [rsp], r12
+	mov qword ptr [rsp+8], 0
+	mov qword ptr [rsp+16], 0
+	mov qword ptr [rsp+24], 0
+	mov qword ptr [rsp+32], 0
+	mov qword ptr [rsp+40], 0
+	mov qword ptr [rsp+48], 0
+	xorps xmm12, xmm12
+	mov r14d, 1
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_fail
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 45
+	jne .Ljpn_intstart
+	mov qword ptr [rsp+8], 1
+	inc qword ptr [r12 + 16]
 .Ljpn_intstart:
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_fail
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 48
-    jb .Ljpn_fail
-    cmp eax, 57
-    ja .Ljpn_fail
-    cmp eax, 48
-    je .Ljpn_zero
-    jmp .Ljpn_intloop
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_fail
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 48
+	jb .Ljpn_fail
+	cmp eax, 57
+	ja .Ljpn_fail
+	cmp eax, 48
+	je .Ljpn_zero
+	jmp .Ljpn_intloop
 .Ljpn_zero:
-    inc qword ptr [r12 + 16]
-    jmp .Ljpn_after_int
+	inc qword ptr [r12 + 16]
+	jmp .Ljpn_after_int
 .Ljpn_intloop:
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_after_int
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 48
-    jb .Ljpn_after_int
-    cmp eax, 57
-    ja .Ljpn_after_int
-    sub eax, 48
-    mov r13d, eax
-    mov rax, [rsp+40]
-    mov rcx, rax
-    imul rax, rax, 10
-    add rax, r13
-    cmp rax, rcx
-    jb .Ljpn_ovf
-    mov [rsp+40], rax
-    jmp .Ljpn_mant
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_after_int
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 48
+	jb .Ljpn_after_int
+	cmp eax, 57
+	ja .Ljpn_after_int
+	sub eax, 48
+	mov r13d, eax
+	mov rax, [rsp+40]
+	mov rcx, rax
+	imul rax, rax, 10
+	add rax, r13
+	cmp rax, rcx
+	jb .Ljpn_ovf
+	mov [rsp+40], rax
+	jmp .Ljpn_mant
 .Ljpn_ovf:
-    mov [rsp+40], rax
-    mov qword ptr [rsp+48], 1
+	mov [rsp+40], rax
+	mov qword ptr [rsp+48], 1
 .Ljpn_mant:
-    mov rax, 4621819117588971520
-    movq xmm13, rax
-    mulsd xmm12, xmm13
-    cvtsi2sd xmm13, r13
-    addsd xmm12, xmm13
-    inc qword ptr [r12 + 16]
-    jmp .Ljpn_intloop
+	mov rax, 4621819117588971520
+	movq xmm13, rax
+	mulsd xmm12, xmm13
+	cvtsi2sd xmm13, r13
+	addsd xmm12, xmm13
+	inc qword ptr [r12 + 16]
+	jmp .Ljpn_intloop
 .Ljpn_after_int:
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_exp
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 46
-    jne .Ljpn_exp
-    mov qword ptr [rsp+16], 1
-    inc qword ptr [r12 + 16]
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_fail
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 48
-    jb .Ljpn_fail
-    cmp eax, 57
-    ja .Ljpn_fail
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_exp
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 46
+	jne .Ljpn_exp
+	mov qword ptr [rsp+16], 1
+	inc qword ptr [r12 + 16]
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_fail
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 48
+	jb .Ljpn_fail
+	cmp eax, 57
+	ja .Ljpn_fail
 .Ljpn_frac_loop:
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_exp
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 48
-    jb .Ljpn_exp
-    cmp eax, 57
-    ja .Ljpn_exp
-    sub eax, 48
-    mov r13d, eax
-    mov rax, 4621819117588971520
-    movq xmm13, rax
-    mulsd xmm12, xmm13
-    cvtsi2sd xmm13, r13
-    addsd xmm12, xmm13
-    inc qword ptr [rsp+24]
-    inc qword ptr [r12 + 16]
-    jmp .Ljpn_frac_loop
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_exp
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 48
+	jb .Ljpn_exp
+	cmp eax, 57
+	ja .Ljpn_exp
+	sub eax, 48
+	mov r13d, eax
+	mov rax, 4621819117588971520
+	movq xmm13, rax
+	mulsd xmm12, xmm13
+	cvtsi2sd xmm13, r13
+	addsd xmm12, xmm13
+	inc qword ptr [rsp+24]
+	inc qword ptr [r12 + 16]
+	jmp .Ljpn_frac_loop
 .Ljpn_exp:
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_finish
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 101
-    je .Ljpn_expsign
-    cmp eax, 69
-    jne .Ljpn_finish
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_finish
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 101
+	je .Ljpn_expsign
+	cmp eax, 69
+	jne .Ljpn_finish
 .Ljpn_expsign:
-    mov qword ptr [rsp+16], 1
-    inc qword ptr [r12 + 16]
-    mov r14d, 1
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_expd_end
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 45
-    jne .Ljpn_expplus
-    mov r14d, -1
-    inc qword ptr [r12 + 16]
-    jmp .Ljpn_expd_end
+	mov qword ptr [rsp+16], 1
+	inc qword ptr [r12 + 16]
+	mov r14d, 1
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_expd_end
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 45
+	jne .Ljpn_expplus
+	mov r14d, -1
+	inc qword ptr [r12 + 16]
+	jmp .Ljpn_expd_end
 .Ljpn_expplus:
-    cmp eax, 43
-    jne .Ljpn_expd_end
-    inc qword ptr [r12 + 16]
+	cmp eax, 43
+	jne .Ljpn_expd_end
+	inc qword ptr [r12 + 16]
 .Ljpn_expd_end:
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_fail
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 48
-    jb .Ljpn_fail
-    cmp eax, 57
-    ja .Ljpn_fail
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_fail
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 48
+	jb .Ljpn_fail
+	cmp eax, 57
+	ja .Ljpn_fail
 .Ljpn_exp_loop:
-    mov rax, [r12 + 16]
-    cmp rax, [r12 + 8]
-    jae .Ljpn_finish
-    mov rcx, [r12]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 48
-    jb .Ljpn_finish
-    cmp eax, 57
-    ja .Ljpn_finish
-    sub eax, 48
-    mov r13d, eax
-    mov rax, [rsp+32]
-    imul rax, rax, 10
-    add rax, r13
-    mov [rsp+32], rax
-    inc qword ptr [r12 + 16]
-    jmp .Ljpn_exp_loop
+	mov rax, [r12 + 16]
+	cmp rax, [r12 + 8]
+	jae .Ljpn_finish
+	mov rcx, [r12]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 48
+	jb .Ljpn_finish
+	cmp eax, 57
+	ja .Ljpn_finish
+	sub eax, 48
+	mov r13d, eax
+	mov rax, [rsp+32]
+	imul rax, rax, 10
+	add rax, r13
+	mov [rsp+32], rax
+	inc qword ptr [r12 + 16]
+	jmp .Ljpn_exp_loop
 .Ljpn_finish:
-    cmp qword ptr [rsp+16], 0
-    jne .Ljpn_float
-    cmp qword ptr [rsp+48], 0
-    jne .Ljpn_float
-    mov rax, [rsp+40]
-    cmp qword ptr [rsp+8], 0
-    jne .Ljpn_intneg
-    mov rcx, 9223372036854775807
-    cmp rax, rcx
-    ja .Ljpn_float
-    mov r13, rax
-    jmp .Ljpn_mknode_int
+	cmp qword ptr [rsp+16], 0
+	jne .Ljpn_float
+	cmp qword ptr [rsp+48], 0
+	jne .Ljpn_float
+	mov rax, [rsp+40]
+	cmp qword ptr [rsp+8], 0
+	jne .Ljpn_intneg
+	mov rcx, 9223372036854775807
+	cmp rax, rcx
+	ja .Ljpn_float
+	mov r13, rax
+	jmp .Ljpn_mknode_int
 .Ljpn_intneg:
-    mov rcx, 9223372036854775808
-    cmp rax, rcx
-    ja .Ljpn_float
-    neg rax
-    mov r13, rax
+	mov rcx, 9223372036854775808
+	cmp rax, rcx
+	ja .Ljpn_float
+	neg rax
+	mov r13, rax
 .Ljpn_mknode_int:
-    mov edi, 2
-    call .Lsa_json_node_new
-    test rax, rax
-    jz .Ljpn_out
-    mov [rax + 8], r13
-    jmp .Ljpn_out
+	mov edi, 2
+	call .Lsa_json_node_new
+	test rax, rax
+	jz .Ljpn_out
+	mov [rax + 8], r13
+	jmp .Ljpn_out
 .Ljpn_float:
-    mov rax, [rsp+32]
-    cmp r14d, 0
-    jl .Ljpn_neg_exp
-    jmp .Ljpn_expdone
+	mov rax, [rsp+32]
+	cmp r14d, 0
+	jl .Ljpn_neg_exp
+	jmp .Ljpn_expdone
 .Ljpn_neg_exp:
-    neg rax
+	neg rax
 .Ljpn_expdone:
-    sub rax, [rsp+24]
-    mov r14, rax
-    mov rax, 4621819117588971520
-    movq xmm13, rax
-    test r14, r14
-    jns .Ljpn_scale_pos
-    neg r14
-    mov r13, r14
-    mov rax, 400
-    cmp r13, rax
-    jbe .Ljpn_scale_div
-    mov r13, rax
+	sub rax, [rsp+24]
+	mov r14, rax
+	mov rax, 4621819117588971520
+	movq xmm13, rax
+	test r14, r14
+	jns .Ljpn_scale_pos
+	neg r14
+	mov r13, r14
+	mov rax, 400
+	cmp r13, rax
+	jbe .Ljpn_scale_div
+	mov r13, rax
 .Ljpn_scale_div:
-    test r13, r13
-    jz .Ljpn_scaled
-    divsd xmm12, xmm13
-    dec r13
-    jmp .Ljpn_scale_div
+	test r13, r13
+	jz .Ljpn_scaled
+	divsd xmm12, xmm13
+	dec r13
+	jmp .Ljpn_scale_div
 .Ljpn_scale_pos:
-    mov r13, r14
-    mov rax, 400
-    cmp r13, rax
-    jbe .Ljpn_scale_mul
-    mov rax, 9218868437227405312
-    movq xmm12, rax
-    jmp .Ljpn_scaled
+	mov r13, r14
+	mov rax, 400
+	cmp r13, rax
+	jbe .Ljpn_scale_mul
+	mov rax, 9218868437227405312
+	movq xmm12, rax
+	jmp .Ljpn_scaled
 .Ljpn_scale_mul:
-    test r13, r13
-    jz .Ljpn_scaled
-    mulsd xmm12, xmm13
-    dec r13
-    cmp r13, 400
-    ja .Ljpn_scale_mul
-    jmp .Ljpn_scaled
+	test r13, r13
+	jz .Ljpn_scaled
+	mulsd xmm12, xmm13
+	dec r13
+	cmp r13, 400
+	ja .Ljpn_scale_mul
+	jmp .Ljpn_scaled
 .Ljpn_scaled:
-    movq rax, xmm12
-    mov rcx, rax
-    shr rcx, 52
-    and ecx, 2047
-    cmp ecx, 2047
-    je .Ljpn_fail
-    cmp qword ptr [rsp+8], 0
-    je .Ljpn_mkfloat
-    mov rcx, -9223372036854775808
-    xor rax, rcx
+	movq rax, xmm12
+	mov rcx, rax
+	shr rcx, 52
+	and ecx, 2047
+	cmp ecx, 2047
+	je .Ljpn_fail
+	cmp qword ptr [rsp+8], 0
+	je .Ljpn_mkfloat
+	mov rcx, -9223372036854775808
+	xor rax, rcx
 .Ljpn_mkfloat:
-    mov r13, rax
-    mov edi, 3
-    call .Lsa_json_node_new
-    test rax, rax
-    jz .Ljpn_out
-    mov [rax + 8], r13
-    jmp .Ljpn_out
+	mov r13, rax
+	mov edi, 3
+	call .Lsa_json_node_new
+	test rax, rax
+	jz .Ljpn_out
+	mov [rax + 8], r13
+	jmp .Ljpn_out
 .Ljpn_fail:
-    xor eax, eax
+	xor eax, eax
 .Ljpn_out:
-    add rsp, 64
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
-    # === JSON stream/scanner (transcribe) ===
-    # block 128B core-alloc: [0]ptr [8]len [16]pos [24]sliceptr [32]slicelen [40]token
-    # [48]slice_owned(decoded string) [56]owns_input(scanner buf) [64]magic [72]ended
-    # .Lsa_json_stream_valid: rdi=blk -> eax 0 ok 1 bad
+	add rsp, 64
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
+	# === JSON stream/scanner (transcribe) ===
+	# block 128B core-alloc: [0]ptr [8]len [16]pos [24]sliceptr [32]slicelen [40]token
+	# [48]slice_owned(decoded string) [56]owns_input(scanner buf) [64]magic [72]ended
+	# .Lsa_json_stream_valid: rdi=blk -> eax 0 ok 1 bad
 .Lsa_json_stream_valid:
-    mov rax, rdi
-    lea rcx, [rip + sa_heap]
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-128
-    ja .Ljsv_bad
-    cmp qword ptr [rdi + 64], 1313821514
-    jne .Ljsv_bad
-    xor eax, eax
-    ret
+	mov rax, rdi
+	lea rcx, [rip + sa_heap]
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-128
+	ja .Ljsv_bad
+	cmp qword ptr [rdi + 64], 1313821514
+	jne .Ljsv_bad
+	xor eax, eax
+	ret
 .Ljsv_bad:
-    mov eax, 1
-    ret
-    # .Lsa_json_slice_release: rdi=blk; free decoded string slice if owned
+	mov eax, 1
+	ret
+	# .Lsa_json_slice_release: rdi=blk; free decoded string slice if owned
 .Lsa_json_slice_release:
-    cmp qword ptr [rdi + 48], 0
-    je .Ljsr_done
-    push rbx
-    mov rbx, rdi
-    mov rdi, [rbx + 24]
-    call .Lsa_heap_free
-    mov qword ptr [rbx + 24], 0
-    mov qword ptr [rbx + 32], 0
-    mov qword ptr [rbx + 48], 0
-    pop rbx
+	cmp qword ptr [rdi + 48], 0
+	je .Ljsr_done
+	push rbx
+	mov rbx, rdi
+	mov rdi, [rbx + 24]
+	call .Lsa_heap_free
+	mov qword ptr [rbx + 24], 0
+	mov qword ptr [rbx + 32], 0
+	mov qword ptr [rbx + 48], 0
+	pop rbx
 .Ljsr_done:
-    ret
-    # .Lsa_json_stream_release: rdi=validated blk; true free slice/input/block
+	ret
+	# .Lsa_json_stream_release: rdi=validated blk; true free slice/input/block
 .Lsa_json_stream_release:
-    push rbx
-    mov rbx, rdi
-    mov qword ptr [rbx + 64], 0
-    mov rdi, rbx
-    call .Lsa_json_slice_release
-    cmp qword ptr [rbx + 56], 0
-    je .Ljsrel_block
-    mov rdi, [rbx]
-    call .Lsa_heap_free
+	push rbx
+	mov rbx, rdi
+	mov qword ptr [rbx + 64], 0
+	mov rdi, rbx
+	call .Lsa_json_slice_release
+	cmp qword ptr [rbx + 56], 0
+	je .Ljsrel_block
+	mov rdi, [rbx]
+	call .Lsa_heap_free
 .Ljsrel_block:
-    mov rdi, rbx
-    call .Lsa_heap_free
-    pop rbx
-    ret
-    # .Lsa_json_scan_token: rdi=blk rsi=ended -> eax kind | 100 partial | -1 invalid
-    # frame: [rsp]=blk [rsp+8]=ended [rsp+16]=start [rsp+24]=i ; temp state at [rsp+32..+95]
+	mov rdi, rbx
+	call .Lsa_heap_free
+	pop rbx
+	ret
+	# .Lsa_json_scan_token: rdi=blk rsi=ended -> eax kind | 100 partial | -1 invalid
+	# frame: [rsp]=blk [rsp+8]=ended [rsp+16]=start [rsp+24]=i ; temp state at [rsp+32..+95]
 .Lsa_json_scan_token:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 104
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov qword ptr [rsp+24], 0
-    call .Lsa_json_slice_release
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 104
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov qword ptr [rsp+24], 0
+	call .Lsa_json_slice_release
 .Ljst_skip:
-    mov rax, [rsp+16]
-    mov rax, [rsp]
-    mov rax, [rax + 16]
-    mov [rsp+16], rax
-    mov rcx, [rsp]
-    cmp rax, [rcx + 8]
-    jae .Ljst_eof
-    mov rcx, [rcx]
-    movzx edx, byte ptr [rcx + rax]
-    cmp edx, 32
-    je .Ljst_skip1
-    cmp edx, 9
-    je .Ljst_skip1
-    cmp edx, 10
-    je .Ljst_skip1
-    cmp edx, 13
-    je .Ljst_skip1
-    cmp edx, 44
-    je .Ljst_skip1
-    cmp edx, 58
-    je .Ljst_skip1
-    jmp .Ljst_dispatch
+	mov rax, [rsp+16]
+	mov rax, [rsp]
+	mov rax, [rax + 16]
+	mov [rsp+16], rax
+	mov rcx, [rsp]
+	cmp rax, [rcx + 8]
+	jae .Ljst_eof
+	mov rcx, [rcx]
+	movzx edx, byte ptr [rcx + rax]
+	cmp edx, 32
+	je .Ljst_skip1
+	cmp edx, 9
+	je .Ljst_skip1
+	cmp edx, 10
+	je .Ljst_skip1
+	cmp edx, 13
+	je .Ljst_skip1
+	cmp edx, 44
+	je .Ljst_skip1
+	cmp edx, 58
+	je .Ljst_skip1
+	jmp .Ljst_dispatch
 .Ljst_skip1:
-    mov rcx, [rsp]
-    inc qword ptr [rcx + 16]
-    jmp .Ljst_skip
+	mov rcx, [rsp]
+	inc qword ptr [rcx + 16]
+	jmp .Ljst_skip
 .Ljst_eof:
-    mov rax, [rsp]
-    mov qword ptr [rax + 24], 0
-    mov qword ptr [rax + 32], 0
-    cmp qword ptr [rsp+8], 0
-    jne .Ljst_eof_done
-    mov qword ptr [rax + 40], 100
-    mov eax, 100
-    jmp .Ljst_out
+	mov rax, [rsp]
+	mov qword ptr [rax + 24], 0
+	mov qword ptr [rax + 32], 0
+	cmp qword ptr [rsp+8], 0
+	jne .Ljst_eof_done
+	mov qword ptr [rax + 40], 100
+	mov eax, 100
+	jmp .Ljst_out
 .Ljst_eof_done:
-    mov qword ptr [rax + 40], 15
-    mov eax, 15
-    jmp .Ljst_out
+	mov qword ptr [rax + 40], 15
+	mov eax, 15
+	jmp .Ljst_out
 .Ljst_dispatch:
-    mov rcx, [rsp]
-    mov rax, [rcx + 16]
-    mov [rsp+16], rax
-    mov rcx, [rcx]
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 123
-    je .Ljst_objbeg
-    cmp eax, 125
-    je .Ljst_objend
-    cmp eax, 91
-    je .Ljst_arrbeg
-    cmp eax, 93
-    je .Ljst_arrend
-    cmp eax, 116
-    je .Ljst_true
-    cmp eax, 102
-    je .Ljst_false
-    cmp eax, 110
-    je .Ljst_null
-    cmp eax, 34
-    je .Ljst_string
-    cmp eax, 45
-    je .Ljst_number
-    cmp eax, 48
-    jb .Ljst_invalid
-    cmp eax, 57
-    ja .Ljst_invalid
-    jmp .Ljst_number
+	mov rcx, [rsp]
+	mov rax, [rcx + 16]
+	mov [rsp+16], rax
+	mov rcx, [rcx]
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 123
+	je .Ljst_objbeg
+	cmp eax, 125
+	je .Ljst_objend
+	cmp eax, 91
+	je .Ljst_arrbeg
+	cmp eax, 93
+	je .Ljst_arrend
+	cmp eax, 116
+	je .Ljst_true
+	cmp eax, 102
+	je .Ljst_false
+	cmp eax, 110
+	je .Ljst_null
+	cmp eax, 34
+	je .Ljst_string
+	cmp eax, 45
+	je .Ljst_number
+	cmp eax, 48
+	jb .Ljst_invalid
+	cmp eax, 57
+	ja .Ljst_invalid
+	jmp .Ljst_number
 .Ljst_objbeg:
-    mov rcx, [rsp]
-    inc qword ptr [rcx + 16]
-    jmp .Ljst_tok0
+	mov rcx, [rsp]
+	inc qword ptr [rcx + 16]
+	jmp .Ljst_tok0
 .Ljst_objend:
-    mov rcx, [rsp]
-    inc qword ptr [rcx + 16]
-    jmp .Ljst_tok1
+	mov rcx, [rsp]
+	inc qword ptr [rcx + 16]
+	jmp .Ljst_tok1
 .Ljst_arrbeg:
-    mov rcx, [rsp]
-    inc qword ptr [rcx + 16]
-    jmp .Ljst_tok2
+	mov rcx, [rsp]
+	inc qword ptr [rcx + 16]
+	jmp .Ljst_tok2
 .Ljst_arrend:
-    mov rcx, [rsp]
-    inc qword ptr [rcx + 16]
-    jmp .Ljst_tok3
+	mov rcx, [rsp]
+	inc qword ptr [rcx + 16]
+	jmp .Ljst_tok3
 .Ljst_tok0:"##;

@@ -102,8 +102,8 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
         }
         match c1 {
             None => {
-                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
-                         sa_base::__INTERN_1554);
+                trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
+                         sa_base::__INTERN_1562);
             }
             Some(c1) => {
                 let file_part = trim(&sub(&rest, 0, c1));
@@ -113,7 +113,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                         let fname = if slen(&file_part) >= 2
                             && byte_at(&file_part, 0) == b'"' {
                             decode_string_literal(
-                                &ln.file, ln.lineno, &file_part)
+                                &sa_base::syntax::mem_file_of(ln.file), ln.lineno, &file_part)
                         } else { file_part };
                         let uline = match parse_ocaml_int(&trim(&ls)) {
                             Some(v) => v,
@@ -127,9 +127,9 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                             ufile: fname, uline: uline, ucol: ucol });
                     }
                     _ => {
-                        trap_msg(Trap::Forbidden_syntax, &ln.file,
+                        trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                  ln.lineno,
-                                 sa_base::__INTERN_1554);
+                                 sa_base::__INTERN_1562);
                     }
                 }
             }
@@ -139,7 +139,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
         let (nm0, lit0) = util::split_once_outside_quotes(&rest, b'=');
         let lit_raw = match lit0 {
             None => {
-                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                          "@const requires NAME = literal")
             }
             Some(l) => l,
@@ -147,14 +147,14 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
         let nm = trim(&nm0);
         let lit = trim(&lit_raw);
         if !util::is_ident(&nm) {
-            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+            trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                      &format!("invalid @const name '{}'", nm));
         }
         let duplicate_const = ctx.consts.contains_key(&nm);
         let mut repeat_info: Option<(i64, i64)> = None;
         let (ckind, bytes, vtable_slots) = if util::starts_with(&lit, "utf8:") {
             (ConstKind::Utf8,
-             decode_string_literal(&ln.file, ln.lineno,
+             decode_string_literal(&sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                                    &trim(&sub(&lit, 5, slen(&lit)))),
              Vec::new())
         } else if util::starts_with(&lit, "hex:") {
@@ -165,35 +165,35 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
             let (count_text, rest0) =
                 util::split_once_outside_quotes(&body, b' ');
             let rest_raw = match rest0 {
-                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                  ln.lineno,
-                                 sa_base::__INTERN_1185),
+                                 sa_base::__INTERN_1191),
                 Some(r) => r,
             };
             let rest = trim(&rest_raw);
             if !util::starts_with(&rest, "of ")
                 && !util::starts_with(&rest, "of\t") {
-                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
-                         sa_base::__INTERN_1185);
+                trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
+                         sa_base::__INTERN_1191);
             }
             let byte_text = trim(&sub(&rest, 3, slen(&rest)));
             let count = match parse_int_token(&trim(&count_text)) {
                 Some(v) => v,
-                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                  ln.lineno, "bad repeat count"),
             };
             let byte = if util::starts_with(&byte_text, "0x") {
                 match parse_ocaml_int(&byte_text) {
                     Some(v) => v,
-                    None => trap_msg(Trap::Forbidden_syntax, &ln.file,
-                                     ln.lineno, sa_base::__INTERN_1506),
+                    None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
+                                     ln.lineno, sa_base::__INTERN_1515),
                 }
             } else if util::starts_with(&byte_text, "\\x") {
                 let hex = sub(&byte_text, 2, slen(&byte_text));
                 match parse_ocaml_int(&concat2("0x", &hex)) {
                     Some(v) => v,
-                    None => trap_msg(Trap::Forbidden_syntax, &ln.file,
-                                     ln.lineno, sa_base::__INTERN_1506),
+                    None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
+                                     ln.lineno, sa_base::__INTERN_1515),
                 }
             } else if slen(&byte_text) == 3
                 && byte_at(&byte_text, 0) == b'\''
@@ -202,8 +202,8 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
             } else {
                 match parse_int_token(&byte_text) {
                     Some(v) => v,
-                    None => trap_msg(Trap::Forbidden_syntax, &ln.file,
-                                     ln.lineno, sa_base::__INTERN_1506),
+                    None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
+                                     ln.lineno, sa_base::__INTERN_1515),
                 }
             };
             repeat_info = Some((count, byte));
@@ -211,13 +211,13 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
         } else if util::starts_with(&lit, "vtable") {
             let open_brace = match find_byte(&lit, b'{') {
                 Some(i) => i,
-                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                  ln.lineno,
                                  "vtable literal requires { slot = @fn, ... }"),
             };
             let close_brace = match rfind_byte(&lit, b'}') {
                 Some(i) => i,
-                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                  ln.lineno, "unterminated vtable literal"),
             };
             let inner = sub(&lit, open_brace + 1, close_brace);
@@ -237,7 +237,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                             slots.push((sname, fname));
                         }
                         _ => {
-                            trap_msg(Trap::Forbidden_syntax, &ln.file,
+                            trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                      ln.lineno,
                                      "vtable slot requires name = @function");
                         }
@@ -246,16 +246,16 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                 pi += 1;
             }
             (ConstKind::VTable, String::new(), slots)
-        } else if util::starts_with(&lit, sa_base::__INTERN_1742) {
+        } else if util::starts_with(&lit, sa_base::__INTERN_1753) {
             let open_brace = match find_byte(&lit, b'{') {
                 Some(i) => i,
                 None => trap_msg(
-                    Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                    Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                     "struct literal requires { name: size = literal, ... }"),
             };
             let close_brace = match rfind_byte(&lit, b'}') {
                 Some(i) => i,
-                None => trap_msg(Trap::Forbidden_syntax, &ln.file,
+                None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                  ln.lineno, "unterminated struct literal"),
             };
             let inner = sub(&lit, open_brace + 1, close_brace);
@@ -270,7 +270,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                         match util::split_once_outside_quotes(&part, b'=') {
                             (l, Some(rhs)) => (trim(&l), trim(&rhs)),
                             _ => trap_msg(
-                                Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                                Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                                 "struct field requires name: size = literal"),
                         };
                     let size =
@@ -279,28 +279,28 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                                 match parse_int_token(&trim(&sz)) {
                                     Some(v) => v,
                                     None => trap_msg(
-                                        Trap::Forbidden_syntax, &ln.file,
+                                        Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file),
                                         ln.lineno, "bad struct field size"),
                                 }
                             }
                             _ => trap_msg(
-                                Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                                Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                                 "struct field requires name: size"),
                         };
                     let field_bytes = if util::starts_with(&lit_text, "hex:") {
                         decode_hex_literal(ln, &lit_text)
                     } else if util::starts_with(&lit_text, "utf8:") {
                         decode_string_literal(
-                            &ln.file, ln.lineno,
+                            &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                             &trim(&sub(&lit_text, 5, slen(&lit_text))))
                     } else {
-                        trap_msg(Trap::Unsupported_type, &ln.file, ln.lineno,
+                        trap_msg(Trap::Unsupported_type, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                                  &format!("unsupported struct field literal '{}'",
                                           lit_text))
                     };
                     if slen(&field_bytes) != size {
                         trap_msg(
-                            Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                            Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                             "struct field value length does not match declared size");
                     }
                     // source then pads/truncates to cur+size; length
@@ -311,7 +311,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
             }
             (ConstKind::Struct_, ob, Vec::new())
         } else {
-            trap_msg(Trap::Unsupported_type, &ln.file, ln.lineno,
+            trap_msg(Trap::Unsupported_type, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                      &format!("unsupported @const literal '{}' (utf8:/hex:/vtable/struct supported)", lit))
         };
         let (rep_count, rep_byte) = match repeat_info {
@@ -331,7 +331,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                     && old.cbytes == decl.cbytes
                     && old.vtable_slots == decl.vtable_slots => {}
                 _ => {
-                    trap_msg(Trap::Duplicate_def, &ln.file, ln.lineno,
+                    trap_msg(Trap::Duplicate_def, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                              &format!("duplicate @const '{}'", nm));
                 }
             }
@@ -341,7 +341,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
             ctx.const_count += 1;
         }
         ctx.expanded_counter += 1;
-    } else if byte_at(&t, 0) == b'#' && starts_word(&t, sa_base::__INTERN_2150) {
+    } else if byte_at(&t, 0) == b'#' && starts_word(&t, sa_base::__INTERN_2170) {
         register_def(ctx, ln, &t);
     } else if byte_at(&t, 0) == b'@'
         && header_kind_of_prefix(&t).is_some() {
@@ -369,7 +369,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
                 } else if bodiless(fsig.fkind) || bodiless(old.fkind) {
                     // keep the first declaration
                 } else {
-                    trap_msg(Trap::Duplicate_def, &ln.file, ln.lineno,
+                    trap_msg(Trap::Duplicate_def, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                              &format!("duplicate function definition '{}'",
                                       fsig.fname));
                 }
@@ -380,18 +380,18 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
         append_inst(ctx, ln, Body::Label(label), &ln.text.clone());
     } else if util::starts_with(&t, "$") {
         if !(util::ends_with(&t, "$") && slen(&t) >= 2) {
-            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+            trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                      "unterminated native escape ($ ... $)");
         }
         let inner = sub(&t, 1, slen(&t) - 1);
         append_inst(ctx, ln, Body::Native(trim(&inner)),
                     &ln.text.clone());
-    } else if starts_word(&t, sa_base::__INTERN_1505)
-        || starts_word(&t, sa_base::__INTERN_2250)
-        || starts_word(&t, sa_base::__INTERN_2221)
-        || starts_word(&t, sa_base::__INTERN_2220)
+    } else if starts_word(&t, sa_base::__INTERN_1514)
+        || starts_word(&t, sa_base::__INTERN_2274)
+        || starts_word(&t, sa_base::__INTERN_2245)
+        || starts_word(&t, sa_base::__INTERN_2244)
         || util::starts_with(&t, "handle fails=")
-        || starts_word(&t, sa_base::__INTERN_1192) {
+        || starts_word(&t, sa_base::__INTERN_1198) {
         let raw_words = util::split_on_char(b' ', &trim(&t));
         let mut words: Vec<String> = Vec::new();
         let mut wi: usize = 0;
@@ -430,7 +430,7 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
         }
         let folded = fold_defs(ctx, &t);
         let folded_ln = Line {
-            text: folded.clone(), file: ln.file.clone(),
+            text: folded.clone(), file: ln.file,
             lineno: ln.lineno };
         match find_assignment(&folded) {
             Some((lhs, rhs)) => {
@@ -445,9 +445,9 @@ pub fn classify_line(ctx: &mut Ctx, ln: &Line) {
 pub fn decode_hex_literal(ln: &Line, lit: &str) -> String {
     let inner = trim(&sub(lit, 4, slen(lit)));
     if util::starts_with(&inner, "\"") {
-        decode_string_literal(&ln.file, ln.lineno, &inner)
+        decode_string_literal(&sa_base::syntax::mem_file_of(ln.file), ln.lineno, &inner)
     } else {
-        decode_escape_bytes(&ln.file, ln.lineno, &inner)
+        decode_escape_bytes(&sa_base::syntax::mem_file_of(ln.file), ln.lineno, &inner)
     }
 }
 
@@ -473,21 +473,21 @@ pub fn rfind_byte(s: &str, c: u8) -> Option<i64> {
 // word-pattern dispatch (source match on words, lifted)
 pub fn classify_cap_line(ctx: &mut Ctx, ln: &Line, words: &Vec<String>) {
     let pred_op = |op: &str| {
-        op == sa_base::__INTERN_2113 || op == sa_base::__INTERN_1927 || op == sa_base::__INTERN_2112 || op == sa_base::__INTERN_2010
-            || op == sa_base::__INTERN_1695 || op == sa_base::__INTERN_1862
+        op == sa_base::__INTERN_2030 || op == sa_base::__INTERN_1874 || op == sa_base::__INTERN_2027 || op == sa_base::__INTERN_1943
+            || op == sa_base::__INTERN_1705 || op == sa_base::__INTERN_1877
     };
     let nw = words.len();
-    if nw == 4 && words[0] == sa_base::__INTERN_1505 && words[2] == sa_base::__INTERN_1697 {
+    if nw == 4 && words[0] == sa_base::__INTERN_1514 && words[2] == sa_base::__INTERN_1708 {
         append_inst(ctx, ln, Body::Assume_cap {
             cap: words[1].clone(), source: words[3].clone() },
             &ln.text.clone());
-    } else if nw == 2 && words[0] == sa_base::__INTERN_2250 {
+    } else if nw == 2 && words[0] == sa_base::__INTERN_2274 {
         append_inst(ctx, ln, Body::Assert_cap { cap: words[1].clone() },
                     &ln.text.clone());
-    } else if nw == 5 && words[0] == sa_base::__INTERN_1192 && words[3] == "line"
+    } else if nw == 5 && words[0] == sa_base::__INTERN_1198 && words[3] == "line"
         && util::is_ident(&words[1])
-        && (words[2] == sa_base::__INTERN_544 || words[2] == sa_base::__INTERN_394
-            || words[2] == "pred" || words[2] == sa_base::__INTERN_1510) {
+        && (words[2] == sa_base::__INTERN_545 || words[2] == sa_base::__INTERN_395
+            || words[2] == "pred" || words[2] == sa_base::__INTERN_1519) {
         match parse_int_token(&words[4]) {
             Some(v) if v > 0 && v <= 100000000 => {
                 append_inst(ctx, ln, Body::Register_contract {
@@ -495,30 +495,30 @@ pub fn classify_cap_line(ctx: &mut Ctx, ln: &Line, words: &Vec<String>) {
                     line: v }, &ln.text.clone());
             }
             _ => {
-                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                          "contract <id> <cap_fs|cap_net|pred|fails> line <n>");
             }
         }
-    } else if nw == 6 && words[0] == sa_base::__INTERN_2221 && words[4] == sa_base::__INTERN_1697
+    } else if nw == 6 && words[0] == sa_base::__INTERN_2245 && words[4] == sa_base::__INTERN_1708
         && util::is_ident(&words[1]) && pred_op(&words[2]) {
         let bound = pred_bound(ln, &words[3]);
         append_inst(ctx, ln, Body::Assume_pred {
             reg: words[1].clone(), op: words[2].clone(), bound: bound,
             source: words[5].clone() }, &ln.text.clone());
-    } else if nw == 4 && words[0] == sa_base::__INTERN_2220
+    } else if nw == 4 && words[0] == sa_base::__INTERN_2244
         && util::is_ident(&words[1]) && pred_op(&words[2]) {
         let bound = pred_bound(ln, &words[3]);
         append_inst(ctx, ln, Body::Assert_pred {
             reg: words[1].clone(), op: words[2].clone(), bound: bound },
             &ln.text.clone());
-    } else if nw == 4 && words[0] == "handle" && words[2] == sa_base::__INTERN_1697
+    } else if nw == 4 && words[0] == "handle" && words[2] == sa_base::__INTERN_1708
         && util::starts_with(&words[1], "fails=") {
         let mask = parse_fails_list(
-            &sub(&words[1], 6, slen(&words[1])), &ln.file, ln.lineno);
+            &sub(&words[1], 6, slen(&words[1])), &sa_base::syntax::mem_file_of(ln.file), ln.lineno);
         append_inst(ctx, ln, Body::Handle_fails {
             mask: mask, source: words[3].clone() }, &ln.text.clone());
     } else {
-        trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+        trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                  "assume_cap/assert_cap/assume_pred/assert_pred/handle/contract form");
     }
 }
@@ -527,7 +527,7 @@ pub fn pred_bound(ln: &Line, w: &str) -> Value {
     match parse_int_token(w) {
         Some(v) => Value::Imm(v),
         None if util::is_ident(w) => Value::Reg(String::from(w)),
-        None => trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+        None => trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                          "predicate bound must be an integer or a register"),
     }
 }
@@ -849,9 +849,9 @@ pub fn find_block_end(arr: &Vec<Line>, start: i64, opener: &str,
 pub fn eval_if_cond(ctx: &Ctx, tok0: &str, file: &str,
                     lineno: i64) -> bool {
     let tok = trim(tok0);
-    if tok == sa_base::__INTERN_120 {
+    if tok == sa_base::__INTERN_110 {
         true
-    } else if tok == sa_base::__INTERN_87 {
+    } else if tok == sa_base::__INTERN_80 {
         false
     } else if util::starts_with(&tok, "defined(")
         && util::ends_with(&tok, ")") {

@@ -6,11 +6,11 @@ use sa_base::syntax::*;
 use sa_base::trap::Trap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-    pub fn precheck_calls(module_: &Module) -> Vec<Option<(FuncSig, i64)>> {
+    pub fn precheck_calls(module_: &Module) -> (Vec<i64>, Vec<(FuncSig, i64)>) {
         let mut cache: HashMap<String, Option<usize>> = HashMap::new();
-        let mut synth_cache: HashMap<String, (FuncSig, i64)> = HashMap::new();
-        let mut callees: Vec<Option<(FuncSig, i64)>> =
-            vec![None; module_.insts.len()];
+        let mut synth_cache: HashMap<String, i64> = HashMap::new();
+        let mut synth: Vec<(FuncSig, i64)> = Vec::new();
+        let mut callees: Vec<i64> = vec![-1; module_.insts.len()];
         let mut idx: usize = 0;
         while idx < module_.insts.len() {
             let inst = &module_.insts[idx];
@@ -42,14 +42,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                                     ai += 1;
                                 }
                                 let hit2 = match synth_cache.get(&key) {
-                                    Some(h) => h.clone(),
+                                    Some(h) => *h,
                                     None => {
                                         let h = synth_sys_sig(func, args);
-                                        synth_cache.insert(key, h.clone());
-                                        h
+                                        synth.push(h);
+                                        let code = -2 - (synth.len() as i64 - 1);
+                                        synth_cache.insert(key, code);
+                                        code
                                     }
                                 };
-                                callees[idx] = Some(hit2);
+                                callees[idx] = hit2;
                             }
                         }
                     } else {
@@ -62,8 +64,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                                 let callee = &module_.sigs[pos];
                                 let nparams =
                                     callee.params.len() as i64;
-                                callees[idx] =
-                                    Some((callee.clone(), nparams));
+                                callees[idx] = pos as i64;
                                 let nargs = args.len() as i64;
                                 if !callee.is_variadic && nargs != nparams {
                                     precheck_fail(inst, format!(
@@ -105,7 +106,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             }
             idx += 1;
         }
-        callees
+        (callees, synth)
     }
 
     pub const DEFAULT_FN_SIZE_WARN: i64 = 2000;
@@ -127,11 +128,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
         *TM_CLONE.lock() = 0.0;
         *TM_JOIN.lock() = 0.0;
         *TM_PROCESS.lock() = 0.0;
-        let profile = std::env::var_os(sa_base::__INTERN_675).is_some();
+        let profile = std::env::var_os(sa_base::__INTERN_678).is_some();
         *PROF_CACHED.lock() = profile;
         let t_pre = if profile { now_secs() } else { 0.0 };
         crate::cap_contract::check(module_);
-        let callees = precheck_calls(module_);
+        let (callees, synth) = precheck_calls(module_);
         let t0 = if profile { now_secs() } else { 0.0 };
         if profile {
             eprintln!("[profile] precheck {:.3}s", t0 - t_pre);
@@ -151,9 +152,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                         Trap::Fn_size_limit_exceeded,
                         &format!("fn-size-guard: error: function '{}' has {} instructions (limit {}; effective thresholds warn={}/error={})",
                                  fsig.fname, size, limit, warn, limit));
-                    r.file = Some(inst.origin_file.clone());
-                    r.line = inst.expanded_line;
-                    r.source_line = inst.source_line;
+                    r.file = Some(sa_base::syntax::mem_file_of(inst.origin_file));
+                    r.line = inst.lines & 0x7fffffff;
+                    r.source_line = (inst.lines >> 32) & 0x7fffffff;
                     r.func = Some(write_header(fsig));
                     r.hint = Some(String::from(
                         "split the function into smaller units, or replace mechanical repetition with a loop or a shared helper"));
@@ -162,7 +163,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                     eprintln!("fn-size-guard: warning: function '{}' has {} instructions (limit {}; effective thresholds warn={}/error={}); split the function into smaller units",
                               fsig.fname, size, warn, warn, limit);
                 }
-                total += verify_func(module_, &callees, fsig);
+                total += verify_func(module_, &callees, &synth, fsig);
             }
             si += 1;
         }

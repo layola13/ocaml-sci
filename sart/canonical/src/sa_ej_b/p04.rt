@@ -1,0 +1,805 @@
+// sart round21 line3: sa_ej_b piece 4/7 (item-level move from app::glue)
+use super::*;
+use sa_base::{sa_types, syntax};
+
+// emit_js extern shard (round14 line4)
+pub const EJ_EXTERN_RUNTIME_H_1: &str = r#"
+// round14 line4 shard H
+// pty + ioctl termios/winsize simulation
+const sa_x_pty_fds = new Map();
+sa_x_def(["sa_pty_spawn"], (a) => {
+  if (a[6] === 0n) return 2n;
+  const h = sa_x_handle_new({ kind: "pty", done: false,
+    status: 0, cols: sa_x_n(a[4]), rows: sa_x_n(a[5]),
+    lflag: 0x8a3b, fd: -1 });
+  sa_x_out(a[6], h);
+  return 0n;
+});
+sa_x_def(["sa_pty_master_fd"], (a) => {
+  const e = sa_x_handle(a[0], "pty");
+  if (!e || a[1] === 0n) return 2n;
+  if (e.fd < 0) {
+    try { e.fd = sa_x_mod("fs").openSync("/dev/null", "r+"); }
+    catch (err) { e.fd = 0; }
+    sa_x_pty_fds.set(e.fd, e);
+  }
+  sa_x_out(a[1], BigInt(e.fd));
+  return 0n;
+});
+sa_x_def(["sa_ioctl"], (a) => {
+  const fd = sa_x_n(a[0]), req = sa_x_n(a[1]);
+  const ptrReqs = [0x5401, 0x5402, 0x5403, 0x5404, 0x5413,
+    0x5414, 0x541b, 0x540f, 0x5410, 0x5429];
+  const intReqs = [0x5409, 0x540a, 0x540b, 0x540e];
+  if (!ptrReqs.includes(req) && !intReqs.includes(req)) {
+    sa_x_errno = 22n; return -22n & SA_MASK;
+  }
+  if (ptrReqs.includes(req) && a[2] === 0n) {
+    sa_x_errno = 14n; return -14n & SA_MASK;
+  }
+  const pty = sa_x_pty_fds.get(fd);
+  if (!pty) {
+    const fs = sa_x_mod("fs");
+    try { fs.fstatSync(fd); }
+    catch (e) { sa_x_errno = 9n; return -9n & SA_MASK; }
+    sa_x_errno = 25n; return -25n & SA_MASK;
+  }
+  if (req === 0x5401) { // TCGETS
+    for (let i = 0; i < 36; i += 4)
+      sa_st(a[2] + BigInt(i), 4, 0n);
+    sa_st(a[2] + 12n, 4, BigInt(pty.lflag));
+    return 0n;
+  }
+  if (req === 0x5402 || req === 0x5403 || req === 0x5404) {
+    pty.lflag = Number(sa_ld(a[2] + 12n, 4, false));
+    return 0n;
+  }
+  if (req === 0x5413) { // TIOCGWINSZ
+    sa_st(a[2], 2, BigInt(pty.rows));
+    sa_st(a[2] + 2n, 2, BigInt(pty.cols));
+    sa_st(a[2] + 4n, 2, 0n); sa_st(a[2] + 6n, 2, 0n);
+    return 0n;
+  }
+  if (req === 0x5414) { // TIOCSWINSZ
+    pty.rows = Number(sa_ld(a[2], 2, false));
+    pty.cols = Number(sa_ld(a[2] + 2n, 2, false));
+    return 0n;
+  }
+  return 0n;
+});
+
+// ---- guard codes (interp mirror) ----
+function sa_x_neg(c) { return BigInt(c) & SA_MASK; }
+function sa_x_tcp_probe(host, port) {
+  const ip = host === "localhost" ? "127.0.0.1" : host;
+  const r = sa_x_net_call({ op: "connect", host: ip,
+    port: port, timeout: 3000 });
+  if (r.err || !r.h) return false;
+  sa_x_net_call({ op: "close", h: r.h });
+  return true;
+}
+function sa_x_url_parts(url) {
+  const m = /^([a-z][a-z0-9+.-]*):\/\/([^\/:?#]+)(?::([0-9]+))?(\/.*)?$/i
+    .exec(url || "");
+  if (!m) return null;
+  return { scheme: m[1].toLowerCase(), host: m[2],
+    port: m[3] ? Number(m[3]) : null, path: m[4] || "/" };
+}
+// tls shaped: profile cert/key file missing -> -5, dial fail -> -1
+function sa_x_shaped(host_p, host_len, port, prof_p, prof_len,
+    out, is_start, fd) {
+  if (out === 0n) return sa_x_neg(-22);
+  sa_x_out(out, 0n);
+  const host = sa_x_str(host_p, host_len);
+  if (!host || sa_x_n(host_len) <= 0) return sa_x_neg(-22);
+  let prof = {};
+  if (sa_x_n(prof_len) > 0) {
+    try { prof = JSON.parse(sa_x_str(prof_p, prof_len)); }
+    catch (e) { return sa_x_neg(-22); }
+    if (!prof || typeof prof !== "object") return sa_x_neg(-22);
+  }
+  const fs = sa_x_mod("fs");
+  for (const k of ["cert_file", "key_file", "ca_file"]) {
+    if (typeof prof[k] === "string" && prof[k] &&
+        !(fs && fs.existsSync(prof[k])))
+      return sa_x_neg(-5);
+  }
+  if (is_start) {
+    // fd must be a live socket; plain fds fail profile stage
+    return sa_x_neg(-22);
+  }
+  const p = sa_x_n(port);
+  if (p <= 0 || p > 65535) return sa_x_neg(-22);
+  if (!sa_x_tcp_probe(host, p)) return sa_x_neg(-1);
+  return sa_x_neg(-5);
+}
+sa_x_def(["sa_std_tls_shaped_connect"], (a) =>
+  sa_x_shaped(a[0], a[1], a[2], a[3], a[4], a[5], false, 0));
+sa_x_def(["sa_std_tls_shaped_start_tls"], (a) =>
+  sa_x_shaped(a[1], a[2], 0n, a[3], a[4], a[5], true, a[0]));
+// tls server ctx (memory/files) via node crypto
+function sa_x_pem_block(text, label) {
+  const m = new RegExp("-----BEGIN " + label +
+    "-----([\\s\\S]*?)-----END " + label + "-----").exec(text);
+  if (!m) return null;
+  const b64 = m[1].replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+\/]+={0,2}$/.test(b64)) return "badb64";
+  return Buffer.from(b64, "base64");
+}
+function sa_x_tls_ctx_create(cert_text, key_text, out) {
+  if (out === 0n) return sa_x_neg(-22);
+  sa_x_out(out, 0n);
+  if (!cert_text || !key_text) return sa_x_neg(-22);
+  const cb = sa_x_pem_block(cert_text, "CERTIFICATE");
+  if (!cb || cb === "badb64") return sa_x_neg(-22);
+  const crypto = sa_x_mod("crypto");
+  if (!crypto) return sa_x_neg(-5);
+  let cert, key;
+  try { cert = new crypto.X509Certificate(cb); }
+  catch (e) { return sa_x_neg(-5); }
+  try { key = crypto.createPrivateKey(key_text); }
+  catch (e) { return sa_x_neg(-5); }
+  try {
+    const a = cert.publicKey.export({ type: "spki",
+      format: "der" });
+    const b = crypto.createPublicKey(key).export(
+      { type: "spki", format: "der" });
+    if (!a.equals(b)) return sa_x_neg(-5);
+  } catch (e) { return sa_x_neg(-5); }
+  sa_x_out(out, sa_x_handle_new({ kind: "tls_srv_ctx",
+    alpn: "", vmin: 0, vmax: 0 }));
+  return 0n;
+}
+sa_x_def(["sa_std_tls_server_ctx_create_memory"], (a) =>
+  sa_x_tls_ctx_create(sa_x_str(a[0], a[1]),
+    sa_x_str(a[2], a[3]), a[4]));
+sa_x_def(["sa_std_tls_server_ctx_create",
+    "sa_std_dtls_server_ctx_create"], (a) => {
+  if (a[4] === 0n) return sa_x_neg(-22);
+  sa_x_out(a[4], 0n);
+  const cp = sa_x_str(a[0], a[1]), kp = sa_x_str(a[2], a[3]);
+  if (!cp || !kp || cp.length >= 4096 || kp.length >= 4096)
+    return sa_x_neg(-22);
+  const ct = sa_x_read_file_str(cp), kt = sa_x_read_file_str(kp);
+  if (ct === null || kt === null) return sa_x_neg(-5);
+  return sa_x_tls_ctx_create(ct, kt, a[4]);
+});
+sa_x_def(["sa_std_tls_server_ctx_free",
+    "sa_std_dtls_server_ctx_free"], (a) => {
+  if (a[0] === 0n) return 0n;
+  const e = sa_x_handle(a[0], "tls_srv_ctx");
+  if (!e) return sa_x_neg(-22);
+  e.live = false;
+  return 0n;
+});
+sa_x_def(["sa_std_tls_server_ctx_set_alpn"], (a) => {
+  const e = sa_x_handle(a[0], "tls_srv_ctx");
+  if (!e) return sa_x_neg(-22);
+  const s = sa_x_str(a[1], a[2]);
+  if (sa_x_n(a[2]) === 0) { e.alpn = ""; return 0n; }
+  if (!s || s.split(",").some((x) => !x)) return sa_x_neg(-22);
+  e.alpn = s;
+  return 0n;
+});
+sa_x_def(["sa_std_tls_server_ctx_set_version_bounds"], (a) => {
+  const e = sa_x_handle(a[0], "tls_srv_ctx");
+  if (!e) return sa_x_neg(-22);
+  const lo = sa_x_n(a[1]), hi = sa_x_n(a[2]);
+  const okv = (v) => v === 0 || v === 2 || v === 3;
+  if (!okv(lo) || !okv(hi) || (lo && hi && lo > hi))
+    return sa_x_neg(-22);
+  e.vmin = lo; e.vmax = hi;
+  return 0n;
+});
+sa_x_def(["sa_std_tls_server_ctx_require_client_cert",
+    "sa_std_tls_server_accept", "sa_std_dtls_server_accept",
+    "sa_std_tls_server_negotiated_json",
+    "sa_std_tls_server_peer_cert_chain_json",
+    "sa_std_tls_server_session_verify_result",
+    "sa_std_tls_shaped_negotiated_json",
+    "sa_std_tls_shaped_peer_cert_chain_json",
+    "sa_std_tls_shaped_session_blob"], (a) => {
+  const out = a[a.length - 1];
+  if (out !== 0n && a.length > 1) sa_x_out(out, 0n);
+  return sa_x_neg(-22);
+});
+sa_x_def(["sa_std_tls_shaped_hello_ja3",
+    "sa_std_tls_shaped_hello_ja3_string",
+    "sa_std_tls_shaped_hello_ja4"], (a) => {
+  if (a[3] !== 0n) sa_x_out(a[3], 0n);
+  return sa_x_neg(-22);
+});
+// ws client (std)
+sa_x_def(["sa_std_ws_client_connect"], (a) => {
+  if (a[2] === 0n) return sa_x_neg(-22);
+  sa_x_out(a[2], 0n);
+  const url = sa_x_str(a[0], a[1]);
+  if (!url || sa_x_n(a[1]) <= 0) return sa_x_neg(-22);
+  const u = sa_x_url_parts(url);
+  if (!u || (u.scheme !== "ws" && u.scheme !== "wss"))
+    return sa_x_neg(-22);
+  const port = u.port || (u.scheme === "wss" ? 443 : 80);
+  if (!sa_x_tcp_probe(u.host, port)) return sa_x_neg(-5);
+  return sa_x_neg(-5);
+});
+sa_x_def(["sa_std_ws_client_add_ca_file"], (a) => {
+  const p = sa_x_str(a[0], a[1]);
+  const fs = sa_x_mod("fs");
+  return p && fs && fs.existsSync(p) ? 0n : sa_x_neg(-22);
+});
+sa_x_def(["sa_std_ws_client_send_text",
+    "sa_std_ws_client_send_binary", "sa_std_ws_client_ping",
+    "sa_std_ws_client_close"], () => sa_x_neg(-22));
+sa_x_def(["sa_std_ws_client_recv"], (a) => {
+  if (a[1] !== 0n) sa_x_out32(a[1], 0);
+  if (a[2] !== 0n) sa_x_out(a[2], 0n);
+  return sa_x_neg(-22);
+});
+// ws frame parse/build/unmask (interp mirror)
+sa_x_def(["sa_std_ws_frame_parse"], (a) => {
+  const d = sa_x_bytes(a[0], a[1]);
+  const n = d.length;
+  if (n < 2) return 9n;
+  const fin = (d[0] & 0x80) !== 0, opcode = d[0] & 0x0f;
+  const masked = (d[1] & 0x80) !== 0, p0 = d[1] & 0x7f;
+  let plen, idx;
+  if (p0 < 126) { plen = p0; idx = 2; }
+  else if (p0 === 126) {
+    if (n < 4) return 9n;
+    plen = (d[2] << 8) | d[3]; idx = 4;
+  } else {
+    if (n < 10) return 9n;
+    let raw = 0n;
+    for (let i = 0; i < 8; i++) raw = (raw << 8n) | BigInt(d[2 + i]);
+    if (raw > 100000000n) return 9n;
+    plen = Number(raw); idx = 10;
+  }
+  if (masked && n < idx + 4) return 9n;
+  const pstart = masked ? idx + 4 : idx;
+  if (n < pstart + plen) return 9n;
+  const mask = masked ? d.subarray(idx, idx + 4)
+    : new Uint8Array(4);
+  sa_mem[sa_chk(a[2], 1)] = fin ? 1 : 0;
+  sa_mem[sa_chk(a[3], 1)] = opcode;
+  sa_mem[sa_chk(a[4], 1)] = masked ? 1 : 0;
+  sa_x_out(a[5], BigInt(pstart));
+  sa_x_out(a[6], BigInt(plen));
+  sa_x_out(a[7], BigInt(pstart + plen));
+  sa_mem.set(mask, sa_chk(a[8], 4));
+  return 0n;
+});
+sa_x_def(["sa_std_ws_unmask"], (a) => {
+  const plen = sa_x_n(a[1]);
+  if (plen < 0) return 1n;
+  const mask = sa_x_bytes(a[2], 4n);
+  const base = sa_chk(a[0], plen);
+  for (let i = 0; i < plen; i++) sa_mem[base + i] ^= mask[i % 4];
+  return 0n;
+});
+// quic/http3 guards
+sa_x_def(["sa_std_quic_endpoint_create",
+    "sa_std_http3_session_create"], (a) => {
+  if (a[0] === 0n) return sa_x_neg(-22);
+  sa_x_out(a[0], sa_x_handle_new({ kind: "quic_ep" }));
+  return 0n;
+});
+sa_x_def(["sa_std_quic_endpoint_destroy",
+    "sa_std_http3_session_destroy", "sa_std_quic_conn_close"],
+  (a) => {
+    if (a[0] === 0n) return 0n;
+    const e = sa_x_handle(a[0], "quic_ep");
+    if (!e) return sa_x_neg(-22);
+    e.live = false;
+    return 0n;
+  });
+sa_x_def(["sa_std_quic_client_connect"], (a) => {
+  if (a[10] === 0n) return sa_x_neg(-22);
+  sa_x_out(a[10], 0n);
+  const host = sa_x_str(a[1], a[2]);
+  const port = sa_x_n(a[3]);
+  if (!host || port <= 0 || port > 65535) return sa_x_neg(-22);
+  sa_x_out(a[10], sa_x_handle_new({ kind: "quic_conn" }));
+  return 0n;
+});
+sa_x_def(["sa_std_quic_server_listen",
+    "sa_std_quic_server_poll", "sa_std_quic_conn_poll",
+    "sa_std_http3_session_bind",
+    "sa_std_http3_submit_response"], () => sa_x_neg(-22));
+function sa_x_quic_out(idx, val) {
+  return (a) => {
+    if (a[idx] !== 0n) sa_x_out(a[idx], val);
+    return sa_x_neg(-22);
+  };
+}
+sa_x_def(["sa_std_quic_server_accept",
+    "sa_std_quic_conn_handshake_completed"],
+  sa_x_quic_out(1, 0n));
+sa_x_def(["sa_std_quic_stream_open"], sa_x_quic_out(1, SA_MASK));
+sa_x_def(["sa_std_quic_stream_write"], sa_x_quic_out(5, 0n));
+sa_x_def(["sa_std_http3_submit_request"],
+  sa_x_quic_out(9, SA_MASK));
+sa_x_def(["sa_std_http3_server_next_request"],
+  sa_x_quic_out(1, SA_MASK));
+sa_x_def(["sa_std_http3_request_field"], sa_x_quic_out(6, 0n));
+sa_x_def(["sa_std_http3_response_status"], sa_x_quic_out(2, 0n));
+sa_x_def(["sa_std_quic_stream_read",
+    "sa_std_http3_stream_read"], (a) => {
+  if (a[4] !== 0n) sa_x_out(a[4], 0n);
+  if (a[5] !== 0n) sa_x_out(a[5], 0n);
+  return sa_x_neg(-22);
+});
+// ssh guards
+sa_x_def(["sa_std_ssh_client_connect"], (a) => {
+  if (a[3] === 0n) return 1n;
+  sa_x_out(a[3], 0n);
+  const host = sa_x_str(a[0], a[1]);
+  const port = sa_x_n(a[2]);
+  if (!host || port < 1 || port > 65535) return 1n;
+  return 7n;
+});
+sa_x_def(["sa_std_ssh_server_listen"], (a) => {
+  if (a[5] === 0n) return 1n;
+  sa_x_out(a[5], 0n);
+  const hk = sa_x_str(a[3], a[4]);
+  const fs = sa_x_mod("fs");
+  if (!hk || !(fs && fs.existsSync(hk))) return 6n;
+  return 6n;
+});
+// http2 guards
+const SA_X_H2_JSON = {
+  sa_std_tls_client_status_json:
+    "{\"module\":\"tls_client\",\"backend\":\"std.crypto.tls\",\"supported\":true,\"protocolMachine\":true}",
+  sa_std_http2_status_json:
+    "{\"module\":\"http2\",\"backend\":\"libnghttp2\",\"supported\":true,\"protocolMachine\":true,\"exports\":[\"client_request\",\"supported\",\"status\",\"version\",\"getDefaultSettings\",\"getPackedSettings\",\"getUnpackedSettings\",\"performServerHandshake\",\"constants\",\"sensitiveHeaders\"]}",
+  sa_std_http2_constants_json:
+    "{\"NGHTTP2_NV_FLAG_NONE\":0,\"NGHTTP2_NV_FLAG_NO_INDEX\":1,\"NGHTTP2_NV_FLAG_NO_EMIT_NAME\":2,\"NGHTTP2_NV_FLAG_NO_EMIT_VALUE\":4,\"NGHTTP2_NV_FLAG_NO_NEVER_INDEX\":8,\"FRAME_SETTINGS\":4,\"FRAME_HEADERS\":1,\"FRAME_DATA\":0,\"FRAME_PING\":6,\"FRAME_GOAWAY\":7,\"FRAME_WINDOW_UPDATE\":8,\"FRAME_PRIORITY\":2,\"FRAME_RST_STREAM\":3,\"FLAG_ACK\":1,\"FLAG_END_STREAM\":1,\"FLAG_END_HEADERS\":4,\"DEFAULT_HEADER_TABLE_SIZE\":4096,\"DEFAULT_MAX_CONCURRENT_STREAMS\":4294967295,\"DEFAULT_INITIAL_WINDOW_SIZE\":65535,\"DEFAULT_MAX_FRAME_SIZE\":16384,\"NGHTTP2_SETTINGS_ENABLE_PUSH\":2,\"NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE\":4,\"HTTP_STATUS_OK\":200,\"HTTP2_HEADER_PATH\":\":path\",\"HTTP2_METHOD_GET\":\"GET\"}",
+  sa_std_http2_get_default_settings_json:
+    "{\"headerTableSize\":4096,\"enablePush\":true,\"initialWindowSize\":65535,\"maxFrameSize\":16384,\"maxConcurrentStreams\":4294967295,\"maxHeaderListSize\":65535,\"maxHeaderSize\":65535,\"enableConnectProtocol\":false}",
+  sa_std_http2_sensitive_headers:
+    "[\"authorization\",\"proxy-authorization\",\"cookie\",\"set-cookie\",\"x-api-key\",\"x-auth-token\"]",
+  sa_std_ws_client_status_json:
+    "{\"module\":\"ws_client\",\"backend\":\"pure-zig-rfc6455\",\"supported\":true,\"wss\":true}",
+  sa_std_dtls_status_json:
+    "{\"module\":\"dtls\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}",
+};
+for (const [nm, text] of Object.entries(SA_X_H2_JSON)) {
+  sa_x_def([nm], (a) => {
+    if (a[0] === 0n) return sa_x_neg(-22);
+    sa_x_out(a[0], sa_x_buf_new(
+      new TextEncoder().encode(text), "buf"));
+    return 0n;
+  });
+}
+sa_x_def(["sa_std_http2_supported"], (a) => {
+  if (a[0] === 0n) return sa_x_neg(-22);
+  return sa_x_supported(a[0], 1);
+});
+function sa_x_h2_settings_pairs(s) {
+  const pairs = [];
+  let bad = false;
+  const num = (v) => Number.isInteger(v) && v >= 0 &&
+    v <= 4294967295 ? v : null;
+  if (s.customSettings !== undefined) {
+    if (!s.customSettings || typeof s.customSettings !== "object")
+      bad = true;
+    else {
+      const es = Object.entries(s.customSettings);
+      if (es.length > 10) bad = true;
+      for (const [k, v] of es) {
+        const id = Number(k), n = num(v);
+        if (!Number.isInteger(id) || id <= 0 || id > 65535 ||
+            n === null) bad = true;
+        else if (![1, 2, 3, 4, 5, 6, 8].includes(id))
+          pairs.push([id, n]);
+      }
+    }
+  }
+  const numeric = (key, id, lo, hi) => {
+    if (s[key] === undefined) return;
+    const n = num(s[key]);
+    if (n === null || n < lo || n > hi) bad = true;
+    else pairs.push([id, n]);
+  };
+  numeric("headerTableSize", 1, 0, 4294967295);
+  numeric("maxConcurrentStreams", 3, 0, 4294967295);
+  numeric("initialWindowSize", 4, 0, 2147483647);
+  numeric("maxFrameSize", 5, 16384, 16777215);
+  const mh = s.maxHeaderSize !== undefined ? s.maxHeaderSize
+    : s.maxHeaderListSize;
+  if (mh !== undefined) {
+    const n = num(mh);
+    if (n === null) bad = true; else pairs.push([6, n]);
+  }
+  const boolean = (key, id) => {
+    if (s[key] === undefined) return;
+    if (typeof s[key] !== "boolean") bad = true;
+    else pairs.push([id, s[key] ? 1 : 0]);
+  };
+  boolean("enablePush", 2);
+  boolean("enableConnectProtocol", 8);
+  return bad ? null : pairs;
+}
+sa_x_def(["sa_std_http2_get_packed_settings"], (a) => {
+  if (a[2] === 0n) return sa_x_neg(-22);
+  sa_x_out(a[2], 0n);
+  let s;
+  try { s = JSON.parse(sa_x_str(a[0], a[1])); }
+  catch (e) { return sa_x_neg(-22); }
+  if (!s || typeof s !== "object" || Array.isArray(s))
+    return sa_x_neg(-22);
+  const pairs = sa_x_h2_settings_pairs(s);
+  if (!pairs) return sa_x_neg(-22);
+  const buf = new Uint8Array(pairs.length * 6);
+  pairs.forEach(([id, v], i) => {
+    buf[i * 6] = (id >> 8) & 255; buf[i * 6 + 1] = id & 255;
+    buf[i * 6 + 2] = (v >>> 24) & 255;
+    buf[i * 6 + 3] = (v >>> 16) & 255;
+    buf[i * 6 + 4] = (v >>> 8) & 255; buf[i * 6 + 5] = v & 255;
+  });
+  sa_x_out(a[2], sa_x_buf_new(buf, "buf"));
+  return 0n;
+});
+sa_x_def(["sa_std_http2_get_unpacked_settings_json"], (a) => {
+  if (a[2] === 0n) return sa_x_neg(-22);
+  sa_x_out(a[2], 0n);
+  if (a[0] === 0n) return sa_x_neg(-22);
+  const b = sa_x_bytes(a[0], a[1]);
+  if (b.length % 6 !== 0) return sa_x_neg(-22);
+  const names = { 1: "headerTableSize", 2: "enablePush",
+    3: "maxConcurrentStreams", 4: "initialWindowSize",
+    5: "maxFrameSize", 6: "maxHeaderListSize",
+    8: "enableConnectProtocol" };
+  const o = {}, custom = {};
+  for (let i = 0; i < b.length; i += 6) {
+    const id = (b[i] << 8) | b[i + 1];
+    const v = ((b[i + 2] << 24) | (b[i + 3] << 16) |
+      (b[i + 4] << 8) | b[i + 5]) >>> 0;
+    if (names[id]) o[names[id]] =
+      (id === 2 || id === 8) ? v !== 0 : v;
+    else custom[String(id)] = v;
+  }
+  if (Object.keys(custom).length) o.customSettings = custom;
+  sa_x_out(a[2], sa_x_buf_new(new TextEncoder().encode(
+    JSON.stringify(o)), "buf"));
+  return 0n;
+});
+sa_x_def(["sa_std_http2_perform_server_handshake"], (a) => {
+  if (a[4] !== 0n) sa_x_out(a[4], 0n);
+  if (a[5] !== 0n) sa_x_out(a[5], 0n);
+  if (a[4] === 0n || a[5] === 0n) return sa_x_neg(-22);
+  const input = sa_x_bytes(a[0], a[1]);
+  const preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+  const s = new TextDecoder().decode(input);
+  let settings;
+  try { settings = JSON.parse(sa_x_str(a[2], a[3])); }
+  catch (e) { return sa_x_neg(-22); }
+  if (!s.startsWith(preface) || input.length < 33)
+    return sa_x_neg(-22);
+  const pairs = sa_x_h2_settings_pairs(settings || {});
+  if (!pairs) return sa_x_neg(-22);
+  const payload = pairs.length * 6;
+  const frame = new Uint8Array(18 + payload);
+  frame[0] = (payload >> 16) & 255;
+  frame[1] = (payload >> 8) & 255;
+  frame[2] = payload & 255; frame[3] = 4;
+  pairs.forEach(([id, v], i) => {
+    const o = 9 + i * 6;
+    frame[o] = (id >> 8) & 255; frame[o + 1] = id & 255;
+    frame[o + 2] = (v >>> 24) & 255;
+    frame[o + 3] = (v >>> 16) & 255;
+    frame[o + 4] = (v >>> 8) & 255; frame[o + 5] = v & 255;
+  });
+  frame[9 + payload + 3] = 4; frame[9 + payload + 4] = 1;
+  sa_x_out(a[4], sa_x_buf_new(frame, "buf"));
+  const info = { preface: true, serverSettingsBytes: payload,
+    outboundBytes: frame.length,
+    frames: ["SETTINGS", "SETTINGS_ACK"] };
+  sa_x_out(a[5], sa_x_buf_new(new TextEncoder().encode(
+    JSON.stringify(info)), "buf"));
+  return 0n;
+});
+sa_x_def(["sa_std_http2_client_request",
+    "sa_std_http2_client_request_with_settings"], (a) => {
+  const out = a[a.length - 1];
+  if (out === 0n) return sa_x_neg(-22);
+  sa_x_out(out, 0n);
+  if (a[0] === 0n) return sa_x_neg(-22);
+  const url = sa_x_str(a[0], a[1]);
+  const u = sa_x_url_parts(url);
+  if (!u || u.scheme !== "http") {
+    const h = sa_x_buf_new(new TextEncoder().encode(
+      "{\"error\":\"url\"}"), "buf");
+    sa_x_out(out, h);
+    return h;
+  }
+  const r = sa_x_http_fetch(sa_x_str(a[2], a[3]) || "GET",
+    url, {}, sa_x_bytes(a[4], a[5]), 10000);
+  if (!r) {
+    const h = sa_x_buf_new(new TextEncoder().encode(
+      "{\"error\":\"connect\"}"), "buf");
+    sa_x_out(out, h);
+    return h;
+  }
+  sa_x_out(out, sa_x_buf_new(r.body_bytes, "buf"));
+  return 0n;
+});
+// http v1 guards (invalid = 2)
+function sa_x_http_client_new(a, out_i) {
+  sa_x_out(a[out_i], sa_x_handle_new({ kind: "http_client",
+    tls: a[0] !== 0n }));
+  return 0n;
+}
+function sa_x_profile_ok(p, len) {
+  try {
+    const o = JSON.parse(sa_x_str(p, len));
+    return o && typeof o === "object" && !Array.isArray(o);
+  } catch (e) { return false; }
+}
+function sa_x_proxy_ok(p, len) {
+  if (sa_x_n(len) <= 0) return false;
+  const u = sa_x_url_parts(sa_x_str(p, len));
+  return !!u && (u.scheme === "http" || u.scheme === "https");
+}
+sa_x_def(["sa_http_client_new_with_profile"], (a) => {
+  if (a[3] === 0n) return 2n;
+  sa_x_out(a[3], 0n);
+  if (!sa_x_profile_ok(a[1], a[2])) return 2n;
+  return sa_x_http_client_new(a, 3);
+});
+sa_x_def(["sa_http_client_new_with_proxy"], (a) => {
+  if (a[3] === 0n) return 2n;
+  sa_x_out(a[3], 0n);
+  if (!sa_x_proxy_ok(a[1], a[2])) return 2n;
+  return sa_x_http_client_new(a, 3);
+});
+sa_x_def(["sa_http_client_new_with_profile_proxy"], (a) => {
+  if (a[5] === 0n) return 2n;
+  sa_x_out(a[5], 0n);
+  if (!sa_x_profile_ok(a[1], a[2]) ||
+      !sa_x_proxy_ok(a[3], a[4])) return 2n;
+  return sa_x_http_client_new(a, 5);
+});
+sa_x_def(["sa_http_client_req_new_joined"], (a) => {
+  if (a[7] === 0n) return 2n;
+  sa_x_out(a[7], 0n);
+  if (!sa_x_handle(a[0], "http_client")) return 2n;
+  let url = sa_x_str(a[2], a[3]);
+  const path = sa_x_str(a[4], a[5]);
+  if (path) url = url.replace(/\/+$/, "") + "/" +
+    path.replace(/^\/+/, "");
+  sa_x_out(a[7], sa_x_handle_new({ kind: "http_req",
+    method: SA_X_HTTP_METHODS[sa_x_n(a[1])] || "GET",
+    url: url, headers: {}, body: null, timeout: 10000,
+    max_bytes: 0 }));
+  return 0n;
+});
+sa_x_def(["sa_http_client_req_add_openai_auth"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  if (!e) return 2n;
+  e.headers["authorization"] =
+    "Bearer " + sa_x_str(a[1], a[2]);
+  return 0n;
+});
+sa_x_def(["sa_http_client_websocket_connect"], (a) => {
+  if (a[3] === 0n) return 2n;
+  sa_x_out(a[3], 0n);
+  if (!sa_x_handle(a[0], "http_client")) return 2n;
+  const u = sa_x_url_parts(sa_x_str(a[1], a[2]));
+  if (!u || (u.scheme !== "ws" && u.scheme !== "wss")) return 2n;
+  const port = u.port || (u.scheme === "wss" ? 443 : 80);
+  if (!sa_x_tcp_probe(u.host, port)) return 2n;
+  return 2n;
+});
+sa_x_def(["sa_http_websocket_read", "sa_http_websocket_write",
+    "sa_http_websocket_free",
+    "sa_http_server_websocket_upgrade",
+    "sa_http_server_websocket_read",
+    "sa_http_server_websocket_write",
+    "sa_http_server_websocket_free",
+    "sa_http_server_set_max_body_bytes",
+    "sa_http_server_stop_serving",
+    "sa_http_server_serve_threaded"], () => 2n);
+// http v2 guards (invalid = 5, connect = 6)
+sa_x_def(["sa_http_client_websocket_connect_v2"], (a) => {
+  if (a[4] === 0n) return 5n;
+  sa_x_out(a[4], 0n);
+  if (!sa_x_handle(a[0], "http_client")) return 5n;
+  const u = sa_x_url_parts(sa_x_str(a[1], a[2]));
+  if (!u || (u.scheme !== "ws" && u.scheme !== "wss")) return 5n;
+  return 6n;
+});
+sa_x_def(["sa_http_client_websocket_connect_unix_v2"], (a) => {
+  if (a[6] === 0n) return 5n;
+  sa_x_out(a[6], 0n);
+  if (!sa_x_handle(a[0], "http_client")) return 5n;
+  if (sa_x_n(a[2]) <= 0) return 5n;
+  return 6n;
+});
+sa_x_def(["sa_http_client_req_websocket_connect_v2"], (a) => {
+  if (a[2] === 0n) return 5n;
+  sa_x_out(a[2], 0n);
+  if (!sa_x_handle(a[0], "http_req")) return 5n;
+  return 6n;
+});
+sa_x_def(["sa_http_client_req_websocket_connect_unix_v2"],
+  (a) => {
+    if (a[4] === 0n) return 5n;
+    sa_x_out(a[4], 0n);
+    if (!sa_x_handle(a[0], "http_req")) return 5n;
+    if (sa_x_n(a[2]) <= 0) return 5n;
+    return 6n;
+  });
+sa_x_def(["sa_http_client_req_set_max_response_bytes_v2"],
+  (a) => {
+    const e = sa_x_handle(a[0], "http_req");
+    if (!e) return 5n;
+    if (sa_x_n(a[1]) <= 0) return 5n;
+    e.max_bytes = sa_x_n(a[1]);
+    return 0n;
+  });
+sa_x_def(["sa_http_client_req_send_async_v2",
+    "sa_http_client_req_send_async"], (a) => {
+  const e = sa_x_handle(a[0], "http_req");
+  const out = a[a.length - 1];
+  if (!e || out === 0n) return 5n;
+  sa_x_out(out, sa_x_handle_new({ kind: "http_async",
+    req: e, resp: null, done: false, cancelled: false }));
+  return 0n;
+});
+function sa_x_async_finish(e) {
+  if (e.done) return;
+  e.done = true;
+  if (e.cancelled) { e.resp = null; return; }
+  const r = sa_x_http_fetch(e.req.method, e.req.url,
+    e.req.headers, e.req.body, e.req.timeout);
+  e.resp = r;
+}
+sa_x_def(["sa_http_client_async_poll_v2",
+    "sa_http_client_async_poll"], (a) => {
+  const e = sa_x_handle(a[0], "http_async");
+  if (!e) return 5n;
+  const out = a[a.length - 1];
+  if (out !== 0n) sa_x_out(out, 1n);
+  return 0n;
+});
+sa_x_def(["sa_http_client_async_take_response_v2",
+    "sa_http_client_async_take_response"], (a) => {
+  const e = sa_x_handle(a[0], "http_async");
+  const out = a[a.length - 1];
+  if (!e || out === 0n) return 5n;
+  sa_x_out(out, 0n);
+  sa_x_async_finish(e);
+  if (!e.resp) return 6n;
+  const r = e.resp;
+  sa_x_out(out, sa_x_handle_new({ kind: "http_resp",
+    status: r.status, headers: r.headers, body: r.body_bytes,
+    body_ptr: sa_x_alloc_bytes(r.body_bytes),
+    header_ptrs: r.headers.map(([k, v]) =>
+      [sa_x_alloc_str(k), k.length, sa_x_alloc_str(v),
+       v.length]) }));
+  return 0n;
+});
+sa_x_def(["sa_http_client_async_cancel_v2",
+    "sa_http_client_async_cancel"], (a) => {
+  const e = sa_x_handle(a[0], "http_async");
+  if (!e) return 5n;
+  e.cancelled = true;
+  return 0n;
+});
+sa_x_def(["sa_http_client_async_free_v2",
+    "sa_http_client_async_free"], (a) => {
+  const e = sa_x_handle(a[0], "http_async");
+  if (!e) return 5n;
+  e.live = false;
+  return 0n;
+});
+// sse
+sa_x_def(["sa_http_client_sse_post"], (a) => {
+  if (a[6] === 0n) return 1n;
+  sa_x_out(a[6], 0n);
+  const url = sa_x_str(a[0], a[1]);
+  const u = sa_x_url_parts(url);
+  if (!u || (u.scheme !== "http" && u.scheme !== "https"))
+    return 2n;
+  const r = sa_x_http_fetch("POST", url,
+    { "content-type": "application/json",
+      authorization: "Bearer " + sa_x_str(a[4], a[5]) },
+    sa_x_bytes(a[2], a[3]), 10000);
+  sa_x_out(a[6], sa_x_handle_new({ kind: "sse",
+    body: r ? r.body_bytes : new Uint8Array(0),
+    status: r ? r.status : 0, pos: 0, failed: !r }));
+  return 0n;
+});
+sa_x_def(["sa_http_client_sse_poll"], (a) => {
+  const e = sa_x_handle(a[0], "sse");
+  if (!e) return 1n;
+  if (a[1] !== 0n) sa_x_out(a[1],
+    e.failed || e.pos >= e.body.length ? 2n : 0n);
+  return 0n;
+});
+sa_x_def(["sa_http_client_sse_read"], (a) => {
+  const e = sa_x_handle(a[0], "sse");
+  if (!e) return 1n;
+  const cap = sa_x_n(a[2]);
+  const n = Math.min(e.body.length - e.pos, Math.max(0, cap));
+  if (n > 0) sa_mem.set(e.body.subarray(e.pos, e.pos + n),
+    sa_chk(a[1], n));
+  e.pos += n;
+  if (a[3] !== 0n) sa_x_out(a[3], BigInt(n));
+  return 0n;
+});
+sa_x_def(["sa_http_client_sse_status"], (a) => {
+  const e = sa_x_handle(a[0], "sse");
+  return e ? BigInt(e.status) : 0n;
+});
+sa_x_def(["sa_http_client_sse_free"], (a) => {
+  const e = sa_x_handle(a[0], "sse");
+  if (!e) return 1n;
+  e.live = false;
+  return 0n;
+});
+sa_x_def(["sa_http_client_sse_turn",
+    "sa_http_client_sse_turn_ex"], (a) => {
+  const url = sa_x_str(a[0], a[1]);
+  const u = sa_x_url_parts(url);
+  if (!u || (u.scheme !== "http" && u.scheme !== "https"))
+    return 2n;
+  const r = sa_x_http_fetch("POST", url,
+    { "content-type": "application/json" },
+    sa_x_bytes(a[2], a[3]), 10000);
+  if (!r) return 6n;
+  const text = new TextDecoder().decode(r.body_bytes);
+  if (a[7] !== 0n) sa_x_out(a[7], sa_x_alloc_str(text));
+  if (a[8] !== 0n) sa_x_out(a[8], BigInt(text.length));
+  if (a[9] !== 0n) sa_x_out(a[9], sa_x_alloc_str(""));
+  if (a[10] !== 0n) sa_x_out(a[10], 0n);
+  return 0n;
+});
+sa_x_def(["sa_http_client_sse_turn_free_all"], () => 0n);
+
+// RSA jwk/spki/pkcs1
+function sa_x_der_len(len) {
+  if (len < 128) return [len];
+  const bytes = [];
+  let x = len;
+  while (x > 0) { bytes.unshift(x & 255); x >>= 8; }
+  return [0x80 | bytes.length].concat(bytes);
+}
+function sa_x_der_tlv(tag, content) {
+  return new Uint8Array([tag].concat(
+    sa_x_der_len(content.length),
+    Array.from(content)));
+}
+function sa_x_rsa_spki_der(nBytes, eBytes) {
+  const intTlv = (b) => {
+    let c = Array.from(b);
+    while (c.length > 1 && c[0] === 0) c.shift();
+    if (c[0] & 0x80) c.unshift(0);
+    return sa_x_der_tlv(0x02, new Uint8Array(c));
+  };
+  const pkcs1 = sa_x_der_tlv(0x30, new Uint8Array(
+    Array.from(intTlv(nBytes)).concat(
+      Array.from(intTlv(eBytes)))));
+  const alg = sa_x_der_tlv(0x30, new Uint8Array(
+    [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01,
+     0x01, 0x01, 0x05, 0x00]));
+  const bits = sa_x_der_tlv(0x03, new Uint8Array(
+    [0].concat(Array.from(pkcs1))));
+  return sa_x_der_tlv(0x30, new Uint8Array(
+    Array.from(alg).concat(Array.from(bits))));
+}
+function sa_x_b64url_decode_strict(s) {
+  if (!/^[A-Za-z0-9\-_]+$/.test(s)) return null;
+  let b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4) b64 += "=";
+  try { return new Uint8Array(Buffer.from(b64, "base64")); }
+  catch (e) { return null; }
+}
+function sa_x_b64url_enc2(b) {
+  return Buffer.from(b).toString("base64")
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+sa_x_def(["sa_rsa_jwk_to_spki"], (a) => {
+  const n = sa_x_b64url_decode_strict(sa_x_str(a[0], a[1]));
+  const e = sa_x_b64url_decode_strict(sa_x_str(a[2], a[3]));
+  if (!n || !e) return 1n;"#;

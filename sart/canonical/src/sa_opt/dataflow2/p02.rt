@@ -429,7 +429,7 @@ pub fn sub_reg_name(v: &Value, name: &str, cname: &str) -> Value {
 // function has a branch.
 pub fn tmp_color(insts: &Vec<Instruction>, lo: i64, hi: i64)
     -> Option<(Vec<Instruction>, i64, i64)> {
-    if !mem2reg_on() || env_is("SA_TMP_COLOR", "0") || hi - lo < 32 {
+    if !mem2reg_on() || *TMP_COLOR_OFF23 || hi - lo < 32 {
         return None;
     }
     if hi - lo > 4096 {
@@ -719,9 +719,13 @@ pub fn cfg_succs(insts: &Vec<Instruction>, hi: i64,
 // kills it; Try/Panic/Return are exits). Float/div/rem/load/call
 // shapes excluded. Gates: mem2reg_on, SA_CSE=0 off (per call),
 // size >= 8, <= 62 distinct expressions.
+pub static CSE_OFF23: LazyLock<bool> =
+    LazyLock::new(|| env_is("SA_CSE", "0"));
+pub static TMP_COLOR_OFF23: LazyLock<bool> =
+    LazyLock::new(|| env_is("SA_TMP_COLOR", "0"));
 pub fn cse_copy(insts: &Vec<Instruction>, lo: i64, hi: i64)
     -> Option<(Vec<Instruction>, i64, i64)> {
-    if !mem2reg_on() || env_is("SA_CSE", "0") || hi - lo < 8 {
+    if !mem2reg_on() || *CSE_OFF23 || hi - lo < 8 {
         return None;
     }
     let n = hi - lo;
@@ -729,8 +733,8 @@ pub fn cse_copy(insts: &Vec<Instruction>, lo: i64, hi: i64)
     // expr key -> (first index, first dst, operand regs), insertion
     // order (OCaml Hashtbl fold order is unspecified; bit positions
     // do not affect the result)
-    let mut exprs: Vec<((OpKind, Value, Option<Value>, Option<Value>),
-                        i64, String, Vec<String>)> = Vec::new();
+    // r21 line6: first-index only; compare in place
+    let mut exprs: Vec<i64> = Vec::new();
     let mut repeats: Vec<(i64, String, i64, String)> = Vec::new();
     let mut i = lo;
     while i < hi {
@@ -743,34 +747,30 @@ pub fn cse_copy(insts: &Vec<Instruction>, lo: i64, hi: i64)
                 let mut found: Option<usize> = None;
                 let mut x: usize = 0;
                 while x < exprs.len() && found.is_none() {
-                    let k = &exprs[x].0;
-                    if k.0 == *op && &k.1 == a && &k.2 == b
-                        && &k.3 == c { found = Some(x); }
+                    match &insts[exprs[x] as usize].body {
+                        Body::Op { op: kop, a: ka, b: kb, c: kc, .. }
+                            if *kop == *op && ka == a && kb == b
+                                && kc == c => { found = Some(x); }
+                        _ => {}
+                    }
                     x += 1;
                 }
                 match found {
                     Some(x) => {
-                        if exprs[x].2 != *dst {
-                            repeats.push((i, dst.clone(), exprs[x].1,
-                                          exprs[x].2.clone()));
+                        let fi = exprs[x];
+                        match &insts[fi as usize].body {
+                            Body::Op { dst: fdst, .. } => {
+                                if *fdst != *dst {
+                                    repeats.push((i, dst.clone(), fi,
+                                                  fdst.clone()));
+                                }
+                            }
+                            _ => {}
                         }
                     }
                     None => {
-                        let mut regs: Vec<String> = Vec::new();
-                        match a {
-                            Value::Reg(r) => regs.push(r.clone()),
-                            _ => {}
-                        }
-                        match b {
-                            Some(Value::Reg(r)) => regs.push(r.clone()),
-                            _ => {}
-                        }
-                        match c {
-                            Some(Value::Reg(r)) => regs.push(r.clone()),
-                            _ => {}
-                        }
-                        exprs.push(((*op, a.clone(), b.clone(),
-                                     c.clone()), i, dst.clone(), regs));
+                        exprs.push(i);
+                        if exprs.len() > 62 { return None; }
                     }
                 }
             }
@@ -786,12 +786,25 @@ pub fn cse_copy(insts: &Vec<Instruction>, lo: i64, hi: i64)
     let mut kill_names: Vec<Vec<String>> = Vec::new();
     let mut x: usize = 0;
     while x < exprs.len() {
-        expr_bit.insert(exprs[x].1, x as i64);
-        let mut kn = vec![exprs[x].2.clone()];
-        let mut y: usize = 0;
-        while y < exprs[x].3.len() {
-            kn.push(exprs[x].3[y].clone());
-            y += 1;
+        expr_bit.insert(exprs[x], x as i64);
+        let mut kn: Vec<String> = Vec::new();
+        match &insts[exprs[x] as usize].body {
+            Body::Op { dst, a, b, c, .. } => {
+                kn.push(dst.clone());
+                match a {
+                    Value::Reg(r) => kn.push(r.clone()),
+                    _ => {}
+                }
+                match b {
+                    Some(Value::Reg(r)) => kn.push(r.clone()),
+                    _ => {}
+                }
+                match c {
+                    Some(Value::Reg(r)) => kn.push(r.clone()),
+                    _ => {}
+                }
+            }
+            _ => {}
         }
         kill_names.push(kn);
         x += 1;
@@ -901,20 +914,4 @@ pub fn cse_operand_ok(v: &Value) -> bool {
         Value::Reg(_) | Value::Imm(_) | Value::Imm_u(_) => true,
         _ => false,
     }
-}
-
-// ---- mirror_copy (3199-3450) ----
-// Mirror-slot liveness elimination: available-copies dataflow
-// over the CFG (meet = intersect; a write of dst or src kills
-// the copy; Try/Panic/Return are exit edges, Try fallthrough is
-// the success edge). Only copies out of a mem2reg scalar (#m2r)
-// or a parameter, and store copies into a mem2reg scalar,
-// participate. Value uses where the copy is available on every
-// path are rewritten to src; the copy assign is deleted (turned
-// into dst = dst) only when every value read of dst reachable
-// from the copy without an intervening dst redefinition was
-// rewritten. Native/Va_op bail. Gates: mem2reg_on, size >= 8,
-// <= 62 copies.
-pub fn ends_with_str(s: &str, suf: &str) -> bool {
-    s.len() >= suf.len() && &s[s.len() - suf.len()..] == suf
 }

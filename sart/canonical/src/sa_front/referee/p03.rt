@@ -201,14 +201,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                          actual: Option<i64>, func_name: Option<&str>,
                          is_ffi: Option<bool>) -> ! {
         let inst = &module_.insts[idx as usize];
-        let (up_file, up_line, up_col) = match &inst.upstream {
+        let (up_file, up_line, up_col) = match &sa_base::syntax::mem_upstream_of(inst.upstream) {
             Some(u) => (Some(u.ufile.clone()), u.uline, u.ucol),
             None => (None, 0, 0),
         };
         let mut r = sa_base::trap::make(t, &msg);
-        r.file = Some(inst.origin_file.clone());
-        r.line = inst.expanded_line;
-        r.source_line = inst.source_line;
+        r.file = Some(sa_base::syntax::mem_file_of(inst.origin_file));
+        r.line = inst.lines & 0x7fffffff;
+        r.source_line = (inst.lines >> 32) & 0x7fffffff;
         r.register = if reg == "" { None } else { Some(String::from(reg)) };
         r.func = Some(match func_name {
             Some(f) => String::from(f),
@@ -498,7 +498,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
     // and in_states holds arena indices: aliasing = same index,
     // clone_state = new arena entry. Processing order unchanged.
     pub fn verify_func(module_: &Module,
-                       callees: &Vec<Option<(FuncSig, i64)>>,
+                       callees: &Vec<i64>,
+                       synth: &Vec<(FuncSig, i64)>,
                        fsig: &FuncSig) -> i64 {
         let (lo, hi) = func_range(module_, fsig);
         let setup = collect_setup(module_, fsig, lo, hi);
@@ -580,7 +581,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             (Some(fi), Some((ui, ul))) => {
                 if fi <= *ui {
                     fail_at_label(module_, fsig, fi, Trap::Fallthrough_forbidden,
-                                  String::from(sa_base::__INTERN_747),
+                                  String::from(sa_base::__INTERN_750),
                                   "", None, None, None, None);
                 } else {
                     fail_at_label(module_, fsig, *ui, Trap::Forbidden_syntax,
@@ -590,7 +591,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             }
             (Some(fi), None) => {
                 fail_at_label(module_, fsig, fi, Trap::Fallthrough_forbidden,
-                              String::from(sa_base::__INTERN_747),
+                              String::from(sa_base::__INTERN_750),
                               "", None, None, None, None);
             }
             (None, Some((ui, ul))) => {
@@ -640,6 +641,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             released_anywhere: released_anywhere,
             loop_locals: loop_locals,
             callees: &callees[lo as usize..hi as usize],
+            sigs_all: &module_.sigs,
+            synth_all: synth,
         };
         let mut entry_state = new_state();
         let mut pi: usize = 0;
@@ -916,8 +919,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
     // precheck_calls / fn-size guard / verify (source lines 1998-2193)
     pub fn precheck_fail(inst: &Instruction, msg: String) -> ! {
         let mut r = sa_base::trap::make(Trap::Capability_mismatch, &msg);
-        r.file = Some(inst.origin_file.clone());
-        r.line = inst.expanded_line;
-        r.source_line = inst.source_line;
+        r.file = Some(sa_base::syntax::mem_file_of(inst.origin_file));
+        r.line = inst.lines & 0x7fffffff;
+        r.source_line = (inst.lines >> 32) & 0x7fffffff;
         sa_base::trap::raise_report(&r)
     }

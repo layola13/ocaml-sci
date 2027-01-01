@@ -16,15 +16,15 @@ impl Interp {
     pub fn toml_parse_scalar_token(&mut self, p: &TomlParser,
                                token: &Vec<u8>)
         -> Result<i64, Vec<u8>> {
-        if *token == bs(sa_base::__INTERN_120) || *token == bs(sa_base::__INTERN_87) {
+        if *token == bs(sa_base::__INTERN_110) || *token == bs(sa_base::__INTERN_80) {
             let v = self.tnew(4);
-            self.tpool[v as usize].b = *token == bs(sa_base::__INTERN_120);
+            self.tpool[v as usize].b = *token == bs(sa_base::__INTERN_110);
             return Ok(v);
         }
         let cat = toml_validate_scalar(token);
         if cat == 0 {
             return Err(self.toml_fail(p, false,
-                                      &bs(sa_base::__INTERN_860)));
+                                      &bs(sa_base::__INTERN_864)));
         }
         if cat == 3 {
             let v = self.tnew(5);
@@ -33,7 +33,7 @@ impl Interp {
         }
         if token.len() > 128 {
             return Err(self.toml_fail(p, false,
-                                      &bs(sa_base::__INTERN_860)));
+                                      &bs(sa_base::__INTERN_864)));
         }
         let mut cleaned: Vec<u8> = Vec::new();
         let mut i: usize = 0;
@@ -49,7 +49,7 @@ impl Interp {
                     Ok(v)
                 }
                 None => Err(self.toml_fail(p, false,
-                                           &bs(sa_base::__INTERN_860))),
+                                           &bs(sa_base::__INTERN_864))),
             }
         } else {
             match toml_parse_float_token(&cleaned) {
@@ -59,7 +59,7 @@ impl Interp {
                     Ok(v)
                 }
                 None => Err(self.toml_fail(p, false,
-                                           &bs(sa_base::__INTERN_860))),
+                                           &bs(sa_base::__INTERN_864))),
             }
         }
     }
@@ -69,7 +69,7 @@ impl Interp {
         self.toml_skip_inline_ws(p);
         let c = match self.toml_peek(p) {
             None => return Err(self.toml_fail(p, false,
-                                              &bs(sa_base::__INTERN_2111))),
+                                              &bs(sa_base::__INTERN_2133))),
             Some(c) => c,
         };
         if c == 34 {
@@ -144,7 +144,7 @@ impl Interp {
             let token = self.toml_parse_bare_token(p);
             if token.is_empty() {
                 return Err(self.toml_fail(p, false,
-                                          &bs(sa_base::__INTERN_2111)));
+                                          &bs(sa_base::__INTERN_2133)));
             }
             // offset datetime with space instead of 'T'
             let looks_dt = (token.len() >= 5
@@ -488,12 +488,12 @@ impl Interp {
             2 => bextend(buf, &format!("{}", node.i).into_bytes()),
             3 => toml_write_float(buf, node.f),
             4 => bextend(buf,
-                         &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 })),
+                         &bs(if node.b { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })),
             6 => {
                 buf.push(91);
                 let mut i: usize = 0;
                 while i < node.a.len() {
-                    if i > 0 { bextend(buf, &bs(sa_base::__INTERN_85)); }
+                    if i > 0 { bextend(buf, &bs(sa_base::__INTERN_79)); }
                     self.toml_write_value(buf, node.a[i]);
                     i += 1;
                 }
@@ -603,16 +603,16 @@ pub fn toml_write_escaped(buf: &mut Vec<u8>, s: &Vec<u8>) {
     while i < s.len() {
         let c = s[i];
         match c {
-            34 => bextend(buf, &bs(sa_base::__INTERN_1918)),
-            92 => bextend(buf, &bs(sa_base::__INTERN_1919)),
+            34 => bextend(buf, &bs(sa_base::__INTERN_1866)),
+            92 => bextend(buf, &bs(sa_base::__INTERN_1867)),
             8 => bextend(buf, &bs("\\b")),
-            9 => bextend(buf, &bs(sa_base::__INTERN_2000)),
-            10 => bextend(buf, &bs(sa_base::__INTERN_1998)),
+            9 => bextend(buf, &bs(sa_base::__INTERN_1939)),
+            10 => bextend(buf, &bs(sa_base::__INTERN_1937)),
             12 => bextend(buf, &bs("\\f")),
-            13 => bextend(buf, &bs(sa_base::__INTERN_1999)),
+            13 => bextend(buf, &bs(sa_base::__INTERN_1938)),
             _ => {
                 if c < 0x20 || c == 0x7F {
-                    bextend(buf, &bs("\\u00"));
+                    bextend(buf, &bs(sa_base::__INTERN_2364));
                     buf.push(hexd[((c >> 4) & 15) as usize]);
                     buf.push(hexd[(c & 15) as usize]);
                 } else {
@@ -636,11 +636,11 @@ pub fn toml_write_key(buf: &mut Vec<u8>, key: &Vec<u8>) {
 
 pub fn toml_write_float(buf: &mut Vec<u8>, v: f64) {
     if v.is_nan() {
-        bextend(buf, &bs(sa_base::__INTERN_1928));
+        bextend(buf, &bs(sa_base::__INTERN_1946));
     } else if v == f64::INFINITY {
-        bextend(buf, &bs(sa_base::__INTERN_2063));
+        bextend(buf, &bs(sa_base::__INTERN_2082));
     } else if v == f64::NEG_INFINITY {
-        bextend(buf, &bs(sa_base::__INTERN_1992));
+        bextend(buf, &bs(sa_base::__INTERN_2010));
     } else {
         match json_f64_text(v) {
             Some(text) => {
@@ -649,7 +649,7 @@ pub fn toml_write_float(buf: &mut Vec<u8>, v: f64) {
                 bextend(buf, &text);
                 if !has_dot { bextend(buf, &bs(".0")); }
             }
-            None => bextend(buf, &bs(sa_base::__INTERN_1928)),
+            None => bextend(buf, &bs(sa_base::__INTERN_1946)),
         }
     }
 }

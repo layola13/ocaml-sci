@@ -1,253 +1,253 @@
 // sart round17 line5 regen: sa_emit::builtins piece 30/197
 use super::*;
     pub const T0329: &str = r#"sa_http_client_sse_post:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 128
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov qword ptr [rsp+16], rdx
-    mov qword ptr [rsp+24], rcx
-    mov qword ptr [rsp+32], r8
-    mov qword ptr [rsp+40], r9
-    mov rax, qword ptr [rsp+176]
-    mov qword ptr [rsp+48], rax
-    mov rcx, qword ptr [rip + sa_h_sse_retry]
-    mov qword ptr [rsp+112], rcx
-    mov qword ptr [rip + sa_h_sse_retry], 0
-    mov qword ptr [rsp+96], 0
-    mov qword ptr [rsp+104], 1
-    mov qword ptr [rsp+80], 0
-    mov qword ptr [rsp+88], 0
-    test rax, rax
-    jz .Lsse_invalid
-    cmp qword ptr [rsp], 0
-    je .Lsse_invalid
-    xor edi, edi
-    lea rsi, [rsp+56]
-    call sa_http_client_new
-    test eax, eax
-    jnz .Lsse_store
-    mov rdi, qword ptr [rsp+56]
-    mov esi, 2
-    mov rdx, qword ptr [rsp]
-    mov rcx, qword ptr [rsp+8]
-    lea r8, [rsp+64]
-    call sa_http_client_req_new
-    test eax, eax
-    jnz .Lsse_store
-    cmp qword ptr [rsp+32], 0
-    je .Lsse_noauth
-    mov r8, qword ptr [rsp+40]
-    add r8, 7
-    call .Lh_alloc_raw
-    test rax, rax
-    jz .Lsse_noauth
-    mov rbx, rax
-    lea rsi, [rip + sa_sse_bearer]
-    mov ecx, 7
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rsi, qword ptr [rsp+32]
-    mov rcx, qword ptr [rsp+40]
-    cld
-    rep movsb
-    mov rdi, qword ptr [rsp+64]
-    lea rsi, [rip + sa_sse_auth_name]
-    mov edx, 13
-    mov rcx, rbx
-    mov r8, qword ptr [rsp+40]
-    add r8, 7
-    call sa_http_client_req_add_header
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 128
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov qword ptr [rsp+16], rdx
+	mov qword ptr [rsp+24], rcx
+	mov qword ptr [rsp+32], r8
+	mov qword ptr [rsp+40], r9
+	mov rax, qword ptr [rsp+176]
+	mov qword ptr [rsp+48], rax
+	mov rcx, qword ptr [rip + sa_h_sse_retry]
+	mov qword ptr [rsp+112], rcx
+	mov qword ptr [rip + sa_h_sse_retry], 0
+	mov qword ptr [rsp+96], 0
+	mov qword ptr [rsp+104], 1
+	mov qword ptr [rsp+80], 0
+	mov qword ptr [rsp+88], 0
+	test rax, rax
+	jz .Lsse_invalid
+	cmp qword ptr [rsp], 0
+	je .Lsse_invalid
+	xor edi, edi
+	lea rsi, [rsp+56]
+	call sa_http_client_new
+	test eax, eax
+	jnz .Lsse_store
+	mov rdi, qword ptr [rsp+56]
+	mov esi, 2
+	mov rdx, qword ptr [rsp]
+	mov rcx, qword ptr [rsp+8]
+	lea r8, [rsp+64]
+	call sa_http_client_req_new
+	test eax, eax
+	jnz .Lsse_store
+	cmp qword ptr [rsp+32], 0
+	je .Lsse_noauth
+	mov r8, qword ptr [rsp+40]
+	add r8, 7
+	call .Lh_alloc_raw
+	test rax, rax
+	jz .Lsse_noauth
+	mov rbx, rax
+	lea rsi, [rip + sa_sse_bearer]
+	mov ecx, 7
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rsi, qword ptr [rsp+32]
+	mov rcx, qword ptr [rsp+40]
+	cld
+	rep movsb
+	mov rdi, qword ptr [rsp+64]
+	lea rsi, [rip + sa_sse_auth_name]
+	mov edx, 13
+	mov rcx, rbx
+	mov r8, qword ptr [rsp+40]
+	add r8, 7
+	call sa_http_client_req_add_header
 .Lsse_noauth:
-    mov rdi, qword ptr [rsp+64]
-    lea rsi, [rip + sa_sse_ct_name]
-    mov edx, 12
-    lea rcx, [rip + sa_sse_ct_val]
-    mov r8d, 16
-    call sa_http_client_req_add_header
-    mov rdi, qword ptr [rsp+64]
-    lea rsi, [rip + sa_sse_accept_name]
-    mov edx, 6
-    lea rcx, [rip + sa_sse_accept_val]
-    mov r8d, 17
-    call sa_http_client_req_add_header
-    cmp qword ptr [rsp+16], 0
-    jne .Lsse_body
-    mov qword ptr [rsp+24], 0
-    lea rax, [rip + sa_sse_ct_val]
-    mov qword ptr [rsp+16], rax
+	mov rdi, qword ptr [rsp+64]
+	lea rsi, [rip + sa_sse_ct_name]
+	mov edx, 12
+	lea rcx, [rip + sa_sse_ct_val]
+	mov r8d, 16
+	call sa_http_client_req_add_header
+	mov rdi, qword ptr [rsp+64]
+	lea rsi, [rip + sa_sse_accept_name]
+	mov edx, 6
+	lea rcx, [rip + sa_sse_accept_val]
+	mov r8d, 17
+	call sa_http_client_req_add_header
+	cmp qword ptr [rsp+16], 0
+	jne .Lsse_body
+	mov qword ptr [rsp+24], 0
+	lea rax, [rip + sa_sse_ct_val]
+	mov qword ptr [rsp+16], rax
 .Lsse_body:
-    mov rdi, qword ptr [rsp+64]
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    call sa_http_client_req_set_body
-    mov rdi, qword ptr [rsp+64]
-    lea rsi, [rsp+72]
-    cmp qword ptr [rsp+112], 0
-    je .Lsse_once
-    call sa_http_client_req_send
-    jmp .Lsse_sent
+	mov rdi, qword ptr [rsp+64]
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	call sa_http_client_req_set_body
+	mov rdi, qword ptr [rsp+64]
+	lea rsi, [rsp+72]
+	cmp qword ptr [rsp+112], 0
+	je .Lsse_once
+	call sa_http_client_req_send
+	jmp .Lsse_sent
 .Lsse_once:
-    call .Lh_req_send_once
+	call .Lh_req_send_once
 .Lsse_sent:
-    test eax, eax
-    jnz .Lsse_store
-    mov qword ptr [rsp+104], 0
-    mov rdi, qword ptr [rsp+72]
-    call sa_http_client_resp_status
-    mov qword ptr [rsp+96], rax
-    mov rdi, qword ptr [rsp+72]
-    lea rsi, [rsp+80]
-    lea rdx, [rsp+88]
-    call sa_http_client_resp_body_slice
-    test eax, eax
-    jnz .Lsse_store
-    mov r8, qword ptr [rsp+88]
-    test r8, r8
-    jnz .Lsse_copy
-    mov r8d, 1
+	test eax, eax
+	jnz .Lsse_store
+	mov qword ptr [rsp+104], 0
+	mov rdi, qword ptr [rsp+72]
+	call sa_http_client_resp_status
+	mov qword ptr [rsp+96], rax
+	mov rdi, qword ptr [rsp+72]
+	lea rsi, [rsp+80]
+	lea rdx, [rsp+88]
+	call sa_http_client_resp_body_slice
+	test eax, eax
+	jnz .Lsse_store
+	mov r8, qword ptr [rsp+88]
+	test r8, r8
+	jnz .Lsse_copy
+	mov r8d, 1
 .Lsse_copy:
-    call .Lh_alloc_raw
-    test rax, rax
-    jz .Lsse_store
-    mov rdi, rax
-    mov rsi, qword ptr [rsp+80]
-    mov rcx, qword ptr [rsp+88]
-    mov qword ptr [rsp+80], rax
-    cld
-    rep movsb
+	call .Lh_alloc_raw
+	test rax, rax
+	jz .Lsse_store
+	mov rdi, rax
+	mov rsi, qword ptr [rsp+80]
+	mov rcx, qword ptr [rsp+88]
+	mov qword ptr [rsp+80], rax
+	cld
+	rep movsb
 .Lsse_store:
-    mov rax, qword ptr [rip + sa_hsse_next]
-    inc rax
-    mov qword ptr [rip + sa_hsse_next], rax
-    mov rcx, rax
-    dec rcx
-    and ecx, 31
-    shl rcx, 6
-    lea rdx, [rip + sa_http_sse_slots]
-    add rdx, rcx
-    mov rcx, qword ptr [rsp+96]
-    mov qword ptr [rdx], rcx
-    mov rcx, qword ptr [rsp+80]
-    mov qword ptr [rdx+8], rcx
-    mov rcx, qword ptr [rsp+88]
-    mov qword ptr [rdx+16], rcx
-    mov qword ptr [rdx+24], 0
-    mov qword ptr [rdx+32], 1
-    mov rcx, qword ptr [rsp+104]
-    mov qword ptr [rdx+40], rcx
-    mov rcx, qword ptr [rsp+48]
-    mov qword ptr [rcx], rax
-    xor eax, eax
-    jmp .Lsse_out
+	mov rax, qword ptr [rip + sa_hsse_next]
+	inc rax
+	mov qword ptr [rip + sa_hsse_next], rax
+	mov rcx, rax
+	dec rcx
+	and ecx, 31
+	shl rcx, 6
+	lea rdx, [rip + sa_http_sse_slots]
+	add rdx, rcx
+	mov rcx, qword ptr [rsp+96]
+	mov qword ptr [rdx], rcx
+	mov rcx, qword ptr [rsp+80]
+	mov qword ptr [rdx+8], rcx
+	mov rcx, qword ptr [rsp+88]
+	mov qword ptr [rdx+16], rcx
+	mov qword ptr [rdx+24], 0
+	mov qword ptr [rdx+32], 1
+	mov rcx, qword ptr [rsp+104]
+	mov qword ptr [rdx+40], rcx
+	mov rcx, qword ptr [rsp+48]
+	mov qword ptr [rcx], rax
+	xor eax, eax
+	jmp .Lsse_out
 .Lsse_invalid:
-    mov eax, 1
+	mov eax, 1
 .Lsse_out:
-    add rsp, 128
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 128
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lsse_slot:
-    mov rcx, rdi
-    dec rcx
-    and ecx, 31
-    shl rcx, 6
-    lea rax, [rip + sa_http_sse_slots]
-    add rax, rcx
-    cmp qword ptr [rax+32], 0
-    je .Lsse_slot_bad
-    ret
+	mov rcx, rdi
+	dec rcx
+	and ecx, 31
+	shl rcx, 6
+	lea rax, [rip + sa_http_sse_slots]
+	add rax, rcx
+	cmp qword ptr [rax+32], 0
+	je .Lsse_slot_bad
+	ret
 .Lsse_slot_bad:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_http_client_sse_read:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    call .Lsse_slot
-    test rax, rax
-    jz .Lsse_r_invalid
-    test rbx, rbx
-    jz .Lsse_r_invalid
-    test r13, r13
-    jz .Lsse_r_invalid
-    mov qword ptr [r13], 0
-    test r12, r12
-    jz .Lsse_r_ok
-    mov rcx, qword ptr [rax+16]
-    sub rcx, qword ptr [rax+24]
-    cmp rcx, r12
-    jbe .Lsse_r_n
-    mov rcx, r12
+	push rbx
+	push r12
+	push r13
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	call .Lsse_slot
+	test rax, rax
+	jz .Lsse_r_invalid
+	test rbx, rbx
+	jz .Lsse_r_invalid
+	test r13, r13
+	jz .Lsse_r_invalid
+	mov qword ptr [r13], 0
+	test r12, r12
+	jz .Lsse_r_ok
+	mov rcx, qword ptr [rax+16]
+	sub rcx, qword ptr [rax+24]
+	cmp rcx, r12
+	jbe .Lsse_r_n
+	mov rcx, r12
 .Lsse_r_n:
-    test rcx, rcx
-    jz .Lsse_r_ok
-    mov rsi, qword ptr [rax+8]
-    add rsi, qword ptr [rax+24]
-    add qword ptr [rax+24], rcx
-    mov qword ptr [r13], rcx
-    mov rdi, rbx
-    cld
-    rep movsb
+	test rcx, rcx
+	jz .Lsse_r_ok
+	mov rsi, qword ptr [rax+8]
+	add rsi, qword ptr [rax+24]
+	add qword ptr [rax+24], rcx
+	mov qword ptr [r13], rcx
+	mov rdi, rbx
+	cld
+	rep movsb
 .Lsse_r_ok:
-    xor eax, eax
-    jmp .Lsse_r_out
+	xor eax, eax
+	jmp .Lsse_r_out
 .Lsse_r_invalid:
-    mov eax, 1
+	mov eax, 1
 .Lsse_r_out:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_http_client_sse_poll:
-    push rbx
-    mov rbx, rsi
-    call .Lsse_slot
-    test rax, rax
-    jz .Lsse_p_invalid
-    test rbx, rbx
-    jz .Lsse_p_invalid
-    cmp qword ptr [rax+40], 0
-    je .Lsse_p_okdone
-    mov byte ptr [rbx], 2
-    jmp .Lsse_p_ok
+	push rbx
+	mov rbx, rsi
+	call .Lsse_slot
+	test rax, rax
+	jz .Lsse_p_invalid
+	test rbx, rbx
+	jz .Lsse_p_invalid
+	cmp qword ptr [rax+40], 0
+	je .Lsse_p_okdone
+	mov byte ptr [rbx], 2
+	jmp .Lsse_p_ok
 .Lsse_p_okdone:
-    mov byte ptr [rbx], 1
+	mov byte ptr [rbx], 1
 .Lsse_p_ok:
-    xor eax, eax
-    jmp .Lsse_p_out
+	xor eax, eax
+	jmp .Lsse_p_out
 .Lsse_p_invalid:
-    mov eax, 1
+	mov eax, 1
 .Lsse_p_out:
-    pop rbx
-    ret
+	pop rbx
+	ret
 sa_http_client_sse_status:
-    call .Lsse_slot
-    test rax, rax
-    jz .Lsse_s_zero
-    mov rax, qword ptr [rax]
-    ret
+	call .Lsse_slot
+	test rax, rax
+	jz .Lsse_s_zero
+	mov rax, qword ptr [rax]
+	ret
 .Lsse_s_zero:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_http_client_sse_free:
-    call .Lsse_slot
-    test rax, rax
-    jz .Lsse_f_invalid
-    mov qword ptr [rax+32], 0
-    xor eax, eax
-    ret
+	call .Lsse_slot
+	test rax, rax
+	jz .Lsse_f_invalid
+	mov qword ptr [rax+32], 0
+	xor eax, eax
+	ret
 .Lsse_f_invalid:
-    mov eax, 1
-    ret"#;
+	mov eax, 1
+	ret"#;

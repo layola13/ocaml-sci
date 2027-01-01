@@ -16,10 +16,10 @@ impl Interp {
 
     pub fn r9_supported(&mut self, args: &Vec<TValue>, v: i64)
         -> Result<TValue, Flow> {
-        if self.nhc_null(sa_base::__INTERN_2310, args, 0)? {
+        if self.nhc_null(sa_base::__INTERN_2335, args, 0)? {
             return Ok(TValue::VInt(-22));
         }
-        self.nhc_store(sa_base::__INTERN_2310, args, 0, PrimType::U32, v)?;
+        self.nhc_store(sa_base::__INTERN_2335, args, 0, PrimType::U32, v)?;
         Ok(TValue::VInt(0))
     }
 
@@ -42,13 +42,13 @@ impl Interp {
                     t.push(b'"');
                 }
                 t.push(b'}');
-                (sa_base::__INTERN_1448, t)
+                (sa_base::__INTERN_1457, t)
             }
-            sa_base::__INTERN_883 => (sa_base::__INTERN_1448,
+            sa_base::__INTERN_887 => (sa_base::__INTERN_1457,
                 b"{\"cc\":{\"RENO\":\"reno\",\"CUBIC\":\"cubic\",\"BBR\":\"bbr\"},\"DEFAULT_CIPHERS\":\"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256\",\"DEFAULT_GROUPS\":\"X25519:P-256:P-384:P-521\",\"ALPN_H3\":\"h3\",\"STREAM_DIRECTION_BIDIRECTIONAL\":0,\"STREAM_DIRECTION_UNIDIRECTIONAL\":1}".to_vec()),
-            sa_base::__INTERN_840 => (sa_base::__INTERN_1448,
+            sa_base::__INTERN_843 => (sa_base::__INTERN_1457,
                 b"{\"ALPN_H3\":\"h3\",\"RFC_HTTP3\":9114,\"RFC_QPACK\":9204,\"RFC_HTTP_DATAGRAM\":9297,\"RFC_WEBSOCKETS_OVER_HTTP3\":9220}".to_vec()),
-            _ => (sa_base::__INTERN_2348,
+            _ => (sa_base::__INTERN_2374,
                 b"{\"module\":\"dtls\",\"backend\":\"native-ocaml\",\"supported\":true,\"protocolMachine\":true}".to_vec()),
         };
         let h = self.r9_probe_register(fam, text);
@@ -58,9 +58,9 @@ impl Interp {
 
     pub fn r9_probe_buffer(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let fam = if name.contains(sa_base::__INTERN_2348) { sa_base::__INTERN_2348 } else { sa_base::__INTERN_1448 };
+        let fam = if name.contains(sa_base::__INTERN_2374) { sa_base::__INTERN_2374 } else { sa_base::__INTERN_1457 };
         let h = self.nhc_ai(name, args, 0)?;
-        if name.ends_with(sa_base::__INTERN_1690) {
+        if name.ends_with(sa_base::__INTERN_1699) {
             let text = {
                 let g = R9.lock();
                 match g.probes.get(&(self.nhc_id, h)) {
@@ -73,7 +73,7 @@ impl Interp {
                 None => Ok(null_ptr()),
             };
         }
-        if name.ends_with(sa_base::__INTERN_1773) {
+        if name.ends_with(sa_base::__INTERN_1784) {
             let g = R9.lock();
             return Ok(TValue::VInt(match g.probes.get(&(self.nhc_id, h)) {
                 Some((f, t)) if f == fam => t.len() as i64,
@@ -95,25 +95,25 @@ impl Interp {
 
     pub fn r9_quic_ctor(&mut self, args: &Vec<TValue>, out: usize)
         -> Result<TValue, Flow> {
-        if self.nhc_null(sa_base::__INTERN_1448, args, out)? {
+        if self.nhc_null(sa_base::__INTERN_1457, args, out)? {
             return Ok(TValue::VInt(-22));
         }
-        self.nhc_store(sa_base::__INTERN_1448, args, out, PrimType::U64, 0)?;
+        self.nhc_store(sa_base::__INTERN_1457, args, out, PrimType::U64, 0)?;
         Ok(TValue::VInt(-1))
     }
 
     pub fn r9_quic_sid(&mut self, args: &Vec<TValue>, out: usize)
         -> Result<TValue, Flow> {
-        if self.nhc_null(sa_base::__INTERN_1448, args, out)? {
+        if self.nhc_null(sa_base::__INTERN_1457, args, out)? {
             return Ok(TValue::VInt(-22));
         }
-        self.nhc_store(sa_base::__INTERN_1448, args, out, PrimType::I64, -1)?;
+        self.nhc_store(sa_base::__INTERN_1457, args, out, PrimType::I64, -1)?;
         Ok(TValue::VInt(-1))
     }
 
     pub fn r9_dtls_ctx_create(&mut self, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let name = sa_base::__INTERN_739;
+        let name = sa_base::__INTERN_742;
         if self.nhc_null(name, args, 4)? {
             return Ok(TValue::VInt(-22));
         }
@@ -210,7 +210,7 @@ impl Interp {
             self.last_errno = 22;
             return Ok(TValue::VInt(-22));
         }
-        if name == sa_base::__INTERN_693 {
+        if name == sa_base::__INTERN_696 {
             if self.nhc_null(name, args, 1)? || self.nhc_null(name, args, 2)? {
                 self.last_errno = 14;
                 return Ok(TValue::VInt(-14));
@@ -282,7 +282,7 @@ impl Interp {
     pub fn r9_string_search(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         let hay = self.nhc_bytes(name, args, 0, 1).unwrap_or_default();
-        if name == sa_base::__INTERN_766 || name == sa_base::__INTERN_208 {
+        if name == sa_base::__INTERN_769 || name == sa_base::__INTERN_208 {
             let from = self.nhc_ai(name, args, 2).unwrap_or(0);
             let byte = (self.nhc_ai(name, args, 3).unwrap_or(0) & 255) as u8;
             if name == sa_base::__INTERN_208 {
@@ -316,14 +316,14 @@ impl Interp {
                 } else {
                     0
                 })),
-            sa_base::__INTERN_419 => Ok(TValue::VInt(
+            sa_base::__INTERN_420 => Ok(TValue::VInt(
                 if ndl.len() <= hay.len()
                     && &hay[hay.len() - ndl.len()..] == ndl.as_slice() {
                     1
                 } else {
                     0
                 })),
-            sa_base::__INTERN_515 => {
+            sa_base::__INTERN_516 => {
                 let from = self.nhc_ai(name, args, 4).unwrap_or(0);
                 let mut i = std::cmp::min(from, hay.len() as i64);
                 if ndl.is_empty() {
@@ -378,7 +378,7 @@ impl Interp {
         let (uni_ok, out_s) = uni12_normalize(form, &s);
         if !uni_ok {
             return Err(Flow::Panic(1402, String::from(
-                sa_base::__INTERN_1186)));
+                sa_base::__INTERN_1192)));
         }
         let needed = out_s.len() as i64;
         let cap = self.nhc_ai(name, args, 4)?;
@@ -461,22 +461,22 @@ impl Interp {
         -> Result<TValue, Flow> {
         let gv = self.need(name, args, 0)?;
         match name {
-            sa_base::__INTERN_1151 => {
+            sa_base::__INTERN_1157 => {
                 self.mem_load(&Self::r9_ptr_add(&gv, 8), PrimType::U64)
             }
-            sa_base::__INTERN_1267 => {
+            sa_base::__INTERN_1273 => {
                 self.mem_load(&Self::r9_ptr_add(&gv, 24), PrimType::U64)
             }
-            sa_base::__INTERN_1265 => {
+            sa_base::__INTERN_1271 => {
                 self.mem_load(&Self::r9_ptr_add(&gv, 16), PrimType::U64)
             }
-            sa_base::__INTERN_1266 => {
+            sa_base::__INTERN_1272 => {
                 let v = self.mem_load(&Self::r9_ptr_add(&gv, 8),
                                       PrimType::U64)?;
                 Ok(TValue::VInt(if to_int64(&v) == 0 { 1 } else { 0 }))
             }
-            sa_base::__INTERN_759 => self.mem_load(&gv, PrimType::Ptr),
-            sa_base::__INTERN_432 => {
+            sa_base::__INTERN_762 => self.mem_load(&gv, PrimType::Ptr),
+            sa_base::__INTERN_433 => {
                 let value = self.nhc_ai(name, args, 1)?;
                 let elem = self.nhc_ai(name, args, 2)?;
                 let len = to_int64(&self.mem_load(
@@ -853,7 +853,7 @@ impl Interp {
                     Some(v) => self.r9_write_out(&v, args, 1, 2, 3),
                 }
             }
-            sa_base::__INTERN_118 => {
+            sa_base::__INTERN_119 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 self.nhc_store(name, args, 1, PrimType::U64, 0)?;
                 let bytes: Option<Vec<u8>> = {
@@ -892,14 +892,14 @@ impl Interp {
     pub fn r9_buffer_trio(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         let h = self.nhc_ai(name, args, 0)?;
-        if name.ends_with(sa_base::__INTERN_1690) {
+        if name.ends_with(sa_base::__INTERN_1699) {
             let data = R9.lock().buffers.get(&(self.nhc_id, h)).cloned();
             return match data {
                 Some(d) => Ok(self.intern_text(&d)?),
                 None => Ok(null_ptr()),
             };
         }
-        if name.ends_with(sa_base::__INTERN_1773) {
+        if name.ends_with(sa_base::__INTERN_1784) {
             let g = R9.lock();
             return Ok(TValue::VInt(match g.buffers.get(&(self.nhc_id, h)) {
                 Some(d) => d.len() as i64,

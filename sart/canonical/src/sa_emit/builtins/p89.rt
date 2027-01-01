@@ -1,722 +1,722 @@
 // sart round17 line5 regen: sa_emit::builtins piece 89/197
 use super::*;
-    pub const T4_0085_7: &str = r#"    mov rax, [r13+16]
-    cmp qword ptr [rax], 7
-    je .Lt_sert_plain_next
-    cmp qword ptr [rax], 6
-    jne .Lt_sert_plain_emit
-    test qword ptr [rax+56], 1
-    jnz .Lt_sert_plain_next
+    pub const T4_0085_7: &str = r#"	mov rax, [r13+16]
+	cmp qword ptr [rax], 7
+	je .Lt_sert_plain_next
+	cmp qword ptr [rax], 6
+	jne .Lt_sert_plain_emit
+	test qword ptr [rax+56], 1
+	jnz .Lt_sert_plain_next
 .Lt_sert_plain_emit:
-    mov rdi, [r13]
-    mov rsi, [r13+8]
-    call .Lt_ser_key
-    lea rdi, [rip + .Lt_ser_eq]
-    call .Lt_ser_static
-    mov rdi, [r13+16]
-    call .Lt_ser_value
-    mov edi, 10
-    call .Lt_bld_char
+	mov rdi, [r13]
+	mov rsi, [r13+8]
+	call .Lt_ser_key
+	lea rdi, [rip + .Lt_ser_eq]
+	call .Lt_ser_static
+	mov rdi, [r13+16]
+	call .Lt_ser_value
+	mov edi, 10
+	call .Lt_bld_char
 .Lt_sert_plain_next:
-    inc r12
-    jmp .Lt_sert_plain
+	inc r12
+	jmp .Lt_sert_plain
 .Lt_sert_tables_init:
-    xor r12d, r12d
+	xor r12d, r12d
 .Lt_sert_tables:
-    cmp r12, [rbx+40]
-    jae .Lt_sert_aot_init
-    mov rax, [rbx+32]
-    mov r13, [rax+r12*8]
-    mov rax, [r13+16]
-    cmp qword ptr [rax], 7
-    jne .Lt_sert_tables_next
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [r13]
-    mov rcx, [r13+8]
-    call .Lt_prefix_join
-    mov r14, rax
-    mov r15, rdx
-    mov edi, 91
-    call .Lt_bld_char
-    mov rdi, r14
-    mov rsi, r15
-    call .Lt_bld_bytes
-    mov edi, 93
-    call .Lt_bld_char
-    mov edi, 10
-    call .Lt_bld_char
-    mov rdi, [r13+16]
-    mov rsi, r14
-    mov rdx, r15
-    call .Lt_ser_table
+	cmp r12, [rbx+40]
+	jae .Lt_sert_aot_init
+	mov rax, [rbx+32]
+	mov r13, [rax+r12*8]
+	mov rax, [r13+16]
+	cmp qword ptr [rax], 7
+	jne .Lt_sert_tables_next
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [r13]
+	mov rcx, [r13+8]
+	call .Lt_prefix_join
+	mov r14, rax
+	mov r15, rdx
+	mov edi, 91
+	call .Lt_bld_char
+	mov rdi, r14
+	mov rsi, r15
+	call .Lt_bld_bytes
+	mov edi, 93
+	call .Lt_bld_char
+	mov edi, 10
+	call .Lt_bld_char
+	mov rdi, [r13+16]
+	mov rsi, r14
+	mov rdx, r15
+	call .Lt_ser_table
 .Lt_sert_tables_next:
-    inc r12
-    jmp .Lt_sert_tables
+	inc r12
+	jmp .Lt_sert_tables
 .Lt_sert_aot_init:
-    xor r12d, r12d
+	xor r12d, r12d
 .Lt_sert_aot:
-    cmp r12, [rbx+40]
-    jae .Lt_sert_done
-    mov rax, [rbx+32]
-    mov r13, [rax+r12*8]
-    mov rax, [r13+16]
-    cmp qword ptr [rax], 6
-    jne .Lt_sert_aot_next
-    test qword ptr [rax+56], 1
-    jz .Lt_sert_aot_next
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [r13]
-    mov rcx, [r13+8]
-    call .Lt_prefix_join
-    mov r14, rax
-    mov r15, rdx
-    mov qword ptr [rsp+16], 0
+	cmp r12, [rbx+40]
+	jae .Lt_sert_done
+	mov rax, [rbx+32]
+	mov r13, [rax+r12*8]
+	mov rax, [r13+16]
+	cmp qword ptr [rax], 6
+	jne .Lt_sert_aot_next
+	test qword ptr [rax+56], 1
+	jz .Lt_sert_aot_next
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [r13]
+	mov rcx, [r13+8]
+	call .Lt_prefix_join
+	mov r14, rax
+	mov r15, rdx
+	mov qword ptr [rsp+16], 0
 .Lt_sert_aot_elems:
-    mov rax, [r13+16]
-    mov rcx, [rsp+16]
-    cmp rcx, [rax+40]
-    jae .Lt_sert_aot_next
-    mov rdx, [rax+32]
-    mov rax, [rdx+rcx*8]
-    cmp qword ptr [rax], 7
-    jne .Lt_sert_aot_elem_next
-    mov [rsp+24], rax
-    mov edi, 91
-    call .Lt_bld_char
-    call .Lt_bld_char
-    mov rdi, r14
-    mov rsi, r15
-    call .Lt_bld_bytes
-    mov edi, 93
-    call .Lt_bld_char
-    call .Lt_bld_char
-    mov edi, 10
-    call .Lt_bld_char
-    mov rdi, [rsp+24]
-    mov rsi, r14
-    mov rdx, r15
-    call .Lt_ser_table
+	mov rax, [r13+16]
+	mov rcx, [rsp+16]
+	cmp rcx, [rax+40]
+	jae .Lt_sert_aot_next
+	mov rdx, [rax+32]
+	mov rax, [rdx+rcx*8]
+	cmp qword ptr [rax], 7
+	jne .Lt_sert_aot_elem_next
+	mov [rsp+24], rax
+	mov edi, 91
+	call .Lt_bld_char
+	call .Lt_bld_char
+	mov rdi, r14
+	mov rsi, r15
+	call .Lt_bld_bytes
+	mov edi, 93
+	call .Lt_bld_char
+	call .Lt_bld_char
+	mov edi, 10
+	call .Lt_bld_char
+	mov rdi, [rsp+24]
+	mov rsi, r14
+	mov rdx, r15
+	call .Lt_ser_table
 .Lt_sert_aot_elem_next:
-    inc qword ptr [rsp+16]
-    jmp .Lt_sert_aot_elems
+	inc qword ptr [rsp+16]
+	jmp .Lt_sert_aot_elems
 .Lt_sert_aot_next:
-    inc r12
-    jmp .Lt_sert_aot
+	inc r12
+	jmp .Lt_sert_aot
 .Lt_sert_done:
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_set_string:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    mov r14, r8
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_set_string_handle
-    mov r15, rax
-    test r12, r12
-    jz .Lt_sa_toml_set_string_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_set_string_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	mov r14, r8
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_set_string_handle
+	mov r15, rax
+	test r12, r12
+	jz .Lt_sa_toml_set_string_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_set_string_invalid
 .Lt_sa_toml_set_string_path_ok:
-    test r14, r14
-    jz .Lt_sa_toml_set_string_val_ok
-    test r13, r13
-    jz .Lt_sa_toml_set_string_invalid
+	test r14, r14
+	jz .Lt_sa_toml_set_string_val_ok
+	test r13, r13
+	jz .Lt_sa_toml_set_string_invalid
 .Lt_sa_toml_set_string_val_ok:
-    mov edi, 1
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_set_string_invalid
-    mov [rsp], rax
-    mov rdi, r13
-    mov rsi, r14
-    call .Lt_dup
-    mov rcx, [rsp]
-    mov [rcx+16], rax
-    mov [rcx+24], r14
-    mov rdi, r15
-    mov rsi, rbx
-    mov rdx, r12
-    call .Lt_set_value
-    jmp .Lt_sa_toml_set_string_ret
+	mov edi, 1
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_set_string_invalid
+	mov [rsp], rax
+	mov rdi, r13
+	mov rsi, r14
+	call .Lt_dup
+	mov rcx, [rsp]
+	mov [rcx+16], rax
+	mov [rcx+24], r14
+	mov rdi, r15
+	mov rsi, rbx
+	mov rdx, r12
+	call .Lt_set_value
+	jmp .Lt_sa_toml_set_string_ret
 .Lt_sa_toml_set_string_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_set_string_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_set_string_ret
 .Lt_sa_toml_set_string_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_set_string_ret:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_set_datetime:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    mov r14, r8
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_set_datetime_handle
-    mov r15, rax
-    test r12, r12
-    jz .Lt_sa_toml_set_datetime_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_set_datetime_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	mov r14, r8
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_set_datetime_handle
+	mov r15, rax
+	test r12, r12
+	jz .Lt_sa_toml_set_datetime_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_set_datetime_invalid
 .Lt_sa_toml_set_datetime_path_ok:
-    test r14, r14
-    jz .Lt_sa_toml_set_datetime_val_ok
-    test r13, r13
-    jz .Lt_sa_toml_set_datetime_invalid
+	test r14, r14
+	jz .Lt_sa_toml_set_datetime_val_ok
+	test r13, r13
+	jz .Lt_sa_toml_set_datetime_invalid
 .Lt_sa_toml_set_datetime_val_ok:
-    mov edi, 5
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_set_datetime_invalid
-    mov [rsp], rax
-    mov rdi, r13
-    mov rsi, r14
-    call .Lt_dup
-    mov rcx, [rsp]
-    mov [rcx+16], rax
-    mov [rcx+24], r14
-    mov rdi, r15
-    mov rsi, rbx
-    mov rdx, r12
-    call .Lt_set_value
-    jmp .Lt_sa_toml_set_datetime_ret
+	mov edi, 5
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_set_datetime_invalid
+	mov [rsp], rax
+	mov rdi, r13
+	mov rsi, r14
+	call .Lt_dup
+	mov rcx, [rsp]
+	mov [rcx+16], rax
+	mov [rcx+24], r14
+	mov rdi, r15
+	mov rsi, rbx
+	mov rdx, r12
+	call .Lt_set_value
+	jmp .Lt_sa_toml_set_datetime_ret
 .Lt_sa_toml_set_datetime_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_set_datetime_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_set_datetime_ret
 .Lt_sa_toml_set_datetime_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_set_datetime_ret:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_set_i64:
-    push rbx
-    push r12
-    push r13
-    push r14
-    sub rsp, 8
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_set_i64_handle
-    mov r14, rax
-    test r12, r12
-    jz .Lt_sa_toml_set_i64_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_set_i64_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	sub rsp, 8
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_set_i64_handle
+	mov r14, rax
+	test r12, r12
+	jz .Lt_sa_toml_set_i64_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_set_i64_invalid
 .Lt_sa_toml_set_i64_path_ok:
-    mov edi, 2
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_set_i64_invalid
-    mov [rax+8], r13
-    mov rcx, rax
-    mov rdi, r14
-    mov rsi, rbx
-    mov rdx, r12
-    call .Lt_set_value
-    jmp .Lt_sa_toml_set_i64_ret
+	mov edi, 2
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_set_i64_invalid
+	mov [rax+8], r13
+	mov rcx, rax
+	mov rdi, r14
+	mov rsi, rbx
+	mov rdx, r12
+	call .Lt_set_value
+	jmp .Lt_sa_toml_set_i64_ret
 .Lt_sa_toml_set_i64_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_set_i64_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_set_i64_ret
 .Lt_sa_toml_set_i64_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_set_i64_ret:
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_set_f64:
-    push rbx
-    push r12
-    push r13
-    push r14
-    sub rsp, 8
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_set_f64_handle
-    mov r14, rax
-    test r12, r12
-    jz .Lt_sa_toml_set_f64_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_set_f64_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	sub rsp, 8
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_set_f64_handle
+	mov r14, rax
+	test r12, r12
+	jz .Lt_sa_toml_set_f64_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_set_f64_invalid
 .Lt_sa_toml_set_f64_path_ok:
-    mov edi, 3
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_set_f64_invalid
-    mov [rax+8], r13
-    mov rcx, rax
-    mov rdi, r14
-    mov rsi, rbx
-    mov rdx, r12
-    call .Lt_set_value
-    jmp .Lt_sa_toml_set_f64_ret
+	mov edi, 3
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_set_f64_invalid
+	mov [rax+8], r13
+	mov rcx, rax
+	mov rdi, r14
+	mov rsi, rbx
+	mov rdx, r12
+	call .Lt_set_value
+	jmp .Lt_sa_toml_set_f64_ret
 .Lt_sa_toml_set_f64_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_set_f64_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_set_f64_ret
 .Lt_sa_toml_set_f64_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_set_f64_ret:
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_set_bool:
-    push rbx
-    push r12
-    push r13
-    push r14
-    sub rsp, 8
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_set_bool_handle
-    mov r14, rax
-    test r12, r12
-    jz .Lt_sa_toml_set_bool_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_set_bool_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	sub rsp, 8
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_set_bool_handle
+	mov r14, rax
+	test r12, r12
+	jz .Lt_sa_toml_set_bool_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_set_bool_invalid
 .Lt_sa_toml_set_bool_path_ok:
-    mov edi, 4
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_set_bool_invalid
-    test r13d, r13d
-    setne cl
-    movzx ecx, cl
-    mov [rax+8], rcx
-    mov rcx, rax
-    mov rdi, r14
-    mov rsi, rbx
-    mov rdx, r12
-    call .Lt_set_value
-    jmp .Lt_sa_toml_set_bool_ret
+	mov edi, 4
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_set_bool_invalid
+	test r13d, r13d
+	setne cl
+	movzx ecx, cl
+	mov [rax+8], rcx
+	mov rcx, rax
+	mov rdi, r14
+	mov rsi, rbx
+	mov rdx, r12
+	call .Lt_set_value
+	jmp .Lt_sa_toml_set_bool_ret
 .Lt_sa_toml_set_bool_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_set_bool_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_set_bool_ret
 .Lt_sa_toml_set_bool_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_set_bool_ret:
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_array_push_string:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    mov r14, r8
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_array_push_string_handle
-    mov r15, rax
-    test r12, r12
-    jz .Lt_sa_toml_array_push_string_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_array_push_string_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	mov r14, r8
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_array_push_string_handle
+	mov r15, rax
+	test r12, r12
+	jz .Lt_sa_toml_array_push_string_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_array_push_string_invalid
 .Lt_sa_toml_array_push_string_path_ok:
-    test r14, r14
-    jz .Lt_sa_toml_array_push_string_val_ok
-    test r13, r13
-    jz .Lt_sa_toml_array_push_string_invalid
+	test r14, r14
+	jz .Lt_sa_toml_array_push_string_val_ok
+	test r13, r13
+	jz .Lt_sa_toml_array_push_string_invalid
 .Lt_sa_toml_array_push_string_val_ok:
-    mov edi, 1
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_array_push_string_invalid
-    mov [rsp], rax
-    mov rdi, r13
-    mov rsi, r14
-    call .Lt_dup
-    mov rcx, [rsp]
-    mov [rcx+16], rax
-    mov [rcx+24], r14
-    mov rdi, r15
-    mov rsi, rbx
-    mov rdx, r12
-    xor r8d, r8d
-    call .Lt_push_value
-    jmp .Lt_sa_toml_array_push_string_ret
+	mov edi, 1
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_array_push_string_invalid
+	mov [rsp], rax
+	mov rdi, r13
+	mov rsi, r14
+	call .Lt_dup
+	mov rcx, [rsp]
+	mov [rcx+16], rax
+	mov [rcx+24], r14
+	mov rdi, r15
+	mov rsi, rbx
+	mov rdx, r12
+	xor r8d, r8d
+	call .Lt_push_value
+	jmp .Lt_sa_toml_array_push_string_ret
 .Lt_sa_toml_array_push_string_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_array_push_string_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_array_push_string_ret
 .Lt_sa_toml_array_push_string_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_array_push_string_ret:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_array_push_datetime:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    mov r14, r8
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_array_push_datetime_handle
-    mov r15, rax
-    test r12, r12
-    jz .Lt_sa_toml_array_push_datetime_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_array_push_datetime_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	mov r14, r8
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_array_push_datetime_handle
+	mov r15, rax
+	test r12, r12
+	jz .Lt_sa_toml_array_push_datetime_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_array_push_datetime_invalid
 .Lt_sa_toml_array_push_datetime_path_ok:
-    test r14, r14
-    jz .Lt_sa_toml_array_push_datetime_val_ok
-    test r13, r13
-    jz .Lt_sa_toml_array_push_datetime_invalid
+	test r14, r14
+	jz .Lt_sa_toml_array_push_datetime_val_ok
+	test r13, r13
+	jz .Lt_sa_toml_array_push_datetime_invalid
 .Lt_sa_toml_array_push_datetime_val_ok:
-    mov edi, 5
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_array_push_datetime_invalid
-    mov [rsp], rax
-    mov rdi, r13
-    mov rsi, r14
-    call .Lt_dup
-    mov rcx, [rsp]
-    mov [rcx+16], rax
-    mov [rcx+24], r14
-    mov rdi, r15
-    mov rsi, rbx
-    mov rdx, r12
-    xor r8d, r8d
-    call .Lt_push_value
-    jmp .Lt_sa_toml_array_push_datetime_ret
+	mov edi, 5
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_array_push_datetime_invalid
+	mov [rsp], rax
+	mov rdi, r13
+	mov rsi, r14
+	call .Lt_dup
+	mov rcx, [rsp]
+	mov [rcx+16], rax
+	mov [rcx+24], r14
+	mov rdi, r15
+	mov rsi, rbx
+	mov rdx, r12
+	xor r8d, r8d
+	call .Lt_push_value
+	jmp .Lt_sa_toml_array_push_datetime_ret
 .Lt_sa_toml_array_push_datetime_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_array_push_datetime_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_array_push_datetime_ret
 .Lt_sa_toml_array_push_datetime_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_array_push_datetime_ret:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_array_push_i64:
-    push rbx
-    push r12
-    push r13
-    push r14
-    sub rsp, 8
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_array_push_i64_handle
-    mov r14, rax
-    test r12, r12
-    jz .Lt_sa_toml_array_push_i64_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_array_push_i64_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	sub rsp, 8
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_array_push_i64_handle
+	mov r14, rax
+	test r12, r12
+	jz .Lt_sa_toml_array_push_i64_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_array_push_i64_invalid
 .Lt_sa_toml_array_push_i64_path_ok:
-    mov edi, 2
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_array_push_i64_invalid
-    mov [rax+8], r13
-    mov rcx, rax
-    mov rdi, r14
-    mov rsi, rbx
-    mov rdx, r12
-    xor r8d, r8d
-    call .Lt_push_value
-    jmp .Lt_sa_toml_array_push_i64_ret
+	mov edi, 2
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_array_push_i64_invalid
+	mov [rax+8], r13
+	mov rcx, rax
+	mov rdi, r14
+	mov rsi, rbx
+	mov rdx, r12
+	xor r8d, r8d
+	call .Lt_push_value
+	jmp .Lt_sa_toml_array_push_i64_ret
 .Lt_sa_toml_array_push_i64_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_array_push_i64_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_array_push_i64_ret
 .Lt_sa_toml_array_push_i64_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_array_push_i64_ret:
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_array_push_f64:
-    push rbx
-    push r12
-    push r13
-    push r14
-    sub rsp, 8
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_array_push_f64_handle
-    mov r14, rax
-    test r12, r12
-    jz .Lt_sa_toml_array_push_f64_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_array_push_f64_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	sub rsp, 8
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_array_push_f64_handle
+	mov r14, rax
+	test r12, r12
+	jz .Lt_sa_toml_array_push_f64_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_array_push_f64_invalid
 .Lt_sa_toml_array_push_f64_path_ok:
-    mov edi, 3
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_array_push_f64_invalid
-    mov [rax+8], r13
-    mov rcx, rax
-    mov rdi, r14
-    mov rsi, rbx
-    mov rdx, r12
-    xor r8d, r8d
-    call .Lt_push_value
-    jmp .Lt_sa_toml_array_push_f64_ret
+	mov edi, 3
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_array_push_f64_invalid
+	mov [rax+8], r13
+	mov rcx, rax
+	mov rdi, r14
+	mov rsi, rbx
+	mov rdx, r12
+	xor r8d, r8d
+	call .Lt_push_value
+	jmp .Lt_sa_toml_array_push_f64_ret
 .Lt_sa_toml_array_push_f64_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_array_push_f64_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_array_push_f64_ret
 .Lt_sa_toml_array_push_f64_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_array_push_f64_ret:
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_array_push_bool:
-    push rbx
-    push r12
-    push r13
-    push r14
-    sub rsp, 8
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_sa_toml_array_push_bool_handle
-    mov r14, rax
-    test r12, r12
-    jz .Lt_sa_toml_array_push_bool_path_ok
-    test rbx, rbx
-    jz .Lt_sa_toml_array_push_bool_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	sub rsp, 8
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_sa_toml_array_push_bool_handle
+	mov r14, rax
+	test r12, r12
+	jz .Lt_sa_toml_array_push_bool_path_ok
+	test rbx, rbx
+	jz .Lt_sa_toml_array_push_bool_invalid
 .Lt_sa_toml_array_push_bool_path_ok:
-    mov edi, 4
-    call .Lt_new_node
-    test rax, rax
-    jz .Lt_sa_toml_array_push_bool_invalid
-    test r13d, r13d
-    setne cl
-    movzx ecx, cl
-    mov [rax+8], rcx
-    mov rcx, rax
-    mov rdi, r14
-    mov rsi, rbx
-    mov rdx, r12
-    xor r8d, r8d
-    call .Lt_push_value
-    jmp .Lt_sa_toml_array_push_bool_ret
+	mov edi, 4
+	call .Lt_new_node
+	test rax, rax
+	jz .Lt_sa_toml_array_push_bool_invalid
+	test r13d, r13d
+	setne cl
+	movzx ecx, cl
+	mov [rax+8], rcx
+	mov rcx, rax
+	mov rdi, r14
+	mov rsi, rbx
+	mov rdx, r12
+	xor r8d, r8d
+	call .Lt_push_value
+	jmp .Lt_sa_toml_array_push_bool_ret
 .Lt_sa_toml_array_push_bool_invalid:
-    mov eax, 1
-    jmp .Lt_sa_toml_array_push_bool_ret
+	mov eax, 1
+	jmp .Lt_sa_toml_array_push_bool_ret
 .Lt_sa_toml_array_push_bool_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_sa_toml_array_push_bool_ret:
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_set_table:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rsi
-    mov r12, rdx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_set_table_handle
-    mov r13, rax
-    test r12, r12
-    jz .Lt_set_table_go
-    test rbx, rbx
-    jz .Lt_set_table_invalid
+	push rbx
+	push r12
+	push r13
+	mov rbx, rsi
+	mov r12, rdx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_set_table_handle
+	mov r13, rax
+	test r12, r12
+	jz .Lt_set_table_go
+	test rbx, rbx
+	jz .Lt_set_table_invalid
 .Lt_set_table_go:
-    mov rdi, r13
-    mov rsi, rbx
-    mov rdx, r12
-    call .Lt_set_table_at
-    jmp .Lt_set_table_ret
+	mov rdi, r13
+	mov rsi, rbx
+	mov rdx, r12
+	call .Lt_set_table_at
+	jmp .Lt_set_table_ret
 .Lt_set_table_invalid:
-    mov eax, 1
-    jmp .Lt_set_table_ret
+	mov eax, 1
+	jmp .Lt_set_table_ret
 .Lt_set_table_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_set_table_ret:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_remove:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rsi
-    mov r12, rdx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_remove_handle
-    mov r13, rax
-    test r12, r12
-    jz .Lt_remove_go
-    test rbx, rbx
-    jz .Lt_remove_invalid
+	push rbx
+	push r12
+	push r13
+	mov rbx, rsi
+	mov r12, rdx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_remove_handle
+	mov r13, rax
+	test r12, r12
+	jz .Lt_remove_go
+	test rbx, rbx
+	jz .Lt_remove_invalid
 .Lt_remove_go:
-    mov rdi, r13
-    mov rsi, rbx
-    mov rdx, r12
-    call .Lt_remove_at
-    jmp .Lt_remove_ret
+	mov rdi, r13
+	mov rsi, rbx
+	mov rdx, r12
+	call .Lt_remove_at
+	jmp .Lt_remove_ret
 .Lt_remove_invalid:
-    mov eax, 1
-    jmp .Lt_remove_ret
+	mov eax, 1
+	jmp .Lt_remove_ret
 .Lt_remove_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_remove_ret:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_array_push_table:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rsi
-    mov r12, rdx
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_push_table_handle
-    mov r13, rax
-    test r12, r12
-    jz .Lt_push_table_go
-    test rbx, rbx
-    jz .Lt_push_table_invalid
+	push rbx
+	push r12
+	push r13
+	mov rbx, rsi
+	mov r12, rdx
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_push_table_handle
+	mov r13, rax
+	test r12, r12
+	jz .Lt_push_table_go
+	test rbx, rbx
+	jz .Lt_push_table_invalid
 .Lt_push_table_go:
-    mov edi, 2
-    call .Lt_new_table
-    test rax, rax
-    jz .Lt_push_table_invalid
-    or qword ptr [rax+56], 65536
-    mov rcx, rax
-    mov rdi, r13
-    mov rsi, rbx
-    mov rdx, r12
-    mov r8, 1
-    call .Lt_push_value
-    jmp .Lt_push_table_ret
+	mov edi, 2
+	call .Lt_new_table
+	test rax, rax
+	jz .Lt_push_table_invalid
+	or qword ptr [rax+56], 65536
+	mov rcx, rax
+	mov rdi, r13
+	mov rsi, rbx
+	mov rdx, r12
+	mov r8, 1
+	call .Lt_push_value
+	jmp .Lt_push_table_ret
 .Lt_push_table_invalid:
-    mov eax, 1
-    jmp .Lt_push_table_ret
+	mov eax, 1
+	jmp .Lt_push_table_ret
 .Lt_push_table_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_push_table_ret:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_toml_stringify:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rsi
-    mov r12, rdx
-    test rsi, rsi
-    jz .Lt_stringify_invalid
-    test rdx, rdx
-    jz .Lt_stringify_invalid
-    mov qword ptr [rsi], 0
-    mov qword ptr [rdx], 0
-    call .Lt_find_doc
-    test rax, rax
-    jz .Lt_stringify_handle
-    mov r13, rax
-    call .Lt_bld_reset
-    mov rdi, [r13+8]
-    xor esi, esi
-    xor edx, edx
-    call .Lt_ser_table
-    call .Lt_bld_finish
-    mov [r13+16], rax
-    mov [r13+24], rdx
-    mov [rbx], rax
-    mov [r12], rdx
-    xor eax, eax
-    jmp .Lt_stringify_ret
+	push rbx
+	push r12
+	push r13
+	mov rbx, rsi
+	mov r12, rdx
+	test rsi, rsi
+	jz .Lt_stringify_invalid
+	test rdx, rdx
+	jz .Lt_stringify_invalid
+	mov qword ptr [rsi], 0
+	mov qword ptr [rdx], 0
+	call .Lt_find_doc
+	test rax, rax
+	jz .Lt_stringify_handle
+	mov r13, rax
+	call .Lt_bld_reset
+	mov rdi, [r13+8]
+	xor esi, esi
+	xor edx, edx
+	call .Lt_ser_table
+	call .Lt_bld_finish
+	mov [r13+16], rax
+	mov [r13+24], rdx
+	mov [rbx], rax
+	mov [r12], rdx
+	xor eax, eax
+	jmp .Lt_stringify_ret
 .Lt_stringify_invalid:
-    mov eax, 1
-    jmp .Lt_stringify_ret
+	mov eax, 1
+	jmp .Lt_stringify_ret
 .Lt_stringify_handle:
-    mov eax, 2
+	mov eax, 2
 .Lt_stringify_ret:
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;

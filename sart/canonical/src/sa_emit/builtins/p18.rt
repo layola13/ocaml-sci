@@ -1,899 +1,899 @@
 // sart round17 line5 regen: sa_emit::builtins piece 18/197
 use super::*;
     pub const T0269: &str = r#"sa_idset_has:
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    test r12, r12
-    jz .Lsa_idset_has_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	test r12, r12
+	jz .Lsa_idset_has_invalid
+	xor r8d, r8d
 .Lsa_idset_has_cloop:
-    cmp r8, 16
-    jae .Lsa_idset_has_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idset_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idset_has_cfound
-    inc r8
-    jmp .Lsa_idset_has_cloop
+	cmp r8, 16
+	jae .Lsa_idset_has_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idset_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idset_has_cfound
+	inc r8
+	jmp .Lsa_idset_has_cloop
 .Lsa_idset_has_cfound:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idset_has_eloop:
-    cmp r8, 1024
-    jae .Lsa_idset_has_miss
-    mov rax, r8
-    imul rax, rax, 24
-    lea r10, [rip + sa_idset_entries]
-    add r10, rax
-    cmp qword ptr [r10+16], 0
-    je .Lsa_idset_has_enext
-    cmp [r10], r12
-    jne .Lsa_idset_has_enext
-    cmp [r10+8], r13
-    je .Lsa_idset_has_efound
+	cmp r8, 1024
+	jae .Lsa_idset_has_miss
+	mov rax, r8
+	imul rax, rax, 24
+	lea r10, [rip + sa_idset_entries]
+	add r10, rax
+	cmp qword ptr [r10+16], 0
+	je .Lsa_idset_has_enext
+	cmp [r10], r12
+	jne .Lsa_idset_has_enext
+	cmp [r10+8], r13
+	je .Lsa_idset_has_efound
 .Lsa_idset_has_enext:
-    inc r8
-    jmp .Lsa_idset_has_eloop
+	inc r8
+	jmp .Lsa_idset_has_eloop
 .Lsa_idset_has_efound:
-    mov qword ptr [r14], 1
-    xor eax, eax
-    jmp .Lsa_idset_has_ret
+	mov qword ptr [r14], 1
+	xor eax, eax
+	jmp .Lsa_idset_has_ret
 .Lsa_idset_has_miss:
-    mov qword ptr [r14], 0
-    xor eax, eax
-    jmp .Lsa_idset_has_ret
+	mov qword ptr [r14], 0
+	xor eax, eax
+	jmp .Lsa_idset_has_ret
 .Lsa_idset_has_invalid:
-    mov eax, 1
-    jmp .Lsa_idset_has_ret
+	mov eax, 1
+	jmp .Lsa_idset_has_ret
 .Lsa_idset_has_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idset_has_ret:
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	pop r14
+	pop r13
+	pop r12
+	ret"#;
     pub const T0270: &str = r#"sa_idset_remove:
-    push r12
-    push r13
-    push rbx
-    mov r12, rdi
-    mov r13, rsi
-    test r12, r12
-    jz .Lsa_idset_remove_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push rbx
+	mov r12, rdi
+	mov r13, rsi
+	test r12, r12
+	jz .Lsa_idset_remove_invalid
+	xor r8d, r8d
 .Lsa_idset_remove_cloop:
-    cmp r8, 16
-    jae .Lsa_idset_remove_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idset_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idset_remove_cfound
-    inc r8
-    jmp .Lsa_idset_remove_cloop
+	cmp r8, 16
+	jae .Lsa_idset_remove_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idset_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idset_remove_cfound
+	inc r8
+	jmp .Lsa_idset_remove_cloop
 .Lsa_idset_remove_cfound:
-    mov rbx, r9
-    xor r8d, r8d
+	mov rbx, r9
+	xor r8d, r8d
 .Lsa_idset_remove_eloop:
-    cmp r8, 1024
-    jae .Lsa_idset_remove_notfound
-    mov rax, r8
-    imul rax, rax, 24
-    lea r10, [rip + sa_idset_entries]
-    add r10, rax
-    cmp qword ptr [r10+16], 0
-    je .Lsa_idset_remove_enext
-    cmp [r10], r12
-    jne .Lsa_idset_remove_enext
-    cmp [r10+8], r13
-    je .Lsa_idset_remove_efound
+	cmp r8, 1024
+	jae .Lsa_idset_remove_notfound
+	mov rax, r8
+	imul rax, rax, 24
+	lea r10, [rip + sa_idset_entries]
+	add r10, rax
+	cmp qword ptr [r10+16], 0
+	je .Lsa_idset_remove_enext
+	cmp [r10], r12
+	jne .Lsa_idset_remove_enext
+	cmp [r10+8], r13
+	je .Lsa_idset_remove_efound
 .Lsa_idset_remove_enext:
-    inc r8
-    jmp .Lsa_idset_remove_eloop
+	inc r8
+	jmp .Lsa_idset_remove_eloop
 .Lsa_idset_remove_efound:
-    mov qword ptr [r10+16], 0
-    dec qword ptr [rbx+8]
-    xor eax, eax
-    jmp .Lsa_idset_remove_ret
+	mov qword ptr [r10+16], 0
+	dec qword ptr [rbx+8]
+	xor eax, eax
+	jmp .Lsa_idset_remove_ret
 .Lsa_idset_remove_invalid:
-    mov eax, 1
-    jmp .Lsa_idset_remove_ret
+	mov eax, 1
+	jmp .Lsa_idset_remove_ret
 .Lsa_idset_remove_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idset_remove_ret:
-    pop rbx
-    pop r13
-    pop r12
-    ret"#;
+	pop rbx
+	pop r13
+	pop r12
+	ret"#;
     pub const T0271: &str = r#"sa_idset_len:
-    push r12
-    push r13
-    mov r12, rdi
-    mov r13, rsi
-    test r12, r12
-    jz .Lsa_idset_len_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	mov r12, rdi
+	mov r13, rsi
+	test r12, r12
+	jz .Lsa_idset_len_invalid
+	xor r8d, r8d
 .Lsa_idset_len_cloop:
-    cmp r8, 16
-    jae .Lsa_idset_len_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idset_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idset_len_cfound
-    inc r8
-    jmp .Lsa_idset_len_cloop
+	cmp r8, 16
+	jae .Lsa_idset_len_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idset_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idset_len_cfound
+	inc r8
+	jmp .Lsa_idset_len_cloop
 .Lsa_idset_len_cfound:
-    mov rax, [r9+8]
-    mov [r13], rax
-    xor eax, eax
-    jmp .Lsa_idset_len_ret
+	mov rax, [r9+8]
+	mov [r13], rax
+	xor eax, eax
+	jmp .Lsa_idset_len_ret
 .Lsa_idset_len_invalid:
-    mov eax, 1
-    jmp .Lsa_idset_len_ret
+	mov eax, 1
+	jmp .Lsa_idset_len_ret
 .Lsa_idset_len_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idset_len_ret:
-    pop r13
-    pop r12
-    ret"#;
+	pop r13
+	pop r12
+	ret"#;
     pub const T0272: &str = r#"sa_idset_clear:
-    push r12
-    mov r12, rdi
-    test r12, r12
-    jz .Lsa_idset_clear_invalid
-    xor r8d, r8d
+	push r12
+	mov r12, rdi
+	test r12, r12
+	jz .Lsa_idset_clear_invalid
+	xor r8d, r8d
 .Lsa_idset_clear_cloop:
-    cmp r8, 16
-    jae .Lsa_idset_clear_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idset_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idset_clear_cfound
-    inc r8
-    jmp .Lsa_idset_clear_cloop
+	cmp r8, 16
+	jae .Lsa_idset_clear_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idset_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idset_clear_cfound
+	inc r8
+	jmp .Lsa_idset_clear_cloop
 .Lsa_idset_clear_cfound:
-    mov qword ptr [r9+8], 0
-    xor r8d, r8d
+	mov qword ptr [r9+8], 0
+	xor r8d, r8d
 .Lsa_idset_clear_eloop:
-    cmp r8, 1024
-    jae .Lsa_idset_clear_done
-    mov rax, r8
-    imul rax, rax, 24
-    lea r10, [rip + sa_idset_entries]
-    add r10, rax
-    cmp [r10], r12
-    jne .Lsa_idset_clear_enext
-    mov qword ptr [r10+16], 0
+	cmp r8, 1024
+	jae .Lsa_idset_clear_done
+	mov rax, r8
+	imul rax, rax, 24
+	lea r10, [rip + sa_idset_entries]
+	add r10, rax
+	cmp [r10], r12
+	jne .Lsa_idset_clear_enext
+	mov qword ptr [r10+16], 0
 .Lsa_idset_clear_enext:
-    inc r8
-    jmp .Lsa_idset_clear_eloop
+	inc r8
+	jmp .Lsa_idset_clear_eloop
 .Lsa_idset_clear_done:
-    xor eax, eax
-    jmp .Lsa_idset_clear_ret
+	xor eax, eax
+	jmp .Lsa_idset_clear_ret
 .Lsa_idset_clear_invalid:
-    mov eax, 1
-    jmp .Lsa_idset_clear_ret
+	mov eax, 1
+	jmp .Lsa_idset_clear_ret
 .Lsa_idset_clear_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idset_clear_ret:
-    pop r12
-    ret"#;
+	pop r12
+	ret"#;
     pub const T0273: &str = r#"sa_idset_add:
-    push r12
-    push r13
-    push rbx
-    mov r12, rdi
-    mov r13, rsi
-    test r12, r12
-    jz .Lsa_idset_add_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push rbx
+	mov r12, rdi
+	mov r13, rsi
+	test r12, r12
+	jz .Lsa_idset_add_invalid
+	xor r8d, r8d
 .Lsa_idset_add_cloop:
-    cmp r8, 16
-    jae .Lsa_idset_add_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idset_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idset_add_cfound
-    inc r8
-    jmp .Lsa_idset_add_cloop
+	cmp r8, 16
+	jae .Lsa_idset_add_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idset_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idset_add_cfound
+	inc r8
+	jmp .Lsa_idset_add_cloop
 .Lsa_idset_add_cfound:
-    mov rbx, r9
-    xor r8d, r8d
+	mov rbx, r9
+	xor r8d, r8d
 .Lsa_idset_add_eloop:
-    cmp r8, 1024
-    jae .Lsa_idset_add_alloc
-    mov rax, r8
-    imul rax, rax, 24
-    lea r10, [rip + sa_idset_entries]
-    add r10, rax
-    cmp qword ptr [r10+16], 0
-    je .Lsa_idset_add_enext
-    cmp [r10], r12
-    jne .Lsa_idset_add_enext
-    cmp [r10+8], r13
-    je .Lsa_idset_add_efound
+	cmp r8, 1024
+	jae .Lsa_idset_add_alloc
+	mov rax, r8
+	imul rax, rax, 24
+	lea r10, [rip + sa_idset_entries]
+	add r10, rax
+	cmp qword ptr [r10+16], 0
+	je .Lsa_idset_add_enext
+	cmp [r10], r12
+	jne .Lsa_idset_add_enext
+	cmp [r10+8], r13
+	je .Lsa_idset_add_efound
 .Lsa_idset_add_enext:
-    inc r8
-    jmp .Lsa_idset_add_eloop
+	inc r8
+	jmp .Lsa_idset_add_eloop
 .Lsa_idset_add_efound:
-    xor eax, eax
-    jmp .Lsa_idset_add_ret
+	xor eax, eax
+	jmp .Lsa_idset_add_ret
 .Lsa_idset_add_alloc:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idset_add_floop:
-    cmp r8, 1024
-    jae .Lsa_idset_add_full
-    mov rax, r8
-    imul rax, rax, 24
-    lea r10, [rip + sa_idset_entries]
-    add r10, rax
-    cmp qword ptr [r10+16], 0
-    je .Lsa_idset_add_ffound
-    inc r8
-    jmp .Lsa_idset_add_floop
+	cmp r8, 1024
+	jae .Lsa_idset_add_full
+	mov rax, r8
+	imul rax, rax, 24
+	lea r10, [rip + sa_idset_entries]
+	add r10, rax
+	cmp qword ptr [r10+16], 0
+	je .Lsa_idset_add_ffound
+	inc r8
+	jmp .Lsa_idset_add_floop
 .Lsa_idset_add_ffound:
-    mov [r10], r12
-    mov [r10+8], r13
-    mov qword ptr [r10+16], 1
-    inc qword ptr [rbx+8]
-    xor eax, eax
-    jmp .Lsa_idset_add_ret
+	mov [r10], r12
+	mov [r10+8], r13
+	mov qword ptr [r10+16], 1
+	inc qword ptr [rbx+8]
+	xor eax, eax
+	jmp .Lsa_idset_add_ret
 .Lsa_idset_add_invalid:
-    mov eax, 1
-    jmp .Lsa_idset_add_ret
+	mov eax, 1
+	jmp .Lsa_idset_add_ret
 .Lsa_idset_add_notfound:
-    mov eax, 3
-    jmp .Lsa_idset_add_ret
+	mov eax, 3
+	jmp .Lsa_idset_add_ret
 .Lsa_idset_add_full:
-    mov eax, 5
+	mov eax, 5
 .Lsa_idset_add_ret:
-    pop rbx
-    pop r13
-    pop r12
-    ret"#;
+	pop rbx
+	pop r13
+	pop r12
+	ret"#;
     pub const T0274: &str = r#".Lsa_term_fd:
-    cmp rdi, 1
-    je .Lsa_term_fd0
-    cmp rdi, 2
-    je .Lsa_term_fd1
-    cmp rdi, 3
-    je .Lsa_term_fd2
-    cmp rdi, 1000000
-    jb .Lsa_term_fd_bad
-    cmp rdi, 2000000
-    jb .Lsa_term_fd_fs
-    cmp rdi, 3000000
-    jb .Lsa_term_fd_bad
-    mov rax, rdi
-    sub rax, 3000000
-    ret
+	cmp rdi, 1
+	je .Lsa_term_fd0
+	cmp rdi, 2
+	je .Lsa_term_fd1
+	cmp rdi, 3
+	je .Lsa_term_fd2
+	cmp rdi, 1000000
+	jb .Lsa_term_fd_bad
+	cmp rdi, 2000000
+	jb .Lsa_term_fd_fs
+	cmp rdi, 3000000
+	jb .Lsa_term_fd_bad
+	mov rax, rdi
+	sub rax, 3000000
+	ret
 .Lsa_term_fd_fs:
-    mov rax, rdi
-    sub rax, 1000000
-    ret
+	mov rax, rdi
+	sub rax, 1000000
+	ret
 .Lsa_term_fd0:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 .Lsa_term_fd1:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Lsa_term_fd2:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 .Lsa_term_fd_bad:
-    mov rax, -1
-    ret"#;
+	mov rax, -1
+	ret"#;
     pub const T0275: &str = r#".Lsa_term_err:
-    cmp rax, -25
-    je .Lsa_term_err8
-    cmp rax, -9
-    je .Lsa_term_err2
-    cmp rax, -22
-    je .Lsa_term_err1
-    cmp rax, -17
-    je .Lsa_term_err11
-    cmp rax, -2
-    je .Lsa_term_err3
-    mov eax, 6
-    ret
+	cmp rax, -25
+	je .Lsa_term_err8
+	cmp rax, -9
+	je .Lsa_term_err2
+	cmp rax, -22
+	je .Lsa_term_err1
+	cmp rax, -17
+	je .Lsa_term_err11
+	cmp rax, -2
+	je .Lsa_term_err3
+	mov eax, 6
+	ret
 .Lsa_term_err8:
-    mov eax, 8
-    ret
+	mov eax, 8
+	ret
 .Lsa_term_err2:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 .Lsa_term_err1:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Lsa_term_err11:
-    mov eax, 11
-    ret
+	mov eax, 11
+	ret
 .Lsa_term_err3:
-    mov eax, 3
-    ret"#;
+	mov eax, 3
+	ret"#;
     pub const T0276: &str = r#"sa_term_raw_enter:
-    push r12
-    push r13
-    push r14
-    mov r12, rsi
-    test r12, r12
-    jz .Lsa_term_raw_invalid
-    mov qword ptr [r12], 0
-    call .Lsa_term_fd
-    cmp rax, 0
-    jl .Lsa_term_raw_badhandle
-    mov r13, rax
-    xor ecx, ecx
+	push r12
+	push r13
+	push r14
+	mov r12, rsi
+	test r12, r12
+	jz .Lsa_term_raw_invalid
+	mov qword ptr [r12], 0
+	call .Lsa_term_fd
+	cmp rax, 0
+	jl .Lsa_term_raw_badhandle
+	mov r13, rax
+	xor ecx, ecx
 .Lsa_term_raw_sloop:
-    cmp rcx, 16
-    jae .Lsa_term_raw_full
-    mov rax, rcx
-    shl rax, 6
-    lea r14, [rip + sa_term_sessions]
-    add r14, rax
-    cmp qword ptr [r14], 0
-    je .Lsa_term_raw_sfound
-    inc rcx
-    jmp .Lsa_term_raw_sloop
+	cmp rcx, 16
+	jae .Lsa_term_raw_full
+	mov rax, rcx
+	shl rax, 6
+	lea r14, [rip + sa_term_sessions]
+	add r14, rax
+	cmp qword ptr [r14], 0
+	je .Lsa_term_raw_sfound
+	inc rcx
+	jmp .Lsa_term_raw_sloop
 .Lsa_term_raw_sfound:
-    mov rdi, r13
-    mov esi, 21505
-    lea rdx, [r14+16]
-    mov eax, 16
-    syscall
-    test rax, rax
-    jnz .Lsa_term_raw_err
-    sub rsp, 64
-    lea rsi, [r14+16]
-    mov rdi, rsp
-    mov ecx, 36
-    cld
-    rep movsb
-    and dword ptr [rsp], -5612
-    and dword ptr [rsp+4], -2
-    and dword ptr [rsp+8], -305
-    or dword ptr [rsp+8], 176
-    and dword ptr [rsp+12], -32780
-    mov byte ptr [rsp+22], 0
-    mov byte ptr [rsp+23], 1
-    mov rdi, r13
-    mov esi, 21508
-    mov rdx, rsp
-    mov eax, 16
-    syscall
-    add rsp, 64
-    test rax, rax
-    jnz .Lsa_term_raw_err
-    mov rax, [rip + sa_term_next]
-    inc rax
-    mov [rip + sa_term_next], rax
-    add rax, 2000000
-    mov [r14], rax
-    mov [r14+8], r13
-    mov [r12], rax
-    xor eax, eax
-    jmp .Lsa_term_raw_ret
+	mov rdi, r13
+	mov esi, 21505
+	lea rdx, [r14+16]
+	mov eax, 16
+	syscall
+	test rax, rax
+	jnz .Lsa_term_raw_err
+	sub rsp, 64
+	lea rsi, [r14+16]
+	mov rdi, rsp
+	mov ecx, 36
+	cld
+	rep movsb
+	and dword ptr [rsp], -5612
+	and dword ptr [rsp+4], -2
+	and dword ptr [rsp+8], -305
+	or dword ptr [rsp+8], 176
+	and dword ptr [rsp+12], -32780
+	mov byte ptr [rsp+22], 0
+	mov byte ptr [rsp+23], 1
+	mov rdi, r13
+	mov esi, 21508
+	mov rdx, rsp
+	mov eax, 16
+	syscall
+	add rsp, 64
+	test rax, rax
+	jnz .Lsa_term_raw_err
+	mov rax, [rip + sa_term_next]
+	inc rax
+	mov [rip + sa_term_next], rax
+	add rax, 2000000
+	mov [r14], rax
+	mov [r14+8], r13
+	mov [r12], rax
+	xor eax, eax
+	jmp .Lsa_term_raw_ret
 .Lsa_term_raw_invalid:
-    mov eax, 1
-    jmp .Lsa_term_raw_ret
+	mov eax, 1
+	jmp .Lsa_term_raw_ret
 .Lsa_term_raw_badhandle:
-    mov eax, 2
-    jmp .Lsa_term_raw_ret
+	mov eax, 2
+	jmp .Lsa_term_raw_ret
 .Lsa_term_raw_full:
-    mov eax, 5
-    jmp .Lsa_term_raw_ret
+	mov eax, 5
+	jmp .Lsa_term_raw_ret
 .Lsa_term_raw_err:
-    call .Lsa_term_err
+	call .Lsa_term_err
 .Lsa_term_raw_ret:
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	pop r14
+	pop r13
+	pop r12
+	ret"#;
     pub const T0277: &str = r#"sa_term_raw_leave:
-    push r12
-    push r13
-    mov r12, rdi
-    xor ecx, ecx
+	push r12
+	push r13
+	mov r12, rdi
+	xor ecx, ecx
 .Lsa_term_leave_loop:
-    cmp rcx, 16
-    jae .Lsa_term_leave_notfound
-    mov rax, rcx
-    shl rax, 6
-    lea r13, [rip + sa_term_sessions]
-    add r13, rax
-    cmp [r13], r12
-    je .Lsa_term_leave_found
-    inc rcx
-    jmp .Lsa_term_leave_loop
+	cmp rcx, 16
+	jae .Lsa_term_leave_notfound
+	mov rax, rcx
+	shl rax, 6
+	lea r13, [rip + sa_term_sessions]
+	add r13, rax
+	cmp [r13], r12
+	je .Lsa_term_leave_found
+	inc rcx
+	jmp .Lsa_term_leave_loop
 .Lsa_term_leave_found:
-    mov qword ptr [r13], 0
-    mov rdi, [r13+8]
-    mov esi, 21508
-    lea rdx, [r13+16]
-    mov eax, 16
-    syscall
-    test rax, rax
-    jnz .Lsa_term_leave_err
-    xor eax, eax
-    jmp .Lsa_term_leave_ret
+	mov qword ptr [r13], 0
+	mov rdi, [r13+8]
+	mov esi, 21508
+	lea rdx, [r13+16]
+	mov eax, 16
+	syscall
+	test rax, rax
+	jnz .Lsa_term_leave_err
+	xor eax, eax
+	jmp .Lsa_term_leave_ret
 .Lsa_term_leave_notfound:
-    mov eax, 2
-    jmp .Lsa_term_leave_ret
+	mov eax, 2
+	jmp .Lsa_term_leave_ret
 .Lsa_term_leave_err:
-    call .Lsa_term_err
+	call .Lsa_term_err
 .Lsa_term_leave_ret:
-    pop r13
-    pop r12
-    ret"#;
+	pop r13
+	pop r12
+	ret"#;
     pub const T0278: &str = r#".Lsa_term_restore_restorer:
-    mov eax, 15
-    syscall
-    ud2
+	mov eax, 15
+	syscall
+	ud2
 .Lsa_term_restore_handler:
-    mov r12d, edi
-    cmp qword ptr [rip + sa_term_restore_state], 0
-    je .Lsa_term_restore_reraise
-    mov eax, 39
-    syscall
-    cmp rax, [rip + sa_term_restore_state+64]
-    jne .Lsa_term_restore_reraise
-    mov qword ptr [rip + sa_term_restore_state], 0
-    mov edi, 1
-    lea rsi, [rip + sa_term_restore_state+80]
-    mov rdx, [rip + sa_term_restore_state+72]
-    mov eax, 1
-    syscall
-    cmp qword ptr [rip + sa_term_restore_state+8], 0
-    je .Lsa_term_restore_reraise
-    xor edi, edi
-    mov esi, 21506
-    lea rdx, [rip + sa_term_restore_state+16]
-    mov eax, 16
-    syscall
+	mov r12d, edi
+	cmp qword ptr [rip + sa_term_restore_state], 0
+	je .Lsa_term_restore_reraise
+	mov eax, 39
+	syscall
+	cmp rax, [rip + sa_term_restore_state+64]
+	jne .Lsa_term_restore_reraise
+	mov qword ptr [rip + sa_term_restore_state], 0
+	mov edi, 1
+	lea rsi, [rip + sa_term_restore_state+80]
+	mov rdx, [rip + sa_term_restore_state+72]
+	mov eax, 1
+	syscall
+	cmp qword ptr [rip + sa_term_restore_state+8], 0
+	je .Lsa_term_restore_reraise
+	xor edi, edi
+	mov esi, 21506
+	lea rdx, [rip + sa_term_restore_state+16]
+	mov eax, 16
+	syscall
 .Lsa_term_restore_reraise:
-    sub rsp, 32
-    mov qword ptr [rsp], 0
-    mov qword ptr [rsp+8], 0
-    mov qword ptr [rsp+16], 0
-    mov qword ptr [rsp+24], 0
-    mov edi, r12d
-    mov rsi, rsp
-    xor edx, edx
-    mov r10d, 8
-    mov eax, 13
-    syscall
-    mov ecx, r12d
-    dec ecx
-    mov eax, 1
-    shl rax, cl
-    mov [rsp], rax
-    mov edi, 1
-    mov rsi, rsp
-    xor edx, edx
-    mov r10d, 8
-    mov eax, 14
-    syscall
-    add rsp, 32
-    mov eax, 39
-    syscall
-    mov rdi, rax
-    mov esi, r12d
-    mov eax, 62
-    syscall
-    mov edi, r12d
-    add edi, 128
-    mov eax, 231
-    syscall
-    ud2
+	sub rsp, 32
+	mov qword ptr [rsp], 0
+	mov qword ptr [rsp+8], 0
+	mov qword ptr [rsp+16], 0
+	mov qword ptr [rsp+24], 0
+	mov edi, r12d
+	mov rsi, rsp
+	xor edx, edx
+	mov r10d, 8
+	mov eax, 13
+	syscall
+	mov ecx, r12d
+	dec ecx
+	mov eax, 1
+	shl rax, cl
+	mov [rsp], rax
+	mov edi, 1
+	mov rsi, rsp
+	xor edx, edx
+	mov r10d, 8
+	mov eax, 14
+	syscall
+	add rsp, 32
+	mov eax, 39
+	syscall
+	mov rdi, rax
+	mov esi, r12d
+	mov eax, 62
+	syscall
+	mov edi, r12d
+	add edi, 128
+	mov eax, 231
+	syscall
+	ud2
 sa_term_restore_install:
-    push r12
-    push r13
-    push r14
-    mov r13, rdi
-    mov r14, rsi
-    cmp r14, 255
-    jbe .Lsa_term_restore_lenok
-    mov r14, 255
+	push r12
+	push r13
+	push r14
+	mov r13, rdi
+	mov r14, rsi
+	cmp r14, 255
+	jbe .Lsa_term_restore_lenok
+	mov r14, 255
 .Lsa_term_restore_lenok:
-    test r13, r13
-    jnz .Lsa_term_restore_copy
-    xor r14, r14
+	test r13, r13
+	jnz .Lsa_term_restore_copy
+	xor r14, r14
 .Lsa_term_restore_copy:
-    mov [rip + sa_term_restore_state+72], r14
-    lea rdi, [rip + sa_term_restore_state+80]
-    mov rsi, r13
-    mov rcx, r14
-    cld
-    rep movsb
-    mov eax, 39
-    syscall
-    mov [rip + sa_term_restore_state+64], rax
-    xor edi, edi
-    mov esi, 21505
-    lea rdx, [rip + sa_term_restore_state+16]
-    mov eax, 16
-    syscall
-    test rax, rax
-    jnz .Lsa_term_restore_notty
-    mov qword ptr [rip + sa_term_restore_state+8], 1
+	mov [rip + sa_term_restore_state+72], r14
+	lea rdi, [rip + sa_term_restore_state+80]
+	mov rsi, r13
+	mov rcx, r14
+	cld
+	rep movsb
+	mov eax, 39
+	syscall
+	mov [rip + sa_term_restore_state+64], rax
+	xor edi, edi
+	mov esi, 21505
+	lea rdx, [rip + sa_term_restore_state+16]
+	mov eax, 16
+	syscall
+	test rax, rax
+	jnz .Lsa_term_restore_notty
+	mov qword ptr [rip + sa_term_restore_state+8], 1
 .Lsa_term_restore_notty:
-    mov qword ptr [rip + sa_term_restore_state+56], 1
-    lea r12, [rip + .Lsa_term_restore_sigs]
+	mov qword ptr [rip + sa_term_restore_state+56], 1
+	lea r12, [rip + .Lsa_term_restore_sigs]
 .Lsa_term_restore_sigloop:
-    movzx edi, byte ptr [r12]
-    test edi, edi
-    jz .Lsa_term_restore_ok
-    inc r12
-    sub rsp, 32
-    lea rax, [rip + .Lsa_term_restore_handler]
-    mov [rsp], rax
-    mov qword ptr [rsp+8], 67108864
-    lea rax, [rip + .Lsa_term_restore_restorer]
-    mov [rsp+16], rax
-    mov qword ptr [rsp+24], 0
-    mov rsi, rsp
-    xor edx, edx
-    mov r10d, 8
-    mov eax, 13
-    syscall
-    add rsp, 32
-    jmp .Lsa_term_restore_sigloop
+	movzx edi, byte ptr [r12]
+	test edi, edi
+	jz .Lsa_term_restore_ok
+	inc r12
+	sub rsp, 32
+	lea rax, [rip + .Lsa_term_restore_handler]
+	mov [rsp], rax
+	mov qword ptr [rsp+8], 67108864
+	lea rax, [rip + .Lsa_term_restore_restorer]
+	mov [rsp+16], rax
+	mov qword ptr [rsp+24], 0
+	mov rsi, rsp
+	xor edx, edx
+	mov r10d, 8
+	mov eax, 13
+	syscall
+	add rsp, 32
+	jmp .Lsa_term_restore_sigloop
 .Lsa_term_restore_sigs:
-    .byte 1, 2, 3, 6, 7, 8, 11, 15, 0
-    .p2align 3
+	.byte 1, 2, 3, 6, 7, 8, 11, 15, 0
+	.p2align 3
 .Lsa_term_restore_ok:
-    xor eax, eax
-    pop r14
-    pop r13
-    pop r12
-    ret
+	xor eax, eax
+	pop r14
+	pop r13
+	pop r12
+	ret
 sa_term_restore_set_active:
-    test rdi, rdi
-    jz .Lsa_term_restore_off
-    mov qword ptr [rip + sa_term_restore_state], 1
-    xor eax, eax
-    ret
+	test rdi, rdi
+	jz .Lsa_term_restore_off
+	mov qword ptr [rip + sa_term_restore_state], 1
+	xor eax, eax
+	ret
 .Lsa_term_restore_off:
-    mov qword ptr [rip + sa_term_restore_state], 0
-    xor eax, eax
-    ret"#;
+	mov qword ptr [rip + sa_term_restore_state], 0
+	xor eax, eax
+	ret"#;
     pub const T0279: &str = r#"sa_term_winsize:
-    push r12
-    mov r12, rsi
-    test r12, r12
-    jz .Lsa_term_win_invalid
-    mov qword ptr [r12], 0
-    call .Lsa_term_fd
-    cmp rax, 0
-    jl .Lsa_term_win_badhandle
-    mov rdi, rax
-    mov esi, 21523
-    mov rdx, r12
-    mov eax, 16
-    syscall
-    test rax, rax
-    jnz .Lsa_term_win_err
-    xor eax, eax
-    jmp .Lsa_term_win_ret
+	push r12
+	mov r12, rsi
+	test r12, r12
+	jz .Lsa_term_win_invalid
+	mov qword ptr [r12], 0
+	call .Lsa_term_fd
+	cmp rax, 0
+	jl .Lsa_term_win_badhandle
+	mov rdi, rax
+	mov esi, 21523
+	mov rdx, r12
+	mov eax, 16
+	syscall
+	test rax, rax
+	jnz .Lsa_term_win_err
+	xor eax, eax
+	jmp .Lsa_term_win_ret
 .Lsa_term_win_invalid:
-    mov eax, 1
-    jmp .Lsa_term_win_ret
+	mov eax, 1
+	jmp .Lsa_term_win_ret
 .Lsa_term_win_badhandle:
-    mov eax, 2
-    jmp .Lsa_term_win_ret
+	mov eax, 2
+	jmp .Lsa_term_win_ret
 .Lsa_term_win_err:
-    call .Lsa_term_err
+	call .Lsa_term_err
 .Lsa_term_win_ret:
-    pop r12
-    ret"#;
+	pop r12
+	ret"#;
     pub const T0280: &str = r#"sa_term_epoll_create:
-    push r12
-    push r13
-    mov r12, rsi
-    mov r13d, edi
-    test r12, r12
-    jz .Lsa_term_epc_invalid
-    mov qword ptr [r12], 0
-    mov eax, r13d
-    and eax, -524289
-    jnz .Lsa_term_epc_invalid
-    mov edi, r13d
-    mov eax, 291
-    syscall
-    cmp rax, 0
-    jl .Lsa_term_epc_err
-    add rax, 3000000
-    mov [r12], rax
-    xor eax, eax
-    jmp .Lsa_term_epc_ret
+	push r12
+	push r13
+	mov r12, rsi
+	mov r13d, edi
+	test r12, r12
+	jz .Lsa_term_epc_invalid
+	mov qword ptr [r12], 0
+	mov eax, r13d
+	and eax, -524289
+	jnz .Lsa_term_epc_invalid
+	mov edi, r13d
+	mov eax, 291
+	syscall
+	cmp rax, 0
+	jl .Lsa_term_epc_err
+	add rax, 3000000
+	mov [r12], rax
+	xor eax, eax
+	jmp .Lsa_term_epc_ret
 .Lsa_term_epc_invalid:
-    mov eax, 1
-    jmp .Lsa_term_epc_ret
+	mov eax, 1
+	jmp .Lsa_term_epc_ret
 .Lsa_term_epc_err:
-    call .Lsa_term_err
+	call .Lsa_term_err
 .Lsa_term_epc_ret:
-    pop r13
-    pop r12
-    ret"#;
+	pop r13
+	pop r12
+	ret"#;
     pub const T0281: &str = r#"sa_term_epoll_ctl:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12d, esi
-    mov r13, rdx
-    mov r14d, ecx
-    mov r15, r8
-    cmp r12d, 1
-    jb .Lsa_term_epctl_invalid
-    cmp r12d, 3
-    ja .Lsa_term_epctl_invalid
-    cmp r12d, 2
-    je .Lsa_term_epctl_opok
-    test r14d, r14d
-    jz .Lsa_term_epctl_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov r12d, esi
+	mov r13, rdx
+	mov r14d, ecx
+	mov r15, r8
+	cmp r12d, 1
+	jb .Lsa_term_epctl_invalid
+	cmp r12d, 3
+	ja .Lsa_term_epctl_invalid
+	cmp r12d, 2
+	je .Lsa_term_epctl_opok
+	test r14d, r14d
+	jz .Lsa_term_epctl_invalid
 .Lsa_term_epctl_opok:
-    call .Lsa_term_fd
-    cmp rax, 0
-    jl .Lsa_term_epctl_badhandle
-    mov rbx, rax
-    mov rdi, r13
-    call .Lsa_term_fd
-    cmp rax, 0
-    jl .Lsa_term_epctl_badhandle
-    sub rsp, 32
-    mov [rsp], r14d
-    mov [rsp+4], r15
-    mov rdi, rbx
-    mov esi, r12d
-    mov rdx, rax
-    mov r10, rsp
-    cmp r12d, 2
-    jne .Lsa_term_epctl_call
-    xor r10d, r10d
+	call .Lsa_term_fd
+	cmp rax, 0
+	jl .Lsa_term_epctl_badhandle
+	mov rbx, rax
+	mov rdi, r13
+	call .Lsa_term_fd
+	cmp rax, 0
+	jl .Lsa_term_epctl_badhandle
+	sub rsp, 32
+	mov [rsp], r14d
+	mov [rsp+4], r15
+	mov rdi, rbx
+	mov esi, r12d
+	mov rdx, rax
+	mov r10, rsp
+	cmp r12d, 2
+	jne .Lsa_term_epctl_call
+	xor r10d, r10d
 .Lsa_term_epctl_call:
-    mov eax, 233
-    syscall
-    add rsp, 32
-    test rax, rax
-    jnz .Lsa_term_epctl_err
-    xor eax, eax
-    jmp .Lsa_term_epctl_ret
+	mov eax, 233
+	syscall
+	add rsp, 32
+	test rax, rax
+	jnz .Lsa_term_epctl_err
+	xor eax, eax
+	jmp .Lsa_term_epctl_ret
 .Lsa_term_epctl_invalid:
-    mov eax, 1
-    jmp .Lsa_term_epctl_ret
+	mov eax, 1
+	jmp .Lsa_term_epctl_ret
 .Lsa_term_epctl_badhandle:
-    mov eax, 2
-    jmp .Lsa_term_epctl_ret
+	mov eax, 2
+	jmp .Lsa_term_epctl_ret
 .Lsa_term_epctl_err:
-    call .Lsa_term_err
+	call .Lsa_term_err
 .Lsa_term_epctl_ret:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0282: &str = r#"sa_term_epoll_wait:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rsi
-    mov r13, rdx
-    mov r14d, ecx
-    mov r15, r8
-    test r12, r12
-    jz .Lsa_term_epwait_invalid
-    test r15, r15
-    jz .Lsa_term_epwait_invalid
-    mov qword ptr [r15], 0
-    test r13, r13
-    jz .Lsa_term_epwait_invalid
-    cmp r13, 1024
-    jbe .Lsa_term_epwait_maxok
-    mov r13, 1024
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov r12, rsi
+	mov r13, rdx
+	mov r14d, ecx
+	mov r15, r8
+	test r12, r12
+	jz .Lsa_term_epwait_invalid
+	test r15, r15
+	jz .Lsa_term_epwait_invalid
+	mov qword ptr [r15], 0
+	test r13, r13
+	jz .Lsa_term_epwait_invalid
+	cmp r13, 1024
+	jbe .Lsa_term_epwait_maxok
+	mov r13, 1024
 .Lsa_term_epwait_maxok:
-    call .Lsa_term_fd
-    cmp rax, 0
-    jl .Lsa_term_epwait_badhandle
-    mov rbx, rax
-    sub rsp, 12352
-    mov rdi, rbx
-    lea rsi, [rsp+64]
-    mov rdx, r13
-    movsxd r10, r14d
-    mov eax, 232
-    syscall
-    cmp rax, -4
-    je .Lsa_term_epwait_eintr
-    cmp rax, 0
-    jl .Lsa_term_epwait_err
-    mov [rsp], rax
-    xor ecx, ecx
+	call .Lsa_term_fd
+	cmp rax, 0
+	jl .Lsa_term_epwait_badhandle
+	mov rbx, rax
+	sub rsp, 12352
+	mov rdi, rbx
+	lea rsi, [rsp+64]
+	mov rdx, r13
+	movsxd r10, r14d
+	mov eax, 232
+	syscall
+	cmp rax, -4
+	je .Lsa_term_epwait_eintr
+	cmp rax, 0
+	jl .Lsa_term_epwait_err
+	mov [rsp], rax
+	xor ecx, ecx
 .Lsa_term_epwait_loop:
-    cmp rcx, [rsp]
-    jae .Lsa_term_epwait_done
-    mov rax, rcx
-    imul rax, rax, 12
-    lea rdx, [rsp+64]
-    add rdx, rax
-    mov rax, rcx
-    shl rax, 4
-    add rax, r12
-    mov r8d, [rdx]
-    mov [rax], r8d
-    mov dword ptr [rax+4], 0
-    mov r8, [rdx+4]
-    mov [rax+8], r8
-    inc rcx
-    jmp .Lsa_term_epwait_loop
+	cmp rcx, [rsp]
+	jae .Lsa_term_epwait_done
+	mov rax, rcx
+	imul rax, rax, 12
+	lea rdx, [rsp+64]
+	add rdx, rax
+	mov rax, rcx
+	shl rax, 4
+	add rax, r12
+	mov r8d, [rdx]
+	mov [rax], r8d
+	mov dword ptr [rax+4], 0
+	mov r8, [rdx+4]
+	mov [rax+8], r8
+	inc rcx
+	jmp .Lsa_term_epwait_loop
 .Lsa_term_epwait_done:
-    mov rax, [rsp]
-    mov [r15], rax
-    add rsp, 12352
-    xor eax, eax
-    jmp .Lsa_term_epwait_ret
+	mov rax, [rsp]
+	mov [r15], rax
+	add rsp, 12352
+	xor eax, eax
+	jmp .Lsa_term_epwait_ret
 .Lsa_term_epwait_eintr:
-    add rsp, 12352"#;
-    pub const T0283: &str = r#"    mov eax, 4
-    jmp .Lsa_term_epwait_ret
+	add rsp, 12352"#;
+    pub const T0283: &str = r#"	mov eax, 4
+	jmp .Lsa_term_epwait_ret
 .Lsa_term_epwait_err:
-    add rsp, 12352
-    call .Lsa_term_err
-    jmp .Lsa_term_epwait_ret
+	add rsp, 12352
+	call .Lsa_term_err
+	jmp .Lsa_term_epwait_ret
 .Lsa_term_epwait_invalid:
-    mov eax, 1
-    jmp .Lsa_term_epwait_ret
+	mov eax, 1
+	jmp .Lsa_term_epwait_ret
 .Lsa_term_epwait_badhandle:
-    mov eax, 2
+	mov eax, 2
 .Lsa_term_epwait_ret:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0284: &str = r#"sa_term_epoll_close:
-    cmp rdi, 3000000
-    jb .Lsa_term_epclose_badhandle
-    sub rdi, 3000000
-    mov eax, 3
-    syscall
-    test rax, rax
-    jnz .Lsa_term_epclose_err
-    xor eax, eax
-    ret
+	cmp rdi, 3000000
+	jb .Lsa_term_epclose_badhandle
+	sub rdi, 3000000
+	mov eax, 3
+	syscall
+	test rax, rax
+	jnz .Lsa_term_epclose_err
+	xor eax, eax
+	ret
 .Lsa_term_epclose_badhandle:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 .Lsa_term_epclose_err:
-    call .Lsa_term_err
-    ret"#;
+	call .Lsa_term_err
+	ret"#;
     pub const T0285: &str = r#".Lgv_alloc_raw:
-    cmp r8, SA_HEAP_BYTES
-    ja .Lgv_alloc_raw_fail
-    push rdi
-    lea rdi, [r8+24]
-    call .Lsa_alloc_preserve
-    pop rdi
-    test rax, rax
-    jz 1f
-    mov byte ptr [rax+r8], 0
+	cmp r8, SA_HEAP_BYTES
+	ja .Lgv_alloc_raw_fail
+	push rdi
+	lea rdi, [r8+24]
+	call .Lsa_alloc_preserve
+	pop rdi
+	test rax, rax
+	jz 1f
+	mov byte ptr [rax+r8], 0
 1:
-    ret
+	ret
 .Lgv_alloc_raw_fail:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 "#;
     pub const T0286: &str = r#"sa_mem_set:
-    jmp .Lwide_memset"#;
+	jmp .Lwide_memset"#;
     pub const T0287: &str = r#"sa_growvec_new:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov r12, rdi
-    mov r13, rsi
-    test r13, r13
-    jnz .Lgv_new_have
-    mov r13, 1048576
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov r12, rdi
+	mov r13, rsi
+	test r13, r13
+	jnz .Lgv_new_have
+	mov r13, 1048576
 .Lgv_new_have:
-    mov rax, r13
-    imul rax, r12
-    jo .Lgv_new_p1216
-    mov r14, rax
-    lea rax, [r14+4095]
-    xor edx, edx
-    mov rcx, 4096
-    div rcx
-    shl rax, 12
-    test rax, rax
-    jnz .Lgv_new_rsv
-    mov eax, 4096
+	mov rax, r13
+	imul rax, r12
+	jo .Lgv_new_p1216
+	mov r14, rax
+	lea rax, [r14+4095]
+	xor edx, edx
+	mov rcx, 4096
+	div rcx
+	shl rax, 12
+	test rax, rax
+	jnz .Lgv_new_rsv
+	mov eax, 4096
 .Lgv_new_rsv:
-    mov r15, rax
-    xor edi, edi
-    mov rsi, r15
-    mov edx, 3
-    mov r10d, 16418
-    mov r8, -1
-    xor r9d, r9d
-    mov eax, 9
-    syscall
-    cmp rax, -1
-    je .Lgv_new_p1217
-    mov rbx, rax
-    mov r8, 32
-    call .Lgv_alloc_raw
-    test rax, rax
-    jz .Lgv_new_p1217
-    mov [rax], rbx
-    mov qword ptr [rax+8], 0
-    mov [rax+16], r13
-    mov [rax+24], r15
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov r15, rax
+	xor edi, edi
+	mov rsi, r15
+	mov edx, 3
+	mov r10d, 16418
+	mov r8, -1
+	xor r9d, r9d
+	mov eax, 9
+	syscall
+	cmp rax, -1
+	je .Lgv_new_p1217
+	mov rbx, rax
+	mov r8, 32
+	call .Lgv_alloc_raw
+	test rax, rax
+	jz .Lgv_new_p1217
+	mov [rax], rbx
+	mov qword ptr [rax+8], 0
+	mov [rax+16], r13
+	mov [rax+24], r15
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lgv_new_p1216:
-    mov edi, 1216
-    mov eax, 231
-    syscall
-    ud2
+	mov edi, 1216
+	mov eax, 231
+	syscall
+	ud2
 .Lgv_new_p1217:
-    mov edi, 1217
-    mov eax, 231
-    syscall
-    ud2"#;
+	mov edi, 1217
+	mov eax, 231
+	syscall
+	ud2"#;
     pub const T0288: &str = r#"sa_growvec_len:
-    mov rax, [rdi+8]
-    ret
+	mov rax, [rdi+8]
+	ret
 sa_growvec_reserved:
-    mov rax, [rdi+24]
-    ret
+	mov rax, [rdi+24]
+	ret
 sa_growvec_capacity:
-    mov rax, [rdi+16]
-    ret
+	mov rax, [rdi+16]
+	ret
 sa_growvec_is_empty:
-    xor eax, eax
-    cmp qword ptr [rdi+8], 0
-    sete al
-    ret
+	xor eax, eax
+	cmp qword ptr [rdi+8], 0
+	sete al
+	ret
 sa_growvec_data_ptr:
-    mov rax, [rdi]
-    ret
+	mov rax, [rdi]
+	ret
 sa_growvec_free:
-    push rbx
-    mov rbx, rdi
-    test rbx, rbx
-    jz .Lgv_free_done
-    mov rdi, [rbx]
-    mov rsi, [rbx+24]
-    mov eax, 11
-    syscall
-    mov rdi, rbx
-    call .Lsa_heap_free
+	push rbx
+	mov rbx, rdi
+	test rbx, rbx
+	jz .Lgv_free_done
+	mov rdi, [rbx]
+	mov rsi, [rbx+24]
+	mov eax, 11
+	syscall
+	mov rdi, rbx
+	call .Lsa_heap_free
 .Lgv_free_done:
-    pop rbx
-    xor eax, eax
-    ret"#;
+	pop rbx
+	xor eax, eax
+	ret"#;

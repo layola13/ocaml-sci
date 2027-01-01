@@ -1,0 +1,824 @@
+// sart round17 line5 regen: app::sla_front piece 7/17
+use super::*;
+use std::collections::HashMap;
+
+    // compile SLA source to SA text.
+    // Ok(sa) | Err("line:col: message")
+    pub fn compile(src: &str) -> Result<String, String> {
+        let lx = lex(src);
+        if !lx.err.is_empty() {
+            return Err(format!("{}:{}: {}", lx.eline, lx.ecol,
+                               lx.err));
+        }
+        let mut p = Parser { toks: lx.toks, pos: 0,
+                             nodes: Vec::new(), items: Vec::new(),
+                             err: String::new(), eline: 1,
+                             ecol: 1 };
+        p.parse_program();
+        if !p.err.is_empty() {
+            return Err(format!("{}:{}: {}", p.eline, p.ecol,
+                               p.err));
+        }
+        let mut lo = Lower {
+            nodes: p.nodes.clone(), sigs: Vec::new(),
+            sig_idx: HashMap::new(), structs: Vec::new(),
+            struct_idx: HashMap::new(), consts: HashMap::new(),
+            out: String::new(), strs: Vec::new(),
+            err: String::new(), eline: 1, ecol: 1, tmp: 0,
+            label: 0, slots: Vec::new(),
+            let_slot: HashMap::new(), vars: Vec::new(),
+            prescan_names: Vec::new(),
+            depth: 0, loops: Vec::new(), ret_ty: TY_VOID,
+            ret_name: String::new(), terminated: false,
+            live_temps: Vec::new(), need_i64: false,
+            need_u64: false, need_streq: false,
+            need_concat: false, enums: Vec::new(),
+            enum_idx: HashMap::new(), gen_sigs: Vec::new(),
+            gen_idx: HashMap::new(), pending: Vec::new(),
+            need_vec: false, need_map: false, closures: Vec::new(),
+            in_poll: false, poll_fut: String::new(),
+            async_state: 1, need_async: false,
+            async_kinds: Vec::new(), derives: HashMap::new(),
+            methods: HashMap::new(),
+            trait_methods: HashMap::new(),
+            traits: HashMap::new(), impl_nodes: Vec::new(),
+            hash_sites: 0, need_dbg: false, need_f64: false,
+            need_noop: false, assoc_bound: Vec::new(),
+        };
+        // collect declarations
+        let mut test_no: i64 = 0;
+        let mut i: usize = 0;
+        while i < p.items.len() {
+            let nd = p.items[i];
+            let node = p.nodes[nd as usize].clone();
+            match node.kind {
+                K_STRUCT => {
+                    let (name, tps) = split_decl_name(&node.s);
+                    let mut fields: Vec<ParamInfo> = Vec::new();
+                    let mut j: usize = 0;
+                    while j < node.kids.len() {
+                        fields.push(param_info(&p, node.kids[j]));
+                        j += 1;
+                    }
+                    if node.n != 0 {
+                        lo.derives.insert(name.clone(), node.n);
+                    }
+                    lo.struct_idx.insert(name.clone(),
+                                         lo.structs.len() as i64);
+                    lo.structs.push(StructInfo {
+                        name: name, fields: fields,
+                        tparams: tps });
+                }
+                K_ENUM => {
+                    let (name, tps) = split_decl_name(&node.s);
+                    let mut variants: Vec<VariantInfo> =
+                        Vec::new();
+                    let mut j: usize = 0;
+                    while j < node.kids.len() {
+                        let vn = p.nodes[node.kids[j] as usize]
+                            .clone();
+                        let mut payload: Vec<String> = Vec::new();
+                        let mut k: usize = 0;
+                        while k < vn.kids.len() {
+                            payload.push(p.nodes
+                                [vn.kids[k] as usize].s.clone());
+                            k += 1;
+                        }
+                        variants.push(VariantInfo {
+                            name: vn.s.clone(),
+                            payload: payload });
+                        j += 1;
+                    }
+                    if node.n != 0 {
+                        lo.derives.insert(name.clone(), node.n);
+                    }
+                    lo.enum_idx.insert(name.clone(),
+                                       lo.enums.len() as i64);
+                    lo.enums.push(EnumInfo {
+                        name: name, tparams: tps,
+                        variants: variants });
+                }
+                K_CONST => {
+                    lo.consts.insert(node.s.clone(), nd);
+                }
+                K_FN | K_EXTERN => {
+                    let nparams = if node.kind == K_EXTERN {
+                        node.kids.len()
+                    } else {
+                        node.kids.len() - 1
+                    };
+                    let mut params: Vec<ParamInfo> = Vec::new();
+                    let mut j: usize = 0;
+                    while j < nparams {
+                        params.push(param_info(&p, node.kids[j]));
+                        j += 1;
+                    }
+                    let (name, tps) = split_decl_name(&node.s);
+                    let sig = Sig {
+                        name: name.clone(), params: params,
+                        ret: node.ty,
+                        ret_name: if node.c >= 0 {
+                            p.nodes[node.c as usize].s.clone()
+                        } else { String::new() },
+                        ret_elem: node.a, ret_len: node.b,
+                        is_extern: node.kind == K_EXTERN,
+                        node: nd, is_async: node.n == 1,
+                        tparams: tps.clone(),
+                    };
+                    if tps.is_empty() {
+                        lo.sig_idx.insert(name,
+                                          lo.sigs.len() as i64);
+                        lo.sigs.push(sig);
+                    } else {
+                        lo.gen_idx.insert(name,
+                                          lo.gen_sigs.len()
+                                              as i64);
+                        lo.gen_sigs.push(sig);
+                    }
+                }
+                K_TEST => {
+                    test_no += 1;
+                    let name = format!("sla_test_{}", test_no);
+                    lo.sig_idx.insert(name.clone(),
+                                      lo.sigs.len() as i64);
+                    // wrap body as a fn node shape: reuse node
+                    // with kids=[body], params empty
+                    let mut fnode = node.clone();
+                    fnode.kind = K_FN;
+                    fnode.kids = vec![node.a];
+                    lo.nodes.push(fnode);
+                    let fidx = (lo.nodes.len() - 1) as i64;
+                    lo.sigs.push(Sig {
+                        name: name, params: Vec::new(),
+                        ret: TY_VOID, ret_name: String::new(),
+                        ret_elem: TY_UNKNOWN, ret_len: 0,
+                        is_extern: false, node: fidx,
+                        is_async: false, tparams: Vec::new(),
+                    });
+                }
+                K_IMPORT => {
+                    // imports are expanded by the CLI driver
+                    // before compile(); reaching here means a
+                    // nested/unresolved import
+                    return Err(format!(
+                        "{}:{}: import \"{}\" does not resolve \
+                         to a file", node.line, node.col, node.s));
+                }
+                K_TRAIT => {
+                    lo.traits.insert(node.s.clone(), nd);
+                }
+                K_IMPL => { lo.impl_nodes.push(nd); }
+                _ => {}
+            }
+            i += 1;
+        }
+        // impl blocks register after all declarations are
+        // known (impl may precede struct/trait in source)
+        match lo.collect_impls(&p) {
+            Ok(()) => {}
+            Err(msg) => return Err(msg),
+        }
+        // oracle unit 9: float struct fields / enum
+        // payloads rejected (fixed arrays exempt)
+        for st in &lo.structs {
+            for f in &st.fields {
+                if ty_is_float(f.ty) {
+                    return Err(format!(
+                        "1:1: fields of type '{}' are not in \
+                         the sla unit 9 subset (integer/\
+                         bool/string fields, fixed arrays, \
+                         and declared struct/enum types; \
+                         float fields are a later unit)",
+                        ty_name(f.ty)));
+                }
+            }
+        }
+        for en in &lo.enums {
+            for v in &en.variants {
+                for pl in &v.payload {
+                    if pl == sa_base::__INTERN_1412 || pl == sa_base::__INTERN_1706 {
+                        return Err(format!(
+                            "1:1: fields of type '{}' are \
+                             not in the sla unit 9 subset \
+                             (integer/bool/string fields, \
+                             fixed arrays, and declared \
+                             struct/enum types; float \
+                             fields are a later unit)", pl));
+                    }
+                }
+            }
+        }
+        // validate declared types
+        let mut si: usize = 0;
+        while si < lo.sigs.len() {
+            let sg = lo.sigs[si].clone();
+            let mut j: usize = 0;
+            while j < sg.params.len() {
+                let pm = &sg.params[j];
+                if pm.ty == TY_STRUCT
+                    && !lo.struct_idx.contains_key(
+                        &tstr_head(&pm.sname))
+                    && !lo.enum_idx.contains_key(
+                        &tstr_head(&pm.sname)) {
+                    return Err(format!(
+                        "1:1: type '{}' is not declared in \
+                         this program", pm.sname));
+                }
+                j += 1;
+            }
+            si += 1;
+        }
+        // reference returns are outside the subset (oracle)
+        let mut ri: usize = 0;
+        while ri < lo.sigs.len() + lo.gen_sigs.len() {
+            let sg = if ri < lo.sigs.len() {
+                lo.sigs[ri].clone()
+            } else {
+                lo.gen_sigs[ri - lo.sigs.len()].clone()
+            };
+            if sg.ret == TY_REF {
+                return Err(String::from(
+                    "1:1: reference return values are not in \
+                     the sla subset (references cannot be \
+                     returned)"));
+            }
+            ri += 1;
+        }
+        // future element type: integer/bool/void only,
+        // in async returns and every declared future<T>
+        // (fn params/ret, struct fields, enum payloads)
+        let fut_err = String::from(
+            "1:1: async: future element type is not \
+             in the async subset (integer/bool/void \
+             futures only)");
+        let mut ai: usize = 0;
+        while ai < lo.sigs.len() + lo.gen_sigs.len() {
+            let sg = if ai < lo.sigs.len() {
+                lo.sigs[ai].clone()
+            } else {
+                lo.gen_sigs[ai - lo.sigs.len()].clone()
+            };
+            let mut ret_tp = false;
+            let mut tj: usize = 0;
+            while tj < sg.tparams.len() {
+                if sg.tparams[tj] == sg.ret_name {
+                    ret_tp = true;
+                }
+                tj += 1;
+            }
+            if (sg.is_async && !ret_tp && !ty_is_int(sg.ret)
+                && sg.ret != TY_BOOL && sg.ret != TY_VOID)
+                || fut_tstr_bad(&sg.ret_name) {
+                return Err(fut_err);
+            }
+            let mut pj: usize = 0;
+            while pj < sg.params.len() {
+                if fut_tstr_bad(&sg.params[pj].sname) {
+                    return Err(fut_err);
+                }
+                pj += 1;
+            }
+            ai += 1;
+        }
+        let mut fi2: usize = 0;
+        while fi2 < lo.structs.len() {
+            let st = lo.structs[fi2].clone();
+            let mut fj: usize = 0;
+            while fj < st.fields.len() {
+                if fut_tstr_bad(&st.fields[fj].sname) {
+                    return Err(fut_err);
+                }
+                fj += 1;
+            }
+            fi2 += 1;
+        }
+        let mut ei2: usize = 0;
+        while ei2 < lo.enums.len() {
+            let en = lo.enums[ei2].clone();
+            let mut vj: usize = 0;
+            while vj < en.variants.len() {
+                let mut pk: usize = 0;
+                while pk < en.variants[vj].payload.len() {
+                    if fut_tstr_bad(
+                        &en.variants[vj].payload[pk]) {
+                        return Err(fut_err);
+                    }
+                    pk += 1;
+                }
+                vj += 1;
+            }
+            ei2 += 1;
+        }
+        let mut ci2: usize = 0;
+        while ci2 < p.items.len() {
+            let nd2 = p.items[ci2];
+            let node2 = p.nodes[nd2 as usize].clone();
+            if node2.kind == K_CONST && node2.c >= 0
+                && fut_tstr_bad(
+                    &p.nodes[node2.c as usize].s) {
+                return Err(fut_err);
+            }
+            ci2 += 1;
+        }
+        // generate functions (instances appended during
+        // generation are handled by the pending queue)
+        let n_main = lo.sigs.len();
+        let mut fi: usize = 0;
+        while fi < n_main {
+            let sg = lo.sigs[fi].clone();
+            if !sg.is_extern {
+                lo.gen_fn(&sg);
+                if !lo.err.is_empty() {
+                    return Err(format!("{}:{}: {}", lo.eline,
+                                       lo.ecol, lo.err));
+                }
+            }
+            fi += 1;
+        }
+        // monomorphized instances queued during generation
+        let mut pi: usize = 0;
+        while pi < lo.pending.len() {
+            let sg = lo.pending[pi].clone();
+            pi += 1;
+            lo.gen_fn(&sg);
+            if !lo.err.is_empty() {
+                return Err(format!("{}:{}: {}", lo.eline,
+                                   lo.ecol, lo.err));
+            }
+        }
+        // header: externs + string consts + helpers
+        let mut head = String::new();
+        head.push_str(
+            "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n");
+        if lo.need_f64 {
+            head.push_str("@extern sa_fmt_f64_shortest_into(v: f64, &buf: ptr, cap: u64, &len: ptr) -> void\n");
+        }
+        let mut ei: usize = 0;
+        while ei < lo.sigs.len() {
+            let sg = lo.sigs[ei].clone();
+            if sg.is_extern {
+                head.push_str(&format!("@extern {}(", sg.name));
+                let mut j: usize = 0;
+                while j < sg.params.len() {
+                    if j > 0 { head.push_str(sa_base::__INTERN_79); }
+                    let pm = &sg.params[j];
+                    head.push_str(&format!("{}: {}", pm.name,
+                                           lo.sa_ty(pm.ty)));
+                    j += 1;
+                }
+                head.push_str(&format!(") -> {}\n",
+                                       lo.sa_ty(sg.ret)));
+            }
+            ei += 1;
+        }
+        let mut ci: usize = 0;
+        while ci < lo.strs.len() {
+            head.push_str(&format!(
+                "@const SLA_STR_{} = utf8:\"{}\"\n", ci,
+                sa_escape(&lo.strs[ci].clone())));
+            ci += 1;
+        }
+        if lo.need_i64 {
+            head.push_str("@const SLA_MINUS = utf8:\"-\"\n");
+        }
+        head.push_str("\n");
+        let mut sa = head;
+        sa.push_str(&lo.out);
+        if lo.need_u64 || lo.need_i64 {
+            sa.push_str(PRINT_U64_SA);
+        }
+        if lo.need_i64 {
+            sa.push_str(PRINT_I64_SA);
+        }
+        if lo.need_streq {
+            sa.push_str(STR_EQ_SA);
+        }
+        if lo.need_concat {
+            sa.push_str(STR_CONCAT_SA);
+        }
+        if lo.need_vec {
+            sa.push_str(VEC_SA);
+        }
+        if lo.need_map {
+            sa.push_str(MAP_SA);
+        }
+        if lo.need_async {
+            sa.push_str(&lo.async_helpers_sa());
+        }
+        if lo.need_dbg {
+            sa.push_str(DBG_SA);
+        }
+        if lo.need_noop {
+            sa.push_str(NOOP_SA);
+        }
+        if lo.need_f64 {
+            sa.push_str(F64_SA);
+        }
+        Ok(sa)
+    }
+
+    pub const PRINT_U64_SA: &str = "\
+@sla_print_u64(v: u64) -> void:
+L_ENTRY:
+    c = uge v, 10
+    br c -> L_REC, L_DIGIT0
+L_DIGIT0:
+    !c
+    jmp L_DIGIT
+L_REC:
+    !c
+    q = udiv v, 10
+    call @sla_print_u64(q)
+    !q
+    jmp L_DIGIT
+L_DIGIT:
+    d = urem v, 10
+    !v
+    ch = add d, 48
+    !d
+    buf = stack_alloc 8
+    store buf+0, ch as u8
+    !ch
+    call @sa_print_bytes(&buf, 1)
+    !buf
+    return
+
+";
+    pub const PRINT_I64_SA: &str = "\
+@sla_print_i64(v: i64) -> void:
+L_ENTRY:
+    c = slt v, 0
+    br c -> L_NEG, L_POS
+L_NEG:
+    !c
+    call @sa_print_bytes(&SLA_MINUS, 1)
+    m = neg v
+    !v
+    call @sla_print_u64(m)
+    !m
+    return
+L_POS:
+    !c
+    call @sla_print_u64(v)
+    !v
+    return
+
+";
+    pub const STR_EQ_SA: &str = "\
+@sla_str_eq(p1: ptr, l1: u64, p2: ptr, l2: u64) -> i64:
+L_ENTRY:
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    c0 = eq l1, l2
+    br c0 -> L_LOOP, L_NO
+L_LOOP:
+    !c0
+    i = load slot+0 as i64
+    c = ult i, l1
+    br c -> L_BODY, L_YES
+L_BODY:
+    !c
+    a = ptr_add p1, i
+    av = load a+0 as u8
+    !a
+    b = ptr_add p2, i
+    bv = load b+0 as u8
+    !b
+    e = eq av, bv
+    !av
+    !bv
+    br e -> L_NEXT, L_NO2
+L_NEXT:
+    !e
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_LOOP
+L_YES:
+    !c
+    !i
+    !slot
+    !p1
+    !l1
+    !p2
+    !l2
+    return 1
+L_NO2:
+    !e
+    !i
+    jmp L_NO1
+L_NO:
+    !c0
+    jmp L_NO1
+L_NO1:
+    !slot
+    !p1
+    !l1
+    !p2
+    !l2
+    return 0
+
+";
+    pub const STR_CONCAT_SA: &str = "\
+@sla_str_concat(p1: ptr, l1: u64, p2: ptr, l2: u64) -> ptr:
+L_ENTRY:
+    total = add l1, l2
+    cap = add total, 1
+    !total
+    buf = alloc cap
+    !cap
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    jmp L_C1
+L_C1:
+    i = load slot+0 as i64
+    c = ult i, l1
+    br c -> L_B1, L_R2
+L_B1:
+    !c
+    a = ptr_add p1, i
+    av = load a+0 as u8
+    !a
+    d = ptr_add buf, i
+    store d+0, av as u8
+    !av
+    !d
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_C1
+L_R2:
+    !c
+    !i
+    store slot+0, 0 as i64
+    jmp L_C2
+L_C2:
+    j = load slot+0 as i64
+    c2 = ult j, l2
+    br c2 -> L_B2, L_DONE
+L_B2:
+    !c2
+    a2 = ptr_add p2, j
+    av2 = load a2+0 as u8
+    !a2
+    off = add l1, j
+    d2 = ptr_add buf, off
+    !off
+    store d2+0, av2 as u8
+    !av2
+    !d2
+    j2 = add j, 1
+    !j
+    store slot+0, j2 as i64
+    !j2
+    jmp L_C2
+L_DONE:
+    !c2
+    !j
+    !slot
+    !p1
+    !l1
+    !p2
+    !l2
+    return buf
+
+";
+
+
+    // ---- round13: type strings + monomorphization ----
+    // Composite types ride as canonical type strings in the
+    // sname field: "Vec<i32>", "Option<Pair<i32>>",
+    // "Result<i32,bool>", "&mut Vec<i32>", "[i32;3]", plain
+    // struct/enum/param names. Scalars keep sname empty.
+    pub fn split_top(s: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut depth: i64 = 0;
+        let mut cur = String::new();
+        for ch in s.chars() {
+            match ch {
+                '<' | '[' | '(' => { depth += 1; cur.push(ch); }
+                '>' | ']' | ')' => { depth -= 1; cur.push(ch); }
+                ',' => {
+                    if depth == 0 {
+                        out.push(cur);
+                        cur = String::new();
+                    } else { cur.push(ch); }
+                }
+                _ => { cur.push(ch); }
+            }
+        }
+        if !cur.is_empty() { out.push(cur); }
+        out
+    }
+    pub fn tstr_head(s: &str) -> String {
+        match s.find('<') {
+            Some(i) => String::from(&s[0..i]),
+            None => String::from(s),
+        }
+    }
+    pub fn tstr_args(s: &str) -> Vec<String> {
+        if s.ends_with('>') {
+            if let Some(i) = s.find('<') {
+                return split_top(&s[i + 1..s.len() - 1]);
+            }
+        }
+        Vec::new()
+    }
+    pub fn ty_of_tstr(s: &str) -> i64 {
+        if s.starts_with('&') { return TY_REF; }
+        if s.starts_with('[') { return TY_ARRAY; }
+        if s.starts_with('(') { return TY_TUPLE; }
+        match tstr_head(s).as_str() {
+            sa_base::__INTERN_2071 => TY_VEC, sa_base::__INTERN_1143 => TY_MAP,
+            sa_base::__INTERN_1144 => TY_SET,
+            sa_base::__INTERN_1696 => TY_OPTION,
+            sa_base::__INTERN_1933 => TY_RESULT,
+            sa_base::__INTERN_1520 => TY_FUTURE,
+            sa_base::__INTERN_2043 | "Task" => TY_TASK,
+            sa_base::__INTERN_2032 => TY_POLL,
+            sa_base::__INTERN_1453 => TY_EXECUTOR,
+            "pair" | "either" => TY_PTR,
+            sa_base::__INTERN_2093 => TY_STR,
+            _ => {
+                let t = ty_of_name(s);
+                if t != TY_UNKNOWN { t } else { TY_STRUCT }
+            }
+        }
+    }
+    // oracle: declared future<T> element is integer/
+    // bool/void only, anywhere in a declared type string
+    pub fn fut_tstr_bad(s: &str) -> bool {
+        if s.starts_with('&') || s.starts_with('[') {
+            return fut_tstr_bad(&elem_tstr(s));
+        }
+        let args = tstr_args(s);
+        if tstr_head(s) == sa_base::__INTERN_1520 && !args.is_empty() {
+            let et = ty_of_tstr(&args[0]);
+            if !ty_is_int(et) && et != TY_BOOL
+                && et != TY_VOID {
+                return true;
+            }
+        }
+        let mut i: usize = 0;
+        while i < args.len() {
+            if fut_tstr_bad(&args[i]) { return true; }
+            i += 1;
+        }
+        false
+    }
+    pub fn elem_tstr(s: &str) -> String {
+        if s.starts_with(sa_base::__INTERN_2066) {
+            return String::from(&s[5..]);
+        }
+        if s.starts_with('&') {
+            return String::from(&s[1..]);
+        }
+        if s.starts_with('[') {
+            // [T;N]
+            if let Some(i) = s.rfind(';') {
+                return String::from(&s[1..i]);
+            }
+            return String::new();
+        }
+        let args = tstr_args(s);
+        if args.is_empty() { String::new() }
+        else { args[0].clone() }
+    }
+    pub fn array_len_of(s: &str) -> i64 {
+        if let Some(i) = s.rfind(';') {
+            let n = &s[i + 1..s.len() - 1];
+            return parse_int_lit(n).unwrap_or(0);
+        }
+        0
+    }
+    pub fn subst_tstr(s: &str, names: &Vec<String>,
+                      vals: &Vec<String>) -> String {
+        let mut i: usize = 0;
+        while i < names.len() {
+            if s == names[i] { return vals[i].clone(); }
+            i += 1;
+        }
+        if s.starts_with(sa_base::__INTERN_2066) {
+            return format!("&mut {}",
+                           subst_tstr(&s[5..], names, vals));
+        }
+        if s.starts_with('&') {
+            return format!("&{}",
+                           subst_tstr(&s[1..], names, vals));
+        }
+        if s.starts_with('[') {
+            return format!("[{};{}]",
+                           subst_tstr(&elem_tstr(s), names, vals),
+                           array_len_of(s));
+        }
+        if s.starts_with('(') {
+            let es = tuple_elems(s);
+            let mut parts: Vec<String> = Vec::new();
+            let mut i: usize = 0;
+            while i < es.len() {
+                parts.push(subst_tstr(&es[i], names, vals));
+                i += 1;
+            }
+            return format!("({})", parts.join(","));
+        }
+        let args = tstr_args(s);
+        if args.is_empty() { return String::from(s); }
+        let mut out = tstr_head(s);
+        out.push('<');
+        let mut j: usize = 0;
+        while j < args.len() {
+            if j > 0 { out.push(','); }
+            out.push_str(&subst_tstr(&args[j], names, vals));
+            j += 1;
+        }
+        out.push('>');
+        out
+    }
+    // bind type params in pat from actual; bindings parallel
+    // to names, empty string = unbound
+    pub fn infer_tstr(pat: &str, actual: &str,
+                      names: &Vec<String>,
+                      bindings: &mut Vec<String>) -> bool {
+        let mut i: usize = 0;
+        while i < names.len() {
+            if pat == names[i] {
+                if bindings[i].is_empty() {
+                    bindings[i] = String::from(actual);
+                    return true;
+                }
+                return bindings[i] == actual;
+            }
+            i += 1;
+        }
+        if pat.starts_with('&') {
+            if !actual.starts_with('&') { return false; }
+            if pat.starts_with(sa_base::__INTERN_2066) && !actual.starts_with(sa_base::__INTERN_2066) {
+                return false;
+            }
+            return infer_tstr(&elem_tstr(pat), &elem_tstr(actual),
+                              names, bindings);
+        }
+        if pat.starts_with('[') {
+            return actual.starts_with('[')
+                && array_len_of(pat) == array_len_of(actual)
+                && infer_tstr(&elem_tstr(pat), &elem_tstr(actual),
+                              names, bindings);
+        }
+        if pat.starts_with('(') {
+            if !actual.starts_with('(') { return false; }
+            let pe = tuple_elems(pat);
+            let ae = tuple_elems(actual);
+            if pe.len() != ae.len() { return false; }
+            let mut i: usize = 0;
+            while i < pe.len() {
+                if !infer_tstr(&pe[i], &ae[i], names, bindings) {
+                    return false;
+                }
+                i += 1;
+            }
+            return true;
+        }
+        if tstr_head(pat) != tstr_head(actual) { return false; }
+        let pa = tstr_args(pat);
+        let aa = tstr_args(actual);
+        if pa.len() != aa.len() { return false; }
+        let mut j: usize = 0;
+        while j < pa.len() {
+            if !infer_tstr(&pa[j], &aa[j], names, bindings) {
+                return false;
+            }
+            j += 1;
+        }
+        true
+    }
+    pub fn mangle(s: &str) -> String {
+        let mut out = String::new();
+        let mut h: u64 = 1469598103934665603;
+        for ch in s.chars() {
+            h = (h ^ (ch as u64)).wrapping_mul(1099511628211);
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                out.push(ch);
+            } else {
+                out.push('_');
+            }
+        }
+        format!("{}_{:x}", out, h & 0xffffffff)
+    }
+    pub fn tstr_of(ty: i64, sname: &str, elem: i64,
+                   len: i64) -> String {
+        if !sname.is_empty() { return String::from(sname); }
+        if ty == TY_ARRAY {
+            return format!("[{};{}]", ty_name(elem), len);
+        }
+        ty_name(ty)
+    }
+    pub fn is_agg(ty: i64) -> bool {
+        // Vec is a 3-word inline header {buf,len,cap} with
+        // by-value header semantics (oracle: let w = v
+        // snapshots len; push by value does not grow caller)
+        ty == TY_STRUCT || ty == TY_ENUM || ty == TY_OPTION
+            || ty == TY_RESULT || ty == TY_ARRAY || ty == TY_VEC
+            || ty == TY_MAP || ty == TY_SET || ty == TY_TUPLE
+    }

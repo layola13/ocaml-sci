@@ -1,0 +1,449 @@
+// sart round17 line5 regen: app::sla_front piece 16/17
+use super::*;
+use std::collections::HashMap;
+
+
+    // ---- round15: debug strings, eq, hash, default ----
+    impl Lower {
+        pub fn default_fix(&mut self, nd: i64, base: &str,
+                           off: i64, ty0: i64, sname: &str,
+                           elem: i64, len: i64, nested: bool) {
+            let ty = self.resolve_ty(ty0, sname);
+            match ty {
+                TY_STR => {
+                    let e = self.str_piece("");
+                    self.store_val(nd, base, off, e, TY_STR,
+                                   "", TY_UNKNOWN, 0);
+                }
+                TY_STRUCT => {
+                    if nested
+                        && self.derive_mask(sname)
+                            & DER_DEFAULT == 0 {
+                        self.fail(nd, format!(
+                            "type '{}' has no associated \
+                             function 'default'",
+                            tstr_head(sname)));
+                    }
+                    if let Some(fields) =
+                        self.struct_fields(sname) {
+                        let mut foff = off;
+                        let mut i: usize = 0;
+                        while i < fields.len() {
+                            let f = fields[i].clone();
+                            self.default_fix(
+                                nd, base, foff, f.ty,
+                                &f.sname, f.elem, f.len, true);
+                            foff += self.words_of(
+                                f.ty, &f.sname, f.elem, f.len);
+                            i += 1;
+                        }
+                    }
+                }
+                TY_ENUM => {
+                    if nested
+                        && self.derive_mask(sname)
+                            & DER_DEFAULT == 0 {
+                        self.fail(nd, format!(
+                            "type '{}' has no associated \
+                             function 'default'",
+                            tstr_head(sname)));
+                    }
+                    // first variant, payload defaults;
+                    // tag word already zero
+                    if let Some(info) = self.enum_info(sname) {
+                        if !info.variants.is_empty() {
+                            let v = info.variants[0].clone();
+                            let mut poff = off + 1;
+                            let mut j: usize = 0;
+                            while j < v.payload.len() {
+                                let pt = v.payload[j]
+                                    .clone();
+                                let pty = self.resolve_ty(
+                                    ty_of_tstr(&pt), &pt);
+                                self.default_fix(
+                                    nd, base, poff, pty, &pt,
+                                    TY_UNKNOWN, 0, true);
+                                poff += self.words_of(
+                                    pty, &pt, TY_UNKNOWN, 0);
+                                j += 1;
+                            }
+                        }
+                    }
+                }
+                TY_OPTION => {
+                    // None tag = 1 in this frontend
+                    self.emit(&format!(
+                        "store {}+{}, 1 as i64", base,
+                        off * 8));
+                }
+                TY_RESULT => {
+                    if let Some(info) = self.enum_info(sname) {
+                        let v = info.variants[0].clone();
+                        let mut poff = off + 1;
+                        let mut j: usize = 0;
+                        while j < v.payload.len() {
+                            let pt = v.payload[j].clone();
+                            let pty = self.resolve_ty(
+                                ty_of_tstr(&pt), &pt);
+                            self.default_fix(
+                                nd, base, poff, pty, &pt,
+                                TY_UNKNOWN, 0, true);
+                            poff += self.words_of(
+                                pty, &pt, TY_UNKNOWN, 0);
+                            j += 1;
+                        }
+                    }
+                }
+                TY_ARRAY => {
+                    let et = if sname.starts_with('[') {
+                        elem_tstr(sname)
+                    } else { ty_name(elem) };
+                    let ety = self.resolve_ty(
+                        ty_of_tstr(&et), &et);
+                    let ew = self.words_of(ety, &et,
+                                           TY_UNKNOWN, 0);
+                    let mut i: i64 = 0;
+                    while i < len {
+                        self.default_fix(
+                            nd, base, off + i * ew, ety, &et,
+                            TY_UNKNOWN, 0, true);
+                        i += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+
+
+    // ---- round15: switch statement ----
+    // Oracle: statement only, block arms, exactly one
+    // default arm required, patterns are integer/bool/
+    // string literals, const names, Enum::Variant or
+    // default; string scrutinee must be a string literal
+    // or variable; duplicates rejected.
+    impl Lower {
+        pub fn gen_switch(&mut self, nd: i64, node: &Node) {
+            // validation pass over arms
+            let mut defaults: i64 = 0;
+            let mut seen: Vec<String> = Vec::new();
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                let arm = self.nodes[node.kids[i] as usize]
+                    .clone();
+                if arm.n == 0 {
+                    defaults += 1;
+                } else {
+                    let key = format!("{}:{}", arm.n, arm.s);
+                    if seen.contains(&key) {
+                        if arm.n == 1 {
+                            self.fail(nd, format!(
+                                "duplicate switch pattern \
+                                 for string \"{}\"", arm.s));
+                        } else if arm.n == 2 || arm.n == 3 {
+                            self.fail(nd, format!(
+                                "duplicate switch pattern \
+                                 for value {}", arm.b));
+                        } else {
+                            self.fail(nd, format!(
+                                "duplicate switch pattern \
+                                 '{}'", arm.s));
+                        }
+                    }
+                    seen.push(key);
+                }
+                i += 1;
+            }
+            if defaults == 0 {
+                self.fail(nd, String::from(
+                    "switch without a default arm is not \
+                     in the sla unit 7 subset (the referee \
+                     grammar requires default)"));
+            }
+            if defaults > 1 {
+                self.fail(nd, String::from(
+                    "switch has more than one default arm"));
+            }
+            let scrut_node = self.nodes[node.a as usize]
+                .clone();
+            let scrut = self.gen_expr(node.a);
+            let sty = self.resolve_ty(scrut.ty, &scrut.sname);
+            // per-arm pattern check against scrutinee type
+            let mut ai: usize = 0;
+            while ai < node.kids.len() {
+                let arm = self.nodes[node.kids[ai] as usize]
+                    .clone();
+                match arm.n {
+                    1 => {
+                        if sty != TY_STR {
+                            self.fail(nd, String::from(
+                                "string switch pattern \
+                                 against a non-string \
+                                 scrutinee; string switch \
+                                 patterns need a string \
+                                 scrutinee"));
+                        }
+                    }
+                    2 | 3 => {
+                        if sty == TY_STR {
+                            self.fail(nd, String::from(
+                                sa_base::__INTERN_171));
+                        }
+                        if arm.n == 3 && sty != TY_BOOL
+                            && !ty_is_int(sty) {
+                            self.fail(nd, format!(
+                                "bool switch pattern against \
+                                 a scrutinee of type {}",
+                                ty_name(sty)));
+                        }
+                    }
+                    4 => {
+                        if sty == TY_STR {
+                            self.fail(nd, String::from(
+                                sa_base::__INTERN_171));
+                        }
+                        if !self.consts.contains_key(&arm.s) {
+                            self.fail(nd, format!(
+                                "undefined variable '{}'",
+                                arm.s));
+                        }
+                    }
+                    5 => {
+                        let ehead = match arm.s.find(sa_base::__INTERN_1655) {
+                            Some(x) => String::from(
+                                &arm.s[0..x]),
+                            None => arm.s.clone(),
+                        };
+                        if sty != TY_ENUM
+                            && sty != TY_OPTION
+                            && sty != TY_RESULT {
+                            self.fail(nd, format!(
+                                "switch pattern names enum \
+                                 '{}' but the scrutinee has \
+                                 type '{}'", ehead,
+                                tstr_of(sty, &scrut.sname,
+                                        scrut.elem,
+                                        scrut.len)));
+                        } else if tstr_head(&scrut.sname)
+                            != ehead {
+                            self.fail(nd, format!(
+                                "switch pattern names enum \
+                                 '{}' but the scrutinee has \
+                                 type '{}'", ehead,
+                                tstr_head(&scrut.sname)));
+                        }
+                    }
+                    _ => {}
+                }
+                ai += 1;
+            }
+            if sty == TY_STR
+                && scrut_node.kind != K_STR
+                && scrut_node.kind != K_VAR {
+                self.fail(nd, String::from(
+                    "switch scrutinee must be a string \
+                     literal or a string variable for a \
+                     string switch in sla unit 15"));
+            }
+            if sty != TY_STR && sty != TY_BOOL
+                && !ty_is_int(sty) && sty != TY_ENUM
+                && sty != TY_OPTION && sty != TY_RESULT {
+                self.fail(nd, format!(
+                    "switch scrutinee must be an integer, \
+                     a bool, or an enum value, got {}",
+                    tstr_of(sty, &scrut.sname, scrut.elem,
+                            scrut.len)));
+            }
+            let scrut = self.materialize(scrut);
+            let l_join = self.fresh_label("SW_JOIN");
+            let mut any_fall = false;
+            // non-default arms first in source order, the
+            // default arm last wherever it was written
+            let mut order: Vec<i64> = Vec::new();
+            let mut oi: usize = 0;
+            while oi < node.kids.len() {
+                let arm = self.nodes[node.kids[oi] as usize]
+                    .clone();
+                if arm.n != 0 { order.push(node.kids[oi]); }
+                oi += 1;
+            }
+            let mut oi: usize = 0;
+            while oi < node.kids.len() {
+                let arm = self.nodes[node.kids[oi] as usize]
+                    .clone();
+                if arm.n == 0 { order.push(node.kids[oi]); }
+                oi += 1;
+            }
+            let mut i: usize = 0;
+            while i < order.len() {
+                let arm = self.nodes[order[i] as usize].clone();
+                let l_body = self.fresh_label("SW_ARM");
+                let l_next = self.fresh_label("SW_NEXT");
+                if arm.n == 0 {
+                    self.emit(&format!("jmp {}", l_body));
+                    self.emit_label(&l_body);
+                    let tmark = self.live_temps.len();
+                    let v = self.gen_block_value(arm.a);
+                    self.release_val(&v);
+                    if !self.terminated {
+                        any_fall = true;
+                        self.release_temps_from(tmark);
+                        self.emit(&format!("jmp {}", l_join));
+                    } else {
+                        self.live_temps.truncate(tmark);
+                    }
+                } else {
+                    let cmp = self.switch_cmp(nd, &arm,
+                                              &scrut, sty);
+                    self.emit(&format!("br {} -> {}, {}",
+                                       cmp, l_body, l_next));
+                    self.emit_label(&l_body);
+                    self.emit(&format!("!{}", cmp));
+                    let tmark = self.live_temps.len();
+                    let v = self.gen_block_value(arm.a);
+                    self.release_val(&v);
+                    if !self.terminated {
+                        any_fall = true;
+                        self.release_temps_from(tmark);
+                        self.emit(&format!("jmp {}", l_join));
+                    } else {
+                        self.live_temps.truncate(tmark);
+                    }
+                    self.emit_label(&l_next);
+                    self.emit(&format!("!{}", cmp));
+                }
+                i += 1;
+            }
+            if any_fall {
+                self.emit_label(&l_join);
+                self.release_val(&scrut);
+            } else {
+                // every arm terminated (return/break/..)
+                self.release_val(&scrut);
+                self.emit_label(&l_join);
+                self.emit(sa_base::__INTERN_1881);
+                self.terminated = true;
+            }
+        }
+        // comparison reg for one non-default arm
+        pub fn switch_cmp(&mut self, nd: i64, arm: &Node,
+                          scrut: &Val, sty: i64) -> String {
+            let r = self.fresh();
+            match arm.n {
+                1 => {
+                    // string literal pattern
+                    self.need_streq = true;
+                    let (cname, len) = self.str_const(&arm.s);
+                    let p = self.fresh();
+                    self.emit(&format!("{} = add &{}, 0", p,
+                                       cname));
+                    let l = self.fresh();
+                    self.emit(&format!("{} = add {}, 0", l,
+                                       len));
+                    self.emit(&format!(
+                        "{} = call @sla_str_eq(&{}, {}, \
+                         &{}, {})", r, scrut.reg, scrut.reg2,
+                        p, l));
+                    self.emit(&format!("!{}", p));
+                    self.emit(&format!("!{}", l));
+                    r
+                }
+                2 | 3 => {
+                    self.emit(&format!("{} = eq {}, {}", r,
+                                       scrut.reg, arm.b));
+                    r
+                }
+                4 => {
+                    // const name pattern: integer const value
+                    let v = match self.consts.get(&arm.s) {
+                        Some(cn) => {
+                            let cnode = self.nodes
+                                [*cn as usize].clone();
+                            self.const_int_value(cnode.a)
+                        }
+                        None => 0,
+                    };
+                    self.emit(&format!("{} = eq {}, {}", r,
+                                       scrut.reg, v));
+                    r
+                }
+                5 => {
+                    // Enum::Variant: compare tag word
+                    let vname = match arm.s.find(sa_base::__INTERN_1655) {
+                        Some(x) => String::from(
+                            &arm.s[x + 2..]),
+                        None => arm.s.clone(),
+                    };
+                    let mut vidx: i64 = -1;
+                    if let Some(info) =
+                        self.enum_info(&scrut.sname) {
+                        let mut vi: usize = 0;
+                        while vi < info.variants.len() {
+                            if info.variants[vi].name == vname
+                            {
+                                vidx = vi as i64;
+                            }
+                            vi += 1;
+                        }
+                    }
+                    if vidx < 0 {
+                        self.fail(nd, format!(
+                            "enum '{}' has no variant '{}'",
+                            tstr_head(&scrut.sname), vname));
+                        vidx = 0;
+                    }
+                    let tag = self.load_word(&scrut.reg, 0,
+                                             TY_I64);
+                    self.emit(&format!("{} = eq {}, {}", r,
+                                       tag.reg, vidx));
+                    self.release_val(&tag);
+                    let _ = sty;
+                    r
+                }
+                _ => {
+                    self.emit(&format!("{} = add 0, 0", r));
+                    r
+                }
+            }
+        }
+        pub fn const_int_value(&self, nd: i64) -> i64 {
+            if nd < 0 { return 0; }
+            let node = &self.nodes[nd as usize];
+            match node.kind {
+                K_INT => node.n,
+                K_BOOL => node.n,
+                K_UN => {
+                    if node.s == "-" {
+                        -self.const_int_value(node.a)
+                    } else { 0 }
+                }
+                _ => 0,
+            }
+        }
+    }
+
+
+    // ---- round22 line3: HashMap/HashSet/tuple/&string ----
+    // Map/set value = 3-word inline header {buf,len,cap}
+    // like Vec; entries are word-packed key words followed
+    // by value words (set: key words only), linear scan.
+    // Key types: integer/bool (1 word) or str (2 words).
+    // Value type is inferred from the first insert when the
+    // binding is unannotated (oracle unit 10 surface:
+    // insert/get(k).copied().unwrap_or(v)/contains_key/
+    // remove/len/clear/clone/for k in m.keys(); values
+    // wider than oracle's i32-only where the word layout
+    // already supports it). Tuple = inline aggregate of
+    // element words, type string "(T,U,...)".
+    pub fn tuple_elems(s: &str) -> Vec<String> {
+        if s.starts_with('(') && s.ends_with(')') && s.len() > 2 {
+            return split_top(&s[1..s.len() - 1]);
+        }
+        Vec::new()
+    }
+    pub fn is_ref_str(v: &Val) -> bool {
+        if v.ty != TY_REF { return false; }
+        let inner = elem_tstr(&v.sname);
+        inner == sa_base::__INTERN_2093 || inner == sa_base::__INTERN_1965
+    }

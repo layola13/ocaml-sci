@@ -1,0 +1,869 @@
+// sart round17 line5 regen: app::sla_front piece 12/17
+use super::*;
+use std::collections::HashMap;
+
+    // ---- round14: async / future / task ----
+    // A future<T> is a heap block: [kind, state, result, sub,
+    // sub2, scratch, locals...]. state 999 = done. Builtin
+    // kinds: 1 ready, 2 defer_ready (one pending poll),
+    // 3 pending, 4 join2, 5 select2; async fns get kinds
+    // >= 100 dispatched to a generated poll fn. The async fn
+    // itself compiles to a constructor that allocates the
+    // block and stores arguments into local slots; the poll
+    // fn is a state machine split at statement-level awaits,
+    // locals live in the block so they survive suspension.
+    // Poll counts match the oracle: ready awaits do not
+    // suspend, each defer_ready await costs one pending poll.
+    impl Lower {
+        pub fn gen_async_fn(&mut self, sig: &Sig) {
+            self.need_async = true;
+            if !ty_is_int(sig.ret) && sig.ret != TY_BOOL
+                && sig.ret != TY_VOID {
+                self.fail(sig.node, String::from(
+                    "async: future element type is not in \\
+                     the async subset (integer/bool/void \\
+                     futures only)"));
+            }
+            let mut pi: usize = 0;
+            while pi < sig.params.len() {
+                let p = &sig.params[pi];
+                let pty = self.resolve_ty(p.ty, &p.sname);
+                if p.name != sa_base::__INTERN_1356 && (is_agg(pty)
+                    || pty == TY_STR || pty == TY_REF) {
+                    self.fail(sig.node, format!(
+                        "async: async fn parameter '{}' is \
+                         not scalar/future (not in the \
+                         async subset)", p.name));
+                }
+                pi += 1;
+            }
+            let kind = 100 + self.async_kinds.len() as i64;
+            let poll_name = format!("sla_poll_{}", sig.name);
+            self.async_kinds.push((kind, poll_name.clone()));
+            self.slots = Vec::new(); self.prescan_names = Vec::new();
+            self.let_slot = HashMap::new();
+            self.vars = Vec::new(); self.assoc_bound = Vec::new();
+            self.closures = Vec::new();
+            self.depth = 0;
+            self.loops = Vec::new();
+            self.live_temps = Vec::new();
+            self.ret_ty = sig.ret;
+            self.ret_name = sig.ret_name.clone();
+            self.ensure_type(&sig.ret_name.clone());
+            let mut ei: usize = 0;
+            while ei < sig.params.len() {
+                let ps = sig.params[ei].sname.clone();
+                self.ensure_type(&ps);
+                ei += 1;
+            }
+            self.terminated = false;
+            let mut param_regs: Vec<Vec<String>> = Vec::new();
+            let mut header = format!("@{}(", sig.name);
+            let mut i: usize = 0;
+            while i < sig.params.len() {
+                let p = sig.params[i].clone();
+                let words = self.words_of(p.ty, &p.sname,
+                                          p.elem, p.len);
+                let reg = format!("sla_s{}",
+                                  self.slots.len());
+                self.slots.push(Slot {
+                    reg: reg, ty: p.ty,
+                    sname: p.sname.clone(), elem: p.elem,
+                    len: p.len, words: words });
+                self.vars.push((p.name.clone(),
+                                (self.slots.len() - 1) as i64,
+                                0));
+                let mut regs: Vec<String> = Vec::new();
+                let mut k: i64 = 0;
+                while k < words {
+                    let pr = format!("sla_p{}_{}", i, k);
+                    if i > 0 || k > 0 {
+                        header.push_str(sa_base::__INTERN_79);
+                    }
+                    let pty = if is_agg(p.ty) {
+                        String::from(sa_base::__INTERN_547)
+                    } else {
+                        self.sa_ty(p.ty)
+                    };
+                    header.push_str(&format!("{}: {}", pr,
+                                             pty));
+                    regs.push(pr);
+                    k += 1;
+                }
+                param_regs.push(regs);
+                i += 1;
+            }
+            header.push_str(") -> ptr:\n");
+            let body = self.nodes[sig.node as usize]
+                .kids[sig.params.len()];
+            self.prescan_slots(body);
+            self.prescan_deep_stmt(body);
+            // slot word offsets inside the future block
+            let mut offsets: Vec<i64> = Vec::new();
+            let mut off: i64 = 6;
+            let mut si: usize = 0;
+            while si < self.slots.len() {
+                offsets.push(off);
+                off += self.slots[si].words;
+                si += 1;
+            }
+            // constructor: allocate + store arguments
+            self.out.push_str(&header);
+            self.emit_label(sa_base::__INTERN_2115);
+            self.emit(&format!("sla_fut = alloc {}",
+                               off * 8));
+            self.emit(&format!(
+                "store sla_fut+0, {} as i64", kind));
+            self.emit("store sla_fut+8, 0 as i64");
+            self.emit("store sla_fut+16, 0 as i64");
+            self.emit("store sla_fut+24, 0 as i64");
+            self.emit("store sla_fut+32, 0 as i64");
+            self.emit("store sla_fut+40, 0 as i64");
+            let mut pi: usize = 0;
+            while pi < param_regs.len() {
+                let mut k: usize = 0;
+                while k < param_regs[pi].len() {
+                    self.emit(&format!(
+                        "store sla_fut+{}, {} as i64",
+                        (offsets[pi] + k as i64) * 8,
+                        param_regs[pi][k]));
+                    self.emit(&format!("!{}",
+                                       param_regs[pi][k]));
+                    k += 1;
+                }
+                pi += 1;
+            }
+            self.emit("return sla_fut");
+            self.out.push_str("\n");
+            // poll fn body first (state ids allocated while
+            // generating), dispatch assembled afterwards
+            self.in_poll = true;
+            self.poll_fut = String::from("sla_fut");
+            self.async_state = 1;
+            self.terminated = false;
+            let saved = std::mem::take(&mut self.out);
+            self.emit_label(sa_base::__INTERN_2302);
+            self.gen_async_block(body, true);
+            if !self.terminated {
+                if sig.ret == TY_VOID {
+                    self.emit("store sla_fut+8, 999 as i64");
+                    self.emit(sa_base::__INTERN_2033);
+                } else {
+                    self.fail(sig.node, format!(
+                        "function '{}' may reach its end \\
+                         without returning a value",
+                        sig.name));
+                    self.emit(sa_base::__INTERN_1200);
+                }
+            }
+            let body_text = std::mem::take(&mut self.out);
+            self.out = saved;
+            self.terminated = false;
+            self.out.push_str(&format!(
+                "@{}(sla_fut: ptr) -> i64:\n", poll_name));
+            self.emit_label(sa_base::__INTERN_2115);
+            let mut si2: usize = 0;
+            while si2 < self.slots.len() {
+                let reg = self.slots[si2].reg.clone();
+                self.emit(&format!(
+                    "{} = ptr_add sla_fut, {}", reg,
+                    offsets[si2] * 8));
+                si2 += 1;
+            }
+            self.emit("sla_disp_st = load sla_fut+8 as i64");
+            let nstates = self.async_state;
+            let mut st: i64 = 0;
+            while st < nstates {
+                let target = if st == 0 {
+                    String::from(sa_base::__INTERN_2302)
+                } else {
+                    format!("L_AWAIT_{}", st)
+                };
+                self.emit(&format!(
+                    "sla_disp_c = eq sla_disp_st, {}", st));
+                self.emit(&format!(
+                    "br sla_disp_c -> L_TRAMP_{}, L_DISP_{}",
+                    st, st + 1));
+                self.emit_label(&format!("L_TRAMP_{}", st));
+                self.emit(sa_base::__INTERN_1405);
+                self.emit(sa_base::__INTERN_1693);
+                self.emit(&format!("jmp {}", target));
+                self.emit_label(&format!("L_DISP_{}",
+                                         st + 1));
+                self.emit(sa_base::__INTERN_1405);
+                st += 1;
+            }
+            self.emit("sla_disp_c = eq sla_disp_st, 999");
+            self.emit(
+                "br sla_disp_c -> L_DISP_DONE, L_DISP_PEND");
+            self.emit_label("L_DISP_DONE");
+            self.emit(sa_base::__INTERN_1405);
+            self.emit(sa_base::__INTERN_1693);
+            self.emit(sa_base::__INTERN_2033);
+            self.emit_label("L_DISP_PEND");
+            self.emit(sa_base::__INTERN_1405);
+            self.emit(sa_base::__INTERN_1693);
+            self.emit(sa_base::__INTERN_1200);
+            self.out.push_str(&body_text);
+            self.out.push_str("\n");
+            self.in_poll = false;
+            self.poll_fut = String::new();
+            self.closures = Vec::new();
+        }
+    }
+
+    // ---- round14: async SA runtime helpers ----
+    impl Lower {
+        pub fn async_helpers_sa(&self) -> String {
+            let mut s = String::from(ASYNC_HELPERS_SA);
+            // dispatch tail for async fn kinds, spliced into
+            // sla_future_poll at the marker
+            let mut tail = String::new();
+            let mut i: usize = 0;
+            while i < self.async_kinds.len() {
+                let (kind, name) = self.async_kinds[i].clone();
+                tail.push_str(&format!(
+                    "    c = eq kind, {}\n\
+                     \x20   br c -> L_CALL_{}, L_NEXT_{}\n\
+                     L_CALL_{}:\n\
+                     \x20   !c\n\
+                     \x20   !kind\n\
+                     \x20   !state\n\
+                     \x20   r = call @{}(fut)\n\
+                     \x20   return r\n\
+                     L_NEXT_{}:\n\
+                     \x20   !c\n",
+                    kind, kind, kind, kind, name, kind));
+                i += 1;
+            }
+            s = s.replace("    // __ASYNC_KINDS__\n", &tail);
+            s
+        }
+    }
+
+    // ---- round17: deep await desugar (ANF extraction) ----
+    // Oracle evaluation model, probed: within one statement
+    // expression every await atom is extracted first (binop
+    // right-to-left, call/struct/println args left-to-right),
+    // each atom future is constructed and awaited in that
+    // order with its result stored in a prescanned temp slot
+    // inside the future block (survives suspension, one
+    // pending poll per defer atom, as statement awaits), and
+    // only then is the residual expression evaluated with
+    // await nodes reading their slots. Non-await side
+    // effects therefore run after all extractions.
+    impl Lower {
+        pub fn deep_contains(&self, nd: i64) -> bool {
+            if nd < 0 { return false; }
+            let node = self.nodes[nd as usize].clone();
+            if node.kind == K_AWAIT { return true; }
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                if self.deep_contains(node.kids[i]) {
+                    return true;
+                }
+                i += 1;
+            }
+            // a/b/c are node ids only for some kinds (param
+            // and let/cast carry type codes there instead)
+            let a_child = !matches!(node.kind,
+                K_PARAM | K_STRUCT | K_ENUM | K_VARIANT
+                | K_TRAIT | K_IMPL | K_IMPORT);
+            let b_child = matches!(node.kind,
+                K_BIN | K_INDEX | K_ASSIGN | K_IF | K_WHILE
+                | K_FOR | K_ARM);
+            let c_child = matches!(node.kind, K_IF | K_FOR);
+            (a_child && self.deep_contains(node.a))
+                || (b_child && self.deep_contains(node.b))
+                || (c_child && self.deep_contains(node.c))
+        }
+        pub fn deep_allowed(&self, nd: i64) -> bool {
+            if !self.deep_contains(nd) { return true; }
+            let node = self.nodes[nd as usize].clone();
+            match node.kind {
+                K_AWAIT => self.nodes[node.a as usize].kind
+                        != K_AWAIT
+                    && self.deep_allowed(node.a),
+                K_BIN => node.s != sa_base::__INTERN_2263 && node.s != sa_base::__INTERN_2145
+                    && self.deep_allowed(node.a)
+                    && self.deep_allowed(node.b),
+                K_UN | K_CAST => self.deep_allowed(node.a),
+                K_CALL => {
+                    if matches!(node.s.as_str(), sa_base::__INTERN_2210
+                        | sa_base::__INTERN_2229 | sa_base::__INTERN_2183 | "Ok" | "Err") {
+                        return false;
+                    }
+                    let mut i: usize = 0;
+                    while i < node.kids.len() {
+                        if !self.deep_allowed(node.kids[i]) {
+                            return false;
+                        }
+                        i += 1;
+                    }
+                    true
+                }
+                K_STRUCTLIT => {
+                    let mut i: usize = 0;
+                    while i < node.kids.len() {
+                        let fi = self.nodes
+                            [node.kids[i] as usize].clone();
+                        if !self.deep_allowed(fi.a) {
+                            return false;
+                        }
+                        i += 1;
+                    }
+                    true
+                }
+                K_METHOD => {
+                    if self.deep_contains(node.a) {
+                        return false;
+                    }
+                    let mut i: usize = 0;
+                    while i < node.kids.len() {
+                        if !self.deep_allowed(node.kids[i]) {
+                            return false;
+                        }
+                        i += 1;
+                    }
+                    true
+                }
+                K_PATH => {
+                    if node.s != sa_base::__INTERN_1656
+                        && node.s != sa_base::__INTERN_1904 {
+                        return false;
+                    }
+                    let mut i: usize = 0;
+                    while i < node.kids.len() {
+                        if !self.deep_allowed(node.kids[i]) {
+                            return false;
+                        }
+                        i += 1;
+                    }
+                    true
+                }
+                _ => false,
+            }
+        }
+        pub fn deep_atoms(&self, nd: i64,
+                          out: &mut Vec<i64>) {
+            if !self.deep_contains(nd) { return; }
+            let node = self.nodes[nd as usize].clone();
+            match node.kind {
+                K_AWAIT => {
+                    self.deep_atoms(node.a, out);
+                    out.push(nd);
+                }
+                K_BIN => {
+                    self.deep_atoms(node.b, out);
+                    self.deep_atoms(node.a, out);
+                }
+                K_UN | K_CAST => self.deep_atoms(node.a, out),
+                K_STRUCTLIT => {
+                    let mut i: usize = 0;
+                    while i < node.kids.len() {
+                        let fi = self.nodes
+                            [node.kids[i] as usize].clone();
+                        self.deep_atoms(fi.a, out);
+                        i += 1;
+                    }
+                }
+                _ => {
+                    let mut i: usize = 0;
+                    while i < node.kids.len() {
+                        self.deep_atoms(node.kids[i], out);
+                        i += 1;
+                    }
+                }
+            }
+        }
+        // statement await_form with a pure other operand:
+        // keep the existing lowering (and .s) untouched
+        pub fn await_fast(&self, expr: i64) -> bool {
+            let (fut, bin) = self.await_form(expr);
+            if fut < 0 || self.deep_contains(fut) {
+                return false;
+            }
+            if bin < 0 { return true; }
+            let bnode = self.nodes[bin as usize].clone();
+            let l = self.nodes[bnode.a as usize].clone();
+            let other = if l.kind == K_AWAIT { bnode.b }
+                else { bnode.a };
+            matches!(self.nodes[other as usize].kind,
+                K_INT | K_BOOL | K_FLOAT | K_STR | K_VAR)
+        }
+        pub fn deep_has_closure_call(&self, nd: i64) -> bool {
+            if nd < 0 { return false; }
+            let node = self.nodes[nd as usize].clone();
+            if node.kind == K_CALL
+                && self.lookup_closure(&node.s) >= 0
+                && self.lookup_var(&node.s) < 0 {
+                return true;
+            }
+            if node.kind == K_METHOD {
+                let recv = self.nodes[node.a as usize].clone();
+                if recv.kind == K_VAR {
+                    let si = self.lookup_var(&recv.s);
+                    if si >= 0
+                        && self.slots[si as usize].ty
+                            == TY_VEC {
+                        return true;
+                    }
+                }
+            }
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                if self.deep_has_closure_call(node.kids[i]) {
+                    return true;
+                }
+                i += 1;
+            }
+            (!matches!(node.kind,
+                    K_PARAM | K_STRUCT | K_ENUM | K_VARIANT
+                    | K_TRAIT | K_IMPL | K_IMPORT)
+                && self.deep_has_closure_call(node.a))
+                || (matches!(node.kind,
+                        K_BIN | K_INDEX | K_ASSIGN | K_IF
+                        | K_WHILE | K_FOR | K_ARM)
+                    && self.deep_has_closure_call(node.b))
+        }
+        pub fn gen_deep_expr(&mut self, nd: i64,
+                             expr: i64) -> Val {
+            if self.deep_has_closure_call(expr) {
+                self.fail(nd, String::from(
+                    sa_base::__INTERN_369));
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let mut atoms: Vec<i64> = Vec::new();
+            self.deep_atoms(expr, &mut atoms);
+            let mut i: usize = 0;
+            while i < atoms.len() {
+                let atom = atoms[i];
+                let anode = self.nodes[atom as usize].clone();
+                let f = self.gen_expr(anode.a);
+                let v = self.gen_await_point_val(nd, f);
+                let si = match self.let_slot.get(&atom) {
+                    Some(x) => *x,
+                    None => -1,
+                };
+                if si < 0 {
+                    self.fail(nd, String::from(
+                        "internal: deep await slot"));
+                    self.release_val(&v);
+                } else if v.ty == TY_VOID {
+                    self.slots[si as usize].ty = TY_VOID;
+                    let reg = self.slots[si as usize]
+                        .reg.clone();
+                    self.emit(&format!(
+                        "store {}+0, 0 as i64", reg));
+                    self.release_val(&v);
+                } else if self.words_of(v.ty, &v.sname,
+                                         v.elem, v.len) > 16 {
+                    self.fail(nd, String::from(
+                        "async: await result too wide for \\
+                         the async subset"));
+                    self.release_val(&v);
+                } else {
+                    {
+                        let sl = &mut self.slots[si as usize];
+                        sl.ty = v.ty;
+                        sl.sname = v.sname.clone();
+                        sl.elem = v.elem;
+                        sl.len = v.len;
+                    }
+                    let slot = self.slots[si as usize].clone();
+                    self.store_val(nd, &slot.reg, 0, v,
+                                   slot.ty, &slot.sname.clone(),
+                                   slot.elem, slot.len);
+                }
+                i += 1;
+            }
+            self.gen_expr(expr)
+        }
+        pub fn gen_deep_compound(&mut self, nd: i64,
+                                 node: &Node) {
+            let v = if self.await_fast(node.b) {
+                self.gen_await_value(nd, node.b)
+            } else {
+                self.gen_deep_expr(nd, node.b)
+            };
+            let tgt = self.nodes[node.a as usize].clone();
+            let si = self.lookup_var(&tgt.s);
+            if si < 0 {
+                self.fail(nd, format!(
+                    "undefined variable '{}'", tgt.s));
+                self.release_val(&v);
+                return;
+            }
+            let slot = self.slots[si as usize].clone();
+            let cur = self.load_val(&slot.reg, 0, slot.ty,
+                                    &slot.sname, slot.elem,
+                                    slot.len);
+            let rhs = self.materialize(v);
+            let op = &node.s[0..1];
+            let floaty = ty_is_float(slot.ty);
+            let sa_op = if floaty {
+                match op { "+" => sa_base::__INTERN_1870, "-" => sa_base::__INTERN_2207,
+                           "*" => sa_base::__INTERN_2203, "/" => sa_base::__INTERN_2202,
+                           _ => sa_base::__INTERN_1870 }
+            } else {
+                match op {
+                    "+" => sa_base::__INTERN_944, "-" => sa_base::__INTERN_863, "*" => sa_base::__INTERN_2083,
+                    "/" => if ty_is_signed(slot.ty) { sa_base::__INTERN_1894 }
+                           else { sa_base::__INTERN_2230 },
+                    "%" => if ty_is_signed(slot.ty) { sa_base::__INTERN_1895 }
+                           else { sa_base::__INTERN_2231 },
+                    "&" => sa_base::__INTERN_1146, "|" => sa_base::__INTERN_1879, "^" => sa_base::__INTERN_1439,
+                    _ => sa_base::__INTERN_944,
+                }
+            };
+            let r = self.fresh();
+            self.emit(&format!("{} = {} {}, {}", r, sa_op,
+                               cur.reg, rhs.reg));
+            self.release_val(&cur);
+            self.release_val(&rhs);
+            let out = self.wrap(val(r, TY_I64), slot.ty);
+            self.store_word(&slot.reg, 0, &out);
+            self.release_val(&out);
+        }
+        pub fn prescan_deep_alloc(&mut self, expr: i64) {
+            if expr < 0 || !self.deep_contains(expr)
+                || self.await_fast(expr)
+                || !self.deep_allowed(expr) {
+                return;
+            }
+            let mut atoms: Vec<i64> = Vec::new();
+            self.deep_atoms(expr, &mut atoms);
+            let mut i: usize = 0;
+            while i < atoms.len() {
+                if !self.let_slot.contains_key(&atoms[i]) {
+                    let reg = format!("sla_s{}",
+                                      self.slots.len());
+                    self.slots.push(Slot {
+                        reg: reg, ty: TY_I64,
+                        sname: String::new(),
+                        elem: TY_UNKNOWN, len: 0, words: 16 });
+                    self.let_slot.insert(
+                        atoms[i],
+                        (self.slots.len() - 1) as i64);
+                }
+                i += 1;
+            }
+        }
+        pub fn prescan_deep_if(&mut self, nd: i64) {
+            let node = self.nodes[nd as usize].clone();
+            let mut i: usize = 0;
+            while i < 2 {
+                let br = if i == 0 { node.b } else { node.c };
+                if br >= 0 {
+                    let bn = self.nodes[br as usize].clone();
+                    if bn.kind == K_BLOCK {
+                        self.prescan_deep_stmt(br);
+                    } else if bn.kind == K_IF {
+                        self.prescan_deep_if(br);
+                    }
+                }
+                i += 1;
+            }
+        }
+        pub fn prescan_deep_stmt(&mut self, nd: i64) {
+            if nd < 0 { return; }
+            let node = self.nodes[nd as usize].clone();
+            match node.kind {
+                K_BLOCK => {
+                    let mut i: usize = 0;
+                    while i < node.kids.len() {
+                        self.prescan_deep_stmt(node.kids[i]);
+                        i += 1;
+                    }
+                }
+                K_LET => self.prescan_deep_alloc(node.a),
+                K_RETURN => self.prescan_deep_alloc(node.a),
+                K_ASSIGN => {
+                    let tgt = self.nodes[node.a as usize]
+                        .clone();
+                    if tgt.kind == K_VAR {
+                        self.prescan_deep_alloc(node.b);
+                    }
+                }
+                K_EXPRSTMT => {
+                    let an = self.nodes[node.a as usize]
+                        .clone();
+                    if an.kind == K_IF {
+                        self.prescan_deep_if(node.a);
+                    } else {
+                        self.prescan_deep_alloc(node.a);
+                    }
+                }
+                K_IF => self.prescan_deep_if(nd),
+                K_WHILE => {
+                    if !self.deep_contains(node.a) {
+                        self.prescan_deep_stmt(node.b);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub const ASYNC_HELPERS_SA: &str = "\
+@sla_future_poll(fut: ptr) -> i64:
+L_ENTRY:
+    kind = load fut+0 as i64
+    state = load fut+8 as i64
+    c = eq state, 999
+    br c -> L_DONE, L_K2
+L_DONE:
+    !c
+    !kind
+    !state
+    return 1
+L_K2:
+    !c
+    c = eq kind, 2
+    br c -> L_DEFER, L_K3
+L_DEFER:
+    !c
+    c = eq state, 0
+    br c -> L_DEFER_WAIT, L_DEFER_READY
+L_DEFER_WAIT:
+    !c
+    !kind
+    !state
+    store fut+8, 1 as i64
+    return 0
+L_DEFER_READY:
+    !c
+    !kind
+    !state
+    store fut+8, 999 as i64
+    return 1
+L_K3:
+    !c
+    c = eq kind, 3
+    br c -> L_PENDING, L_K4
+L_PENDING:
+    !c
+    !kind
+    !state
+    return 0
+L_K4:
+    !c
+    c = eq kind, 4
+    br c -> L_JOIN, L_K5
+L_JOIN:
+    !c
+    !kind
+    !state
+    sub1 = load fut+24 as i64
+    r1 = call @sla_future_poll(sub1)
+    sub2 = load fut+32 as i64
+    r2 = call @sla_future_poll(sub2)
+    c = and r1, r2
+    !r1
+    !r2
+    br c -> L_JOIN_DONE, L_JOIN_PEND
+L_JOIN_PEND:
+    !c
+    return 0
+L_JOIN_DONE:
+    !c
+    pair = alloc 16
+    v1 = load sub1+16 as i64
+    store pair+0, v1 as i64
+    !v1
+    v2 = load sub2+16 as i64
+    store pair+8, v2 as i64
+    !v2
+    store fut+16, pair as i64
+    store fut+8, 999 as i64
+    return 1
+L_K5:
+    !c
+    c = eq kind, 5
+    br c -> L_SELECT, L_KN
+L_SELECT:
+    !c
+    !kind
+    !state
+    sub1 = load fut+24 as i64
+    r1 = call @sla_future_poll(sub1)
+    c = eq r1, 1
+    !r1
+    br c -> L_SEL_LEFT, L_SEL_TRY_R
+L_SEL_LEFT:
+    !c
+    either = alloc 24
+    store either+0, 1 as i64
+    v1 = load sub1+16 as i64
+    store either+8, v1 as i64
+    !v1
+    store either+16, 0 as i64
+    store fut+16, either as i64
+    store fut+8, 999 as i64
+    return 1
+L_SEL_TRY_R:
+    !c
+    sub2 = load fut+32 as i64
+    r2 = call @sla_future_poll(sub2)
+    c = eq r2, 1
+    !r2
+    br c -> L_SEL_RIGHT, L_SEL_PEND
+L_SEL_PEND:
+    !c
+    return 0
+L_SEL_RIGHT:
+    !c
+    either = alloc 24
+    store either+0, 2 as i64
+    store either+8, 0 as i64
+    v2 = load sub2+16 as i64
+    store either+16, v2 as i64
+    !v2
+    store fut+16, either as i64
+    store fut+8, 999 as i64
+    return 1
+L_KN:
+    !c
+    // __ASYNC_KINDS__
+    !kind
+    !state
+    return 0
+
+@sla_task_poll(task: ptr) -> i64:
+L_ENTRY:
+    done = load task+8 as i64
+    c = eq done, 1
+    br c -> L_ALREADY, L_POLL
+L_ALREADY:
+    !c
+    !done
+    return 0
+L_POLL:
+    !c
+    !done
+    fut = load task+0 as i64
+    r = call @sla_future_poll(fut)
+    c = eq r, 1
+    br c -> L_READY, L_PEND
+L_PEND:
+    !c
+    return r
+L_READY:
+    !c
+    store task+8, 1 as i64
+    v = load fut+16 as i64
+    store task+16, v as i64
+    !v
+    return r
+
+@sla_executor_new(src: ptr, n: i64) -> ptr:
+L_ENTRY:
+    bytes = mul n, 8
+    arr = alloc bytes
+    !bytes
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    jmp L_COND
+L_COND:
+    i = load slot+0 as i64
+    c = slt i, n
+    br c -> L_BODY, L_DONE
+L_BODY:
+    !c
+    off = mul i, 8
+    a = ptr_add src, off
+    v = load a+0 as i64
+    !a
+    d = ptr_add arr, off
+    !off
+    store d+0, v as i64
+    !v
+    !d
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_COND
+L_DONE:
+    !c
+    !i
+    !slot
+    e = alloc 16
+    store e+0, arr as i64
+    store e+8, n as i64
+    !n
+    return e
+
+@sla_executor_poll_one(e: ptr, idx: i64) -> i64:
+L_ENTRY:
+    arr = load e+0 as i64
+    off = mul idx, 8
+    !idx
+    a = ptr_add arr, off
+    !off
+    task = load a+0 as i64
+    !a
+    r = call @sla_task_poll(task)
+    return r
+
+@sla_executor_count(e: ptr) -> i64:
+L_ENTRY:
+    arr = load e+0 as i64
+    n = load e+8 as i64
+    slot = stack_alloc 16
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    jmp L_COND
+L_COND:
+    i = load slot+0 as i64
+    c = slt i, n
+    br c -> L_BODY, L_DONE
+L_BODY:
+    !c
+    off = mul i, 8
+    a = ptr_add arr, off
+    !off
+    task = load a+0 as i64
+    !a
+    r = call @sla_task_poll(task)
+    !r
+    done = load task+8 as i64
+    cnt = load slot+8 as i64
+    cnt2 = add cnt, done
+    !cnt
+    !done
+    store slot+8, cnt2 as i64
+    !cnt2
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_COND
+L_DONE:
+    !c
+    !i
+    !n
+    total = load slot+8 as i64
+    !slot
+    return total
+
+";
+
+
+    // ---- round15: @derive / impl / trait / switch ----
+    // Oracle shapes (probed): @derive(Clone, Debug, PartialEq,
+    // Eq, Hash, Default, Copy) before struct/enum only; impl
+    // Type { [pub] [async] fn m(self, ..) .. / fn make(..) .. }
+    // and impl Trait for Type; trait T { fn m(self) -> T; }
+    // (default bodies parsed, not inherited); switch scrut {
+    // pat => { .. } default => { .. } } statement only,
+    // default arm required exactly once.
+    pub const DER_CLONE: i64 = 1;
+    pub const DER_DEBUG: i64 = 2;
+    pub const DER_PARTIALEQ: i64 = 4;
+    pub const DER_EQ: i64 = 8;
+    pub const DER_HASH: i64 = 16;
+    pub const DER_DEFAULT: i64 = 32;
+    pub const DER_COPY: i64 = 64;

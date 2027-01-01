@@ -59,30 +59,30 @@ pub fn dependency_manifest(extra_paths: &Vec<String>, path: &str)
             }
             if next >= n { break; }
             if byte_at(&content, next) == b'[' {
-                if has_prefix_at(&content, next, sa_base::__INTERN_1578) {
+                if has_prefix_at(&content, next, sa_base::__INTERN_1586) {
                     macro_depth += 1;
                     i = next + 7;
-                } else if has_prefix_at(&content, next, sa_base::__INTERN_1771) {
+                } else if has_prefix_at(&content, next, sa_base::__INTERN_1782) {
                     if macro_depth > 0 { macro_depth -= 1; }
                     i = next + 11;
                 } else {
                     i = next + 1;
                 }
-            } else if has_prefix_at(&content, next, sa_base::__INTERN_2334) {
+            } else if has_prefix_at(&content, next, sa_base::__INTERN_2359) {
                 if macro_depth > 0 {
                     panic!("dependency_closure: INCLUDE in macro body");
                 }
                 dependency_handle(&mut ctx0, &scanned, &mut worklist,
                                   &file, &content, next, true);
                 i = next + 8;
-            } else if has_prefix_at(&content, next, sa_base::__INTERN_1686) {
+            } else if has_prefix_at(&content, next, sa_base::__INTERN_1695) {
                 if macro_depth > 0 {
                     panic!("dependency_closure: INCLUDE_STR in macro body");
                 }
                 dependency_handle(&mut ctx0, &scanned, &mut worklist,
                                   &file, &content, next, false);
                 i = next + 12;
-            } else if has_prefix_at(&content, next, sa_base::__INTERN_2093) {
+            } else if has_prefix_at(&content, next, sa_base::__INTERN_2114) {
                 if macro_depth > 0 {
                     panic!("dependency_closure: INCLUDE_BYTES in macro body");
                 }
@@ -201,7 +201,7 @@ pub fn parse_string(filename: &str, extra_paths: &Vec<String>,
             sub(s0, 0, slen(s0) - 1)
         } else { s0.clone() };
         lines.push(Line {
-            text: s, file: String::from(filename),
+            text: s, file: sa_base::syntax::mem_intern_file(filename),
             lineno: i as i64 + 1 });
         i += 1;
     }
@@ -212,7 +212,7 @@ pub fn parse_string(filename: &str, extra_paths: &Vec<String>,
     while j < lines.len() {
         let ln = lines[j].clone();
         if is_import_line(&ln.text) {
-            let p = parse_import_path(&ln.text, &ln.file, ln.lineno);
+            let p = parse_import_path(&ln.text, &sa_base::syntax::mem_file_of(ln.file), ln.lineno);
             let resolved = resolve_import(filename, extra_paths, &p);
             let r2 = resolved.clone();
             collect_file_into_canon(&mut ctx0, &mut buf, false, &r2,

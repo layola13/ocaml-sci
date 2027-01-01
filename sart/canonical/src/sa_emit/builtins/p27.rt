@@ -1,599 +1,599 @@
 // sart round17 line5 regen: sa_emit::builtins piece 27/197
 use super::*;
     pub const T0323: &str = r#".Lh_profile_ok:
-    test rsi, rsi
-    jz .Lh_prof_bad
-    cmp rcx, 2
-    jb .Lh_prof_bad
-    xor r8d, r8d
+	test rsi, rsi
+	jz .Lh_prof_bad
+	cmp rcx, 2
+	jb .Lh_prof_bad
+	xor r8d, r8d
 .Lh_prof_lead:
-    cmp r8, rcx
-    jae .Lh_prof_bad
-    movzx eax, byte ptr [rsi+r8]
-    cmp al, 32
-    je .Lh_prof_lead_inc
-    cmp al, 9
-    je .Lh_prof_lead_inc
-    cmp al, 10
-    je .Lh_prof_lead_inc
-    cmp al, 13
-    je .Lh_prof_lead_inc
-    jmp .Lh_prof_first
+	cmp r8, rcx
+	jae .Lh_prof_bad
+	movzx eax, byte ptr [rsi+r8]
+	cmp al, 32
+	je .Lh_prof_lead_inc
+	cmp al, 9
+	je .Lh_prof_lead_inc
+	cmp al, 10
+	je .Lh_prof_lead_inc
+	cmp al, 13
+	je .Lh_prof_lead_inc
+	jmp .Lh_prof_first
 .Lh_prof_lead_inc:
-    inc r8
-    jmp .Lh_prof_lead
+	inc r8
+	jmp .Lh_prof_lead
 .Lh_prof_first:
-    cmp al, 123
-    jne .Lh_prof_bad
-    mov r8, rcx
+	cmp al, 123
+	jne .Lh_prof_bad
+	mov r8, rcx
 .Lh_prof_trail:
-    test r8, r8
-    jz .Lh_prof_bad
-    dec r8
-    movzx eax, byte ptr [rsi+r8]
-    cmp al, 32
-    je .Lh_prof_trail
-    cmp al, 9
-    je .Lh_prof_trail
-    cmp al, 10
-    je .Lh_prof_trail
-    cmp al, 13
-    je .Lh_prof_trail
-    cmp al, 125
-    jne .Lh_prof_bad
-    xor eax, eax
-    ret
+	test r8, r8
+	jz .Lh_prof_bad
+	dec r8
+	movzx eax, byte ptr [rsi+r8]
+	cmp al, 32
+	je .Lh_prof_trail
+	cmp al, 9
+	je .Lh_prof_trail
+	cmp al, 10
+	je .Lh_prof_trail
+	cmp al, 13
+	je .Lh_prof_trail
+	cmp al, 125
+	jne .Lh_prof_bad
+	xor eax, eax
+	ret
 .Lh_prof_bad:
-    mov eax, -1
-    ret
+	mov eax, -1
+	ret
 .Lh_proxy_ok:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rsi
-    mov r12, rcx
-    test rsi, rsi
-    jz .Lh_px_bad
-    test rcx, rcx
-    jz .Lh_px_bad
-    mov rsi, rbx
-    mov rcx, r12
-    lea rdx, [rip + sa_h_sep]
-    mov r8, 3
-    call .Lh_find_sub
-    cmp rax, -1
-    je .Lh_px_bare
-    cmp rax, 4
-    je .Lh_px_http
-    cmp rax, 5
-    je .Lh_px_https
-    jmp .Lh_px_bad
+	push rbx
+	push r12
+	push r13
+	mov rbx, rsi
+	mov r12, rcx
+	test rsi, rsi
+	jz .Lh_px_bad
+	test rcx, rcx
+	jz .Lh_px_bad
+	mov rsi, rbx
+	mov rcx, r12
+	lea rdx, [rip + sa_h_sep]
+	mov r8, 3
+	call .Lh_find_sub
+	cmp rax, -1
+	je .Lh_px_bare
+	cmp rax, 4
+	je .Lh_px_http
+	cmp rax, 5
+	je .Lh_px_https
+	jmp .Lh_px_bad
 .Lh_px_http:
-    cmp dword ptr [rbx], 0x70747468
-    jne .Lh_px_bad
-    lea r13, [rbx+7]
-    mov r12, r12
-    sub r12, 7
-    jmp .Lh_px_authority
+	cmp dword ptr [rbx], 0x70747468
+	jne .Lh_px_bad
+	lea r13, [rbx+7]
+	mov r12, r12
+	sub r12, 7
+	jmp .Lh_px_authority
 .Lh_px_https:
-    cmp dword ptr [rbx], 0x70747468
-    jne .Lh_px_bad
-    cmp byte ptr [rbx+4], 115
-    jne .Lh_px_bad
-    lea r13, [rbx+8]
-    sub r12, 8
-    jmp .Lh_px_authority
+	cmp dword ptr [rbx], 0x70747468
+	jne .Lh_px_bad
+	cmp byte ptr [rbx+4], 115
+	jne .Lh_px_bad
+	lea r13, [rbx+8]
+	sub r12, 8
+	jmp .Lh_px_authority
 .Lh_px_bare:
-    mov r13, rbx
+	mov r13, rbx
 .Lh_px_authority:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lh_px_slashscan:
-    cmp r8, r12
-    jae .Lh_px_authdone
-    cmp byte ptr [r13+r8], 47
-    je .Lh_px_authdone
-    inc r8
-    jmp .Lh_px_slashscan
+	cmp r8, r12
+	jae .Lh_px_authdone
+	cmp byte ptr [r13+r8], 47
+	je .Lh_px_authdone
+	inc r8
+	jmp .Lh_px_slashscan
 .Lh_px_authdone:
-    mov rcx, r8
-    xor r8d, r8d
-    mov r9, -1
+	mov rcx, r8
+	xor r8d, r8d
+	mov r9, -1
 .Lh_px_atscan:
-    cmp r8, rcx
-    jae .Lh_px_atdone
-    cmp byte ptr [r13+r8], 64
-    jne .Lh_px_atnext
-    mov r9, r8
+	cmp r8, rcx
+	jae .Lh_px_atdone
+	cmp byte ptr [r13+r8], 64
+	jne .Lh_px_atnext
+	mov r9, r8
 .Lh_px_atnext:
-    inc r8
-    jmp .Lh_px_atscan
+	inc r8
+	jmp .Lh_px_atscan
 .Lh_px_atdone:
-    cmp r9, -1
-    je .Lh_px_host
-    lea r13, [r13+r9+1]
-    sub rcx, r9
-    dec rcx
+	cmp r9, -1
+	je .Lh_px_host
+	lea r13, [r13+r9+1]
+	sub rcx, r9
+	dec rcx
 .Lh_px_host:
-    test rcx, rcx
-    jz .Lh_px_bad
-    cmp byte ptr [r13], 58
-    je .Lh_px_bad
-    xor eax, eax
-    jmp .Lh_px_out
+	test rcx, rcx
+	jz .Lh_px_bad
+	cmp byte ptr [r13], 58
+	je .Lh_px_bad
+	xor eax, eax
+	jmp .Lh_px_out
 .Lh_px_bad:
-    mov eax, -1
+	mov eax, -1
 .Lh_px_out:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_client_make:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rsi
-    mov r12, rcx
-    mov r13, rdx
-    mov rax, qword ptr [rip + sa_hc_next]
-    inc rax
-    mov qword ptr [rip + sa_hc_next], rax
-    mov rcx, rax
-    dec rcx
-    and ecx, 31
-    lea rdx, [rip + sa_hc_used]
-    mov qword ptr [rdx+rcx*8], 1
-    lea rdx, [rip + sa_hc_proxy_ptr]
-    mov qword ptr [rdx+rcx*8], rbx
-    lea rdx, [rip + sa_hc_proxy_len]
-    mov qword ptr [rdx+rcx*8], r12
-    mov qword ptr [r13], rax
-    xor eax, eax
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	push r13
+	mov rbx, rsi
+	mov r12, rcx
+	mov r13, rdx
+	mov rax, qword ptr [rip + sa_hc_next]
+	inc rax
+	mov qword ptr [rip + sa_hc_next], rax
+	mov rcx, rax
+	dec rcx
+	and ecx, 31
+	lea rdx, [rip + sa_hc_used]
+	mov qword ptr [rdx+rcx*8], 1
+	lea rdx, [rip + sa_hc_proxy_ptr]
+	mov qword ptr [rdx+rcx*8], rbx
+	lea rdx, [rip + sa_hc_proxy_len]
+	mov qword ptr [rdx+rcx*8], r12
+	mov qword ptr [r13], rax
+	xor eax, eax
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_http_client_new_with_profile:
-    test rsi, rsi
-    jz .Lh_cv_fail
-    test rcx, rcx
-    jz .Lh_cv_fail
-    push rbx
-    mov rbx, rcx
-    mov rcx, rdx
-    call .Lh_profile_ok
-    test eax, eax
-    jnz .Lh_cv_fail_pop
-    xor esi, esi
-    xor ecx, ecx
-    mov rdx, rbx
-    call .Lh_client_make
-    pop rbx
-    ret
+	test rsi, rsi
+	jz .Lh_cv_fail
+	test rcx, rcx
+	jz .Lh_cv_fail
+	push rbx
+	mov rbx, rcx
+	mov rcx, rdx
+	call .Lh_profile_ok
+	test eax, eax
+	jnz .Lh_cv_fail_pop
+	xor esi, esi
+	xor ecx, ecx
+	mov rdx, rbx
+	call .Lh_client_make
+	pop rbx
+	ret
 .Lh_cv_fail_pop:
-    pop rbx
+	pop rbx
 .Lh_cv_fail:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 sa_http_client_new_with_proxy:
-    test rsi, rsi
-    jz .Lh_cv_fail
-    test rcx, rcx
-    jz .Lh_cv_fail
-    push rbx
-    push r12
-    push r13
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    mov rcx, rdx
-    call .Lh_proxy_ok
-    test eax, eax
-    jnz .Lh_cv2_fail
-    mov r8, r12
-    call .Lh_alloc_raw
-    test rax, rax
-    jz .Lh_cv2_fail
-    mov rsi, rbx
-    mov rdi, rax
-    mov rcx, r12
-    mov rbx, rax
-    cld
-    rep movsb
-    mov rsi, rbx
-    mov rcx, r12
-    mov rdx, r13
-    call .Lh_client_make
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	test rsi, rsi
+	jz .Lh_cv_fail
+	test rcx, rcx
+	jz .Lh_cv_fail
+	push rbx
+	push r12
+	push r13
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	mov rcx, rdx
+	call .Lh_proxy_ok
+	test eax, eax
+	jnz .Lh_cv2_fail
+	mov r8, r12
+	call .Lh_alloc_raw
+	test rax, rax
+	jz .Lh_cv2_fail
+	mov rsi, rbx
+	mov rdi, rax
+	mov rcx, r12
+	mov rbx, rax
+	cld
+	rep movsb
+	mov rsi, rbx
+	mov rcx, r12
+	mov rdx, r13
+	call .Lh_client_make
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_cv2_fail:
-    pop r13
-    pop r12
-    pop rbx
-    mov eax, 2
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	mov eax, 2
+	ret
 sa_http_client_new_with_profile_proxy:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    mov r14, r8
-    mov r15, r9
-    test rsi, rsi
-    jz .Lh_cv3_fail
-    test rcx, rcx
-    jz .Lh_cv3_fail
-    test r9, r9
-    jz .Lh_cv3_fail
-    mov rsi, rbx
-    mov rcx, r12
-    call .Lh_profile_ok
-    test eax, eax
-    jnz .Lh_cv3_fail
-    mov rsi, r13
-    mov rcx, r14
-    call .Lh_proxy_ok
-    test eax, eax
-    jnz .Lh_cv3_fail
-    mov r8, r14
-    call .Lh_alloc_raw
-    test rax, rax
-    jz .Lh_cv3_fail
-    mov qword ptr [rsp], rax
-    mov rsi, r13
-    mov rdi, rax
-    mov rcx, r14
-    cld
-    rep movsb
-    mov rsi, qword ptr [rsp]
-    mov rcx, r14
-    mov rdx, r15
-    call .Lh_client_make
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	mov r14, r8
+	mov r15, r9
+	test rsi, rsi
+	jz .Lh_cv3_fail
+	test rcx, rcx
+	jz .Lh_cv3_fail
+	test r9, r9
+	jz .Lh_cv3_fail
+	mov rsi, rbx
+	mov rcx, r12
+	call .Lh_profile_ok
+	test eax, eax
+	jnz .Lh_cv3_fail
+	mov rsi, r13
+	mov rcx, r14
+	call .Lh_proxy_ok
+	test eax, eax
+	jnz .Lh_cv3_fail
+	mov r8, r14
+	call .Lh_alloc_raw
+	test rax, rax
+	jz .Lh_cv3_fail
+	mov qword ptr [rsp], rax
+	mov rsi, r13
+	mov rdi, rax
+	mov rcx, r14
+	cld
+	rep movsb
+	mov rsi, qword ptr [rsp]
+	mov rcx, r14
+	mov rdx, r15
+	call .Lh_client_make
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_cv3_fail:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    mov eax, 2
-    ret"#;
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	mov eax, 2
+	ret"#;
     pub const T0324: &str = r#"sa_http_client_req_new:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov r15, r8
-    mov rcx, rbx
-    dec rcx
-    and ecx, 31
-    lea rdx, [rip + sa_hc_used]
-    mov rax, [rdx+rcx*8]
-    test rax, rax
-    jz .Lh_rn_fail
-    cmp r12, 1
-    jb .Lh_rn_fail
-    cmp r12, 9
-    ja .Lh_rn_fail
-    mov rax, [rip + sa_hrq_next]
-    inc rax
-    mov [rip + sa_hrq_next], rax
-    mov [rsp+16], rax
-    mov rcx, rax
-    dec rcx
-    and ecx, 31
-    mov rax, rcx
-    shl rax, 6
-    lea r10, [rip + sa_http_reqs]
-    add rax, r10
-    mov [rsp], rax
-    mov rax, [rsp+16]
-    dec rax
-    and eax, 31
-    lea r10, [rip + sa_hrq_client]
-    mov [r10+rax*8], rbx
-    lea r10, [rip + sa_hrq_max]
-    mov qword ptr [r10+rax*8], 16777216
-    lea r10, [rip + sa_hrq_timeout]
-    mov qword ptr [r10+rax*8], 0
-    mov rax, [rsp]
-    mov [rax], r12
-    mov [rax+8], r13
-    mov [rax+16], r14
-    mov qword ptr [rax+24], 0
-    mov qword ptr [rax+32], 0
-    mov qword ptr [rax+40], 0
-    mov qword ptr [rax+48], 0
-    mov qword ptr [rax+56], 1
-    mov rax, [rsp+16]
-    mov [r15], rax
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov r15, r8
+	mov rcx, rbx
+	dec rcx
+	and ecx, 31
+	lea rdx, [rip + sa_hc_used]
+	mov rax, [rdx+rcx*8]
+	test rax, rax
+	jz .Lh_rn_fail
+	cmp r12, 1
+	jb .Lh_rn_fail
+	cmp r12, 9
+	ja .Lh_rn_fail
+	mov rax, [rip + sa_hrq_next]
+	inc rax
+	mov [rip + sa_hrq_next], rax
+	mov [rsp+16], rax
+	mov rcx, rax
+	dec rcx
+	and ecx, 31
+	mov rax, rcx
+	shl rax, 6
+	lea r10, [rip + sa_http_reqs]
+	add rax, r10
+	mov [rsp], rax
+	mov rax, [rsp+16]
+	dec rax
+	and eax, 31
+	lea r10, [rip + sa_hrq_client]
+	mov [r10+rax*8], rbx
+	lea r10, [rip + sa_hrq_max]
+	mov qword ptr [r10+rax*8], 16777216
+	lea r10, [rip + sa_hrq_timeout]
+	mov qword ptr [r10+rax*8], 0
+	mov rax, [rsp]
+	mov [rax], r12
+	mov [rax+8], r13
+	mov [rax+16], r14
+	mov qword ptr [rax+24], 0
+	mov qword ptr [rax+32], 0
+	mov qword ptr [rax+40], 0
+	mov qword ptr [rax+48], 0
+	mov qword ptr [rax+56], 1
+	mov rax, [rsp+16]
+	mov [r15], rax
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_rn_fail:
-    mov eax, 2
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	mov eax, 2
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0325: &str = r#"sa_http_client_req_add_header:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov r15, rcx
-    mov [rsp+24], r8
-    mov rcx, r12
-    dec rcx
-    and ecx, 31
-    mov rax, rcx
-    shl rax, 6
-    lea r10, [rip + sa_http_reqs]
-    add rax, r10
-    cmp qword ptr [rax+56], 0
-    je .Lh_ah_fail
-    mov [rsp], rax
-    lea rdi, [rax+40]
-    mov rsi, r13
-    mov rdx, r14
-    lea rcx, [rax+48]
-    call .Lh_append_blob
-    mov rax, [rsp]
-    lea rdi, [rax+40]
-    lea rsi, [rip + sa_h_colonsp]
-    mov rdx, 2
-    lea rcx, [rax+48]
-    call .Lh_append_blob
-    mov rax, [rsp]
-    lea rdi, [rax+40]
-    mov rsi, r15
-    mov rdx, [rsp+24]
-    lea rcx, [rax+48]
-    call .Lh_append_blob
-    mov rax, [rsp]
-    lea rdi, [rax+40]
-    lea rsi, [rip + sa_h_crlf]
-    mov rdx, 2
-    lea rcx, [rax+48]
-    call .Lh_append_blob
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov r15, rcx
+	mov [rsp+24], r8
+	mov rcx, r12
+	dec rcx
+	and ecx, 31
+	mov rax, rcx
+	shl rax, 6
+	lea r10, [rip + sa_http_reqs]
+	add rax, r10
+	cmp qword ptr [rax+56], 0
+	je .Lh_ah_fail
+	mov [rsp], rax
+	lea rdi, [rax+40]
+	mov rsi, r13
+	mov rdx, r14
+	lea rcx, [rax+48]
+	call .Lh_append_blob
+	mov rax, [rsp]
+	lea rdi, [rax+40]
+	lea rsi, [rip + sa_h_colonsp]
+	mov rdx, 2
+	lea rcx, [rax+48]
+	call .Lh_append_blob
+	mov rax, [rsp]
+	lea rdi, [rax+40]
+	mov rsi, r15
+	mov rdx, [rsp+24]
+	lea rcx, [rax+48]
+	call .Lh_append_blob
+	mov rax, [rsp]
+	lea rdi, [rax+40]
+	lea rsi, [rip + sa_h_crlf]
+	mov rdx, 2
+	lea rcx, [rax+48]
+	call .Lh_append_blob
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_ah_fail:
-    mov eax, 2
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov eax, 2
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_http_client_req_set_body:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov rcx, r12
-    dec rcx
-    and ecx, 31
-    mov rax, rcx
-    shl rax, 6
-    lea r10, [rip + sa_http_reqs]
-    add rax, r10
-    cmp qword ptr [rax+56], 0
-    je .Lh_sb_fail
-    mov [rsp], rax
-    mov r8, r14
-    call .Lh_alloc_raw
-    test rax, rax
-    jz .Lh_sb_fail
-    mov r10, rax
-    mov rdi, rax
-    mov rsi, r13
-    mov rcx, r14
-    cld
-    rep movsb
-    mov rax, [rsp]
-    mov [rax+24], r10
-    mov [rax+32], r14
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov rcx, r12
+	dec rcx
+	and ecx, 31
+	mov rax, rcx
+	shl rax, 6
+	lea r10, [rip + sa_http_reqs]
+	add rax, r10
+	cmp qword ptr [rax+56], 0
+	je .Lh_sb_fail
+	mov [rsp], rax
+	mov r8, r14
+	call .Lh_alloc_raw
+	test rax, rax
+	jz .Lh_sb_fail
+	mov r10, rax
+	mov rdi, rax
+	mov rsi, r13
+	mov rcx, r14
+	cld
+	rep movsb
+	mov rax, [rsp]
+	mov [rax+24], r10
+	mov [rax+32], r14
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_sb_fail:
-    mov eax, 2
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov eax, 2
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_http_client_req_free:
-    mov rcx, rdi
-    dec rcx
-    and ecx, 31
-    mov rax, rcx
-    shl rax, 6
-    lea rdx, [rip + sa_http_reqs]
-    add rdx, rax
-    mov qword ptr [rdx+56], 0
-    xor eax, eax
-    ret"#;
+	mov rcx, rdi
+	dec rcx
+	and ecx, 31
+	mov rax, rcx
+	shl rax, 6
+	lea rdx, [rip + sa_http_reqs]
+	add rdx, rax
+	mov qword ptr [rdx+56], 0
+	xor eax, eax
+	ret"#;
     pub const T0326: &str = r#"sa_http_client_req_send:
-    push rbx
-    push r12
-    push r13
-    sub rsp, 64
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov qword ptr [rsp+16], 0
-    test rsi, rsi
-    jz .Lh_retry_once
-    mov rcx, rdi
-    dec rcx
-    and ecx, 31
-    shl rcx, 6
-    lea rdx, [rip + sa_http_reqs]
-    add rdx, rcx
-    cmp qword ptr [rdx+56], 0
-    je .Lh_retry_once
-    mov rax, qword ptr [rdx]
-    mov qword ptr [rsp+48], rax
-    mov rax, qword ptr [rdx+8]
-    test rax, rax
-    jz .Lh_retry_once
-    cmp qword ptr [rdx+16], 7
-    jb .Lh_retry_once
-    cmp dword ptr [rax], 0x70747468
-    jne .Lh_retry_once
-    cmp byte ptr [rax+4], 58
-    jne .Lh_retry_once
-    cmp qword ptr [rdx+16], 8
-    jb .Lh_retry_once
-    cmp byte ptr [rax+7], 47
-    je .Lh_retry_once
-    cmp byte ptr [rax+7], 58
-    je .Lh_retry_once
+	push rbx
+	push r12
+	push r13
+	sub rsp, 64
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov qword ptr [rsp+16], 0
+	test rsi, rsi
+	jz .Lh_retry_once
+	mov rcx, rdi
+	dec rcx
+	and ecx, 31
+	shl rcx, 6
+	lea rdx, [rip + sa_http_reqs]
+	add rdx, rcx
+	cmp qword ptr [rdx+56], 0
+	je .Lh_retry_once
+	mov rax, qword ptr [rdx]
+	mov qword ptr [rsp+48], rax
+	mov rax, qword ptr [rdx+8]
+	test rax, rax
+	jz .Lh_retry_once
+	cmp qword ptr [rdx+16], 7
+	jb .Lh_retry_once
+	cmp dword ptr [rax], 0x70747468
+	jne .Lh_retry_once
+	cmp byte ptr [rax+4], 58
+	jne .Lh_retry_once
+	cmp qword ptr [rdx+16], 8
+	jb .Lh_retry_once
+	cmp byte ptr [rax+7], 47
+	je .Lh_retry_once
+	cmp byte ptr [rax+7], 58
+	je .Lh_retry_once
 .Lh_retry_loop:
-    mov rdi, qword ptr [rsp]
-    lea rsi, [rsp+24]
-    call .Lh_req_send_once
-    cmp eax, 3
-    je .Lh_retry_fail
-    cmp eax, 4
-    je .Lh_retry_fail
-    test eax, eax
-    jnz .Lh_retry_transport
-    mov rcx, qword ptr [rsp+24]
-    dec rcx
-    and ecx, 31
-    shl rcx, 6
-    lea rdx, [rip + sa_http_resps]
-    add rdx, rcx
-    mov rax, qword ptr [rdx]
-    cmp rax, 429
-    je .Lh_retry_status
-    cmp rax, 503
-    je .Lh_retry_status
-    cmp rax, 500
-    jb .Lh_retry_done
-    cmp rax, 600
-    jae .Lh_retry_done
-    cmp qword ptr [rsp+48], 2
-    je .Lh_retry_done
-    cmp qword ptr [rsp+48], 6
-    je .Lh_retry_done
-    cmp qword ptr [rsp+48], 9
-    je .Lh_retry_done
+	mov rdi, qword ptr [rsp]
+	lea rsi, [rsp+24]
+	call .Lh_req_send_once
+	cmp eax, 3
+	je .Lh_retry_fail
+	cmp eax, 4
+	je .Lh_retry_fail
+	test eax, eax
+	jnz .Lh_retry_transport
+	mov rcx, qword ptr [rsp+24]
+	dec rcx
+	and ecx, 31
+	shl rcx, 6
+	lea rdx, [rip + sa_http_resps]
+	add rdx, rcx
+	mov rax, qword ptr [rdx]
+	cmp rax, 429
+	je .Lh_retry_status
+	cmp rax, 503
+	je .Lh_retry_status
+	cmp rax, 500
+	jb .Lh_retry_done
+	cmp rax, 600
+	jae .Lh_retry_done
+	cmp qword ptr [rsp+48], 2
+	je .Lh_retry_done
+	cmp qword ptr [rsp+48], 6
+	je .Lh_retry_done
+	cmp qword ptr [rsp+48], 9
+	je .Lh_retry_done
 .Lh_retry_status:
-    cmp qword ptr [rsp+16], 5
-    jae .Lh_retry_done
-    mov rsi, qword ptr [rdx+24]
-    mov rcx, qword ptr [rdx+32]
-    call .Lh_retry_after
-    mov rbx, rax
-    mov rcx, qword ptr [rsp+16]
-    cmp rcx, 4
-    jbe .Lh_retry_shift1
-    mov ecx, 4
+	cmp qword ptr [rsp+16], 5
+	jae .Lh_retry_done
+	mov rsi, qword ptr [rdx+24]
+	mov rcx, qword ptr [rdx+32]
+	call .Lh_retry_after
+	mov rbx, rax
+	mov rcx, qword ptr [rsp+16]
+	cmp rcx, 4
+	jbe .Lh_retry_shift1
+	mov ecx, 4
 .Lh_retry_shift1:
-    mov eax, 1
-    shl rax, cl
-    cmp rax, rbx
-    jae .Lh_retry_wait
-    mov rax, rbx
-    jmp .Lh_retry_wait
+	mov eax, 1
+	shl rax, cl
+	cmp rax, rbx
+	jae .Lh_retry_wait
+	mov rax, rbx
+	jmp .Lh_retry_wait
 .Lh_retry_transport:
-    cmp qword ptr [rsp+48], 2
-    je .Lh_retry_fail
-    cmp qword ptr [rsp+48], 6
-    je .Lh_retry_fail
-    cmp qword ptr [rsp+48], 9
-    je .Lh_retry_fail
-    cmp qword ptr [rsp+16], 5
-    jae .Lh_retry_fail
-    mov rcx, qword ptr [rsp+16]
-    cmp rcx, 4
-    jbe .Lh_retry_shift2
-    mov ecx, 4
+	cmp qword ptr [rsp+48], 2
+	je .Lh_retry_fail
+	cmp qword ptr [rsp+48], 6
+	je .Lh_retry_fail
+	cmp qword ptr [rsp+48], 9
+	je .Lh_retry_fail
+	cmp qword ptr [rsp+16], 5
+	jae .Lh_retry_fail
+	mov rcx, qword ptr [rsp+16]
+	cmp rcx, 4
+	jbe .Lh_retry_shift2
+	mov ecx, 4
 .Lh_retry_shift2:
-    mov eax, 1
-    shl rax, cl
+	mov eax, 1
+	shl rax, cl
 .Lh_retry_wait:
-    mov qword ptr [rsp+32], rax
-    mov qword ptr [rsp+40], 0
-    lea rdi, [rsp+32]
-    xor esi, esi
-    mov eax, 35
-    syscall
-    inc qword ptr [rsp+16]
-    jmp .Lh_retry_loop
+	mov qword ptr [rsp+32], rax
+	mov qword ptr [rsp+40], 0
+	lea rdi, [rsp+32]
+	xor esi, esi
+	mov eax, 35
+	syscall
+	inc qword ptr [rsp+16]
+	jmp .Lh_retry_loop
 .Lh_retry_done:
-    mov rax, qword ptr [rsp+24]
-    mov rcx, qword ptr [rsp+8]
-    mov qword ptr [rcx], rax
-    xor eax, eax
-    jmp .Lh_retry_out
+	mov rax, qword ptr [rsp+24]
+	mov rcx, qword ptr [rsp+8]
+	mov qword ptr [rcx], rax
+	xor eax, eax
+	jmp .Lh_retry_out
 .Lh_retry_fail:
-    mov eax, 2
+	mov eax, 2
 .Lh_retry_out:
-    add rsp, 64
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 64
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_retry_once:
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    add rsp, 64
-    pop r13
-    pop r12
-    pop rbx
-    jmp .Lh_req_send_once"#;
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	add rsp, 64
+	pop r13
+	pop r12
+	pop rbx
+	jmp .Lh_req_send_once"#;

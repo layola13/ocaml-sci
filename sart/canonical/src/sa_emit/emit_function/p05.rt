@@ -144,7 +144,7 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
                                 load_op(ctx, sa_base::__INTERN_17, &v, imm32);
                                 let v = Value::Reg(dst0.clone());
                                 load_op(ctx, sa_base::__INTERN_69, &v, imm32);
-                                if o0 != 0 { emit_imm(ctx, sa_base::__INTERN_2125, o0); }
+                                if o0 != 0 { emit_imm(ctx, sa_base::__INTERN_2146, o0); }
                                 let doff = o0 + delta_v;
                                 if doff != 0 { emit_imm(ctx, "    add rcx, ", doff); }
                                 emit_imm(ctx, "    mov edx, ", n);
@@ -274,8 +274,8 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
                 branch_merge_pins(ctx);
                 let v = Value::Reg(base);
                 load_op(ctx, sa_base::__INTERN_17, &v, imm32);
-                emit(ctx, sa_base::__INTERN_1482);
-                emit_cond_jump(ctx, insts, hi, sa_base::__INTERN_1927, &lt, &lok, idx + 5);
+                emit(ctx, sa_base::__INTERN_1491);
+                emit_cond_jump(ctx, insts, hi, sa_base::__INTERN_1874, &lt, &lok, idx + 5);
                 idx += 5;
                 tick_fused = true;
             }
@@ -317,7 +317,7 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
                 branch_merge_pins(ctx);
                 let v = Value::Reg(base);
                 load_op(ctx, sa_base::__INTERN_17, &v, imm32);
-                emit(ctx, sa_base::__INTERN_1482);
+                emit(ctx, sa_base::__INTERN_1491);
                 emit_cond_jump(ctx, insts, hi, "e", &l2, &l1, idx + 4);
                 ctx.rax_cache = None;
                 idx += 4;
@@ -380,12 +380,12 @@ pub fn try_fused(ctx: &mut FnCtx, opts: &EmitOpts,
                         };
                         load_op(ctx, sa_base::__INTERN_17, &a, imm32);
                         match imm32_opt(&bv) {
-                            Some(n) => emit_imm64(ctx, sa_base::__INTERN_1230, n),
+                            Some(n) => emit_imm64(ctx, sa_base::__INTERN_1236, n),
                             None => {
                                 match &bv {
                                     Value::Reg(r) => {
                                         let opnd = pin_operand(ctx, r);
-                                        emit3(ctx, sa_base::__INTERN_1230, &opnd, "");
+                                        emit3(ctx, sa_base::__INTERN_1236, &opnd, "");
                                     }
                                     _ => {
                                         load_op(ctx, sa_base::__INTERN_69, &bv, imm32);
@@ -597,10 +597,10 @@ pub fn alloc_zero_fixed(ctx: &mut FnCtx, opts: &EmitOpts,
             let s = clear_call(ctx, &cls.to_string());
             emit(ctx, &s);
         } else {
-            emit(ctx, sa_base::__INTERN_1849);
+            emit(ctx, sa_base::__INTERN_1861);
             let mut k: i64 = 0;
             while k < cls / 16 {
-                if k == 0 { emit(ctx, sa_base::__INTERN_1763); }
+                if k == 0 { emit(ctx, sa_base::__INTERN_1774); }
                 else { emit_imm_sfx(ctx, "    movaps [rax+", k * 16, "], xmm0"); }
                 k += 1;
             }
@@ -617,21 +617,21 @@ pub fn alloc_zero_dyn(ctx: &mut FnCtx, opts: &EmitOpts,
         } else {
             let l_zero = fresh_id(ctx);
             let l_zero64 = fresh_id(ctx);
-            emit(ctx, sa_base::__INTERN_1849);
-            emit(ctx, sa_base::__INTERN_1763);
+            emit(ctx, sa_base::__INTERN_1861);
+            emit(ctx, sa_base::__INTERN_1774);
             emit(ctx, "    movaps [rax+16], xmm0");
             emit(ctx, "    cmp r11, 32");
-            emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_2249, l_zero, "");
+            emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_2273, l_zero, "");
             emit(ctx, "    movaps [rax+32], xmm0");
             emit(ctx, "    movaps [rax+48], xmm0");
             emit(ctx, "    cmp r11, 64");
-            emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_2166, l_zero64, "");
+            emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_2188, l_zero64, "");
             emit(ctx, "    movaps [rax+64], xmm0");
             emit(ctx, "    movaps [rax+80], xmm0");
             emit(ctx, "    movaps [rax+96], xmm0");
             emit(ctx, "    movaps [rax+112], xmm0");
-            emit_fresh(ctx, "", sa_base::__INTERN_2166, l_zero64, ":");
-            emit_fresh(ctx, "", sa_base::__INTERN_2249, l_zero, ":");
+            emit_fresh(ctx, "", sa_base::__INTERN_2188, l_zero64, ":");
+            emit_fresh(ctx, "", sa_base::__INTERN_2273, l_zero, ":");
         }
     }
 }

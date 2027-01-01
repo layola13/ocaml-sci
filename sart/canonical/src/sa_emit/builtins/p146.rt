@@ -87,319 +87,319 @@ pop r13
 pop r12
 pop rbx
 ret
-    sa_std_ssh_hostkey_fingerprint:
-        push rbx
-        push r12
-        push r13
-        push r14
-        sub rsp, 128
-        mov rbx, rdi
-        mov r12, rsi
-        mov r13, rdx
-        mov r14, rcx
-        test rbx, rbx
-        jz .Lssh_fp_handle
-        mov rax, rbx
-        lea rcx, [rip + sa_heap]
-        sub rax, rcx
-        cmp rax, SA_HEAP_BYTES-8192
-        ja .Lssh_fp_handle
-        cmp qword ptr [rbx], 1397969747
-        jne .Lssh_fp_handle
-        cmp qword ptr [rbx+1144], 0
-        je .Lssh_fp_handle
-        test r14, r14
-        jz .Lssh_fp_inv
-        mov qword ptr [r14], 44
-        cmp r13, 44
-        jb .Lssh_fp_trunc
-        test r12, r12
-        jz .Lssh_fp_inv
-        mov rdi, [rbx+1144]
-        mov rsi, [rbx+1136]
-        lea rdx, [rsp]
-        call .Lsa_sha256_digest
-        xor r8, r8
-        xor r9, r9
+	sa_std_ssh_hostkey_fingerprint:
+		push rbx
+		push r12
+		push r13
+		push r14
+		sub rsp, 128
+		mov rbx, rdi
+		mov r12, rsi
+		mov r13, rdx
+		mov r14, rcx
+		test rbx, rbx
+		jz .Lssh_fp_handle
+		mov rax, rbx
+		lea rcx, [rip + sa_heap]
+		sub rax, rcx
+		cmp rax, SA_HEAP_BYTES-8192
+		ja .Lssh_fp_handle
+		cmp qword ptr [rbx], 1397969747
+		jne .Lssh_fp_handle
+		cmp qword ptr [rbx+1144], 0
+		je .Lssh_fp_handle
+		test r14, r14
+		jz .Lssh_fp_inv
+		mov qword ptr [r14], 44
+		cmp r13, 44
+		jb .Lssh_fp_trunc
+		test r12, r12
+		jz .Lssh_fp_inv
+		mov rdi, [rbx+1144]
+		mov rsi, [rbx+1136]
+		lea rdx, [rsp]
+		call .Lsa_sha256_digest
+		xor r8, r8
+		xor r9, r9
 .Lssh_fp_loop:
-        cmp r8, 32
-        jae .Lssh_fp_done
-        movzx eax, byte ptr [rsp+r8]
-        shl eax, 16
-        cmp r8, 31
-        jae .Lssh_fp_b1
-        movzx ecx, byte ptr [rsp+r8+1]
-        shl ecx, 8
-        or eax, ecx
+		cmp r8, 32
+		jae .Lssh_fp_done
+		movzx eax, byte ptr [rsp+r8]
+		shl eax, 16
+		cmp r8, 31
+		jae .Lssh_fp_b1
+		movzx ecx, byte ptr [rsp+r8+1]
+		shl ecx, 8
+		or eax, ecx
 .Lssh_fp_b1:
-        lea rcx, [r8+2]
-        cmp rcx, 32
-        jae .Lssh_fp_b2
-        movzx ecx, byte ptr [rsp+r8+2]
-        or eax, ecx
+		lea rcx, [r8+2]
+		cmp rcx, 32
+		jae .Lssh_fp_b2
+		movzx ecx, byte ptr [rsp+r8+2]
+		or eax, ecx
 .Lssh_fp_b2:
-        mov [rsp+64], eax
-        lea r10, [rip + .Lssh_b64]
-        mov eax, [rsp+64]
-        shr eax, 18
-        and eax, 63
-        movzx eax, byte ptr [r10+rax]
-        mov byte ptr [r12+r9], al
-        mov eax, [rsp+64]
-        shr eax, 12
-        and eax, 63
-        movzx eax, byte ptr [r10+rax]
-        mov byte ptr [r12+r9+1], al
-        lea rax, [r8+1]
-        cmp rax, 32
-        jae .Lssh_fp_pad1
-        mov eax, [rsp+64]
-        shr eax, 6
-        and eax, 63
-        movzx eax, byte ptr [r10+rax]
-        mov byte ptr [r12+r9+2], al
-        jmp .Lssh_fp_c4
+		mov [rsp+64], eax
+		lea r10, [rip + .Lssh_b64]
+		mov eax, [rsp+64]
+		shr eax, 18
+		and eax, 63
+		movzx eax, byte ptr [r10+rax]
+		mov byte ptr [r12+r9], al
+		mov eax, [rsp+64]
+		shr eax, 12
+		and eax, 63
+		movzx eax, byte ptr [r10+rax]
+		mov byte ptr [r12+r9+1], al
+		lea rax, [r8+1]
+		cmp rax, 32
+		jae .Lssh_fp_pad1
+		mov eax, [rsp+64]
+		shr eax, 6
+		and eax, 63
+		movzx eax, byte ptr [r10+rax]
+		mov byte ptr [r12+r9+2], al
+		jmp .Lssh_fp_c4
 .Lssh_fp_pad1:
-        mov byte ptr [r12+r9+2], 61
+		mov byte ptr [r12+r9+2], 61
 .Lssh_fp_c4:
-        lea rax, [r8+2]
-        cmp rax, 32
-        jae .Lssh_fp_pad2
-        mov eax, [rsp+64]
-        and eax, 63
-        movzx eax, byte ptr [r10+rax]
-        mov byte ptr [r12+r9+3], al
-        jmp .Lssh_fp_next
+		lea rax, [r8+2]
+		cmp rax, 32
+		jae .Lssh_fp_pad2
+		mov eax, [rsp+64]
+		and eax, 63
+		movzx eax, byte ptr [r10+rax]
+		mov byte ptr [r12+r9+3], al
+		jmp .Lssh_fp_next
 .Lssh_fp_pad2:
-        mov byte ptr [r12+r9+3], 61
+		mov byte ptr [r12+r9+3], 61
 .Lssh_fp_next:
-        add r8, 3
-        add r9, 4
-        jmp .Lssh_fp_loop
+		add r8, 3
+		add r9, 4
+		jmp .Lssh_fp_loop
 .Lssh_fp_done:
-        xor eax, eax
-        jmp .Lssh_fp_out
+		xor eax, eax
+		jmp .Lssh_fp_out
 .Lssh_fp_trunc:
-        mov eax, 9
-        jmp .Lssh_fp_out
+		mov eax, 9
+		jmp .Lssh_fp_out
 .Lssh_fp_inv:
-        mov eax, 1
-        jmp .Lssh_fp_out
+		mov eax, 1
+		jmp .Lssh_fp_out
 .Lssh_fp_handle:
-        mov eax, 2
+		mov eax, 2
 .Lssh_fp_out:
-        add rsp, 128
-        pop r14
-        pop r13
-        pop r12
-        pop rbx
-        ret
+		add rsp, 128
+		pop r14
+		pop r13
+		pop r12
+		pop rbx
+		ret
 .Lssh_b64: .ascii "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    sa_std_ssh_session_close:
-        test rdi, rdi
-        jz .Lssh_handle
-        mov rax, rdi
-        lea rcx, [rip + sa_heap]
-        sub rax, rcx
-        cmp rax, SA_HEAP_BYTES-8192
-        ja .Lssh_handle
-        cmp qword ptr [rdi], 1397969747
-        jne .Lssh_handle
-        cmp qword ptr [rdi+1504], 0
-        jne .Lssh_handle
-        mov qword ptr [rdi], 0
-        cmp qword ptr [rdi+8], 0
-        jl .Lssh_sc_done
-        push rdi
-        mov rdi, qword ptr [rdi+8]
-        mov eax, 3
-        syscall
-        pop rdi
-        mov qword ptr [rdi+8], -1
+	sa_std_ssh_session_close:
+		test rdi, rdi
+		jz .Lssh_handle
+		mov rax, rdi
+		lea rcx, [rip + sa_heap]
+		sub rax, rcx
+		cmp rax, SA_HEAP_BYTES-8192
+		ja .Lssh_handle
+		cmp qword ptr [rdi], 1397969747
+		jne .Lssh_handle
+		cmp qword ptr [rdi+1504], 0
+		jne .Lssh_handle
+		mov qword ptr [rdi], 0
+		cmp qword ptr [rdi+8], 0
+		jl .Lssh_sc_done
+		push rdi
+		mov rdi, qword ptr [rdi+8]
+		mov eax, 3
+		syscall
+		pop rdi
+		mov qword ptr [rdi+8], -1
 .Lssh_sc_done:
-        call .Lssh_free_sess
-        xor eax, eax
-        ret
+		call .Lssh_free_sess
+		xor eax, eax
+		ret
 .Lssh_recv_msg:
-            push rbx
-            push r12
-            push r13
-            mov rbx, rdi
-            mov r12, rsi
-            mov r13, rdx
+			push rbx
+			push r12
+			push r13
+			mov rbx, rdi
+			mov r12, rsi
+			mov r13, rdx
 .Lssh_rm2_loop:
-            mov rdi, rbx
-            mov rsi, r12
-            mov rdx, r13
-            call .Lssh_recv_packet
-            cmp rax, 1
-            jl .Lssh_rm2_fail
-            movzx ecx, byte ptr [r12]
-            cmp ecx, 2
-            je .Lssh_rm2_junk
-            cmp ecx, 3
-            je .Lssh_rm2_junk
-            cmp ecx, 4
-            je .Lssh_rm2_junk
-            cmp ecx, 7
-            je .Lssh_rm2_junk
-            cmp ecx, 1
-            je .Lssh_rm2_fail
-            cmp ecx, 80
-            jne .Lssh_rm2_out
-            cmp rax, 6
-            jb .Lssh_rm2_loop
-            mov ecx, dword ptr [r12+1]
-            bswap ecx
-            lea rcx, [rcx+5]
-            cmp rcx, rax
-            jae .Lssh_rm2_loop
-            cmp byte ptr [r12+rcx], 0
-            je .Lssh_rm2_loop
-            push rax
-            mov rax, [rbx+512]
-            mov byte ptr [rax+16384], 82
-            mov rdi, rbx
-            lea rsi, [rax+16384]
-            mov edx, 1
-            call .Lssh_send_packet
-            pop rax
-            jmp .Lssh_rm2_junk
+			mov rdi, rbx
+			mov rsi, r12
+			mov rdx, r13
+			call .Lssh_recv_packet
+			cmp rax, 1
+			jl .Lssh_rm2_fail
+			movzx ecx, byte ptr [r12]
+			cmp ecx, 2
+			je .Lssh_rm2_junk
+			cmp ecx, 3
+			je .Lssh_rm2_junk
+			cmp ecx, 4
+			je .Lssh_rm2_junk
+			cmp ecx, 7
+			je .Lssh_rm2_junk
+			cmp ecx, 1
+			je .Lssh_rm2_fail
+			cmp ecx, 80
+			jne .Lssh_rm2_out
+			cmp rax, 6
+			jb .Lssh_rm2_loop
+			mov ecx, dword ptr [r12+1]
+			bswap ecx
+			lea rcx, [rcx+5]
+			cmp rcx, rax
+			jae .Lssh_rm2_loop
+			cmp byte ptr [r12+rcx], 0
+			je .Lssh_rm2_loop
+			push rax
+			mov rax, [rbx+512]
+			mov byte ptr [rax+16384], 82
+			mov rdi, rbx
+			lea rsi, [rax+16384]
+			mov edx, 1
+			call .Lssh_send_packet
+			pop rax
+			jmp .Lssh_rm2_junk
 .Lssh_rm2_junk:
-            inc qword ptr [rbx+1712]
-            cmp qword ptr [rbx+1712], 1000
-            ja .Lssh_rm2_fail
-            jmp .Lssh_rm2_loop
+			inc qword ptr [rbx+1712]
+			cmp qword ptr [rbx+1712], 1000
+			ja .Lssh_rm2_fail
+			jmp .Lssh_rm2_loop
 .Lssh_rm2_fail:
-            mov rax, -1
+			mov rax, -1
 .Lssh_rm2_out:
-            pop r13
-            pop r12
-            pop rbx
-            ret
+			pop r13
+			pop r12
+			pop rbx
+			ret
 sa_std_ssh_auth_password:
-            push rbx
-            push r12
-            push r13
-            push r14
-            push r15
-            sub rsp, 64
-            mov rbx, rdi
-            mov r12, rsi
-            mov r13, rdx
-            mov r14, rcx
-            mov r15, r8
-            test rbx, rbx
-            jz .Lssh_ap_handle
-            mov rax, rbx
-            lea rcx, [rip + sa_heap]
-            sub rax, rcx
-            cmp rax, SA_HEAP_BYTES-8192
-            ja .Lssh_ap_handle
-            cmp qword ptr [rbx], 1397969747
-            jne .Lssh_ap_handle
-            test r12, r12
-            jz .Lssh_ap_inv
-            cmp r13, 65536
-            ja .Lssh_ap_inv
-            test r14, r14
-            jz .Lssh_ap_inv
-            cmp r15, 65536
-            ja .Lssh_ap_inv
-            cmp qword ptr [rbx+72], 0
-            je .Lssh_ap_handle
-            cmp qword ptr [rbx+1344], 0
-            jne .Lssh_ap_send
-            mov rax, [rbx+512]
-            add rax, 8192
-            mov byte ptr [rax], 5
-            lea rdi, [rax+1]
-            lea rsi, [rip + .Lssh_svc_auth]
-            mov edx, 12
-            call .Lssh_put_nl
-            mov rdi, rbx
-            mov rsi, [rbx+512]
-            add rsi, 8192
-            mov edx, 17
-            call .Lssh_send_packet
-            test eax, eax
-            jnz .Lssh_ap_denied
-            mov rdi, rbx
-            mov rsi, [rbx+520]
-            add rsi, 8192
-            mov edx, 8192
-            call .Lssh_recv_msg
-            cmp rax, 1
-            jl .Lssh_ap_denied
-            mov rax, [rbx+520]
-            cmp byte ptr [rax+8192], 6
-            jne .Lssh_ap_denied
-            mov qword ptr [rbx+1344], 1
+			push rbx
+			push r12
+			push r13
+			push r14
+			push r15
+			sub rsp, 64
+			mov rbx, rdi
+			mov r12, rsi
+			mov r13, rdx
+			mov r14, rcx
+			mov r15, r8
+			test rbx, rbx
+			jz .Lssh_ap_handle
+			mov rax, rbx
+			lea rcx, [rip + sa_heap]
+			sub rax, rcx
+			cmp rax, SA_HEAP_BYTES-8192
+			ja .Lssh_ap_handle
+			cmp qword ptr [rbx], 1397969747
+			jne .Lssh_ap_handle
+			test r12, r12
+			jz .Lssh_ap_inv
+			cmp r13, 65536
+			ja .Lssh_ap_inv
+			test r14, r14
+			jz .Lssh_ap_inv
+			cmp r15, 65536
+			ja .Lssh_ap_inv
+			cmp qword ptr [rbx+72], 0
+			je .Lssh_ap_handle
+			cmp qword ptr [rbx+1344], 0
+			jne .Lssh_ap_send
+			mov rax, [rbx+512]
+			add rax, 8192
+			mov byte ptr [rax], 5
+			lea rdi, [rax+1]
+			lea rsi, [rip + .Lssh_svc_auth]
+			mov edx, 12
+			call .Lssh_put_nl
+			mov rdi, rbx
+			mov rsi, [rbx+512]
+			add rsi, 8192
+			mov edx, 17
+			call .Lssh_send_packet
+			test eax, eax
+			jnz .Lssh_ap_denied
+			mov rdi, rbx
+			mov rsi, [rbx+520]
+			add rsi, 8192
+			mov edx, 8192
+			call .Lssh_recv_msg
+			cmp rax, 1
+			jl .Lssh_ap_denied
+			mov rax, [rbx+520]
+			cmp byte ptr [rax+8192], 6
+			jne .Lssh_ap_denied
+			mov qword ptr [rbx+1344], 1
 .Lssh_ap_send:
-            mov rax, [rbx+512]
-            add rax, 8192
-            mov [rsp], rax
-            mov byte ptr [rax], 50
-            lea rdi, [rax+1]
-            mov rsi, r12
-            mov rdx, r13
-            call .Lssh_put_nl
-            mov rdi, rax
-            lea rsi, [rip + .Lssh_svc_conn]
-            mov edx, 14
-            call .Lssh_put_nl
-            mov rdi, rax
-            lea rsi, [rip + .Lssh_meth_pass]
-            mov edx, 8
-            call .Lssh_put_nl
-            mov byte ptr [rax], 0
-            inc rax
-            mov rdi, rax
-            mov rsi, r14
-            mov rdx, r15
-            call .Lssh_put_nl
-            mov rdx, rax
-            sub rdx, [rsp]
-            mov rdi, rbx
-            mov rsi, [rsp]
-            call .Lssh_send_packet
-            test eax, eax
-            jnz .Lssh_ap_denied
+			mov rax, [rbx+512]
+			add rax, 8192
+			mov [rsp], rax
+			mov byte ptr [rax], 50
+			lea rdi, [rax+1]
+			mov rsi, r12
+			mov rdx, r13
+			call .Lssh_put_nl
+			mov rdi, rax
+			lea rsi, [rip + .Lssh_svc_conn]
+			mov edx, 14
+			call .Lssh_put_nl
+			mov rdi, rax
+			lea rsi, [rip + .Lssh_meth_pass]
+			mov edx, 8
+			call .Lssh_put_nl
+			mov byte ptr [rax], 0
+			inc rax
+			mov rdi, rax
+			mov rsi, r14
+			mov rdx, r15
+			call .Lssh_put_nl
+			mov rdx, rax
+			sub rdx, [rsp]
+			mov rdi, rbx
+			mov rsi, [rsp]
+			call .Lssh_send_packet
+			test eax, eax
+			jnz .Lssh_ap_denied
 .Lssh_ap_recv:
-            mov rdi, rbx
-            mov rsi, [rbx+520]
-            add rsi, 8192
-            mov edx, 8192
-            call .Lssh_recv_msg
-            cmp rax, 1
-            jl .Lssh_ap_denied
-            mov rax, [rbx+520]
-            movzx eax, byte ptr [rax+8192]
-            cmp eax, 52
-            je .Lssh_ap_ok
-            cmp eax, 53
-            je .Lssh_ap_recv
-            jmp .Lssh_ap_denied
+			mov rdi, rbx
+			mov rsi, [rbx+520]
+			add rsi, 8192
+			mov edx, 8192
+			call .Lssh_recv_msg
+			cmp rax, 1
+			jl .Lssh_ap_denied
+			mov rax, [rbx+520]
+			movzx eax, byte ptr [rax+8192]
+			cmp eax, 52
+			je .Lssh_ap_ok
+			cmp eax, 53
+			je .Lssh_ap_recv
+			jmp .Lssh_ap_denied
 .Lssh_ap_ok:
-            mov qword ptr [rbx+1352], 1
-            xor eax, eax
-            jmp .Lssh_ap_out
+			mov qword ptr [rbx+1352], 1
+			xor eax, eax
+			jmp .Lssh_ap_out
 .Lssh_ap_denied:
-            mov eax, 4
-            jmp .Lssh_ap_out
+			mov eax, 4
+			jmp .Lssh_ap_out
 .Lssh_ap_inv:
-            mov eax, 1
-            jmp .Lssh_ap_out
+			mov eax, 1
+			jmp .Lssh_ap_out
 .Lssh_ap_handle:
-            mov eax, 2
+			mov eax, 2
 .Lssh_ap_out:
-            add rsp, 64
-            pop r15
-            pop r14
-            pop r13
-            pop r12
-            pop rbx
-            ret
+			add rsp, 64
+			pop r15
+			pop r14
+			pop r13
+			pop r12
+			pop rbx
+			ret
 .Lssh_svc_auth: .ascii "ssh-userauth"
 .Lssh_svc_conn: .ascii "ssh-connection"
 .Lssh_meth_pass: .ascii "password"

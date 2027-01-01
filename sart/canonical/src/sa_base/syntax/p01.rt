@@ -27,7 +27,7 @@ pub const fails_kind_bits: [(&'static str, i64); 6] = [
     ("oom", fails_oom_bit),
     ("parse", fails_parse_bit),
     ("arith", fails_arith_bit),
-    (crate::__INTERN_1837, fails_unknown_bit),
+    (crate::__INTERN_1849, fails_unknown_bit),
 ];
 
 // OCaml: List.filter_map over fails_kind_bits, String.concat sep,
@@ -48,7 +48,7 @@ pub fn fails_mask_join(mask: i64, sep: &str) -> String {
         i += 1;
     }
     if first {
-        String::from(crate::__INTERN_1863)
+        String::from(crate::__INTERN_1878)
     } else {
         out
     }
@@ -116,7 +116,7 @@ pub fn write_header(s: &FuncSig) -> String {
     while i < s.params.len() {
         let p = &s.params[i];
         if !first {
-            b.push_str(crate::__INTERN_85);
+            b.push_str(crate::__INTERN_79);
         }
         first = false;
         b.push_str(cap_text(p.pcap));
@@ -135,13 +135,13 @@ pub fn write_header(s: &FuncSig) -> String {
     }
     if s.is_variadic {
         if !s.params.is_empty() {
-            b.push_str(crate::__INTERN_85);
+            b.push_str(crate::__INTERN_79);
         }
-        b.push_str(crate::__INTERN_1911);
+        b.push_str(crate::__INTERN_1930);
     }
     b.push(')');
     if s.return_ty != PrimType::Void || s.return_cap.is_some() {
-        b.push_str(crate::__INTERN_2148);
+        b.push_str(crate::__INTERN_2168);
         match s.return_cap {
             Some(c) => b.push_str(cap_text(c)),
             None => {}
@@ -260,51 +260,51 @@ pub fn inst_kind_of_tag(n: i64) -> Option<InstKindTag> {
 
 pub fn inst_kind_name(k: InstKindTag) -> &'static str {
     match k {
-        InstKindTag::Alloc => crate::__INTERN_2058,
-        InstKindTag::Stack_alloc => crate::__INTERN_1130,
-        InstKindTag::Load => crate::__INTERN_2361,
-        InstKindTag::Store => crate::__INTERN_2268,
-        InstKindTag::Atomic_load => crate::__INTERN_1403,
-        InstKindTag::Atomic_store => crate::__INTERN_2167,
-        InstKindTag::Cmpxchg => crate::__INTERN_1583,
-        InstKindTag::Atomic_rmw => crate::__INTERN_2252,
+        InstKindTag::Alloc => crate::__INTERN_2077,
+        InstKindTag::Stack_alloc => crate::__INTERN_1134,
+        InstKindTag::Load => crate::__INTERN_2384,
+        InstKindTag::Store => crate::__INTERN_2293,
+        InstKindTag::Atomic_load => crate::__INTERN_1410,
+        InstKindTag::Atomic_store => crate::__INTERN_2189,
+        InstKindTag::Cmpxchg => crate::__INTERN_1591,
+        InstKindTag::Atomic_rmw => crate::__INTERN_2276,
         InstKindTag::Fence => "fence",
         InstKindTag::Borrow => "borrow",
         InstKindTag::Move_ => "move",
-        InstKindTag::Release => crate::__INTERN_2118,
+        InstKindTag::Release => crate::__INTERN_2138,
         InstKindTag::Assign => "assign",
         InstKindTag::Op => "op",
-        InstKindTag::Ptr_add => crate::__INTERN_1829,
-        InstKindTag::Jmp => crate::__INTERN_1511,
+        InstKindTag::Ptr_add => crate::__INTERN_1841,
+        InstKindTag::Jmp => crate::__INTERN_1521,
         InstKindTag::Br => "br",
-        InstKindTag::Br_null => crate::__INTERN_2107,
-        InstKindTag::Call => crate::__INTERN_1094,
-        InstKindTag::Call_indirect => crate::__INTERN_371,
+        InstKindTag::Br_null => crate::__INTERN_2129,
+        InstKindTag::Call => crate::__INTERN_1098,
+        InstKindTag::Call_indirect => crate::__INTERN_372,
         InstKindTag::Try_ => "try",
-        InstKindTag::Early_return => crate::__INTERN_2173,
-        InstKindTag::Panic => crate::__INTERN_1864,
-        InstKindTag::Panic_msg => crate::__INTERN_1621,
-        InstKindTag::Return => crate::__INTERN_681,
-        InstKindTag::Take => crate::__INTERN_2025,
+        InstKindTag::Early_return => crate::__INTERN_2195,
+        InstKindTag::Panic => crate::__INTERN_1880,
+        InstKindTag::Panic_msg => crate::__INTERN_1629,
+        InstKindTag::Return => crate::__INTERN_684,
+        InstKindTag::Take => crate::__INTERN_2042,
         InstKindTag::Func_decl => "func_decl",
         InstKindTag::Ffi_wrapper_decl => "ffi_wrapper_decl",
         InstKindTag::Extern_decl => "extern_decl",
-        InstKindTag::Export_decl => crate::__INTERN_2227,
+        InstKindTag::Export_decl => crate::__INTERN_2251,
         InstKindTag::Test_decl => "test_decl",
         InstKindTag::Label => "label",
         InstKindTag::Raw_cast => "raw_cast",
-        InstKindTag::Assume_safe => crate::__INTERN_1402,
-        InstKindTag::Assume_borrow => crate::__INTERN_1235,
+        InstKindTag::Assume_safe => crate::__INTERN_1409,
+        InstKindTag::Assume_borrow => crate::__INTERN_1241,
         InstKindTag::Native => "native",
-        InstKindTag::Va_start => crate::__INTERN_2026,
-        InstKindTag::Va_arg => crate::__INTERN_1549,
+        InstKindTag::Va_start => crate::__INTERN_2044,
+        InstKindTag::Va_arg => crate::__INTERN_1558,
         InstKindTag::Va_end => "va_end",
         InstKindTag::Gpu_decl => "gpu_decl",
-        InstKindTag::Transfer => crate::__INTERN_2375,
-        InstKindTag::Memcpy => crate::__INTERN_813,
-        InstKindTag::Memset => crate::__INTERN_943,
-        InstKindTag::Memmove => crate::__INTERN_623,
-        InstKindTag::Arena_alloc => crate::__INTERN_1401,
+        InstKindTag::Transfer => crate::__INTERN_2398,
+        InstKindTag::Memcpy => crate::__INTERN_816,
+        InstKindTag::Memset => crate::__INTERN_947,
+        InstKindTag::Memmove => crate::__INTERN_626,
+        InstKindTag::Arena_alloc => crate::__INTERN_1408,
     }
 }
 
@@ -393,40 +393,40 @@ pub fn op_kind_of_tag(n: i64) -> Option<OpKind> {
 
 pub fn op_kind_name(k: OpKind) -> &'static str {
     match k {
-        OpKind::Op_add => crate::__INTERN_1140,
-        OpKind::Op_sub => crate::__INTERN_908,
-        OpKind::Op_mul => crate::__INTERN_2188,
-        OpKind::Op_sdiv => crate::__INTERN_2022,
-        OpKind::Op_udiv => crate::__INTERN_2377,
-        OpKind::Op_srem => crate::__INTERN_2024,
-        OpKind::Op_urem => crate::__INTERN_2379,
-        OpKind::Op_neg => crate::__INTERN_2296,
-        OpKind::Op_and => crate::__INTERN_1234,
-        OpKind::Op_or => crate::__INTERN_1931,
-        OpKind::Op_xor => crate::__INTERN_1550,
-        OpKind::Op_shl => crate::__INTERN_2071,
+        OpKind::Op_add => crate::__INTERN_944,
+        OpKind::Op_sub => crate::__INTERN_863,
+        OpKind::Op_mul => crate::__INTERN_2083,
+        OpKind::Op_sdiv => crate::__INTERN_1894,
+        OpKind::Op_udiv => crate::__INTERN_2230,
+        OpKind::Op_srem => crate::__INTERN_1895,
+        OpKind::Op_urem => crate::__INTERN_2231,
+        OpKind::Op_neg => crate::__INTERN_2321,
+        OpKind::Op_and => crate::__INTERN_1146,
+        OpKind::Op_or => crate::__INTERN_1879,
+        OpKind::Op_xor => crate::__INTERN_1439,
+        OpKind::Op_shl => crate::__INTERN_2091,
         OpKind::Op_lshr => "lshr",
         OpKind::Op_ashr => "ashr",
-        OpKind::Op_not => crate::__INTERN_2298,
-        OpKind::Op_eq => crate::__INTERN_1695,
-        OpKind::Op_ne => crate::__INTERN_1862,
-        OpKind::Op_slt => crate::__INTERN_2205,
-        OpKind::Op_sle => crate::__INTERN_2309,
-        OpKind::Op_sgt => crate::__INTERN_2308,
-        OpKind::Op_sge => crate::__INTERN_2307,
-        OpKind::Op_ult => crate::__INTERN_2313,
+        OpKind::Op_not => crate::__INTERN_2323,
+        OpKind::Op_eq => crate::__INTERN_1705,
+        OpKind::Op_ne => crate::__INTERN_1877,
+        OpKind::Op_slt => crate::__INTERN_2228,
+        OpKind::Op_sle => crate::__INTERN_2334,
+        OpKind::Op_sgt => crate::__INTERN_2333,
+        OpKind::Op_sge => crate::__INTERN_2332,
+        OpKind::Op_ult => crate::__INTERN_2338,
         OpKind::Op_ule => "ule",
         OpKind::Op_ugt => "ugt",
         OpKind::Op_uge => "uge",
         OpKind::Op_div => "div",
         OpKind::Op_rem => "rem",
-        OpKind::Op_gt => crate::__INTERN_2112,
-        OpKind::Op_lt => crate::__INTERN_2113,
-        OpKind::Op_shr => crate::__INTERN_2072,
-        OpKind::Op_fadd => crate::__INTERN_2181,
-        OpKind::Op_fsub => crate::__INTERN_2353,
-        OpKind::Op_fmul => crate::__INTERN_2351,
-        OpKind::Op_fdiv => crate::__INTERN_2350,
+        OpKind::Op_gt => crate::__INTERN_2027,
+        OpKind::Op_lt => crate::__INTERN_2030,
+        OpKind::Op_shr => crate::__INTERN_2092,
+        OpKind::Op_fadd => crate::__INTERN_1870,
+        OpKind::Op_fsub => crate::__INTERN_2207,
+        OpKind::Op_fmul => crate::__INTERN_2203,
+        OpKind::Op_fdiv => crate::__INTERN_2202,
         OpKind::Op_fneg => "fneg",
         OpKind::Op_fcmp_eq => "fcmp_eq",
         OpKind::Op_fcmp_ne => "fcmp_ne",
@@ -447,8 +447,8 @@ pub fn op_kind_name(k: OpKind) -> &'static str {
         OpKind::Op_sub_v128 => "sub_v128",
         OpKind::Op_mul_v128 => "mul_v128",
         OpKind::Op_shuffle_v128 => "shuffle_v128",
-        OpKind::Op_extract_lane => crate::__INTERN_2180,
-        OpKind::Op_insert_lane => crate::__INTERN_2229,
+        OpKind::Op_extract_lane => crate::__INTERN_1305,
+        OpKind::Op_insert_lane => crate::__INTERN_1414,
         OpKind::Op_ctsel => "ctsel",
         OpKind::Op_ctsel_mask => "ctsel_mask",
     }
@@ -555,7 +555,7 @@ pub enum Body {
     Atomic_load { dst: String, base: String, offset: i64, ty: PrimType, ordering: AtomicOrdering },
     Atomic_store { base: String, offset: i64, value: Value, ordering: AtomicOrdering, ty: Option<PrimType>, move_: bool },
     Cmpxchg { dst: String, ok: Option<String>, base: String, offset: i64,
-              expected: Value, new_value: Value, ty: Option<PrimType>,
+              expected: Box<Value>, new_value: Box<Value>, ty: Option<PrimType>,
               succ_ordering: Option<AtomicOrdering>, fail_ordering: Option<AtomicOrdering> },
     Atomic_rmw { dst: String, base: String, offset: i64, value: Value,
                  rmw_op: AtomicRmwOp, ordering: AtomicOrdering, ty: Option<PrimType> },
@@ -642,9 +642,9 @@ pub fn kind_tag(b: &Body) -> InstKindTag {
         Body::Memmove { .. } => InstKindTag::Memmove,
         Body::Rdtsc(_) => InstKindTag::Native,
         Body::Va_op { what, .. } => {
-            if what == crate::__INTERN_2026 {
+            if what == crate::__INTERN_2044 {
                 InstKindTag::Va_start
-            } else if what == crate::__INTERN_1549 {
+            } else if what == crate::__INTERN_1558 {
                 InstKindTag::Va_arg
             } else {
                 InstKindTag::Va_end
@@ -665,13 +665,65 @@ pub struct UpstreamLoc {
 #[derive(Clone, PartialEq, Drop)]
 pub struct Instruction {
     pub body: Body,
-    pub source_line: i64,
-    pub expanded_line: i64,
-    pub upstream: Option<UpstreamLoc>,
-    pub origin_file: String,
-    pub raw_text: String,
-    pub from_macro: bool,
+    pub lines: i64,
+    pub upstream: i64,
+    pub origin_file: i64,
+    pub raw_text: i64,
 }
+// mem-slope: origin_file/raw_text intern tables.
+pub static MEM_FILE_TABLE: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+pub fn mem_intern_file(s: &str) -> i64 {
+    let mut t = MEM_FILE_TABLE.lock();
+    let mut i: usize = 0;
+    while i < t.len() {
+        if t[i] == s { return i as i64; }
+        i += 1;
+    }
+    t.push(String::from(s));
+    (t.len() - 1) as i64
+}
+pub fn mem_file_of(id: i64) -> String {
+    if id < 0 { return String::new(); }
+    let t = MEM_FILE_TABLE.lock();
+    if (id as usize) < t.len() { t[id as usize].clone() }
+    else { String::new() }
+}
+pub static MEM_RAW_ARENA: std::sync::Mutex<String> =
+    std::sync::Mutex::new(String::new());
+pub fn mem_intern_raw(s: &str) -> i64 {
+    if s.is_empty() { return 0; }
+    let mut a = MEM_RAW_ARENA.lock();
+    let off = a.len() as i64;
+    a.push_str(s);
+    (off << 32) | (s.len() as i64)
+}
+pub static MEM_UP_TABLE: std::sync::Mutex<Vec<UpstreamLoc>> =
+    std::sync::Mutex::new(Vec::new());
+pub fn mem_intern_upstream(u: &Option<UpstreamLoc>) -> i64 {
+    match u {
+        None => -1,
+        Some(u) => {
+            let mut t = MEM_UP_TABLE.lock();
+            t.push(u.clone());
+            (t.len() - 1) as i64
+        }
+    }
+}
+pub fn mem_upstream_of(id: i64) -> Option<UpstreamLoc> {
+    if id < 0 { return None; }
+    let t = MEM_UP_TABLE.lock();
+    if (id as usize) < t.len() { Some(t[id as usize].clone()) }
+    else { None }
+}
+pub fn mem_raw_of(packed: i64) -> String {
+    if packed == 0 { return String::new(); }
+    let off = (packed >> 32) as usize;
+    let len = (packed & 0xffffffff) as usize;
+    let a = MEM_RAW_ARENA.lock();
+    String::from(&a[off..off + len])
+}
+
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ConstKind {
@@ -724,7 +776,6 @@ pub struct ModuleIndexes {
     // unlike find_const first-wins; keep both to stay byte-exact.
     pub consts_last: std::collections::HashMap<String, i64>,
     pub entries: Vec<i64>,
-    pub sigs_snapshot: Vec<FuncSig>,
     pub key: (i64, i64, i64, i64, i64),
 }
 
@@ -767,7 +818,7 @@ pub fn module_key(m: &Module) -> (i64, i64, i64, i64, i64) {
 
 pub fn build_indexes(m: &Module, key: (i64, i64, i64, i64, i64)) -> ModuleIndexes {
     let mut sigs: std::collections::HashMap<String, i64> =
-        std::collections::HashMap::new();
+        std::collections::HashMap::with_capacity(m.sigs.len());
     let mut entries: Vec<i64> = Vec::new();
     let mut i: usize = 0;
     while i < m.sigs.len() {
@@ -779,9 +830,9 @@ pub fn build_indexes(m: &Module, key: (i64, i64, i64, i64, i64)) -> ModuleIndexe
     }
     entries.sort();
     let mut consts: std::collections::HashMap<String, i64> =
-        std::collections::HashMap::new();
+        std::collections::HashMap::with_capacity(m.consts.len());
     let mut consts_last: std::collections::HashMap<String, i64> =
-        std::collections::HashMap::new();
+        std::collections::HashMap::with_capacity(m.consts.len());
     let mut j: usize = 0;
     while j < m.consts.len() {
         if !consts.contains_key(&m.consts[j].cname) {
@@ -792,7 +843,6 @@ pub fn build_indexes(m: &Module, key: (i64, i64, i64, i64, i64)) -> ModuleIndexe
     }
     ModuleIndexes {
         sigs, consts, consts_last, entries,
-        sigs_snapshot: m.sigs.clone(),
         key,
     }
 }
@@ -860,61 +910,6 @@ pub fn find_sig_pos(m: &Module, name: &str) -> Option<usize> {
     match &*cache {
         Some(idx) => match idx.sigs.get(name) {
             Some(i) => Some(*i as usize),
-            None => None,
-        },
-        None => None,
-    }
-}
-
-pub fn find_sig(m: &Module, name: &str) -> Option<FuncSig> {
-    match find_sig_pos(m, name) {
-        Some(i) => Some(m.sigs[i].clone()),
-        None => None,
-    }
-}
-
-// round11 thread7: flags without cloning the FuncSig.
-pub fn find_sig_flags(m: &Module, name: &str)
-    -> Option<(bool, bool, PrimType)> {
-    match find_sig_pos(m, name) {
-        Some(i) => {
-            let s = &m.sigs[i];
-            Some((has_body(s), s.return_fallible, s.return_ty))
-        }
-        None => None,
-    }
-}
-
-// Lookup in the already-primed cache (referee do_call fallback:
-// precheck_calls primes with the same module before verify_func).
-pub fn find_sig_cached(name: &str) -> Option<FuncSig> {
-    let cache = sig_index_cache.lock();
-    match &*cache {
-        Some(idx) => match idx.sigs.get(name) {
-            Some(i) => Some(idx.sigs_snapshot[*i as usize].clone()),
-            None => None,
-        },
-        None => None,
-    }
-}
-
-pub fn find_const(m: &Module, name: &str) -> Option<ConstDecl> {
-    ensure_module_indexes(m);
-    let cache = sig_index_cache.lock();
-    match &*cache {
-        Some(idx) => match idx.consts.get(name) {
-            Some(i) => Some(m.consts[*i as usize].clone()),
-            None => None,
-        },
-        None => None,
-    }
-}
-
-pub fn const_pos_cached(name: &str) -> Option<i64> {
-    let cache = sig_index_cache.lock();
-    match &*cache {
-        Some(idx) => match idx.consts_last.get(name) {
-            Some(i) => Some(*i),
             None => None,
         },
         None => None,

@@ -1,802 +1,802 @@
 // sart round17 line5 regen: sa_emit::builtins piece 96/197
 use super::*;
-    pub const T5_0123_3: &str = r#"    jz .Ly_is_no
-    cmp r12, 2
-    jbe .Ly_is_decimal
-    cmp byte ptr [rbx], 48
-    jne .Ly_is_decimal
-    movzx eax, byte ptr [rbx+1]
-    cmp al, 120
-    je .Ly_is_hex
-    cmp al, 88
-    je .Ly_is_hex
-    cmp al, 111
-    je .Ly_is_oct
-    cmp al, 79
-    je .Ly_is_oct
-    cmp al, 98
-    je .Ly_is_bin
-    cmp al, 66
-    je .Ly_is_bin
-    jmp .Ly_is_decimal
+    pub const T5_0123_3: &str = r#"	jz .Ly_is_no
+	cmp r12, 2
+	jbe .Ly_is_decimal
+	cmp byte ptr [rbx], 48
+	jne .Ly_is_decimal
+	movzx eax, byte ptr [rbx+1]
+	cmp al, 120
+	je .Ly_is_hex
+	cmp al, 88
+	je .Ly_is_hex
+	cmp al, 111
+	je .Ly_is_oct
+	cmp al, 79
+	je .Ly_is_oct
+	cmp al, 98
+	je .Ly_is_bin
+	cmp al, 66
+	je .Ly_is_bin
+	jmp .Ly_is_decimal
 .Ly_is_hex:
-    mov ecx, 16
-    jmp .Ly_is_prefixed
+	mov ecx, 16
+	jmp .Ly_is_prefixed
 .Ly_is_oct:
-    mov ecx, 8
-    jmp .Ly_is_prefixed
+	mov ecx, 8
+	jmp .Ly_is_prefixed
 .Ly_is_bin:
-    mov ecx, 2
+	mov ecx, 2
 .Ly_is_prefixed:
-    push rcx
-    lea rdi, [rbx+2]
-    lea rsi, [r12-2]
-    mov rdx, rcx
-    call .Ly_valid_digits
-    pop rcx
-    test rax, rax
-    jz .Ly_is_no
-    lea r8, [rbx+2]
-    lea r9, [r12-2]
-    mov rdx, r13
-    mov eax, 1
-    jmp .Ly_is_ret
+	push rcx
+	lea rdi, [rbx+2]
+	lea rsi, [r12-2]
+	mov rdx, rcx
+	call .Ly_valid_digits
+	pop rcx
+	test rax, rax
+	jz .Ly_is_no
+	lea r8, [rbx+2]
+	lea r9, [r12-2]
+	mov rdx, r13
+	mov eax, 1
+	jmp .Ly_is_ret
 .Ly_is_decimal:
-    cmp r12, 1
-    jbe .Ly_is_dec10
-    cmp byte ptr [rbx], 48
-    jne .Ly_is_dec10
-    mov rdi, rbx
-    mov rsi, r12
-    mov edx, 8
-    call .Ly_valid_digits
-    test rax, rax
-    jz .Ly_is_dec10
-    mov ecx, 8
-    mov r8, rbx
-    mov r9, r12
-    mov rdx, r13
-    mov eax, 1
-    jmp .Ly_is_ret
+	cmp r12, 1
+	jbe .Ly_is_dec10
+	cmp byte ptr [rbx], 48
+	jne .Ly_is_dec10
+	mov rdi, rbx
+	mov rsi, r12
+	mov edx, 8
+	call .Ly_valid_digits
+	test rax, rax
+	jz .Ly_is_dec10
+	mov ecx, 8
+	mov r8, rbx
+	mov r9, r12
+	mov rdx, r13
+	mov eax, 1
+	jmp .Ly_is_ret
 .Ly_is_dec10:
-    mov rdi, rbx
-    mov rsi, r12
-    mov edx, 10
-    call .Ly_valid_digits
-    test rax, rax
-    jz .Ly_is_no
-    mov ecx, 10
-    mov r8, rbx
-    mov r9, r12
-    mov rdx, r13
-    mov eax, 1
-    jmp .Ly_is_ret
+	mov rdi, rbx
+	mov rsi, r12
+	mov edx, 10
+	call .Ly_valid_digits
+	test rax, rax
+	jz .Ly_is_no
+	mov ecx, 10
+	mov r8, rbx
+	mov r9, r12
+	mov rdx, r13
+	mov eax, 1
+	jmp .Ly_is_ret
 .Ly_is_no:
-    xor eax, eax
+	xor eax, eax
 .Ly_is_ret:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # rdi neg, rsi base, rdx digits, rcx len -> rax 1 ok (rdx value) / 0 overflow
 .Ly_int_exact:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    xor r15d, r15d
-    xor ecx, ecx
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	xor r15d, r15d
+	xor ecx, ecx
 .Ly_ie_loop:
-    cmp rcx, r14
-    jae .Ly_ie_finish
-    movzx eax, byte ptr [r13+rcx]
-    cmp al, 95
-    je .Ly_ie_next
-    push rcx
-    mov rdi, rax
-    call .Ly_digit_val
-    pop rcx
-    # limit = (2^64-1-d)/base unsigned
-    mov rdx, -1
-    sub rdx, rax
-    push rax
-    push rcx
-    mov rax, rdx
-    xor edx, edx
-    div r12
-    mov rdx, rax
-    pop rcx
-    pop rax
-    cmp r15, rdx
-    ja .Ly_ie_overflow
-    imul r15, r12
-    add r15, rax
+	cmp rcx, r14
+	jae .Ly_ie_finish
+	movzx eax, byte ptr [r13+rcx]
+	cmp al, 95
+	je .Ly_ie_next
+	push rcx
+	mov rdi, rax
+	call .Ly_digit_val
+	pop rcx
+	# limit = (2^64-1-d)/base unsigned
+	mov rdx, -1
+	sub rdx, rax
+	push rax
+	push rcx
+	mov rax, rdx
+	xor edx, edx
+	div r12
+	mov rdx, rax
+	pop rcx
+	pop rax
+	cmp r15, rdx
+	ja .Ly_ie_overflow
+	imul r15, r12
+	add r15, rax
 .Ly_ie_next:
-    inc rcx
-    jmp .Ly_ie_loop
+	inc rcx
+	jmp .Ly_ie_loop
 .Ly_ie_finish:
-    test rbx, rbx
-    jnz .Ly_ie_neg
-    mov rax, 0x7fffffffffffffff
-    cmp r15, rax
-    ja .Ly_ie_overflow
-    mov rdx, r15
-    mov eax, 1
-    jmp .Ly_ie_ret
+	test rbx, rbx
+	jnz .Ly_ie_neg
+	mov rax, 0x7fffffffffffffff
+	cmp r15, rax
+	ja .Ly_ie_overflow
+	mov rdx, r15
+	mov eax, 1
+	jmp .Ly_ie_ret
 .Ly_ie_neg:
-    mov rax, 0x8000000000000000
-    cmp r15, rax
-    ja .Ly_ie_overflow
-    mov rdx, r15
-    neg rdx
-    mov eax, 1
-    jmp .Ly_ie_ret
+	mov rax, 0x8000000000000000
+	cmp r15, rax
+	ja .Ly_ie_overflow
+	mov rdx, r15
+	neg rdx
+	mov eax, 1
+	jmp .Ly_ie_ret
 .Ly_ie_overflow:
-    xor eax, eax
+	xor eax, eax
 .Ly_ie_ret:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # rdi neg, rsi base, rdx digits, rcx len -> xmm0 float
 .Ly_float_from_int:
-    xorpd xmm0, xmm0
-    xor r8d, r8d
+	xorpd xmm0, xmm0
+	xor r8d, r8d
 .Ly_ffi_loop:
-    cmp r8, rcx
-    jae .Ly_ffi_sign
-    movzx eax, byte ptr [rdx+r8]
-    cmp al, 95
-    je .Ly_ffi_next
-    push rcx
-    push rdx
-    push r8
-    push rdi
-    push rsi
-    mov rdi, rax
-    call .Ly_digit_val
-    pop rsi
-    pop rdi
-    pop r8
-    pop rdx
-    pop rcx
-    cvtsi2sd xmm1, rsi
-    mulsd xmm0, xmm1
-    cvtsi2sd xmm1, rax
-    addsd xmm0, xmm1
+	cmp r8, rcx
+	jae .Ly_ffi_sign
+	movzx eax, byte ptr [rdx+r8]
+	cmp al, 95
+	je .Ly_ffi_next
+	push rcx
+	push rdx
+	push r8
+	push rdi
+	push rsi
+	mov rdi, rax
+	call .Ly_digit_val
+	pop rsi
+	pop rdi
+	pop r8
+	pop rdx
+	pop rcx
+	cvtsi2sd xmm1, rsi
+	mulsd xmm0, xmm1
+	cvtsi2sd xmm1, rax
+	addsd xmm0, xmm1
 .Ly_ffi_next:
-    inc r8
-    jmp .Ly_ffi_loop
+	inc r8
+	jmp .Ly_ffi_loop
 .Ly_ffi_sign:
-    test rdi, rdi
-    jz .Ly_ffi_ret
-    mov rax, 0x8000000000000000
-    movq xmm1, rax
-    xorpd xmm0, xmm1
+	test rdi, rdi
+	jz .Ly_ffi_ret
+	mov rax, 0x8000000000000000
+	movq xmm1, rax
+	xorpd xmm0, xmm1
 .Ly_ffi_ret:
-    ret
+	ret
 # rdi ptr, rsi len -> rax 1 ok xmm0 / 0 not float
 .Ly_parse_yaml_float:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 40
-    mov rbx, rdi
-    mov r12, rsi
-    xor r13d, r13d
-    xor ecx, ecx
-    test r12, r12
-    jz .Ly_pyf_no
-    movzx eax, byte ptr [rbx]
-    cmp al, 43
-    je .Ly_pyf_sign
-    cmp al, 45
-    jne .Ly_pyf_body
-    mov r13d, 1
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 40
+	mov rbx, rdi
+	mov r12, rsi
+	xor r13d, r13d
+	xor ecx, ecx
+	test r12, r12
+	jz .Ly_pyf_no
+	movzx eax, byte ptr [rbx]
+	cmp al, 43
+	je .Ly_pyf_sign
+	cmp al, 45
+	jne .Ly_pyf_body
+	mov r13d, 1
 .Ly_pyf_sign:
-    inc rcx
+	inc rcx
 .Ly_pyf_body:
-    lea rbx, [rbx+rcx]
-    sub r12, rcx
-    # .inf / .nan
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_inf1]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_pyf_inf
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_inf2]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_pyf_inf
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_inf3]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_pyf_inf
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_nan1]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_pyf_nan
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_nan2]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_pyf_nan
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_nan3]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_pyf_nan
-    jmp .Ly_pyf_syntax
+	lea rbx, [rbx+rcx]
+	sub r12, rcx
+	# .inf / .nan
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_inf1]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_pyf_inf
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_inf2]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_pyf_inf
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_inf3]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_pyf_inf
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_nan1]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_pyf_nan
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_nan2]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_pyf_nan
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_nan3]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_pyf_nan
+	jmp .Ly_pyf_syntax
 .Ly_pyf_inf:
-    mov rax, 0x7ff0000000000000
-    test r13, r13
-    jz .Ly_pyf_inf_go
-    mov rax, 0xfff0000000000000
+	mov rax, 0x7ff0000000000000
+	test r13, r13
+	jz .Ly_pyf_inf_go
+	mov rax, 0xfff0000000000000
 .Ly_pyf_inf_go:
-    movq xmm0, rax
-    mov eax, 1
-    jmp .Ly_pyf_ret
+	movq xmm0, rax
+	mov eax, 1
+	jmp .Ly_pyf_ret
 .Ly_pyf_nan:
-    mov rax, 0x7ff8000000000000
-    movq xmm0, rax
-    mov eax, 1
-    jmp .Ly_pyf_ret
+	mov rax, 0x7ff8000000000000
+	movq xmm0, rax
+	mov eax, 1
+	jmp .Ly_pyf_ret
 .Ly_pyf_syntax:
-    # find exponent index r14 (-1 none), dot index r15 (-1 none)
-    mov r14, -1
-    mov r15, -1
-    xor ecx, ecx
+	# find exponent index r14 (-1 none), dot index r15 (-1 none)
+	mov r14, -1
+	mov r15, -1
+	xor ecx, ecx
 .Ly_pyf_scan:
-    cmp rcx, r12
-    jae .Ly_pyf_scanned
-    movzx eax, byte ptr [rbx+rcx]
-    cmp al, 101
-    je .Ly_pyf_exp_at
-    cmp al, 69
-    je .Ly_pyf_exp_at
-    cmp al, 46
-    jne .Ly_pyf_scan_next
-    cmp r14, -1
-    jne .Ly_pyf_scan_next
-    cmp r15, -1
-    jne .Ly_pyf_scan_next
-    mov r15, rcx
-    jmp .Ly_pyf_scan_next
+	cmp rcx, r12
+	jae .Ly_pyf_scanned
+	movzx eax, byte ptr [rbx+rcx]
+	cmp al, 101
+	je .Ly_pyf_exp_at
+	cmp al, 69
+	je .Ly_pyf_exp_at
+	cmp al, 46
+	jne .Ly_pyf_scan_next
+	cmp r14, -1
+	jne .Ly_pyf_scan_next
+	cmp r15, -1
+	jne .Ly_pyf_scan_next
+	mov r15, rcx
+	jmp .Ly_pyf_scan_next
 .Ly_pyf_exp_at:
-    cmp r14, -1
-    jne .Ly_pyf_scan_next
-    mov r14, rcx
+	cmp r14, -1
+	jne .Ly_pyf_scan_next
+	mov r14, rcx
 .Ly_pyf_scan_next:
-    inc rcx
-    jmp .Ly_pyf_scan
+	inc rcx
+	jmp .Ly_pyf_scan
 .Ly_pyf_scanned:
-    # mantissa len in [rsp]
-    mov rax, r12
-    cmp r14, -1
-    je .Ly_pyf_mant_len
-    mov rax, r14
+	# mantissa len in [rsp]
+	mov rax, r12
+	cmp r14, -1
+	je .Ly_pyf_mant_len
+	mov rax, r14
 .Ly_pyf_mant_len:
-    mov [rsp], rax
-    cmp r14, -1
-    je .Ly_pyf_mant_check
-    lea rcx, [r14+1]
-    cmp rcx, r12
-    jae .Ly_pyf_no
-    movzx eax, byte ptr [rbx+rcx]
-    cmp al, 43
-    je .Ly_pyf_exp_sign
-    cmp al, 45
-    jne .Ly_pyf_exp_digits
+	mov [rsp], rax
+	cmp r14, -1
+	je .Ly_pyf_mant_check
+	lea rcx, [r14+1]
+	cmp rcx, r12
+	jae .Ly_pyf_no
+	movzx eax, byte ptr [rbx+rcx]
+	cmp al, 43
+	je .Ly_pyf_exp_sign
+	cmp al, 45
+	jne .Ly_pyf_exp_digits
 .Ly_pyf_exp_sign:
-    inc rcx
+	inc rcx
 .Ly_pyf_exp_digits:
-    lea rdi, [rbx+rcx]
-    mov rsi, r12
-    sub rsi, rcx
-    mov edx, 10
-    call .Ly_valid_digits
-    test rax, rax
-    jz .Ly_pyf_no
+	lea rdi, [rbx+rcx]
+	mov rsi, r12
+	sub rsi, rcx
+	mov edx, 10
+	call .Ly_valid_digits
+	test rax, rax
+	jz .Ly_pyf_no
 .Ly_pyf_mant_check:
-    cmp r15, -1
-    je .Ly_pyf_no_dot
-    # dot must be in mantissa
-    cmp r15, [rsp]
-    jae .Ly_pyf_no
-    test r15, r15
-    jz .Ly_pyf_frac_part
-    mov rdi, rbx
-    mov rsi, r15
-    mov edx, 10
-    call .Ly_valid_digits
-    test rax, rax
-    jz .Ly_pyf_no
+	cmp r15, -1
+	je .Ly_pyf_no_dot
+	# dot must be in mantissa
+	cmp r15, [rsp]
+	jae .Ly_pyf_no
+	test r15, r15
+	jz .Ly_pyf_frac_part
+	mov rdi, rbx
+	mov rsi, r15
+	mov edx, 10
+	call .Ly_valid_digits
+	test rax, rax
+	jz .Ly_pyf_no
 .Ly_pyf_frac_part:
-    lea rcx, [r15+1]
-    mov rax, [rsp]
-    sub rax, rcx
-    test rax, rax
-    jz .Ly_pyf_both_empty_check
-    lea rdi, [rbx+rcx]
-    mov rsi, rax
-    mov edx, 10
-    call .Ly_valid_digits
-    test rax, rax
-    jz .Ly_pyf_no
-    jmp .Ly_pyf_compute
+	lea rcx, [r15+1]
+	mov rax, [rsp]
+	sub rax, rcx
+	test rax, rax
+	jz .Ly_pyf_both_empty_check
+	lea rdi, [rbx+rcx]
+	mov rsi, rax
+	mov edx, 10
+	call .Ly_valid_digits
+	test rax, rax
+	jz .Ly_pyf_no
+	jmp .Ly_pyf_compute
 .Ly_pyf_both_empty_check:
-    test r15, r15
-    jz .Ly_pyf_no
-    jmp .Ly_pyf_compute
+	test r15, r15
+	jz .Ly_pyf_no
+	jmp .Ly_pyf_compute
 .Ly_pyf_no_dot:
-    cmp r14, -1
-    je .Ly_pyf_no
-    mov rdi, rbx
-    mov rsi, [rsp]
-    mov edx, 10
-    call .Ly_valid_digits
-    test rax, rax
-    jz .Ly_pyf_no
+	cmp r14, -1
+	je .Ly_pyf_no
+	mov rdi, rbx
+	mov rsi, [rsp]
+	mov edx, 10
+	call .Ly_valid_digits
+	test rax, rax
+	jz .Ly_pyf_no
 .Ly_pyf_compute:
-    # decimal compute over rbx/r12 skipping underscores
-    xorpd xmm0, xmm0
-    xor ecx, ecx
-    xor r8d, r8d
+	# decimal compute over rbx/r12 skipping underscores
+	xorpd xmm0, xmm0
+	xor ecx, ecx
+	xor r8d, r8d
 .Ly_pyf_int_loop:
-    cmp rcx, r12
-    jae .Ly_pyf_frac_init
-    movzx eax, byte ptr [rbx+rcx]
-    cmp al, 95
-    je .Ly_pyf_int_next
-    cmp al, 46
-    je .Ly_pyf_frac_init
-    cmp al, 101
-    je .Ly_pyf_exp_init
-    cmp al, 69
-    je .Ly_pyf_exp_init
-    sub eax, 48
-    mov rdx, 0x4024000000000000
-    movq xmm1, rdx
-    mulsd xmm0, xmm1
-    cvtsi2sd xmm1, rax
-    addsd xmm0, xmm1
+	cmp rcx, r12
+	jae .Ly_pyf_frac_init
+	movzx eax, byte ptr [rbx+rcx]
+	cmp al, 95
+	je .Ly_pyf_int_next
+	cmp al, 46
+	je .Ly_pyf_frac_init
+	cmp al, 101
+	je .Ly_pyf_exp_init
+	cmp al, 69
+	je .Ly_pyf_exp_init
+	sub eax, 48
+	mov rdx, 0x4024000000000000
+	movq xmm1, rdx
+	mulsd xmm0, xmm1
+	cvtsi2sd xmm1, rax
+	addsd xmm0, xmm1
 .Ly_pyf_int_next:
-    inc rcx
-    jmp .Ly_pyf_int_loop
+	inc rcx
+	jmp .Ly_pyf_int_loop
 .Ly_pyf_frac_init:
-    cmp rcx, r12
-    jae .Ly_pyf_apply_sign
-    cmp byte ptr [rbx+rcx], 46
-    jne .Ly_pyf_exp_init
-    inc rcx
-    mov rax, 0x3fb999999999999a
-    movq xmm2, rax
+	cmp rcx, r12
+	jae .Ly_pyf_apply_sign
+	cmp byte ptr [rbx+rcx], 46
+	jne .Ly_pyf_exp_init
+	inc rcx
+	mov rax, 0x3fb999999999999a
+	movq xmm2, rax
 .Ly_pyf_frac_loop:
-    cmp rcx, r12
-    jae .Ly_pyf_apply_sign
-    movzx eax, byte ptr [rbx+rcx]
-    cmp al, 95
-    je .Ly_pyf_frac_next
-    cmp al, 101
-    je .Ly_pyf_exp_init
-    cmp al, 69
-    je .Ly_pyf_exp_init
-    sub eax, 48
-    cvtsi2sd xmm1, rax
-    mulsd xmm1, xmm2
-    addsd xmm0, xmm1
-    mov rax, 0x3fb999999999999a
-    movq xmm1, rax
-    mulsd xmm2, xmm1
+	cmp rcx, r12
+	jae .Ly_pyf_apply_sign
+	movzx eax, byte ptr [rbx+rcx]
+	cmp al, 95
+	je .Ly_pyf_frac_next
+	cmp al, 101
+	je .Ly_pyf_exp_init
+	cmp al, 69
+	je .Ly_pyf_exp_init
+	sub eax, 48
+	cvtsi2sd xmm1, rax
+	mulsd xmm1, xmm2
+	addsd xmm0, xmm1
+	mov rax, 0x3fb999999999999a
+	movq xmm1, rax
+	mulsd xmm2, xmm1
 .Ly_pyf_frac_next:
-    inc rcx
-    jmp .Ly_pyf_frac_loop
+	inc rcx
+	jmp .Ly_pyf_frac_loop
 .Ly_pyf_exp_init:
-    cmp rcx, r12
-    jae .Ly_pyf_apply_sign
-    inc rcx
-    xor r9d, r9d
-    xor r10d, r10d
-    cmp rcx, r12
-    jae .Ly_pyf_apply_sign
-    movzx eax, byte ptr [rbx+rcx]
-    cmp al, 43
-    je .Ly_pyf_exp_sign2
-    cmp al, 45
-    jne .Ly_pyf_exp_loop
-    mov r9d, 1
+	cmp rcx, r12
+	jae .Ly_pyf_apply_sign
+	inc rcx
+	xor r9d, r9d
+	xor r10d, r10d
+	cmp rcx, r12
+	jae .Ly_pyf_apply_sign
+	movzx eax, byte ptr [rbx+rcx]
+	cmp al, 43
+	je .Ly_pyf_exp_sign2
+	cmp al, 45
+	jne .Ly_pyf_exp_loop
+	mov r9d, 1
 .Ly_pyf_exp_sign2:
-    inc rcx
+	inc rcx
 .Ly_pyf_exp_loop:
-    cmp rcx, r12
-    jae .Ly_pyf_exp_apply
-    movzx eax, byte ptr [rbx+rcx]
-    cmp al, 95
-    je .Ly_pyf_exp_next
-    sub eax, 48
-    imul r10d, r10d, 10
-    add r10d, eax
-    cmp r10d, 400
-    jle .Ly_pyf_exp_next
-    mov r10d, 400
+	cmp rcx, r12
+	jae .Ly_pyf_exp_apply
+	movzx eax, byte ptr [rbx+rcx]
+	cmp al, 95
+	je .Ly_pyf_exp_next
+	sub eax, 48
+	imul r10d, r10d, 10
+	add r10d, eax
+	cmp r10d, 400
+	jle .Ly_pyf_exp_next
+	mov r10d, 400
 .Ly_pyf_exp_next:
-    inc rcx
-    jmp .Ly_pyf_exp_loop
+	inc rcx
+	jmp .Ly_pyf_exp_loop
 .Ly_pyf_exp_apply:
-    mov rax, 0x4024000000000000
-    movq xmm1, rax
+	mov rax, 0x4024000000000000
+	movq xmm1, rax
 .Ly_pyf_exp_apply_loop:
-    test r10d, r10d
-    jz .Ly_pyf_apply_sign
-    test r9d, r9d
-    jnz .Ly_pyf_exp_div
-    mulsd xmm0, xmm1
-    jmp .Ly_pyf_exp_dec
+	test r10d, r10d
+	jz .Ly_pyf_apply_sign
+	test r9d, r9d
+	jnz .Ly_pyf_exp_div
+	mulsd xmm0, xmm1
+	jmp .Ly_pyf_exp_dec
 .Ly_pyf_exp_div:
-    divsd xmm0, xmm1
+	divsd xmm0, xmm1
 .Ly_pyf_exp_dec:
-    dec r10d
-    jmp .Ly_pyf_exp_apply_loop
+	dec r10d
+	jmp .Ly_pyf_exp_apply_loop
 .Ly_pyf_apply_sign:
-    test r13, r13
-    jz .Ly_pyf_ok
-    mov rax, 0x8000000000000000
-    movq xmm1, rax
-    xorpd xmm0, xmm1
+	test r13, r13
+	jz .Ly_pyf_ok
+	mov rax, 0x8000000000000000
+	movq xmm1, rax
+	xorpd xmm0, xmm1
 .Ly_pyf_ok:
-    mov eax, 1
-    jmp .Ly_pyf_ret
+	mov eax, 1
+	jmp .Ly_pyf_ret
 .Ly_pyf_no:
-    xor eax, eax
+	xor eax, eax
 .Ly_pyf_ret:
-    add rsp, 40
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 40
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # rdi ptr, rsi len -> rax node
 .Ly_resolve_plain:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 40
-    mov rbx, rdi
-    mov r12, rsi
-    test r12, r12
-    jz .Ly_rp_null
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_null1]
-    mov ecx, 1
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_null
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_null2]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_null
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_null3]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_null
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_null4]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_null
-    # true variants
-    mov r13d, 1
-    lea r14, [rip + .Ly_lit_true1]
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r14
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_bool
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_true2]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_bool
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_true3]
-    mov ecx, 4
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_bool
-    xor r13d, r13d
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_false1]
-    mov ecx, 5
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_bool
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_false2]
-    mov ecx, 5
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_bool
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Ly_lit_false3]
-    mov ecx, 5
-    call .Ly_str_eq_lit
-    test rax, rax
-    jnz .Ly_rp_bool
-    mov rdi, rbx
-    mov rsi, r12
-    call .Ly_int_syntax
-    test rax, rax
-    jz .Ly_rp_float
-    mov [rsp], rdx
-    mov [rsp+8], rcx
-    mov [rsp+16], r8
-    mov [rsp+24], r9
-    mov rdi, rdx
-    mov rsi, rcx
-    mov rdx, r8
-    mov rcx, r9
-    call .Ly_int_exact
-    test rax, rax
-    jz .Ly_rp_int_float
-    mov r13, rdx
-    mov edi, 3
-    call .Ly_new_node
-    mov [rax+8], r13
-    jmp .Ly_rp_ret
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 40
+	mov rbx, rdi
+	mov r12, rsi
+	test r12, r12
+	jz .Ly_rp_null
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_null1]
+	mov ecx, 1
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_null
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_null2]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_null
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_null3]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_null
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_null4]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_null
+	# true variants
+	mov r13d, 1
+	lea r14, [rip + .Ly_lit_true1]
+	mov rdi, rbx
+	mov rsi, r12
+	mov rdx, r14
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_bool
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_true2]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_bool
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_true3]
+	mov ecx, 4
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_bool
+	xor r13d, r13d
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_false1]
+	mov ecx, 5
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_bool
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_false2]
+	mov ecx, 5
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_bool
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rip + .Ly_lit_false3]
+	mov ecx, 5
+	call .Ly_str_eq_lit
+	test rax, rax
+	jnz .Ly_rp_bool
+	mov rdi, rbx
+	mov rsi, r12
+	call .Ly_int_syntax
+	test rax, rax
+	jz .Ly_rp_float
+	mov [rsp], rdx
+	mov [rsp+8], rcx
+	mov [rsp+16], r8
+	mov [rsp+24], r9
+	mov rdi, rdx
+	mov rsi, rcx
+	mov rdx, r8
+	mov rcx, r9
+	call .Ly_int_exact
+	test rax, rax
+	jz .Ly_rp_int_float
+	mov r13, rdx
+	mov edi, 3
+	call .Ly_new_node
+	mov [rax+8], r13
+	jmp .Ly_rp_ret
 .Ly_rp_int_float:
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    mov rcx, [rsp+24]
-    call .Ly_float_from_int
-    mov edi, 4
-    push rax
-    sub rsp, 8
-    movq [rsp], xmm0
-    call .Ly_new_node
-    mov rcx, [rsp]
-    add rsp, 8
-    pop rcx
-    movq xmm0, rcx
-    movq [rax+8], xmm0
-    jmp .Ly_rp_ret
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	mov rcx, [rsp+24]
+	call .Ly_float_from_int
+	mov edi, 4
+	push rax
+	sub rsp, 8
+	movq [rsp], xmm0
+	call .Ly_new_node
+	mov rcx, [rsp]
+	add rsp, 8
+	pop rcx
+	movq xmm0, rcx
+	movq [rax+8], xmm0
+	jmp .Ly_rp_ret
 .Ly_rp_float:
-    mov rdi, rbx
-    mov rsi, r12
-    call .Ly_parse_yaml_float
-    test rax, rax
-    jz .Ly_rp_string
-    sub rsp, 16
-    movq [rsp], xmm0
-    mov edi, 4
-    call .Ly_new_node
-    mov rcx, [rsp]
-    add rsp, 16
-    mov [rax+8], rcx
-    jmp .Ly_rp_ret
+	mov rdi, rbx
+	mov rsi, r12
+	call .Ly_parse_yaml_float
+	test rax, rax
+	jz .Ly_rp_string
+	sub rsp, 16
+	movq [rsp], xmm0
+	mov edi, 4
+	call .Ly_new_node
+	mov rcx, [rsp]
+	add rsp, 16
+	mov [rax+8], rcx
+	jmp .Ly_rp_ret
 .Ly_rp_string:
-    mov edi, 5
-    call .Ly_new_node
-    mov r13, rax
-    mov [r13+24], r12
-    mov rdi, rbx
-    mov rsi, r12
-    call .Ly_dup
-    mov [r13+16], rax
-    mov rax, r13
-    jmp .Ly_rp_ret
+	mov edi, 5
+	call .Ly_new_node
+	mov r13, rax
+	mov [r13+24], r12
+	mov rdi, rbx
+	mov rsi, r12
+	call .Ly_dup
+	mov [r13+16], rax
+	mov rax, r13
+	jmp .Ly_rp_ret
 .Ly_rp_null:
-    mov edi, 1
-    call .Ly_new_node
-    jmp .Ly_rp_ret
+	mov edi, 1
+	call .Ly_new_node
+	jmp .Ly_rp_ret
 .Ly_rp_bool:
-    mov edi, 2
-    call .Ly_new_node
-    mov [rax+8], r13
+	mov edi, 2
+	call .Ly_new_node
+	mov [rax+8], r13
 .Ly_rp_ret:
-    add rsp, 40
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 40
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # rdi ptr, rsi len, rdx line -> rax 1/0, rcx key ptr, r8 key len, r9 colon
 .Ly_scan_block_key:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    test r12, r12
-    jz .Ly_sbk_no
-    movzx eax, byte ptr [rbx]
-    cmp al, 39
-    je .Ly_sbk_quoted
-    cmp al, 34
-    je .Ly_sbk_quoted
-    # indicator start?
-    cmp al, 33
-    je .Ly_sbk_no
-    cmp al, 38
-    je .Ly_sbk_no
-    cmp al, 42
-    je .Ly_sbk_no
-    cmp al, 91
-    je .Ly_sbk_no
-    cmp al, 93
-    je .Ly_sbk_no
-    cmp al, 123
-    je .Ly_sbk_no
-    cmp al, 125
-    je .Ly_sbk_no
-    cmp al, 44
-    je .Ly_sbk_no
-    cmp al, 35
-    je .Ly_sbk_no
-    cmp al, 124
-    je .Ly_sbk_no
-    cmp al, 62
-    je .Ly_sbk_no
-    cmp al, 64
-    je .Ly_sbk_no
-    cmp al, 37
-    je .Ly_sbk_no
-    cmp al, 96
-    je .Ly_sbk_no
-    xor r14d, r14d
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	test r12, r12
+	jz .Ly_sbk_no
+	movzx eax, byte ptr [rbx]
+	cmp al, 39
+	je .Ly_sbk_quoted
+	cmp al, 34
+	je .Ly_sbk_quoted
+	# indicator start?
+	cmp al, 33
+	je .Ly_sbk_no
+	cmp al, 38
+	je .Ly_sbk_no
+	cmp al, 42
+	je .Ly_sbk_no
+	cmp al, 91
+	je .Ly_sbk_no
+	cmp al, 93
+	je .Ly_sbk_no
+	cmp al, 123
+	je .Ly_sbk_no
+	cmp al, 125
+	je .Ly_sbk_no
+	cmp al, 44
+	je .Ly_sbk_no
+	cmp al, 35
+	je .Ly_sbk_no
+	cmp al, 124
+	je .Ly_sbk_no
+	cmp al, 62
+	je .Ly_sbk_no
+	cmp al, 64
+	je .Ly_sbk_no
+	cmp al, 37
+	je .Ly_sbk_no
+	cmp al, 96
+	je .Ly_sbk_no
+	xor r14d, r14d
 .Ly_sbk_loop:
-    cmp r14, r12
-    jae .Ly_sbk_no
-    movzx eax, byte ptr [rbx+r14]
-    cmp al, 58
-    je .Ly_sbk_colon
-    cmp al, 35
-    jne .Ly_sbk_next
-    test r14, r14
-    jz .Ly_sbk_next
-    cmp byte ptr [rbx+r14-1], 32
-    je .Ly_sbk_no
+	cmp r14, r12
+	jae .Ly_sbk_no
+	movzx eax, byte ptr [rbx+r14]
+	cmp al, 58
+	je .Ly_sbk_colon
+	cmp al, 35
+	jne .Ly_sbk_next
+	test r14, r14
+	jz .Ly_sbk_next
+	cmp byte ptr [rbx+r14-1], 32
+	je .Ly_sbk_no
 .Ly_sbk_next:
-    inc r14
-    jmp .Ly_sbk_loop
+	inc r14
+	jmp .Ly_sbk_loop
 .Ly_sbk_colon:
-    lea rcx, [r14+1]
-    cmp rcx, r12
-    jae .Ly_sbk_hit
-    cmp byte ptr [rbx+rcx], 32
-    jne .Ly_sbk_next
+	lea rcx, [r14+1]
+	cmp rcx, r12
+	jae .Ly_sbk_hit
+	cmp byte ptr [rbx+rcx], 32
+	jne .Ly_sbk_next
 .Ly_sbk_hit:
-    mov rdi, rbx
-    mov rsi, r14
-    call .Ly_rtrim_len
-    test rax, rax
-    jz .Ly_sbk_no
-    mov rcx, rbx
-    mov r8, rax
-    mov r9, r14
-    mov eax, 1
-    jmp .Ly_sbk_ret
+	mov rdi, rbx
+	mov rsi, r14
+	call .Ly_rtrim_len
+	test rax, rax
+	jz .Ly_sbk_no
+	mov rcx, rbx
+	mov r8, rax
+	mov r9, r14
+	mov eax, 1
+	jmp .Ly_sbk_ret
 .Ly_sbk_quoted:
-    mov [rip + sa_yaml_q_buf], rbx
-    mov [rip + sa_yaml_q_len], r12
-    mov qword ptr [rip + sa_yaml_q_i], 0
-    mov [rip + sa_yaml_q_line], r13
-    mov qword ptr [rip + sa_yaml_q_col], 1
-    cmp byte ptr [rbx], 39
-    je .Ly_sbk_single
-    call .Ly_parse_double
-    jmp .Ly_sbk_q_done
+	mov [rip + sa_yaml_q_buf], rbx
+	mov [rip + sa_yaml_q_len], r12
+	mov qword ptr [rip + sa_yaml_q_i], 0
+	mov [rip + sa_yaml_q_line], r13
+	mov qword ptr [rip + sa_yaml_q_col], 1
+	cmp byte ptr [rbx], 39
+	je .Ly_sbk_single
+	call .Ly_parse_double
+	jmp .Ly_sbk_q_done
 .Ly_sbk_single:
-    call .Ly_parse_single
+	call .Ly_parse_single
 .Ly_sbk_q_done:
-    cmp rax, 1
-    je .Ly_sbk_no
-    cmp rax, 2
-    je .Ly_sbk_fail
-    mov r14, [rip + sa_yaml_q_i]
+	cmp rax, 1
+	je .Ly_sbk_no
+	cmp rax, 2
+	je .Ly_sbk_fail
+	mov r14, [rip + sa_yaml_q_i]
 .Ly_sbk_q_ws:
-    cmp r14, r12
-    jae .Ly_sbk_no
-    cmp byte ptr [rbx+r14], 32
-    jne .Ly_sbk_q_colon
-    inc r14
-    jmp .Ly_sbk_q_ws
+	cmp r14, r12
+	jae .Ly_sbk_no
+	cmp byte ptr [rbx+r14], 32
+	jne .Ly_sbk_q_colon
+	inc r14
+	jmp .Ly_sbk_q_ws
 .Ly_sbk_q_colon:
-    cmp byte ptr [rbx+r14], 58
-    jne .Ly_sbk_no
-    lea rcx, [r14+1]
-    cmp rcx, r12
-    jae .Ly_sbk_q_hit
-    cmp byte ptr [rbx+rcx], 32
-    jne .Ly_sbk_no
+	cmp byte ptr [rbx+r14], 58
+	jne .Ly_sbk_no
+	lea rcx, [r14+1]
+	cmp rcx, r12
+	jae .Ly_sbk_q_hit
+	cmp byte ptr [rbx+rcx], 32
+	jne .Ly_sbk_no
 .Ly_sbk_q_hit:
-    lea rax, [rip + sa_yaml_bld1]
-    mov rdi, [rax+24]
-    mov rsi, [rax+32]
-    push rsi
-    call .Ly_dup
-    pop r8
-    mov rcx, rax
-    mov r9, r14
-    mov eax, 1
-    jmp .Ly_sbk_ret
+	lea rax, [rip + sa_yaml_bld1]
+	mov rdi, [rax+24]
+	mov rsi, [rax+32]
+	push rsi
+	call .Ly_dup
+	pop r8
+	mov rcx, rax
+	mov r9, r14
+	mov eax, 1
+	jmp .Ly_sbk_ret
 .Ly_sbk_fail:
-    mov eax, 2
-    jmp .Ly_sbk_ret
+	mov eax, 2
+	jmp .Ly_sbk_ret
 .Ly_sbk_no:
-    xor eax, eax
+	xor eax, eax
 .Ly_sbk_ret:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # ---- document splitting ----
 # rdi ptr, rsi len -> rax 1 if marker rest ok (blank/comment or space...)
 .Ly_marker_rest_ok:
-    test rsi, rsi
-    jz .Ly_ib_yes
-    cmp byte ptr [rdi], 32
-    je .Ly_ib_yes
-    cmp byte ptr [rdi], 9
-    je .Ly_ib_yes
-    jmp .Ly_ib_no
+	test rsi, rsi
+	jz .Ly_ib_yes
+	cmp byte ptr [rdi], 32
+	je .Ly_ib_yes
+	cmp byte ptr [rdi], 9
+	je .Ly_ib_yes
+	jmp .Ly_ib_no
 # uses sa_yaml_src/len; fills lines/ranges; rax 0 ok / 1 fail
 .Ly_split_documents:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 104
-    mov qword ptr [rip + sa_yaml_lines_count], 0
-    mov qword ptr [rip + sa_yaml_ranges_count], 0
-    mov qword ptr [rsp], 0
-    mov qword ptr [rsp+8], 0"#;
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 104
+	mov qword ptr [rip + sa_yaml_lines_count], 0
+	mov qword ptr [rip + sa_yaml_ranges_count], 0
+	mov qword ptr [rsp], 0
+	mov qword ptr [rsp+8], 0"#;

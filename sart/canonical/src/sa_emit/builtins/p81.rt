@@ -1,880 +1,880 @@
 // sart round17 line5 regen: sa_emit::builtins piece 81/197
 use super::*;
     pub const T4_0050_6: &str = r##".Lckj_sv_bad2:
-    mov eax, 2
-    jmp .Lckj_sv_ret
+	mov eax, 2
+	jmp .Lckj_sv_ret
 .Lckj_sv_bad1:
-    mov eax, 1
+	mov eax, 1
 .Lckj_sv_ret:
-    add rsp, 128
-    pop rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	add rsp, 128
+	pop rbx
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lckj_ns_header: .ascii "# Netscape HTTP Cookie File\n# Written by sa_std (sa_cookie_jar_save). HttpOnly cookies carry the #HttpOnly_ prefix.\n\n"
 # load: jar, path, plen, out_loaded. Strict and atomic: every
 # line is parsed into the pending table first; the jar is only
 # touched once the whole file validates. File cap 1 MiB.
 sa_cookie_jar_load:
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbx
-    sub rsp, 288
-    mov [rsp+16], rsi
-    mov [rsp+24], rdx
-    mov [rsp], rcx
-    test rcx, rcx
-    jz .Lckj_ld_bad1
-    mov qword ptr [rcx], 0
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_ld_bad2
-    mov [rsp+8], rax
-    cmp qword ptr [rsp+24], 1048576
-    ja .Lckj_ld_bad1
-    cmp qword ptr [rsp+24], 0
-    je .Lckj_ld_bad1
-    cmp qword ptr [rsp+16], 0
-    je .Lckj_ld_bad1
-    mov rdi, [rsp+16]
-    mov rsi, [rsp+24]
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_ld_nomem
-    mov rdi, rax
-    xor esi, esi
-    xor edx, edx
-    mov eax, 2
-    syscall
-    cmp rax, 0
-    jl .Lckj_ld_io
-    mov [rsp+32], rax
-    mov edi, 1048576
-    call .Lck_alloc
-    test rax, rax
-    jz .Lckj_ld_close_nomem
-    mov [rsp+40], rax
-    mov qword ptr [rsp+48], 0
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbx
+	sub rsp, 288
+	mov [rsp+16], rsi
+	mov [rsp+24], rdx
+	mov [rsp], rcx
+	test rcx, rcx
+	jz .Lckj_ld_bad1
+	mov qword ptr [rcx], 0
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_ld_bad2
+	mov [rsp+8], rax
+	cmp qword ptr [rsp+24], 1048576
+	ja .Lckj_ld_bad1
+	cmp qword ptr [rsp+24], 0
+	je .Lckj_ld_bad1
+	cmp qword ptr [rsp+16], 0
+	je .Lckj_ld_bad1
+	mov rdi, [rsp+16]
+	mov rsi, [rsp+24]
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_ld_nomem
+	mov rdi, rax
+	xor esi, esi
+	xor edx, edx
+	mov eax, 2
+	syscall
+	cmp rax, 0
+	jl .Lckj_ld_io
+	mov [rsp+32], rax
+	mov edi, 1048576
+	call .Lck_alloc
+	test rax, rax
+	jz .Lckj_ld_close_nomem
+	mov [rsp+40], rax
+	mov qword ptr [rsp+48], 0
 .Lckj_ld_read_loop:
-    mov rax, [rsp+48]
-    cmp rax, 1048576
-    jae .Lckj_ld_read_extra
-    mov rdi, [rsp+32]
-    mov rsi, [rsp+40]
-    add rsi, rax
-    mov rdx, 1048576
-    sub rdx, rax
-    xor eax, eax
-    syscall
-    cmp rax, -4
-    je .Lckj_ld_read_loop
-    cmp rax, 0
-    jl .Lckj_ld_close_io
-    je .Lckj_ld_read_done
-    add [rsp+48], rax
-    jmp .Lckj_ld_read_loop
+	mov rax, [rsp+48]
+	cmp rax, 1048576
+	jae .Lckj_ld_read_extra
+	mov rdi, [rsp+32]
+	mov rsi, [rsp+40]
+	add rsi, rax
+	mov rdx, 1048576
+	sub rdx, rax
+	xor eax, eax
+	syscall
+	cmp rax, -4
+	je .Lckj_ld_read_loop
+	cmp rax, 0
+	jl .Lckj_ld_close_io
+	je .Lckj_ld_read_done
+	add [rsp+48], rax
+	jmp .Lckj_ld_read_loop
 .Lckj_ld_read_extra:
-    mov rdi, [rsp+32]
-    lea rsi, [rsp+272]
-    mov edx, 1
-    xor eax, eax
-    syscall
-    cmp rax, -4
-    je .Lckj_ld_read_extra
-    cmp rax, 0
-    jne .Lckj_ld_close_io
+	mov rdi, [rsp+32]
+	lea rsi, [rsp+272]
+	mov edx, 1
+	xor eax, eax
+	syscall
+	cmp rax, -4
+	je .Lckj_ld_read_extra
+	cmp rax, 0
+	jne .Lckj_ld_close_io
 .Lckj_ld_read_done:
-    mov rdi, [rsp+32]
-    mov eax, 3
-    syscall
-    mov qword ptr [rsp+56], 0
-    mov qword ptr [rsp+64], 0
-    mov qword ptr [rsp+72], 0
+	mov rdi, [rsp+32]
+	mov eax, 3
+	syscall
+	mov qword ptr [rsp+56], 0
+	mov qword ptr [rsp+64], 0
+	mov qword ptr [rsp+72], 0
 .Lckj_ld_line_loop:
-    mov rax, [rsp+56]
-    cmp rax, [rsp+48]
-    ja .Lckj_ld_insert_all
-    inc qword ptr [rsp+64]
-    mov rcx, rax
+	mov rax, [rsp+56]
+	cmp rax, [rsp+48]
+	ja .Lckj_ld_insert_all
+	inc qword ptr [rsp+64]
+	mov rcx, rax
 .Lckj_ld_line_scan:
-    cmp rcx, [rsp+48]
-    jae .Lckj_ld_line_got
-    mov rax, [rsp+40]
-    cmp byte ptr [rax+rcx], 10
-    je .Lckj_ld_line_got
-    inc rcx
-    jmp .Lckj_ld_line_scan
+	cmp rcx, [rsp+48]
+	jae .Lckj_ld_line_got
+	mov rax, [rsp+40]
+	cmp byte ptr [rax+rcx], 10
+	je .Lckj_ld_line_got
+	inc rcx
+	jmp .Lckj_ld_line_scan
 .Lckj_ld_line_got:
-    mov rax, [rsp+40]
-    add rax, [rsp+56]
-    mov [rsp+88], rax
-    mov rax, rcx
-    sub rax, [rsp+56]
-    mov [rsp+96], rax
-    lea rax, [rcx+1]
-    mov [rsp+56], rax
-    cmp qword ptr [rsp+96], 0
-    je .Lckj_ld_line_loop
-    mov rax, [rsp+88]
-    add rax, [rsp+96]
-    cmp byte ptr [rax-1], 13
-    jne .Lckj_ld_line_body
-    dec qword ptr [rsp+96]
-    cmp qword ptr [rsp+96], 0
-    je .Lckj_ld_line_loop
+	mov rax, [rsp+40]
+	add rax, [rsp+56]
+	mov [rsp+88], rax
+	mov rax, rcx
+	sub rax, [rsp+56]
+	mov [rsp+96], rax
+	lea rax, [rcx+1]
+	mov [rsp+56], rax
+	cmp qword ptr [rsp+96], 0
+	je .Lckj_ld_line_loop
+	mov rax, [rsp+88]
+	add rax, [rsp+96]
+	cmp byte ptr [rax-1], 13
+	jne .Lckj_ld_line_body
+	dec qword ptr [rsp+96]
+	cmp qword ptr [rsp+96], 0
+	je .Lckj_ld_line_loop
 .Lckj_ld_line_body:
-    mov qword ptr [rsp+80], 0
-    cmp qword ptr [rsp+96], 10
-    jb .Lckj_ld_comment_check
-    mov rdi, [rsp+88]
-    mov esi, 10
-    lea rdx, [rip + .Lckj_str_httponly_prefix]
-    mov ecx, 10
-    call .Lckj_eq
-    test eax, eax
-    jz .Lckj_ld_comment_check
-    mov qword ptr [rsp+80], 1
-    add qword ptr [rsp+88], 10
-    sub qword ptr [rsp+96], 10
-    jmp .Lckj_ld_fields
+	mov qword ptr [rsp+80], 0
+	cmp qword ptr [rsp+96], 10
+	jb .Lckj_ld_comment_check
+	mov rdi, [rsp+88]
+	mov esi, 10
+	lea rdx, [rip + .Lckj_str_httponly_prefix]
+	mov ecx, 10
+	call .Lckj_eq
+	test eax, eax
+	jz .Lckj_ld_comment_check
+	mov qword ptr [rsp+80], 1
+	add qword ptr [rsp+88], 10
+	sub qword ptr [rsp+96], 10
+	jmp .Lckj_ld_fields
 .Lckj_ld_comment_check:
-    mov rax, [rsp+88]
-    cmp byte ptr [rax], 35
-    je .Lckj_ld_line_loop
+	mov rax, [rsp+88]
+	cmp byte ptr [rax], 35
+	je .Lckj_ld_line_loop
 .Lckj_ld_fields:
-    mov qword ptr [rsp+104], 0
-    xor r12d, r12d
+	mov qword ptr [rsp+104], 0
+	xor r12d, r12d
 .Lckj_ld_field_loop:
-    mov rcx, r12
+	mov rcx, r12
 .Lckj_ld_field_scan:
-    cmp rcx, [rsp+96]
-    jae .Lckj_ld_field_got
-    mov rax, [rsp+88]
-    cmp byte ptr [rax+rcx], 9
-    je .Lckj_ld_field_got
-    inc rcx
-    jmp .Lckj_ld_field_scan
+	cmp rcx, [rsp+96]
+	jae .Lckj_ld_field_got
+	mov rax, [rsp+88]
+	cmp byte ptr [rax+rcx], 9
+	je .Lckj_ld_field_got
+	inc rcx
+	jmp .Lckj_ld_field_scan
 .Lckj_ld_field_got:
-    cmp qword ptr [rsp+104], 7
-    jae .Lckj_ld_err_too_many
-    mov rax, [rsp+104]
-    shl rax, 4
-    lea rdx, [rsp+112]
-    add rax, rdx
-    mov rdx, [rsp+88]
-    add rdx, r12
-    mov [rax], rdx
-    mov rdx, rcx
-    sub rdx, r12
-    mov [rax+8], rdx
-    inc qword ptr [rsp+104]
-    cmp rcx, [rsp+96]
-    jae .Lckj_ld_fields_done
-    lea r12, [rcx+1]
-    jmp .Lckj_ld_field_loop
+	cmp qword ptr [rsp+104], 7
+	jae .Lckj_ld_err_too_many
+	mov rax, [rsp+104]
+	shl rax, 4
+	lea rdx, [rsp+112]
+	add rax, rdx
+	mov rdx, [rsp+88]
+	add rdx, r12
+	mov [rax], rdx
+	mov rdx, rcx
+	sub rdx, r12
+	mov [rax+8], rdx
+	inc qword ptr [rsp+104]
+	cmp rcx, [rsp+96]
+	jae .Lckj_ld_fields_done
+	lea r12, [rcx+1]
+	jmp .Lckj_ld_field_loop
 .Lckj_ld_fields_done:
-    cmp qword ptr [rsp+104], 7
-    jne .Lckj_ld_err_fields
-    # field 1: domain flag
-    mov rdi, [rsp+128]
-    mov rsi, [rsp+136]
-    lea rdx, [rip + .Lckj_str_true]
-    mov ecx, 4
-    call .Lckj_eq
-    test eax, eax
-    jnz .Lckj_ld_flag_true
-    mov rdi, [rsp+128]
-    mov rsi, [rsp+136]
-    lea rdx, [rip + .Lckj_str_false]
-    mov ecx, 5
-    call .Lckj_eq
-    test eax, eax
-    jz .Lckj_ld_err_domain_flag
-    mov qword ptr [rsp+232], 0
-    jmp .Lckj_ld_secure_flag
+	cmp qword ptr [rsp+104], 7
+	jne .Lckj_ld_err_fields
+	# field 1: domain flag
+	mov rdi, [rsp+128]
+	mov rsi, [rsp+136]
+	lea rdx, [rip + .Lckj_str_true]
+	mov ecx, 4
+	call .Lckj_eq
+	test eax, eax
+	jnz .Lckj_ld_flag_true
+	mov rdi, [rsp+128]
+	mov rsi, [rsp+136]
+	lea rdx, [rip + .Lckj_str_false]
+	mov ecx, 5
+	call .Lckj_eq
+	test eax, eax
+	jz .Lckj_ld_err_domain_flag
+	mov qword ptr [rsp+232], 0
+	jmp .Lckj_ld_secure_flag
 .Lckj_ld_flag_true:
-    mov qword ptr [rsp+232], 1
+	mov qword ptr [rsp+232], 1
 .Lckj_ld_secure_flag:
-    mov rdi, [rsp+160]
-    mov rsi, [rsp+168]
-    lea rdx, [rip + .Lckj_str_true]
-    mov ecx, 4
-    call .Lckj_eq
-    test eax, eax
-    jnz .Lckj_ld_secure_true
-    mov rdi, [rsp+160]
-    mov rsi, [rsp+168]
-    lea rdx, [rip + .Lckj_str_false]
-    mov ecx, 5
-    call .Lckj_eq
-    test eax, eax
-    jz .Lckj_ld_err_secure_flag
-    mov qword ptr [rsp+240], 0
-    jmp .Lckj_ld_expiry
+	mov rdi, [rsp+160]
+	mov rsi, [rsp+168]
+	lea rdx, [rip + .Lckj_str_true]
+	mov ecx, 4
+	call .Lckj_eq
+	test eax, eax
+	jnz .Lckj_ld_secure_true
+	mov rdi, [rsp+160]
+	mov rsi, [rsp+168]
+	lea rdx, [rip + .Lckj_str_false]
+	mov ecx, 5
+	call .Lckj_eq
+	test eax, eax
+	jz .Lckj_ld_err_secure_flag
+	mov qword ptr [rsp+240], 0
+	jmp .Lckj_ld_expiry
 .Lckj_ld_secure_true:
-    mov qword ptr [rsp+240], 1
+	mov qword ptr [rsp+240], 1
 .Lckj_ld_expiry:
-    mov rdi, [rsp+176]
-    mov rsi, [rsp+184]
-    call .Lckj_parse_i64
-    test rdx, rdx
-    jz .Lckj_ld_err_expiry
-    mov [rsp+224], rax
-    mov rax, [rsp+112]
-    mov [rsp+248], rax
-    mov rax, [rsp+120]
-    mov [rsp+256], rax
-    cmp qword ptr [rsp+256], 0
-    je .Lckj_ld_domain_check
-    mov rax, [rsp+248]
-    cmp byte ptr [rax], 46
-    jne .Lckj_ld_domain_check
-    inc qword ptr [rsp+248]
-    dec qword ptr [rsp+256]
+	mov rdi, [rsp+176]
+	mov rsi, [rsp+184]
+	call .Lckj_parse_i64
+	test rdx, rdx
+	jz .Lckj_ld_err_expiry
+	mov [rsp+224], rax
+	mov rax, [rsp+112]
+	mov [rsp+248], rax
+	mov rax, [rsp+120]
+	mov [rsp+256], rax
+	cmp qword ptr [rsp+256], 0
+	je .Lckj_ld_domain_check
+	mov rax, [rsp+248]
+	cmp byte ptr [rax], 46
+	jne .Lckj_ld_domain_check
+	inc qword ptr [rsp+248]
+	dec qword ptr [rsp+256]
 .Lckj_ld_domain_check:
-    mov rdi, [rsp+248]
-    mov rsi, [rsp+256]
-    call .Lck_valid_domain
-    test eax, eax
-    jz .Lckj_ld_err_domain
-    mov rdi, [rsp+192]
-    mov rsi, [rsp+200]
-    call .Lck_valid_name
-    test eax, eax
-    jz .Lckj_ld_err_name
-    mov rdi, [rsp+208]
-    mov rsi, [rsp+216]
-    call .Lck_valid_value
-    test eax, eax
-    jz .Lckj_ld_err_value
-    cmp qword ptr [rsp+152], 0
-    je .Lckj_ld_err_path
-    mov rax, [rsp+144]
-    cmp byte ptr [rax], 47
-    jne .Lckj_ld_err_path
-    cmp qword ptr [rsp+72], 64
-    jae .Lckj_ld_nomem
-    mov rax, [rsp+72]
-    imul rax, rax, 192
-    lea rcx, [rip + sa_cookie_jar_pending]
-    add rax, rcx
-    mov [rsp+264], rax
-    mov r13, rax
-    xor ecx, ecx
+	mov rdi, [rsp+248]
+	mov rsi, [rsp+256]
+	call .Lck_valid_domain
+	test eax, eax
+	jz .Lckj_ld_err_domain
+	mov rdi, [rsp+192]
+	mov rsi, [rsp+200]
+	call .Lck_valid_name
+	test eax, eax
+	jz .Lckj_ld_err_name
+	mov rdi, [rsp+208]
+	mov rsi, [rsp+216]
+	call .Lck_valid_value
+	test eax, eax
+	jz .Lckj_ld_err_value
+	cmp qword ptr [rsp+152], 0
+	je .Lckj_ld_err_path
+	mov rax, [rsp+144]
+	cmp byte ptr [rax], 47
+	jne .Lckj_ld_err_path
+	cmp qword ptr [rsp+72], 64
+	jae .Lckj_ld_nomem
+	mov rax, [rsp+72]
+	imul rax, rax, 192
+	lea rcx, [rip + sa_cookie_jar_pending]
+	add rax, rcx
+	mov [rsp+264], rax
+	mov r13, rax
+	xor ecx, ecx
 .Lckj_ld_zero_entry:
-    cmp rcx, 192
-    jae .Lckj_ld_build_name
-    mov qword ptr [r13+rcx], 0
-    add rcx, 8
-    jmp .Lckj_ld_zero_entry
+	cmp rcx, 192
+	jae .Lckj_ld_build_name
+	mov qword ptr [r13+rcx], 0
+	add rcx, 8
+	jmp .Lckj_ld_zero_entry
 .Lckj_ld_build_name:
-    mov rdi, [rsp+192]
-    mov rsi, [rsp+200]
-    mov [r13+16], rsi
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_ld_nomem
-    mov [r13+8], rax
-    mov rdi, [rsp+208]
-    mov rsi, [rsp+216]
-    mov [r13+32], rsi
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_ld_nomem
-    mov [r13+24], rax
-    mov rdi, [rsp+248]
-    mov rsi, [rsp+256]
-    mov [r13+48], rsi
-    call .Lck_dup_lower
-    test rax, rax
-    jz .Lckj_ld_nomem
-    mov [r13+40], rax
-    mov qword ptr [r13+56], 1
-    mov rdi, [rsp+144]
-    mov rsi, [rsp+152]
-    mov [r13+72], rsi
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_ld_nomem
-    mov [r13+64], rax
-    mov qword ptr [r13+80], 1
-    cmp qword ptr [rsp+224], 0
-    je .Lckj_ld_flags
-    mov rax, [rsp+224]
-    mov [r13+88], rax
-    mov qword ptr [r13+96], 1
+	mov rdi, [rsp+192]
+	mov rsi, [rsp+200]
+	mov [r13+16], rsi
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_ld_nomem
+	mov [r13+8], rax
+	mov rdi, [rsp+208]
+	mov rsi, [rsp+216]
+	mov [r13+32], rsi
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_ld_nomem
+	mov [r13+24], rax
+	mov rdi, [rsp+248]
+	mov rsi, [rsp+256]
+	mov [r13+48], rsi
+	call .Lck_dup_lower
+	test rax, rax
+	jz .Lckj_ld_nomem
+	mov [r13+40], rax
+	mov qword ptr [r13+56], 1
+	mov rdi, [rsp+144]
+	mov rsi, [rsp+152]
+	mov [r13+72], rsi
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_ld_nomem
+	mov [r13+64], rax
+	mov qword ptr [r13+80], 1
+	cmp qword ptr [rsp+224], 0
+	je .Lckj_ld_flags
+	mov rax, [rsp+224]
+	mov [r13+88], rax
+	mov qword ptr [r13+96], 1
 .Lckj_ld_flags:
-    xor eax, eax
-    cmp qword ptr [rsp+240], 0
-    je .Lckj_ld_flag_httponly
-    or rax, 1
+	xor eax, eax
+	cmp qword ptr [rsp+240], 0
+	je .Lckj_ld_flag_httponly
+	or rax, 1
 .Lckj_ld_flag_httponly:
-    cmp qword ptr [rsp+80], 0
-    je .Lckj_ld_flag_hostonly
-    or rax, 2
+	cmp qword ptr [rsp+80], 0
+	je .Lckj_ld_flag_hostonly
+	or rax, 2
 .Lckj_ld_flag_hostonly:
-    cmp qword ptr [rsp+232], 0
-    jne .Lckj_ld_flags_done
-    or rax, 8
+	cmp qword ptr [rsp+232], 0
+	jne .Lckj_ld_flags_done
+	or rax, 8
 .Lckj_ld_flags_done:
-    mov [r13+120], rax
-    inc qword ptr [rsp+72]
-    jmp .Lckj_ld_line_loop
+	mov [r13+120], rax
+	inc qword ptr [rsp+72]
+	jmp .Lckj_ld_line_loop
 .Lckj_ld_insert_all:
-    xor r12d, r12d
+	xor r12d, r12d
 .Lckj_ld_insert_loop:
-    cmp r12, [rsp+72]
-    jae .Lckj_ld_done
-    mov rax, r12
-    imul rax, rax, 192
-    lea rcx, [rip + sa_cookie_jar_pending]
-    add rax, rcx
-    mov rdi, [rsp+8]
-    mov rsi, rax
-    call .Lckj_insert
-    cmp eax, 2
-    je .Lckj_ld_nomem
-    inc r12
-    jmp .Lckj_ld_insert_loop
+	cmp r12, [rsp+72]
+	jae .Lckj_ld_done
+	mov rax, r12
+	imul rax, rax, 192
+	lea rcx, [rip + sa_cookie_jar_pending]
+	add rax, rcx
+	mov rdi, [rsp+8]
+	mov rsi, rax
+	call .Lckj_insert
+	cmp eax, 2
+	je .Lckj_ld_nomem
+	inc r12
+	jmp .Lckj_ld_insert_loop
 .Lckj_ld_done:
-    mov rax, [rsp]
-    mov rcx, [rsp+72]
-    mov [rax], rcx
-    xor eax, eax
-    jmp .Lckj_ld_ret
+	mov rax, [rsp]
+	mov rcx, [rsp+72]
+	mov [rax], rcx
+	xor eax, eax
+	jmp .Lckj_ld_ret
 .Lckj_ld_err_too_many:
-    mov rdi, [rsp+64]
-    lea rsi, [rip + .Lckj_err_too_many]
-    mov edx, 20
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    call .Lckj_set_err_line
-    jmp .Lckj_ld_bad1
+	mov rdi, [rsp+64]
+	lea rsi, [rip + .Lckj_err_too_many]
+	mov edx, 20
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	call .Lckj_set_err_line
+	jmp .Lckj_ld_bad1
 .Lckj_ld_err_fields:
-    mov rdi, [rsp+64]
-    lea rsi, [rip + .Lckj_err_has]
-    mov edx, 5
-    mov rcx, [rsp+104]
-    lea r8, [rip + .Lckj_err_fields_want]
-    mov r9d, 15
-    call .Lckj_set_err_line
-    jmp .Lckj_ld_bad1
+	mov rdi, [rsp+64]
+	lea rsi, [rip + .Lckj_err_has]
+	mov edx, 5
+	mov rcx, [rsp+104]
+	lea r8, [rip + .Lckj_err_fields_want]
+	mov r9d, 15
+	call .Lckj_set_err_line
+	jmp .Lckj_ld_bad1
 .Lckj_ld_err_domain_flag:
-    lea rsi, [rip + .Lckj_err_domain_flag]
-    mov edx, 22
-    jmp .Lckj_ld_err_simple
+	lea rsi, [rip + .Lckj_err_domain_flag]
+	mov edx, 22
+	jmp .Lckj_ld_err_simple
 .Lckj_ld_err_secure_flag:
-    lea rsi, [rip + .Lckj_err_secure_flag]
-    mov edx, 22
-    jmp .Lckj_ld_err_simple
+	lea rsi, [rip + .Lckj_err_secure_flag]
+	mov edx, 22
+	jmp .Lckj_ld_err_simple
 .Lckj_ld_err_expiry:
-    lea rsi, [rip + .Lckj_err_expiry]
-    mov edx, 17
-    jmp .Lckj_ld_err_simple
+	lea rsi, [rip + .Lckj_err_expiry]
+	mov edx, 17
+	jmp .Lckj_ld_err_simple
 .Lckj_ld_err_domain:
-    lea rsi, [rip + .Lckj_err_domain]
-    mov edx, 17
-    jmp .Lckj_ld_err_simple
+	lea rsi, [rip + .Lckj_err_domain]
+	mov edx, 17
+	jmp .Lckj_ld_err_simple
 .Lckj_ld_err_name:
-    lea rsi, [rip + .Lckj_err_name]
-    mov edx, 15
-    jmp .Lckj_ld_err_simple
+	lea rsi, [rip + .Lckj_err_name]
+	mov edx, 15
+	jmp .Lckj_ld_err_simple
 .Lckj_ld_err_value:
-    lea rsi, [rip + .Lckj_err_value]
-    mov edx, 16
-    jmp .Lckj_ld_err_simple
+	lea rsi, [rip + .Lckj_err_value]
+	mov edx, 16
+	jmp .Lckj_ld_err_simple
 .Lckj_ld_err_path:
-    lea rsi, [rip + .Lckj_err_path]
-    mov edx, 15
+	lea rsi, [rip + .Lckj_err_path]
+	mov edx, 15
 .Lckj_ld_err_simple:
-    mov rdi, [rsp+64]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    call .Lckj_set_err_line
-    jmp .Lckj_ld_bad1
+	mov rdi, [rsp+64]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	call .Lckj_set_err_line
+	jmp .Lckj_ld_bad1
 .Lckj_ld_close_nomem:
-    mov rdi, [rsp+32]
-    mov eax, 3
-    syscall
-    jmp .Lckj_ld_nomem
+	mov rdi, [rsp+32]
+	mov eax, 3
+	syscall
+	jmp .Lckj_ld_nomem
 .Lckj_ld_close_io:
-    mov rdi, [rsp+32]
-    mov eax, 3
-    syscall
+	mov rdi, [rsp+32]
+	mov eax, 3
+	syscall
 .Lckj_ld_io:
-    mov eax, 6
-    jmp .Lckj_ld_ret
+	mov eax, 6
+	jmp .Lckj_ld_ret
 .Lckj_ld_nomem:
-    mov eax, 5
-    jmp .Lckj_ld_ret
+	mov eax, 5
+	jmp .Lckj_ld_ret
 .Lckj_ld_bad2:
-    mov eax, 2
-    jmp .Lckj_ld_ret
+	mov eax, 2
+	jmp .Lckj_ld_ret
 .Lckj_ld_bad1:
-    mov eax, 1
+	mov eax, 1
 .Lckj_ld_ret:
-    add rsp, 288
-    pop rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	add rsp, 288
+	pop rbx
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 # hooks: the only wall-clock readers
 sa_cookie_jar_request_header:
-    mov r9, r8
-    mov r8, rcx
-    push rdi
-    push rsi
-    push rdx
-    push r8
-    push r9
-    call .Lckj_now
-    mov rcx, rax
-    pop r9
-    pop r8
-    pop rdx
-    pop rsi
-    pop rdi
-    jmp sa_cookie_jar_header
+	mov r9, r8
+	mov r8, rcx
+	push rdi
+	push rsi
+	push rdx
+	push r8
+	push r9
+	call .Lckj_now
+	mov rcx, rax
+	pop r9
+	pop r8
+	pop rdx
+	pop rsi
+	pop rdi
+	jmp sa_cookie_jar_header
 sa_cookie_jar_store_response:
-    sub rsp, 24
-    mov [rsp+16], rdi
-    mov [rsp+8], rsi
-    mov [rsp], rdx
-    push rcx
-    push r8
-    call .Lckj_now
-    mov r9, rax
-    pop r8
-    pop rcx
-    mov rdx, [rsp]
-    mov rsi, [rsp+8]
-    mov rdi, [rsp+16]
-    lea rax, [rsp+20]
-    mov [rsp], rax
-    call sa_cookie_jar_store
-    add rsp, 24
-    ret"##;
+	sub rsp, 24
+	mov [rsp+16], rdi
+	mov [rsp+8], rsi
+	mov [rsp], rdx
+	push rcx
+	push r8
+	call .Lckj_now
+	mov r9, rax
+	pop r8
+	pop rcx
+	mov rdx, [rsp]
+	mov rsi, [rsp+8]
+	mov rdi, [rsp+16]
+	lea rax, [rsp+20]
+	mov [rsp], rax
+	call sa_cookie_jar_store
+	add rsp, 24
+	ret"##;
     pub const T4_0051: &str = r#"sa_base64url_encode:
-    sub rsp, 64
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov rax, 4611686018427387904
-    cmp qword ptr [rsp+8], rax
-    jae .Lb64e_bad1
-    cmp qword ptr [rsp+8], 0
-    je .Lb64e_noincheck
-    cmp qword ptr [rsp], 0
-    je .Lb64e_bad1
+	sub rsp, 64
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov rax, 4611686018427387904
+	cmp qword ptr [rsp+8], rax
+	jae .Lb64e_bad1
+	cmp qword ptr [rsp+8], 0
+	je .Lb64e_noincheck
+	cmp qword ptr [rsp], 0
+	je .Lb64e_bad1
 .Lb64e_noincheck:
-    test r8, r8
-    jz .Lb64e_bad1
-    mov rax, [rsp+8]
-    xor edx, edx
-    mov rcx, 3
-    div rcx
-    shl rax, 2
-    test rdx, rdx
-    jz .Lb64e_needdone
-    cmp rdx, 1
-    jne .Lb64e_rem2need
-    add rax, 2
-    jmp .Lb64e_needdone
+	test r8, r8
+	jz .Lb64e_bad1
+	mov rax, [rsp+8]
+	xor edx, edx
+	mov rcx, 3
+	div rcx
+	shl rax, 2
+	test rdx, rdx
+	jz .Lb64e_needdone
+	cmp rdx, 1
+	jne .Lb64e_rem2need
+	add rax, 2
+	jmp .Lb64e_needdone
 .Lb64e_rem2need:
-    add rax, 3
+	add rax, 3
 .Lb64e_needdone:
-    mov [rsp+40], rax
-    mov rcx, [rsp+32]
-    mov [rcx], rax
-    cmp rax, [rsp+24]
-    ja .Lb64e_trunc
-    cmp qword ptr [rsp+16], 0
-    je .Lb64e_bad1
-    mov qword ptr [rsp+48], 0
-    mov qword ptr [rsp+56], 0
+	mov [rsp+40], rax
+	mov rcx, [rsp+32]
+	mov [rcx], rax
+	cmp rax, [rsp+24]
+	ja .Lb64e_trunc
+	cmp qword ptr [rsp+16], 0
+	je .Lb64e_bad1
+	mov qword ptr [rsp+48], 0
+	mov qword ptr [rsp+56], 0
 .Lub64e_loop:
-    mov rax, [rsp+48]
-    add rax, 3
-    cmp rax, [rsp+8]
-    ja .Lb64e_rem
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9]
-    mov edx, eax
-    shr edx, 2
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rdx]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax], dl
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9]
-    and eax, 3
-    shl eax, 4
-    movzx edx, byte ptr [rcx+r9+1]
-    shr edx, 4
-    or eax, edx
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rax]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax+1], dl
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+1]
-    and eax, 15
-    shl eax, 2
-    movzx edx, byte ptr [rcx+r9+2]
-    shr edx, 6
-    or eax, edx
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rax]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax+2], dl
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+2]
-    and eax, 63
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rax]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax+3], dl
-    add qword ptr [rsp+48], 3
-    add qword ptr [rsp+56], 4
-    jmp .Lub64e_loop
+	mov rax, [rsp+48]
+	add rax, 3
+	cmp rax, [rsp+8]
+	ja .Lb64e_rem
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9]
+	mov edx, eax
+	shr edx, 2
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rdx]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax], dl
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9]
+	and eax, 3
+	shl eax, 4
+	movzx edx, byte ptr [rcx+r9+1]
+	shr edx, 4
+	or eax, edx
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rax]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax+1], dl
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+1]
+	and eax, 15
+	shl eax, 2
+	movzx edx, byte ptr [rcx+r9+2]
+	shr edx, 6
+	or eax, edx
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rax]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax+2], dl
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+2]
+	and eax, 63
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rax]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax+3], dl
+	add qword ptr [rsp+48], 3
+	add qword ptr [rsp+56], 4
+	jmp .Lub64e_loop
 .Lb64e_rem:
-    mov rax, [rsp+8]
-    sub rax, [rsp+48]
-    cmp rax, 0
-    je .Lb64e_done
-    cmp rax, 1
-    je .Lb64e_rem1
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9]
-    mov edx, eax
-    shr edx, 2
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rdx]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax], dl
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9]
-    and eax, 3
-    shl eax, 4
-    movzx edx, byte ptr [rcx+r9+1]
-    shr edx, 4
-    or eax, edx
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rax]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax+1], dl
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+1]
-    and eax, 15
-    shl eax, 2
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rax]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax+2], dl
-    jmp .Lb64e_done
+	mov rax, [rsp+8]
+	sub rax, [rsp+48]
+	cmp rax, 0
+	je .Lb64e_done
+	cmp rax, 1
+	je .Lb64e_rem1
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9]
+	mov edx, eax
+	shr edx, 2
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rdx]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax], dl
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9]
+	and eax, 3
+	shl eax, 4
+	movzx edx, byte ptr [rcx+r9+1]
+	shr edx, 4
+	or eax, edx
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rax]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax+1], dl
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+1]
+	and eax, 15
+	shl eax, 2
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rax]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax+2], dl
+	jmp .Lb64e_done
 .Lb64e_rem1:
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9]
-    mov edx, eax
-    shr edx, 2
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rdx]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax], dl
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9]
-    and eax, 3
-    shl eax, 4
-    lea r11, [rip + .Lb64urltab]
-    movzx edx, byte ptr [r11+rax]
-    mov rcx, [rsp+16]
-    mov rax, [rsp+56]
-    mov [rcx+rax+1], dl
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9]
+	mov edx, eax
+	shr edx, 2
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rdx]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax], dl
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9]
+	and eax, 3
+	shl eax, 4
+	lea r11, [rip + .Lb64urltab]
+	movzx edx, byte ptr [r11+rax]
+	mov rcx, [rsp+16]
+	mov rax, [rsp+56]
+	mov [rcx+rax+1], dl
 .Lb64e_done:
-    xor eax, eax
-    add rsp, 64
-    ret
+	xor eax, eax
+	add rsp, 64
+	ret
 .Lb64e_trunc:
-    mov eax, 9
-    add rsp, 64
-    ret
+	mov eax, 9
+	add rsp, 64
+	ret
 .Lb64e_bad1:
-    mov eax, 1
-    add rsp, 64
-    ret"#;
+	mov eax, 1
+	add rsp, 64
+	ret"#;
     pub const T4_0052: &str = r#"sa_base64url_decode:
-    sub rsp, 96
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov rax, 4611686018427387904
-    cmp qword ptr [rsp+8], rax
-    jae .Lb64d_bad1
-    cmp qword ptr [rsp+8], 0
-    je .Lb64d_noincheck
-    cmp qword ptr [rsp], 0
-    je .Lb64d_bad1
+	sub rsp, 96
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov rax, 4611686018427387904
+	cmp qword ptr [rsp+8], rax
+	jae .Lb64d_bad1
+	cmp qword ptr [rsp+8], 0
+	je .Lb64d_noincheck
+	cmp qword ptr [rsp], 0
+	je .Lb64d_bad1
 .Lb64d_noincheck:
 .Lb64d_strip:
-    cmp qword ptr [rsp+8], 0
-    je .Lb64d_stripped
-    mov rcx, [rsp]
-    mov rax, [rsp+8]
-    dec rax
-    cmp byte ptr [rcx+rax], 61
-    jne .Lb64d_stripped
-    dec qword ptr [rsp+8]
-    jmp .Lb64d_strip
+	cmp qword ptr [rsp+8], 0
+	je .Lb64d_stripped
+	mov rcx, [rsp]
+	mov rax, [rsp+8]
+	dec rax
+	cmp byte ptr [rcx+rax], 61
+	jne .Lb64d_stripped
+	dec qword ptr [rsp+8]
+	jmp .Lb64d_strip
 .Lb64d_stripped:
-    test r8, r8
-    jz .Lb64d_bad1
-    mov rax, [rsp+8]
-    and rax, 3
-    cmp rax, 1
-    je .Lb64d_bad1
-    mov rax, [rsp+8]
-    xor edx, edx
-    mov rcx, 4
-    div rcx
-    lea rax, [rax+rax*2]
-    test rdx, rdx
-    jz .Lb64d_needdone
-    cmp rdx, 2
-    jne .Lb64d_rem3need
-    inc rax
-    jmp .Lb64d_needdone
+	test r8, r8
+	jz .Lb64d_bad1
+	mov rax, [rsp+8]
+	and rax, 3
+	cmp rax, 1
+	je .Lb64d_bad1
+	mov rax, [rsp+8]
+	xor edx, edx
+	mov rcx, 4
+	div rcx
+	lea rax, [rax+rax*2]
+	test rdx, rdx
+	jz .Lb64d_needdone
+	cmp rdx, 2
+	jne .Lb64d_rem3need
+	inc rax
+	jmp .Lb64d_needdone
 .Lb64d_rem3need:
-    add rax, 2
+	add rax, 2
 .Lb64d_needdone:
-    mov [rsp+40], rax
-    mov rcx, [rsp+32]
-    mov [rcx], rax
-    cmp rax, [rsp+24]
-    ja .Lb64d_trunc
-    cmp qword ptr [rsp+16], 0
-    je .Lb64d_bad1
-    mov qword ptr [rsp+48], 0
-    mov qword ptr [rsp+56], 0
+	mov [rsp+40], rax
+	mov rcx, [rsp+32]
+	mov [rcx], rax
+	cmp rax, [rsp+24]
+	ja .Lb64d_trunc
+	cmp qword ptr [rsp+16], 0
+	je .Lb64d_bad1
+	mov qword ptr [rsp+48], 0
+	mov qword ptr [rsp+56], 0
 .Lub64d_loop:
-    mov rax, [rsp+48]
-    add rax, 4
-    cmp rax, [rsp+8]
-    ja .Lb64d_rem
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+0]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+64], rax
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+1]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+72], rax
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+2]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+80], rax
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+3]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+88], rax
-    mov eax, [rsp+64]
-    shl eax, 2
-    mov ecx, [rsp+72]
-    shr ecx, 4
-    or eax, ecx
-    mov rcx, [rsp+16]
-    mov r9, [rsp+56]
-    mov [rcx+r9], al
-    mov eax, [rsp+72]
-    and eax, 15
-    shl eax, 4
-    mov ecx, [rsp+80]
-    shr ecx, 2
-    or eax, ecx
-    mov rcx, [rsp+16]
-    mov r9, [rsp+56]
-    mov [rcx+r9+1], al
-    mov eax, [rsp+80]
-    and eax, 3
-    shl eax, 6
-    mov ecx, [rsp+88]
-    or eax, ecx
-    mov rcx, [rsp+16]
-    mov r9, [rsp+56]
-    mov [rcx+r9+2], al
-    add qword ptr [rsp+48], 4
-    add qword ptr [rsp+56], 3
-    jmp .Lub64d_loop
+	mov rax, [rsp+48]
+	add rax, 4
+	cmp rax, [rsp+8]
+	ja .Lb64d_rem
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+0]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+64], rax
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+1]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+72], rax
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+2]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+80], rax
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+3]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+88], rax
+	mov eax, [rsp+64]
+	shl eax, 2
+	mov ecx, [rsp+72]
+	shr ecx, 4
+	or eax, ecx
+	mov rcx, [rsp+16]
+	mov r9, [rsp+56]
+	mov [rcx+r9], al
+	mov eax, [rsp+72]
+	and eax, 15
+	shl eax, 4
+	mov ecx, [rsp+80]
+	shr ecx, 2
+	or eax, ecx
+	mov rcx, [rsp+16]
+	mov r9, [rsp+56]
+	mov [rcx+r9+1], al
+	mov eax, [rsp+80]
+	and eax, 3
+	shl eax, 6
+	mov ecx, [rsp+88]
+	or eax, ecx
+	mov rcx, [rsp+16]
+	mov r9, [rsp+56]
+	mov [rcx+r9+2], al
+	add qword ptr [rsp+48], 4
+	add qword ptr [rsp+56], 3
+	jmp .Lub64d_loop
 .Lb64d_rem:
-    mov rax, [rsp+8]
-    sub rax, [rsp+48]
-    cmp rax, 0
-    je .Lb64d_done
-    cmp rax, 2
-    je .Lb64d_rem2
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+0]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+64], rax
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+1]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+72], rax
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+2]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+80], rax
-    mov eax, [rsp+64]
-    shl eax, 2
-    mov ecx, [rsp+72]
-    shr ecx, 4
-    or eax, ecx
-    mov rcx, [rsp+16]
-    mov r9, [rsp+56]
-    mov [rcx+r9], al
-    mov eax, [rsp+72]
-    and eax, 15
-    shl eax, 4
-    mov ecx, [rsp+80]
-    shr ecx, 2
-    or eax, ecx
-    mov rcx, [rsp+16]
-    mov r9, [rsp+56]
-    mov [rcx+r9+1], al
-    jmp .Lb64d_done
+	mov rax, [rsp+8]
+	sub rax, [rsp+48]
+	cmp rax, 0
+	je .Lb64d_done
+	cmp rax, 2
+	je .Lb64d_rem2
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+0]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+64], rax
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+1]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+72], rax
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+2]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+80], rax
+	mov eax, [rsp+64]
+	shl eax, 2
+	mov ecx, [rsp+72]
+	shr ecx, 4
+	or eax, ecx
+	mov rcx, [rsp+16]
+	mov r9, [rsp+56]
+	mov [rcx+r9], al
+	mov eax, [rsp+72]
+	and eax, 15
+	shl eax, 4
+	mov ecx, [rsp+80]
+	shr ecx, 2
+	or eax, ecx
+	mov rcx, [rsp+16]
+	mov r9, [rsp+56]
+	mov [rcx+r9+1], al
+	jmp .Lb64d_done
 .Lb64d_rem2:
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+0]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+64], rax
-    mov rcx, [rsp]
-    mov r9, [rsp+48]
-    movzx eax, byte ptr [rcx+r9+1]
-    lea r11, [rip + .Lb64url_rev]
-    movzx eax, byte ptr [r11+rax]
-    cmp eax, 255
-    je .Lb64d_bad1
-    mov [rsp+72], rax
-    mov eax, [rsp+64]
-    shl eax, 2
-    mov ecx, [rsp+72]
-    shr ecx, 4
-    or eax, ecx
-    mov rcx, [rsp+16]
-    mov r9, [rsp+56]
-    mov [rcx+r9], al
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+0]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+64], rax
+	mov rcx, [rsp]
+	mov r9, [rsp+48]
+	movzx eax, byte ptr [rcx+r9+1]
+	lea r11, [rip + .Lb64url_rev]
+	movzx eax, byte ptr [r11+rax]
+	cmp eax, 255
+	je .Lb64d_bad1
+	mov [rsp+72], rax
+	mov eax, [rsp+64]
+	shl eax, 2
+	mov ecx, [rsp+72]
+	shr ecx, 4
+	or eax, ecx
+	mov rcx, [rsp+16]
+	mov r9, [rsp+56]
+	mov [rcx+r9], al
 .Lb64d_done:
-    xor eax, eax
-    add rsp, 96
-    ret
+	xor eax, eax
+	add rsp, 96
+	ret
 .Lb64d_trunc:
-    mov eax, 9
-    add rsp, 96
-    ret
+	mov eax, 9
+	add rsp, 96
+	ret
 .Lb64d_bad1:
-    mov eax, 1
-    add rsp, 96
-    ret"#;
+	mov eax, 1
+	add rsp, 96
+	ret"#;
     pub const T4_0053: &str = r#".Lb64urltab: .ascii "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 .Lb64url_rev: .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,62,255,255
-    .byte 52,53,54,55,56,57,58,59,60,61,255,255,255,255,255,255
-    .byte 255,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14
-    .byte 15,16,17,18,19,20,21,22,23,24,25,255,255,255,255,63
-    .byte 255,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40
-    .byte 41,42,43,44,45,46,47,48,49,50,51,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
-    .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255"#;
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,62,255,255
+	.byte 52,53,54,55,56,57,58,59,60,61,255,255,255,255,255,255
+	.byte 255,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14
+	.byte 15,16,17,18,19,20,21,22,23,24,25,255,255,255,255,63
+	.byte 255,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40
+	.byte 41,42,43,44,45,46,47,48,49,50,51,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+	.byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255"#;
     pub const T4_0054: &str = r#"# bytes_buffer handle: [len][cap][data_ptr][freed], data grows by doubling;
 # free sets freed (interp removes handle: later ops return 2, data null, len 0)
 sa_bytes_buffer_new:
-    sub rsp, 24
-    mov r11, 32
-    call .Lsa_net_alloc
-    test rax, rax
-    jz .Lbb_new_zero
-    mov [rsp], rax
-    mov r11, 65536
-    call .Lsa_net_alloc
-    test rax, rax
-    jz .Lbb_new_zero
-    mov rcx, [rsp]
-    mov qword ptr [rcx], 0
-    mov qword ptr [rcx+8], 65536
-    mov [rcx+16], rax
-    mov qword ptr [rcx+24], 0
-    mov byte ptr [rax], 0
-    mov rax, rcx
-    add rsp, 24
-    ret
+	sub rsp, 24
+	mov r11, 32
+	call .Lsa_net_alloc
+	test rax, rax
+	jz .Lbb_new_zero
+	mov [rsp], rax
+	mov r11, 65536
+	call .Lsa_net_alloc
+	test rax, rax
+	jz .Lbb_new_zero
+	mov rcx, [rsp]
+	mov qword ptr [rcx], 0
+	mov qword ptr [rcx+8], 65536
+	mov [rcx+16], rax
+	mov qword ptr [rcx+24], 0
+	mov byte ptr [rax], 0
+	mov rax, rcx
+	add rsp, 24
+	ret
 .Lbb_new_zero:
-    xor eax, eax
-    add rsp, 24
-    ret"#;
+	xor eax, eax
+	add rsp, 24
+	ret"#;

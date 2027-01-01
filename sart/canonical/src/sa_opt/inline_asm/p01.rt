@@ -260,7 +260,7 @@ use sa_base::syntax::*;
     pub fn prepare(m: &Module) -> Plan {
         let mut plan = Plan {
             verdict: Vec::new(),
-            counting: match std::env::var(sa_base::__INTERN_675) {
+            counting: match std::env::var(sa_base::__INTERN_678) {
                 Ok(v) => !v.is_empty(),
                 Err(_) => false,
             },
@@ -269,7 +269,7 @@ use sa_base::syntax::*;
             expanded_sites: 0,
             depth2: env_is("SA_INLINE_DEPTH2", "1"),
             d2_expanded: 0,
-            max_body: env_int(sa_base::__INTERN_1915, max_body_insts, 0, 512),
+            max_body: env_int(sa_base::__INTERN_1934, max_body_insts, 0, 512),
             max_added: env_int("SA_INLINE_MAX_ADDED",
                                max_added_per_caller, 0, 8192),
             max_inner: env_int("SA_INLINE_MAX_INNER_CALLS",
@@ -281,7 +281,7 @@ use sa_base::syntax::*;
             indirect: !env_is("SA_INLINE_INDIRECT", "0"),
             recursive: recursive_funcs(m),
             stack_bytes: Vec::new(),
-            sla_copy_off: std::env::var_os(sa_base::__INTERN_1916).is_some(),
+            sla_copy_off: std::env::var_os(sa_base::__INTERN_1935).is_some(),
             callee_facts: Vec::new(),
             cost_cache: Vec::new(),
             verdict_idx: std::collections::HashMap::new(),
@@ -425,14 +425,14 @@ use sa_base::syntax::*;
         let pre = |p: &str| -> bool {
             n.len() > p.len() && &n[..p.len()] == p
         };
-        pre(sa_base::__INTERN_2053) || pre(sa_base::__INTERN_2162)
-            || pre(sa_base::__INTERN_1772) || pre(sa_base::__INTERN_2103)
-            || pre(sa_base::__INTERN_2129) || pre(sa_base::__INTERN_2054)
+        pre(sa_base::__INTERN_2072) || pre(sa_base::__INTERN_2184)
+            || pre(sa_base::__INTERN_1783) || pre(sa_base::__INTERN_2125)
+            || pre(sa_base::__INTERN_2150) || pre(sa_base::__INTERN_2073)
     }
 
     pub fn is_sla_copy_helper(n: &str) -> bool {
         is_sla_copy_helper_off(
-            std::env::var_os(sa_base::__INTERN_1916).is_some(), n)
+            std::env::var_os(sa_base::__INTERN_1935).is_some(), n)
     }
 
     pub fn reject(r: &str) -> Verdict {
@@ -466,7 +466,7 @@ use sa_base::syntax::*;
     pub fn check_inlineable(plan: &mut Plan, m: &Module, s: &FuncSig)
         -> Verdict
     {
-        if s.fname == sa_base::__INTERN_770 || s.fname == sa_base::__INTERN_1514 {
+        if s.fname == sa_base::__INTERN_773 || s.fname == sa_base::__INTERN_1523 {
             return reject("gc_intrinsic");
         }
         let kind_bad = match s.fkind {
@@ -481,16 +481,16 @@ use sa_base::syntax::*;
                 FuncKind::Normal => "normal",
                 FuncKind::Exported => "exported",
                 FuncKind::External => "external",
-                FuncKind::Exported_decl => sa_base::__INTERN_2227,
+                FuncKind::Exported_decl => sa_base::__INTERN_2251,
                 FuncKind::Ffi_wrapper => "ffi",
-                FuncKind::Test_func => sa_base::__INTERN_800,
+                FuncKind::Test_func => sa_base::__INTERN_804,
                 FuncKind::Gpu => "gpu",
             };
             return reject(&format!("sig_kind_{}", kn));
         }
         if s.is_variadic { return reject("variadic"); }
         if s.ignored { return reject("ignored"); }
-        if s.should_panic { return reject(sa_base::__INTERN_2203); }
+        if s.should_panic { return reject(sa_base::__INTERN_2226); }
         if s.return_fallible && !plan.fallible {
             return reject("fallible");
         }
@@ -601,13 +601,13 @@ use sa_base::syntax::*;
                     Body::Return(Some(_)) => {
                         if s.return_ty == PrimType::Void {
                             bad = Some(String::from(
-                                sa_base::__INTERN_1868));
+                                sa_base::__INTERN_1884));
                         }
                     }
                     Body::Return(None) => {
                         if s.return_ty != PrimType::Void {
                             bad = Some(String::from(
-                                sa_base::__INTERN_1868));
+                                sa_base::__INTERN_1884));
                         }
                     }
                     _ => {}
@@ -748,7 +748,7 @@ use sa_base::syntax::*;
                     } {
                         inner_bad = Some(String::from("inner_kind"));
                     } else if *args as i64 > max_inner_args {
-                        inner_bad = Some(String::from(sa_base::__INTERN_2140));
+                        inner_bad = Some(String::from(sa_base::__INTERN_2160));
                     } else if *args != g.params.len() {
                         inner_bad = Some(String::from("inner_arity"));
                     } else if g.return_ty == PrimType::Void
@@ -762,7 +762,7 @@ use sa_base::syntax::*;
                         };
                         if passthrough && g.return_ty != s.return_ty {
                             inner_bad =
-                                Some(String::from(sa_base::__INTERN_2115));
+                                Some(String::from(sa_base::__INTERN_2135));
                         }
                     }
                 }
@@ -774,13 +774,13 @@ use sa_base::syntax::*;
             while ii2 < indirects.len() && inner_bad.is_none() {
                 let (dst, args) = &indirects[ii2];
                 if *args as i64 > max_inner_args {
-                    inner_bad = Some(String::from(sa_base::__INTERN_2140));
+                    inner_bad = Some(String::from(sa_base::__INTERN_2160));
                 } else if match dst {
                     Some(d) => reach_return(&returns, &copies, d)
                         && s.return_ty != PrimType::I64,
                     None => false,
                 } {
-                    inner_bad = Some(String::from(sa_base::__INTERN_2115));
+                    inner_bad = Some(String::from(sa_base::__INTERN_2135));
                 }
                 ii2 += 1;
             }

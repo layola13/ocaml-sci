@@ -303,7 +303,7 @@ impl Interp {
         -> Result<Vec<u8>, Vec<u8>> {
         self.toml_skip_inline_ws(p);
         match self.toml_peek(p) {
-            None => Err(self.toml_fail(p, false, &bs(sa_base::__INTERN_2176))),
+            None => Err(self.toml_fail(p, false, &bs(sa_base::__INTERN_2198))),
             Some(34) => {
                 p.pos += 1;
                 self.toml_parse_basic_string(p, false)
@@ -325,7 +325,7 @@ impl Interp {
                 }
                 if p.pos == start {
                     return Err(self.toml_fail(p, false,
-                                              &bs(sa_base::__INTERN_2176)));
+                                              &bs(sa_base::__INTERN_2198)));
                 }
                 Ok(bsub(&p.src, start, p.pos))
             }
@@ -360,14 +360,14 @@ impl Interp {
         } else if node.kind == 6 && node.aot {
             if node.a.is_empty() {
                 return Err(self.toml_fail(
-                    p, false, &bs(sa_base::__INTERN_1824)));
+                    p, false, &bs(sa_base::__INTERN_1836)));
             }
             let last = node.a[node.a.len() - 1];
             if self.tpool[last as usize].kind == 7 {
                 Ok(last)
             } else {
                 Err(self.toml_fail(p, false,
-                                   &bs(sa_base::__INTERN_1824)))
+                                   &bs(sa_base::__INTERN_1836)))
             }
         } else {
             Err(self.toml_fail(
@@ -560,7 +560,7 @@ pub fn toml_validate_scalar(token: &Vec<u8>) -> i64 {
         i = 1;
     }
     let rest = bsub(token, i, m);
-    if rest == bs(sa_base::__INTERN_2063) || rest == bs(sa_base::__INTERN_1928) { return 4; }
+    if rest == bs(sa_base::__INTERN_2082) || rest == bs(sa_base::__INTERN_1946) { return 4; }
     if !signed && m >= 2 && token[0] == 48
         && (token[1] == 120 || token[1] == 111 || token[1] == 98) {
         let base = match token[1] {

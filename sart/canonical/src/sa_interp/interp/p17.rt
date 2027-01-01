@@ -24,13 +24,13 @@ impl Interp {
                 None => {
                     return Err(y_fail_at(
                         cur.line, cur.col,
-                        sa_base::__INTERN_1429));
+                        sa_base::__INTERN_1438));
                 }
                 Some(38) => {
                     if anchor.is_some() {
                         return Err(y_fail_at(
                             cur.line, cur.col,
-                            sa_base::__INTERN_1404));
+                            sa_base::__INTERN_1411));
                     }
                     y_bump(cur);
                     anchor = Some(y_flow_read_anchor(cur)?);
@@ -38,7 +38,7 @@ impl Interp {
                 Some(33) => {
                     return Err(y_fail_unsupported(
                         cur.line, cur.col,
-                        sa_base::__INTERN_1485));
+                        sa_base::__INTERN_1494));
                 }
                 Some(_) => break,
             }
@@ -60,7 +60,7 @@ impl Interp {
         -> Result<(i64, Option<Vec<u8>>), Vec<u8>> {
         match y_peek(cur) {
             None => Err(y_fail_at(cur.line, cur.col,
-                                  sa_base::__INTERN_1429)),
+                                  sa_base::__INTERN_1438)),
             Some(91) => self.y_flow_parse_sequence(p, cur),
             Some(123) => self.y_flow_parse_mapping(p, cur),
             Some(124) | Some(62) => Err(y_fail_at(
@@ -83,7 +83,7 @@ impl Interp {
                     }
                     Err(YErr::Msg(m)) => Err(m),
                     Err(YErr::Unterminated) => Err(y_fail_at(
-                        cur.line, cur.col, sa_base::__INTERN_1662)),
+                        cur.line, cur.col, sa_base::__INTERN_1671)),
                 }
             }
             Some(42) => {
@@ -225,7 +225,7 @@ impl Interp {
             y_bump(cur);
             let mut parts: Vec<YPart> = Vec::new();
             let value = self.y_flow_parse_pair_value(p, cur)?;
-            if key == bs(sa_base::__INTERN_2092) {
+            if key == bs(sa_base::__INTERN_2113) {
                 self.y_builder_merge(&mut parts, value,
                                      key_line, key_col)?;
             } else {
@@ -257,7 +257,7 @@ impl Interp {
                     | Some(44) | Some(125) => {
                         return Err(y_fail_unsupported(
                             cur.line, cur.col,
-                            sa_base::__INTERN_1024));
+                            sa_base::__INTERN_1028));
                     }
                     Some(_) => {}
                 }
@@ -280,7 +280,7 @@ impl Interp {
             } else {
                 self.tnew(1)
             };
-            if key == bs(sa_base::__INTERN_2092) {
+            if key == bs(sa_base::__INTERN_2113) {
                 self.y_builder_merge(&mut parts, value,
                                      key_line, key_col)?;
             } else {
@@ -547,13 +547,13 @@ impl Interp {
         let node = self.tpool[idx as usize].clone();
         match node.kind {
             2 => bextend(buf,
-                         &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 })),
+                         &bs(if node.b { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })),
             3 => bextend(buf, &format!("{}", node.i).into_bytes()),
             4 => yaml_write_float(buf, node.f),
             5 => yaml_write_string(buf, &node.s, false),
             6 => bextend(buf, &bs("[]")),
             7 => bextend(buf, &bs("{}")),
-            _ => bextend(buf, &bs(sa_base::__INTERN_593)),
+            _ => bextend(buf, &bs(sa_base::__INTERN_596)),
         }
     }
 
@@ -654,9 +654,9 @@ impl Interp {
     pub fn yaml_emit_json(&self, buf: &mut Vec<u8>, idx: i64) -> bool {
         let node = self.tpool[idx as usize].clone();
         match node.kind {
-            1 => { bextend(buf, &bs(sa_base::__INTERN_593)); true }
+            1 => { bextend(buf, &bs(sa_base::__INTERN_596)); true }
             2 => {
-                bextend(buf, &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 }));
+                bextend(buf, &bs(if node.b { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 }));
                 true
             }
             3 => {
@@ -761,14 +761,14 @@ pub fn yaml_plain_safe(s: &Vec<u8>, is_key: bool) -> bool {
     let n = s.len();
     if n == 0 { return false; }
     if y_is_null(s) { return false; }
-    if *s == bs(sa_base::__INTERN_120) || *s == bs("True") || *s == bs("TRUE")
-        || *s == bs(sa_base::__INTERN_87) || *s == bs("False")
+    if *s == bs(sa_base::__INTERN_110) || *s == bs("True") || *s == bs("TRUE")
+        || *s == bs(sa_base::__INTERN_80) || *s == bs("False")
         || *s == bs("FALSE") {
         return false;
     }
     if y_int_syntax(s).is_some() { return false; }
     if y_parse_float(s).is_some() { return false; }
-    if is_key && *s == bs(sa_base::__INTERN_2092) { return false; }
+    if is_key && *s == bs(sa_base::__INTERN_2113) { return false; }
     let c0 = s[0];
     if y_is_indicator(c0) || c0 == 39 || c0 == 34 { return false; }
     if (c0 == 45 || c0 == 63) && (n == 1 || s[1] == 32) {
@@ -803,11 +803,11 @@ pub fn yaml_write_string(buf: &mut Vec<u8>, s: &Vec<u8>, is_key: bool) {
         while i < s.len() {
             let c = s[i];
             match c {
-                34 => bextend(buf, &bs(sa_base::__INTERN_1918)),
-                92 => bextend(buf, &bs(sa_base::__INTERN_1919)),
-                10 => bextend(buf, &bs(sa_base::__INTERN_1998)),
-                13 => bextend(buf, &bs(sa_base::__INTERN_1999)),
-                9 => bextend(buf, &bs(sa_base::__INTERN_2000)),
+                34 => bextend(buf, &bs(sa_base::__INTERN_1866)),
+                92 => bextend(buf, &bs(sa_base::__INTERN_1867)),
+                10 => bextend(buf, &bs(sa_base::__INTERN_1937)),
+                13 => bextend(buf, &bs(sa_base::__INTERN_1938)),
+                9 => bextend(buf, &bs(sa_base::__INTERN_1939)),
                 0 => bextend(buf, &bs("\\0")),
                 _ => {
                     if c < 0x20 || c == 0x7F {
@@ -826,7 +826,7 @@ pub fn yaml_write_string(buf: &mut Vec<u8>, s: &Vec<u8>, is_key: bool) {
 
 pub fn yaml_write_float(buf: &mut Vec<u8>, v: f64) {
     if v.is_nan() {
-        bextend(buf, &bs(sa_base::__INTERN_2328));
+        bextend(buf, &bs(sa_base::__INTERN_2353));
     } else if v == f64::INFINITY {
         bextend(buf, &bs(".inf"));
     } else if v == f64::NEG_INFINITY {
@@ -839,7 +839,7 @@ pub fn yaml_write_float(buf: &mut Vec<u8>, v: f64) {
                 bextend(buf, &text);
                 if !has_dot { bextend(buf, &bs(".0")); }
             }
-            None => bextend(buf, &bs(sa_base::__INTERN_2328)),
+            None => bextend(buf, &bs(sa_base::__INTERN_2353)),
         }
     }
 }
@@ -850,11 +850,11 @@ pub fn yaml_write_json_string(buf: &mut Vec<u8>, s: &Vec<u8>) {
     while i < s.len() {
         let c = s[i];
         match c {
-            34 => bextend(buf, &bs(sa_base::__INTERN_1918)),
-            92 => bextend(buf, &bs(sa_base::__INTERN_1919)),
-            10 => bextend(buf, &bs(sa_base::__INTERN_1998)),
-            13 => bextend(buf, &bs(sa_base::__INTERN_1999)),
-            9 => bextend(buf, &bs(sa_base::__INTERN_2000)),
+            34 => bextend(buf, &bs(sa_base::__INTERN_1866)),
+            92 => bextend(buf, &bs(sa_base::__INTERN_1867)),
+            10 => bextend(buf, &bs(sa_base::__INTERN_1937)),
+            13 => bextend(buf, &bs(sa_base::__INTERN_1938)),
+            9 => bextend(buf, &bs(sa_base::__INTERN_1939)),
             8 => bextend(buf, &bs("\\b")),
             12 => bextend(buf, &bs("\\f")),
             _ => {

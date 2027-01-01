@@ -51,7 +51,7 @@ impl Interp {
                 None => rest1,
             };
         let scheme_s = String::from_utf8_lossy(&scheme).into_owned();
-        let default_port: i64 = if scheme_s == sa_base::__INTERN_2256
+        let default_port: i64 = if scheme_s == sa_base::__INTERN_2281
             || scheme_s == "wss"
         {
             443

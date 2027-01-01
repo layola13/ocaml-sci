@@ -1,917 +1,917 @@
 // sart round17 line5 regen: sa_emit::builtins piece 57/197
 use super::*;
     pub const T3_0270: &str = r#"sa_std_net_tcp_listener_local_addr:
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov rax, rsi
-    mov qword ptr [rax], 0
-    call .Lsa_net_fd
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    lea rdx, [rsp+120]
-    mov qword ptr [rsp+120], 128
-    mov eax, 51
-    syscall
-    cmp rax, 0
-    jl .Lntlla_map
-    lea rdi, [rsp+128]
-    mov rsi, [rsp+120]
-    call .Lsa_net_sa_to_addr
-    test rax, rax
-    jz .Lntlla_err6
-    mov rcx, [rsp+8]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 512
-    ret
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov rax, rsi
+	mov qword ptr [rax], 0
+	call .Lsa_net_fd
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	lea rdx, [rsp+120]
+	mov qword ptr [rsp+120], 128
+	mov eax, 51
+	syscall
+	cmp rax, 0
+	jl .Lntlla_map
+	lea rdi, [rsp+128]
+	mov rsi, [rsp+120]
+	call .Lsa_net_sa_to_addr
+	test rax, rax
+	jz .Lntlla_err6
+	mov rcx, [rsp+8]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 512
+	ret
 .Lntlla_map:
-    call .Lsa_net_map_err
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	add rsp, 512
+	ret
 .Lntlla_err6:
-    mov eax, 6
-    add rsp, 512
-    ret"#;
+	mov eax, 6
+	add rsp, 512
+	ret"#;
     pub const T3_0271: &str = r#"sa_std_net_tcp_connect:
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov rax, rcx
-    mov qword ptr [rax], 0
-    cmp rdx, 65535
-    ja .Lntc_err6
-    call .Lsa_net_resolve
-    test rax, rax
-    jz .Lntc_err6
-    mov [rsp+32], rax
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    call .Lsa_net_build_sa
-    mov [rsp+40], rax
-    mov rax, [rsp+32]
-    cmp qword ptr [rax], 10
-    je .Lntc_dom6
-    mov rdi, 2
-    jmp .Lntc_dom
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov rax, rcx
+	mov qword ptr [rax], 0
+	cmp rdx, 65535
+	ja .Lntc_err6
+	call .Lsa_net_resolve
+	test rax, rax
+	jz .Lntc_err6
+	mov [rsp+32], rax
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	call .Lsa_net_build_sa
+	mov [rsp+40], rax
+	mov rax, [rsp+32]
+	cmp qword ptr [rax], 10
+	je .Lntc_dom6
+	mov rdi, 2
+	jmp .Lntc_dom
 .Lntc_dom6:
-    mov rdi, 10
+	mov rdi, 10
 .Lntc_dom:
-    mov esi, 1
-    xor edx, edx
-    mov eax, 41
-    syscall
-    cmp rax, 0
-    jl .Lntc_map
-    mov [rsp+48], rax
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    mov rdx, [rsp+40]
-    mov eax, 42
-    syscall
-    cmp rax, 0
-    jl .Lntc_mapclose
-    mov rdi, [rsp+48]
-    call .Lsa_net_new_sock
-    test rax, rax
-    jz .Lntc_err6close
-    mov rcx, [rsp+24]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 512
-    ret
+	mov esi, 1
+	xor edx, edx
+	mov eax, 41
+	syscall
+	cmp rax, 0
+	jl .Lntc_map
+	mov [rsp+48], rax
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	mov rdx, [rsp+40]
+	mov eax, 42
+	syscall
+	cmp rax, 0
+	jl .Lntc_mapclose
+	mov rdi, [rsp+48]
+	call .Lsa_net_new_sock
+	test rax, rax
+	jz .Lntc_err6close
+	mov rcx, [rsp+24]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 512
+	ret
 .Lntc_map:
-    call .Lsa_net_map_err
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	add rsp, 512
+	ret
 .Lntc_mapclose:
-    call .Lsa_net_map_err
-    mov [rsp+56], rax
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    mov rax, [rsp+56]
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	mov [rsp+56], rax
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	mov rax, [rsp+56]
+	add rsp, 512
+	ret
 .Lntc_err6close:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    mov eax, 6
-    add rsp, 512
-    ret
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	mov eax, 6
+	add rsp, 512
+	ret
 .Lntc_err6:
-    mov eax, 6
-    add rsp, 512
-    ret"#;
-    pub const T3_0272: &str = r#"    sub rsp, 48
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov rax, r8
-    mov qword ptr [rax], 0
-    cmp rdx, 65535"#;
-    pub const T3_0273: &str = r#"    mov rdi, rax
-    mov rsi, [rsp+24]
-    call .Lsa_net_connect_timeout
-    test rax, rax"#;
-    pub const T3_0274: &str = r#"    mov rcx, [rsp+32]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 48
-    ret"#;
+	mov eax, 6
+	add rsp, 512
+	ret"#;
+    pub const T3_0272: &str = r#"	sub rsp, 48
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov rax, r8
+	mov qword ptr [rax], 0
+	cmp rdx, 65535"#;
+    pub const T3_0273: &str = r#"	mov rdi, rax
+	mov rsi, [rsp+24]
+	call .Lsa_net_connect_timeout
+	test rax, rax"#;
+    pub const T3_0274: &str = r#"	mov rcx, [rsp+32]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 48
+	ret"#;
     pub const T3_0275: &str = r#"sa_std_net_tcp_connect_timeout_addr:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rax, rdx
-    mov qword ptr [rax], 0
-    test rdi, rdi
-    jz .Lntcta_bad
-    mov rsi, [rsp+8]
-    call .Lsa_net_connect_timeout
-    test rax, rax
-    jz .Lntcta_err
-    mov rcx, [rsp+16]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rax, rdx
+	mov qword ptr [rax], 0
+	test rdi, rdi
+	jz .Lntcta_bad
+	mov rsi, [rsp+8]
+	call .Lsa_net_connect_timeout
+	test rax, rax
+	jz .Lntcta_err
+	mov rcx, [rsp+16]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lntcta_err:
-    mov rax, rdx
-    add rsp, 40
-    ret
+	mov rax, rdx
+	add rsp, 40
+	ret
 .Lntcta_bad:
-    mov eax, 2
-    add rsp, 40
-    ret"#;
+	mov eax, 2
+	add rsp, 40
+	ret"#;
     pub const T3_0276: &str = r#"sa_net_tcp_connect:
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    cmp rdx, 65535
-    ja .Lnbad_err6
-    call .Lsa_net_resolve
-    test rax, rax
-    jz .Lnbad_err6
-    mov [rsp+24], rax
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    call .Lsa_net_build_sa
-    mov [rsp+32], rax
-    mov rax, [rsp+24]
-    cmp qword ptr [rax], 10
-    je .Lnbad_dom6
-    mov rdi, 2
-    jmp .Lnbad_dom
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	cmp rdx, 65535
+	ja .Lnbad_err6
+	call .Lsa_net_resolve
+	test rax, rax
+	jz .Lnbad_err6
+	mov [rsp+24], rax
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	call .Lsa_net_build_sa
+	mov [rsp+32], rax
+	mov rax, [rsp+24]
+	cmp qword ptr [rax], 10
+	je .Lnbad_dom6
+	mov rdi, 2
+	jmp .Lnbad_dom
 .Lnbad_dom6:
-    mov rdi, 10
+	mov rdi, 10
 .Lnbad_dom:
-    mov esi, 1
-    xor edx, edx
-    mov eax, 41
-    syscall
-    cmp rax, 0
-    jl .Lnbad_map
-    mov [rsp+40], rax
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    mov rdx, [rsp+32]
-    mov eax, 42
-    syscall
-    cmp rax, 0
-    jl .Lnbad_mapclose
-    mov rdi, [rsp+40]
-    call .Lsa_net_new_sock
-    test rax, rax
-    jz .Lnbad_err6close
-    mov rdx, rax
-    xor eax, eax
-    add rsp, 512
-    ret
+	mov esi, 1
+	xor edx, edx
+	mov eax, 41
+	syscall
+	cmp rax, 0
+	jl .Lnbad_map
+	mov [rsp+40], rax
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	mov rdx, [rsp+32]
+	mov eax, 42
+	syscall
+	cmp rax, 0
+	jl .Lnbad_mapclose
+	mov rdi, [rsp+40]
+	call .Lsa_net_new_sock
+	test rax, rax
+	jz .Lnbad_err6close
+	mov rdx, rax
+	xor eax, eax
+	add rsp, 512
+	ret
 .Lnbad_map:
-    call .Lsa_net_map_err
-    xor edx, edx
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	xor edx, edx
+	add rsp, 512
+	ret
 .Lnbad_mapclose:
-    call .Lsa_net_map_err
-    mov [rsp+48], rax
-    mov rdi, [rsp+40]
-    mov eax, 3
-    syscall
-    mov rax, [rsp+48]
-    xor edx, edx
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	mov [rsp+48], rax
+	mov rdi, [rsp+40]
+	mov eax, 3
+	syscall
+	mov rax, [rsp+48]
+	xor edx, edx
+	add rsp, 512
+	ret
 .Lnbad_err6close:
-    mov rdi, [rsp+40]
-    mov eax, 3
-    syscall
-    mov eax, 6
-    xor edx, edx
-    add rsp, 512
-    ret
+	mov rdi, [rsp+40]
+	mov eax, 3
+	syscall
+	mov eax, 6
+	xor edx, edx
+	add rsp, 512
+	ret
 .Lnbad_err6:
-    mov eax, 6
-    xor edx, edx
-    add rsp, 512
-    ret"#;
+	mov eax, 6
+	xor edx, edx
+	add rsp, 512
+	ret"#;
     pub const T3_0277: &str = r#"sa_std_net_tcp_stream_read:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 45
-    syscall
-    cmp rax, 0
-    jl .Lntsr_map
-    mov rcx, [rsp+24]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 45
+	syscall
+	cmp rax, 0
+	jl .Lntsr_map
+	mov rcx, [rsp+24]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lntsr_map:
-    call .Lsa_net_map_err
-    add rsp, 40
-    ret"#;
+	call .Lsa_net_map_err
+	add rsp, 40
+	ret"#;
     pub const T3_0278: &str = r#"sa_std_net_tcp_stream_peek:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    mov ecx, 2
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 45
-    syscall
-    cmp rax, 0
-    jl .Lntsp_map
-    mov rcx, [rsp+24]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	mov ecx, 2
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 45
+	syscall
+	cmp rax, 0
+	jl .Lntsp_map
+	mov rcx, [rsp+24]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lntsp_map:
-    call .Lsa_net_map_err
-    add rsp, 40
-    ret"#;
+	call .Lsa_net_map_err
+	add rsp, 40
+	ret"#;
     pub const T3_0279: &str = r#"sa_std_net_tcp_stream_write:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 44
-    syscall
-    cmp rax, 0
-    jl .Lntsw_map
-    mov rcx, [rsp+24]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 44
+	syscall
+	cmp rax, 0
+	jl .Lntsw_map
+	mov rcx, [rsp+24]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lntsw_map:
-    call .Lsa_net_map_err
-    add rsp, 40
-    ret"#;
+	call .Lsa_net_map_err
+	add rsp, 40
+	ret"#;
     pub const T3_0280: &str = r#"sa_net_tcp_stream_read:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 45
-    syscall
-    cmp rax, 0
-    jl .Lnbtsr_map
-    mov rdx, rax
-    xor eax, eax
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 45
+	syscall
+	cmp rax, 0
+	jl .Lnbtsr_map
+	mov rdx, rax
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lnbtsr_map:
-    call .Lsa_net_map_err
-    xor edx, edx
-    add rsp, 40
-    ret"#;
+	call .Lsa_net_map_err
+	xor edx, edx
+	add rsp, 40
+	ret"#;
     pub const T3_0281: &str = r#"sa_net_tcp_stream_peek:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    mov ecx, 2
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 45
-    syscall
-    cmp rax, 0
-    jl .Lnbtsp_map
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	mov ecx, 2
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 45
+	syscall
+	cmp rax, 0
+	jl .Lnbtsp_map
+	add rsp, 40
+	ret
 .Lnbtsp_map:
-    call .Lsa_net_map_err
-    neg eax
-    movsxd rax, eax
-    add rsp, 40
-    ret"#;
+	call .Lsa_net_map_err
+	neg eax
+	movsxd rax, eax
+	add rsp, 40
+	ret"#;
     pub const T3_0282: &str = r#"sa_net_tcp_stream_write:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 44
-    syscall
-    cmp rax, 0
-    jl .Lnbtsw_map
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 44
+	syscall
+	cmp rax, 0
+	jl .Lnbtsw_map
+	add rsp, 40
+	ret
 .Lnbtsw_map:
-    call .Lsa_net_map_err
-    neg eax
-    movsxd rax, eax
-    add rsp, 40
-    ret"#;
+	call .Lsa_net_map_err
+	neg eax
+	movsxd rax, eax
+	add rsp, 40
+	ret"#;
     pub const T3_0283: &str = r#"sa_net_tcp_stream_write_all:
-    sub rsp, 40
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov qword ptr [rsp+24], 0
-    call .Lsa_net_fd
-    mov [rsp], rax
+	sub rsp, 40
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov qword ptr [rsp+24], 0
+	call .Lsa_net_fd
+	mov [rsp], rax
 .Lnbwa_loop:
-    mov rax, [rsp+24]
-    cmp rax, [rsp+16]
-    jae .Lnbwa_ok
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    add rsi, [rsp+24]
-    mov rdx, [rsp+16]
-    sub rdx, [rsp+24]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 44
-    syscall
-    cmp rax, 0
-    jle .Lnbwa_err
-    add [rsp+24], rax
-    jmp .Lnbwa_loop
+	mov rax, [rsp+24]
+	cmp rax, [rsp+16]
+	jae .Lnbwa_ok
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	add rsi, [rsp+24]
+	mov rdx, [rsp+16]
+	sub rdx, [rsp+24]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 44
+	syscall
+	cmp rax, 0
+	jle .Lnbwa_err
+	add [rsp+24], rax
+	jmp .Lnbwa_loop
 .Lnbwa_ok:
-    xor eax, eax
-    xor edx, edx
-    add rsp, 40
-    ret
+	xor eax, eax
+	xor edx, edx
+	add rsp, 40
+	ret
 .Lnbwa_err:
-    cmp rax, 0
-    je .Lnbwa_eof
-    call .Lsa_net_map_err
-    xor edx, edx
-    add rsp, 40
-    ret
+	cmp rax, 0
+	je .Lnbwa_eof
+	call .Lsa_net_map_err
+	xor edx, edx
+	add rsp, 40
+	ret
 .Lnbwa_eof:
-    mov eax, 6
-    xor edx, edx
-    add rsp, 40
-    ret"#;
+	mov eax, 6
+	xor edx, edx
+	add rsp, 40
+	ret"#;
     pub const T3_0284: &str = r#"sa_net_tcp_stream_read_exact:
-    sub rsp, 40
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov qword ptr [rsp+24], 0
-    call .Lsa_net_fd
-    mov [rsp], rax
+	sub rsp, 40
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov qword ptr [rsp+24], 0
+	call .Lsa_net_fd
+	mov [rsp], rax
 .Lnbre_loop:
-    mov rax, [rsp+24]
-    cmp rax, [rsp+16]
-    jae .Lnbre_ok
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    add rsi, [rsp+24]
-    mov rdx, [rsp+16]
-    sub rdx, [rsp+24]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 45
-    syscall
-    cmp rax, 0
-    jle .Lnbre_err
-    add [rsp+24], rax
-    jmp .Lnbre_loop
+	mov rax, [rsp+24]
+	cmp rax, [rsp+16]
+	jae .Lnbre_ok
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	add rsi, [rsp+24]
+	mov rdx, [rsp+16]
+	sub rdx, [rsp+24]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 45
+	syscall
+	cmp rax, 0
+	jle .Lnbre_err
+	add [rsp+24], rax
+	jmp .Lnbre_loop
 .Lnbre_ok:
-    xor eax, eax
-    xor edx, edx
-    add rsp, 40
-    ret
+	xor eax, eax
+	xor edx, edx
+	add rsp, 40
+	ret
 .Lnbre_err:
-    cmp rax, 0
-    je .Lnbre_eof
-    call .Lsa_net_map_err
-    xor edx, edx
-    add rsp, 40
-    ret
+	cmp rax, 0
+	je .Lnbre_eof
+	call .Lsa_net_map_err
+	xor edx, edx
+	add rsp, 40
+	ret
 .Lnbre_eof:
-    mov eax, 6
-    xor edx, edx
-    add rsp, 40
-    ret"#;
+	mov eax, 6
+	xor edx, edx
+	add rsp, 40
+	ret"#;
     pub const T3_0285: &str = r#"sa_net_tcp_stream_shutdown:
-    sub rsp, 24
-    mov [rsp+8], rsi
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov rsi, [rsp+8]
-    cmp rsi, 2
-    jbe .Lnsh_ok
-    mov esi, 2
+	sub rsp, 24
+	mov [rsp+8], rsi
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov rsi, [rsp+8]
+	cmp rsi, 2
+	jbe .Lnsh_ok
+	mov esi, 2
 .Lnsh_ok:
-    mov eax, 48
-    syscall
-    cmp rax, 0
-    jl .Lnsh_map
-    xor eax, eax
-    add rsp, 24
-    ret
+	mov eax, 48
+	syscall
+	cmp rax, 0
+	jl .Lnsh_map
+	xor eax, eax
+	add rsp, 24
+	ret
 .Lnsh_map:
-    call .Lsa_net_map_err
-    add rsp, 24
-    ret"#;
-    pub const T3_0286: &str = r#"    sub rsp, 24
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov eax, 3
-    syscall
-    cmp rax, 0"#;
-    pub const T3_0287: &str = r#"    xor eax, eax
-    xor edx, edx
-    add rsp, 24
-    ret"#;
+	call .Lsa_net_map_err
+	add rsp, 24
+	ret"#;
+    pub const T3_0286: &str = r#"	sub rsp, 24
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov eax, 3
+	syscall
+	cmp rax, 0"#;
+    pub const T3_0287: &str = r#"	xor eax, eax
+	xor edx, edx
+	add rsp, 24
+	ret"#;
     pub const T3_0288: &str = r#"sa_net_tcp_listener_bind:
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov qword ptr [rsp+40], -1
-    cmp rdx, 65535
-    ja .Lnblb_err6
-    cmp qword ptr [rsp+8], 0
-    je .Lnblb_any
-    cmp qword ptr [rsp+8], 9
-    jne .Lnblb_resolve
-    mov rcx, [rsp]
-    cmp dword ptr [rcx], 774909488
-    jne .Lnblb_resolve
-    cmp byte ptr [rcx+4], 48
-    jne .Lnblb_resolve
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov qword ptr [rsp+40], -1
+	cmp rdx, 65535
+	ja .Lnblb_err6
+	cmp qword ptr [rsp+8], 0
+	je .Lnblb_any
+	cmp qword ptr [rsp+8], 9
+	jne .Lnblb_resolve
+	mov rcx, [rsp]
+	cmp dword ptr [rcx], 774909488
+	jne .Lnblb_resolve
+	cmp byte ptr [rcx+4], 48
+	jne .Lnblb_resolve
 .Lnblb_any:
-    mov dword ptr [rsp+120], 0
-    mov rdi, 2
-    mov rsi, [rsp+16]
-    lea rdx, [rsp+120]
-    xor ecx, ecx
-    mov r8, [rsp]
-    mov r9, [rsp+8]
-    call .Lsa_net_new_addr
-    jmp .Lnblb_have
+	mov dword ptr [rsp+120], 0
+	mov rdi, 2
+	mov rsi, [rsp+16]
+	lea rdx, [rsp+120]
+	xor ecx, ecx
+	mov r8, [rsp]
+	mov r9, [rsp+8]
+	call .Lsa_net_new_addr
+	jmp .Lnblb_have
 .Lnblb_resolve:
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    call .Lsa_net_resolve
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	call .Lsa_net_resolve
 .Lnblb_have:
-    test rax, rax
-    jz .Lnblb_err6
-    mov [rsp+48], rax
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    call .Lsa_net_build_sa
-    mov [rsp+56], rax
-    mov rax, [rsp+48]
-    cmp qword ptr [rax], 10
-    je .Lnblb_dom6
-    mov rdi, 2
-    jmp .Lnblb_dom
+	test rax, rax
+	jz .Lnblb_err6
+	mov [rsp+48], rax
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	call .Lsa_net_build_sa
+	mov [rsp+56], rax
+	mov rax, [rsp+48]
+	cmp qword ptr [rax], 10
+	je .Lnblb_dom6
+	mov rdi, 2
+	jmp .Lnblb_dom
 .Lnblb_dom6:
-    mov rdi, 10
+	mov rdi, 10
 .Lnblb_dom:
-    mov esi, 1
-    xor edx, edx
-    mov eax, 41
-    syscall
-    cmp rax, 0
-    jl .Lnblb_map
-    mov [rsp+40], rax
-    mov dword ptr [rsp+120], 1
-    mov rdi, rax
-    mov esi, 1
-    mov edx, 2
-    lea rcx, [rsp+120]
-    mov r8d, 4
-    mov r10, rcx
-    mov eax, 54
-    syscall
-    mov rdi, [rsp+40]
-    lea rsi, [rsp+128]
-    mov rdx, [rsp+56]
-    mov eax, 49
-    syscall
-    cmp rax, 0
-    jl .Lnblb_mapclose
-    mov rdi, [rsp+40]
-    mov esi, 128
-    mov eax, 50
-    syscall
-    cmp rax, 0
-    jl .Lnblb_mapclose
-    mov rdi, [rsp+40]
-    call .Lsa_net_new_sock
-    test rax, rax
-    jz .Lnblb_err6close
-    mov rdx, rax
-    xor eax, eax
-    add rsp, 512
-    ret
+	mov esi, 1
+	xor edx, edx
+	mov eax, 41
+	syscall
+	cmp rax, 0
+	jl .Lnblb_map
+	mov [rsp+40], rax
+	mov dword ptr [rsp+120], 1
+	mov rdi, rax
+	mov esi, 1
+	mov edx, 2
+	lea rcx, [rsp+120]
+	mov r8d, 4
+	mov r10, rcx
+	mov eax, 54
+	syscall
+	mov rdi, [rsp+40]
+	lea rsi, [rsp+128]
+	mov rdx, [rsp+56]
+	mov eax, 49
+	syscall
+	cmp rax, 0
+	jl .Lnblb_mapclose
+	mov rdi, [rsp+40]
+	mov esi, 128
+	mov eax, 50
+	syscall
+	cmp rax, 0
+	jl .Lnblb_mapclose
+	mov rdi, [rsp+40]
+	call .Lsa_net_new_sock
+	test rax, rax
+	jz .Lnblb_err6close
+	mov rdx, rax
+	xor eax, eax
+	add rsp, 512
+	ret
 .Lnblb_map:
-    call .Lsa_net_map_err
-    xor edx, edx
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	xor edx, edx
+	add rsp, 512
+	ret
 .Lnblb_mapclose:
-    call .Lsa_net_map_err
-    mov [rsp+64], rax
-    mov rdi, [rsp+40]
-    mov eax, 3
-    syscall
-    mov rax, [rsp+64]
-    xor edx, edx
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	mov [rsp+64], rax
+	mov rdi, [rsp+40]
+	mov eax, 3
+	syscall
+	mov rax, [rsp+64]
+	xor edx, edx
+	add rsp, 512
+	ret
 .Lnblb_err6close:
-    mov rdi, [rsp+40]
-    mov eax, 3
-    syscall
-    mov eax, 6
-    xor edx, edx
-    add rsp, 512
-    ret
+	mov rdi, [rsp+40]
+	mov eax, 3
+	syscall
+	mov eax, 6
+	xor edx, edx
+	add rsp, 512
+	ret
 .Lnblb_err6:
-    mov eax, 6
-    xor edx, edx
-    add rsp, 512
-    ret"#;
+	mov eax, 6
+	xor edx, edx
+	add rsp, 512
+	ret"#;
     pub const T3_0289: &str = r#"sa_net_tcp_listener_accept:
-    sub rsp, 40
-    mov [rsp], rdi
-    call .Lsa_net_fd
-    mov rdi, rax
-    xor esi, esi
-    xor edx, edx
-    xor ecx, ecx
-    mov r10, rcx
-    mov eax, 288
-    syscall
-    cmp rax, 0
-    jl .Lnbla_map
-    mov [rsp+16], rax
-    mov rdi, rax
-    call .Lsa_net_new_sock
-    test rax, rax
-    jz .Lnbla_err6
-    mov rdx, rax
-    xor eax, eax
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	call .Lsa_net_fd
+	mov rdi, rax
+	xor esi, esi
+	xor edx, edx
+	xor ecx, ecx
+	mov r10, rcx
+	mov eax, 288
+	syscall
+	cmp rax, 0
+	jl .Lnbla_map
+	mov [rsp+16], rax
+	mov rdi, rax
+	call .Lsa_net_new_sock
+	test rax, rax
+	jz .Lnbla_err6
+	mov rdx, rax
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lnbla_map:
-    call .Lsa_net_map_err
-    xor edx, edx
-    add rsp, 40
-    ret
+	call .Lsa_net_map_err
+	xor edx, edx
+	add rsp, 40
+	ret
 .Lnbla_err6:
-    mov rdi, [rsp+16]
-    mov eax, 3
-    syscall
-    mov eax, 6
-    xor edx, edx
-    add rsp, 40
-    ret"#;
+	mov rdi, [rsp+16]
+	mov eax, 3
+	syscall
+	mov eax, 6
+	xor edx, edx
+	add rsp, 40
+	ret"#;
     pub const T3_0290: &str = r#"sa_net_tcp_listener_local_addr:
-    sub rsp, 512
-    mov [rsp], rdi
-    call .Lsa_net_fd
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    lea rdx, [rsp+120]
-    mov qword ptr [rsp+120], 128
-    mov eax, 51
-    syscall
-    cmp rax, 0
-    jl .Lnblla_map
-    lea rdi, [rsp+128]
-    mov rsi, [rsp+120]
-    call .Lsa_net_sa_to_addr
-    test rax, rax
-    jz .Lnblla_err6
-    mov rdx, rax
-    xor eax, eax
-    add rsp, 512
-    ret
+	sub rsp, 512
+	mov [rsp], rdi
+	call .Lsa_net_fd
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	lea rdx, [rsp+120]
+	mov qword ptr [rsp+120], 128
+	mov eax, 51
+	syscall
+	cmp rax, 0
+	jl .Lnblla_map
+	lea rdi, [rsp+128]
+	mov rsi, [rsp+120]
+	call .Lsa_net_sa_to_addr
+	test rax, rax
+	jz .Lnblla_err6
+	mov rdx, rax
+	xor eax, eax
+	add rsp, 512
+	ret
 .Lnblla_map:
-    call .Lsa_net_map_err
-    xor edx, edx
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	xor edx, edx
+	add rsp, 512
+	ret
 .Lnblla_err6:
-    mov eax, 6
-    xor edx, edx
-    add rsp, 512
-    ret"#;
+	mov eax, 6
+	xor edx, edx
+	add rsp, 512
+	ret"#;
     pub const T3_0291: &str = r#"sa_std_net_tcp_stream_read_vectored:
-    sub rsp, 56
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov qword ptr [rsp+32], 0
-    mov qword ptr [rsp+40], 0
-    cmp qword ptr [rsp+16], 0
-    jne .Lvec0_sa_std_net_tcp_stream_read_vectored
-    mov rcx, [rsp+24]
-    mov qword ptr [rcx], 0
-    mov eax, 1
-    add rsp, 56
-    ret
+	sub rsp, 56
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov qword ptr [rsp+32], 0
+	mov qword ptr [rsp+40], 0
+	cmp qword ptr [rsp+16], 0
+	jne .Lvec0_sa_std_net_tcp_stream_read_vectored
+	mov rcx, [rsp+24]
+	mov qword ptr [rcx], 0
+	mov eax, 1
+	add rsp, 56
+	ret
 .Lvec0_sa_std_net_tcp_stream_read_vectored:
-    call .Lsa_net_fd
-    mov [rsp+48], rax
+	call .Lsa_net_fd
+	mov [rsp+48], rax
 .Lntrv_loop:
-    mov rax, [rsp+40]
-    cmp rax, [rsp+16]
-    jae .Lntrv_done
-    mov rcx, rax
-    shl rcx, 4
-    add rcx, [rsp+8]
-    mov rdi, [rsp+48]
-    mov rsi, [rcx]
-    mov rdx, [rcx+8]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 45
-    syscall
-    cmp rax, 0
-    jl .Lntrv_map
-    add [rsp+32], rax
-    mov rcx, [rsp+40]
-    shl rcx, 4
-    add rcx, [rsp+8]
-    cmp rax, [rcx+8]
-    jb .Lntrv_done
-    inc qword ptr [rsp+40]
-    jmp .Lntrv_loop
+	mov rax, [rsp+40]
+	cmp rax, [rsp+16]
+	jae .Lntrv_done
+	mov rcx, rax
+	shl rcx, 4
+	add rcx, [rsp+8]
+	mov rdi, [rsp+48]
+	mov rsi, [rcx]
+	mov rdx, [rcx+8]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 45
+	syscall
+	cmp rax, 0
+	jl .Lntrv_map
+	add [rsp+32], rax
+	mov rcx, [rsp+40]
+	shl rcx, 4
+	add rcx, [rsp+8]
+	cmp rax, [rcx+8]
+	jb .Lntrv_done
+	inc qword ptr [rsp+40]
+	jmp .Lntrv_loop
 .Lntrv_done:
-    mov rcx, [rsp+24]
-    mov rax, [rsp+32]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 56
-    ret
+	mov rcx, [rsp+24]
+	mov rax, [rsp+32]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 56
+	ret
 .Lntrv_map:
-    call .Lsa_net_map_err
-    add rsp, 56
-    ret"#;
+	call .Lsa_net_map_err
+	add rsp, 56
+	ret"#;
     pub const T3_0292: &str = r#"sa_std_net_tcp_stream_write_vectored:
-    sub rsp, 72
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov qword ptr [rsp+32], 0
-    mov qword ptr [rsp+40], 0
-    cmp qword ptr [rsp+16], 0
-    jne .Lvec0_sa_std_net_tcp_stream_write_vectored
-    mov rcx, [rsp+24]
-    mov qword ptr [rcx], 0
-    mov eax, 1
-    add rsp, 72
-    ret
+	sub rsp, 72
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov qword ptr [rsp+32], 0
+	mov qword ptr [rsp+40], 0
+	cmp qword ptr [rsp+16], 0
+	jne .Lvec0_sa_std_net_tcp_stream_write_vectored
+	mov rcx, [rsp+24]
+	mov qword ptr [rcx], 0
+	mov eax, 1
+	add rsp, 72
+	ret
 .Lvec0_sa_std_net_tcp_stream_write_vectored:
-    call .Lsa_net_fd
-    mov [rsp+48], rax
+	call .Lsa_net_fd
+	mov [rsp+48], rax
 .Lntwv_loop:
-    mov rax, [rsp+40]
-    cmp rax, [rsp+16]
-    jae .Lntwv_done
-    mov rcx, rax
-    shl rcx, 4
-    add rcx, [rsp+8]
-    mov [rsp+56], rcx
-    mov qword ptr [rsp+64], 0
+	mov rax, [rsp+40]
+	cmp rax, [rsp+16]
+	jae .Lntwv_done
+	mov rcx, rax
+	shl rcx, 4
+	add rcx, [rsp+8]
+	mov [rsp+56], rcx
+	mov qword ptr [rsp+64], 0
 .Lntwv_inner:
-    mov rax, [rsp+64]
-    mov rcx, [rsp+56]
-    cmp rax, [rcx+8]
-    jae .Lntwv_next
-    mov rdi, [rsp+48]
-    mov rcx, [rsp+56]
-    mov rsi, [rcx]
-    add rsi, [rsp+64]
-    mov rdx, [rcx+8]
-    sub rdx, [rsp+64]
-    xor ecx, ecx
-    xor r8d, r8d
-    xor r9d, r9d
-    mov r10, rcx
-    mov eax, 44
-    syscall
-    cmp rax, 0
-    jle .Lntwv_err
-    add [rsp+64], rax
-    add [rsp+32], rax
-    jmp .Lntwv_inner
+	mov rax, [rsp+64]
+	mov rcx, [rsp+56]
+	cmp rax, [rcx+8]
+	jae .Lntwv_next
+	mov rdi, [rsp+48]
+	mov rcx, [rsp+56]
+	mov rsi, [rcx]
+	add rsi, [rsp+64]
+	mov rdx, [rcx+8]
+	sub rdx, [rsp+64]
+	xor ecx, ecx
+	xor r8d, r8d
+	xor r9d, r9d
+	mov r10, rcx
+	mov eax, 44
+	syscall
+	cmp rax, 0
+	jle .Lntwv_err
+	add [rsp+64], rax
+	add [rsp+32], rax
+	jmp .Lntwv_inner
 .Lntwv_next:
-    inc qword ptr [rsp+40]
-    jmp .Lntwv_loop
+	inc qword ptr [rsp+40]
+	jmp .Lntwv_loop
 .Lntwv_done:
-    mov rcx, [rsp+24]
-    mov rax, [rsp+32]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 72
-    ret
+	mov rcx, [rsp+24]
+	mov rax, [rsp+32]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 72
+	ret
 .Lntwv_err:
-    cmp rax, 0
-    je .Lntwv_eof
-    call .Lsa_net_map_err
-    add rsp, 72
-    ret
+	cmp rax, 0
+	je .Lntwv_eof
+	call .Lsa_net_map_err
+	add rsp, 72
+	ret
 .Lntwv_eof:
-    mov eax, 6
-    add rsp, 72
-    ret"#;
+	mov eax, 6
+	add rsp, 72
+	ret"#;
     pub const T3_0293: &str = sa_base::__INTERN_14;
-    pub const T3_0294: &str = r#"    lea rdi, [rsp+128]
-    mov rsi, [rsp+120]
-    call .Lsa_net_sa_to_addr
-    test rax, rax"#;
+    pub const T3_0294: &str = r#"	lea rdi, [rsp+128]
+	mov rsi, [rsp+120]
+	call .Lsa_net_sa_to_addr
+	test rax, rax"#;
     pub const T3_0295: &str = sa_base::__INTERN_333;
     pub const T3_0296: &str = r#"sa_net_tcp_stream_peer_addr:
-    sub rsp, 512
-    mov [rsp], rdi
-    call .Lsa_net_fd
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    lea rdx, [rsp+120]
-    mov qword ptr [rsp+120], 128
-    mov eax, 52
-    syscall
-    cmp rax, 0
-    jl .Lnbpeer_map
-    lea rdi, [rsp+128]
-    mov rsi, [rsp+120]
-    call .Lsa_net_sa_to_addr
-    test rax, rax
-    jz .Lnbpeer_err6
-    add rsp, 512
-    ret
+	sub rsp, 512
+	mov [rsp], rdi
+	call .Lsa_net_fd
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	lea rdx, [rsp+120]
+	mov qword ptr [rsp+120], 128
+	mov eax, 52
+	syscall
+	cmp rax, 0
+	jl .Lnbpeer_map
+	lea rdi, [rsp+128]
+	mov rsi, [rsp+120]
+	call .Lsa_net_sa_to_addr
+	test rax, rax
+	jz .Lnbpeer_err6
+	add rsp, 512
+	ret
 .Lnbpeer_map:
-    call .Lsa_net_map_err
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	add rsp, 512
+	ret
 .Lnbpeer_err6:
-    mov eax, 6
-    add rsp, 512
-    ret"#;
+	mov eax, 6
+	add rsp, 512
+	ret"#;
     pub const T3_0297: &str = sa_base::__INTERN_38;
     pub const T3_0298: &str = sa_base::__INTERN_66;
-    pub const T3_0299: &str = sa_base::__INTERN_673;
+    pub const T3_0299: &str = sa_base::__INTERN_676;
     pub const T3_0300: &str = sa_base::__INTERN_72;
-    pub const T3_0301: &str = r#"    sub rsp, 40
-    mov [rsp], rdi
-    mov eax, esi
-    mov [rsp+16], rax
-    cmp rdi, 1100000"#;
-    pub const T3_0302: &str = r#"    sub rsp, 24
-    mov [rsp+8], rsi
-    mov [rsp], rdi
-    test rdi, rdi"#;
-    pub const T3_0303: &str = r#"    mov rcx, [rsp+8]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 24
-    ret"#;
-    pub const T3_0304: &str = r#"    mov rcx, [rsp+8]
-    mov qword ptr [rcx], 0
-    xor eax, eax
-    add rsp, 24"#;
+    pub const T3_0301: &str = r#"	sub rsp, 40
+	mov [rsp], rdi
+	mov eax, esi
+	mov [rsp+16], rax
+	cmp rdi, 1100000"#;
+    pub const T3_0302: &str = r#"	sub rsp, 24
+	mov [rsp+8], rsi
+	mov [rsp], rdi
+	test rdi, rdi"#;
+    pub const T3_0303: &str = r#"	mov rcx, [rsp+8]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 24
+	ret"#;
+    pub const T3_0304: &str = r#"	mov rcx, [rsp+8]
+	mov qword ptr [rcx], 0
+	xor eax, eax
+	add rsp, 24"#;
     pub const T3_0305: &str = r#"sa_std_net_udp_set_multicast_if_v4:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    test rdi, rdi
-    jz .Lmif4_done
-    test rsi, rsi
-    jz .Lmif4_done
-    mov eax, [rsi]
-    mov [rdi+40], eax
-    mov [rsp+16], rax
-    mov rdi, [rsp]
-    call .Lsa_net_fd
-    mov rdi, rax
-    xor esi, esi
-    mov edx, 32
-    mov rcx, [rsp+16]
-    call .Lsa_net_sockopt_int
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	test rdi, rdi
+	jz .Lmif4_done
+	test rsi, rsi
+	jz .Lmif4_done
+	mov eax, [rsi]
+	mov [rdi+40], eax
+	mov [rsp+16], rax
+	mov rdi, [rsp]
+	call .Lsa_net_fd
+	mov rdi, rax
+	xor esi, esi
+	mov edx, 32
+	mov rcx, [rsp+16]
+	call .Lsa_net_sockopt_int
 .Lmif4_done:
-    xor eax, eax
-    add rsp, 40
-    ret"#;
+	xor eax, eax
+	add rsp, 40
+	ret"#;
     pub const T3_0306: &str = r#"sa_std_net_udp_multicast_if_v4:
-    sub rsp, 24
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    test rdi, rdi
-    jz .Lmif4g_zero
-    mov eax, [rdi+40]
-    mov rcx, [rsp+8]
-    mov [rcx], eax
-    xor eax, eax
-    add rsp, 24
-    ret
+	sub rsp, 24
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	test rdi, rdi
+	jz .Lmif4g_zero
+	mov eax, [rdi+40]
+	mov rcx, [rsp+8]
+	mov [rcx], eax
+	xor eax, eax
+	add rsp, 24
+	ret
 .Lmif4g_zero:
-    mov rcx, [rsp+8]
-    mov dword ptr [rcx], 0
-    xor eax, eax
-    add rsp, 24
-    ret"#;
+	mov rcx, [rsp+8]
+	mov dword ptr [rcx], 0
+	xor eax, eax
+	add rsp, 24
+	ret"#;
     pub const T3_0307: &str = r#"sa_std_net_udp_set_multicast_if_v6:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    test rdi, rdi
-    jz .Lmif6_done
-    mov eax, esi
-    mov [rdi+48], eax
-    mov [rsp+16], rax
-    mov rdi, [rsp]
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov esi, 41
-    mov edx, 33
-    mov rcx, [rsp+16]
-    call .Lsa_net_sockopt_int
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	test rdi, rdi
+	jz .Lmif6_done
+	mov eax, esi
+	mov [rdi+48], eax
+	mov [rsp+16], rax
+	mov rdi, [rsp]
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov esi, 41
+	mov edx, 33
+	mov rcx, [rsp+16]
+	call .Lsa_net_sockopt_int
 .Lmif6_done:
-    xor eax, eax
-    add rsp, 40
-    ret"#;
+	xor eax, eax
+	add rsp, 40
+	ret"#;

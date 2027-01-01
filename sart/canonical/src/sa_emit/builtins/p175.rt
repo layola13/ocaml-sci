@@ -14,523 +14,523 @@ use super::*;
 # entirely in local measurement.  Concurrent first probes write
 # the same value, so the race is benign.
 .Laes_features:
-    mov rax, qword ptr [rip+.Laes_feat_cache]
-    test rax, rax
-    jz .Laes_feat_probe
-    dec rax
-    ret
+	mov rax, qword ptr [rip+.Laes_feat_cache]
+	test rax, rax
+	jz .Laes_feat_probe
+	dec rax
+	ret
 .Laes_feat_probe:
-    push rbx
-    push rcx
-    push rdx
-    xor eax, eax
-    cpuid
-    cmp eax, 1
-    jb .Laes_feat_none
-    mov eax, 1
-    xor ecx, ecx
-    cpuid
-    xor eax, eax
-    test ecx, 0x2000000
-    jz .Laes_feat_1
-    or eax, 1
+	push rbx
+	push rcx
+	push rdx
+	xor eax, eax
+	cpuid
+	cmp eax, 1
+	jb .Laes_feat_none
+	mov eax, 1
+	xor ecx, ecx
+	cpuid
+	xor eax, eax
+	test ecx, 0x2000000
+	jz .Laes_feat_1
+	or eax, 1
 .Laes_feat_1:
-    test ecx, 2
-    jz .Laes_feat_2
-    or eax, 2
+	test ecx, 2
+	jz .Laes_feat_2
+	or eax, 2
 .Laes_feat_2:
-    test ecx, 0x200
-    jz .Laes_feat_3
-    or eax, 4
+	test ecx, 0x200
+	jz .Laes_feat_3
+	or eax, 4
 .Laes_feat_3:
-    test ecx, 0x80000
-    jz .Laes_feat_done
-    or eax, 8
-    jmp .Laes_feat_done
+	test ecx, 0x80000
+	jz .Laes_feat_done
+	or eax, 8
+	jmp .Laes_feat_done
 .Laes_feat_none:
-    xor eax, eax
+	xor eax, eax
 .Laes_feat_done:
-    mov edx, eax
-    inc edx
-    mov qword ptr [rip+.Laes_feat_cache], rdx
-    pop rdx
-    pop rcx
-    pop rbx
-    ret
+	mov edx, eax
+	inc edx
+	mov qword ptr [rip+.Laes_feat_cache], rdx
+	pop rdx
+	pop rcx
+	pop rbx
+	ret
 # .Laes_revbytebits: xmm0 in/out, clobbers xmm3-xmm5.  Per-byte
 # bit reversal: in xmm integer order this maps a big-endian GHASH
 # operand to the polynomial representation PCLMULQDQ multiplies
 # (and back), because byte i of the little-endian form is the
 # bit-reversed byte i of the big-endian form.
 .Laes_revbytebits:
-    movdqu xmm3, [rip+.Laes_mask0f]
-    movdqa xmm4, xmm0
-    pand xmm4, xmm3
-    movdqa xmm5, xmm0
-    psrlw xmm5, 4
-    pand xmm5, xmm3
-    movdqu xmm0, [rip+.Laes_rev4]
-    pshufb xmm0, xmm4
-    psllw xmm0, 4
-    movdqu xmm4, [rip+.Laes_rev4]
-    pshufb xmm4, xmm5
-    por xmm0, xmm4
-    ret
+	movdqu xmm3, [rip+.Laes_mask0f]
+	movdqa xmm4, xmm0
+	pand xmm4, xmm3
+	movdqa xmm5, xmm0
+	psrlw xmm5, 4
+	pand xmm5, xmm3
+	movdqu xmm0, [rip+.Laes_rev4]
+	pshufb xmm0, xmm4
+	psllw xmm0, 4
+	movdqu xmm4, [rip+.Laes_rev4]
+	pshufb xmm4, xmm5
+	por xmm0, xmm4
+	ret
 .Laes_expand:
-    sub rsp, 96
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov qword ptr [rsp+16], rdx
-    mov rax, rsi
-    shr rax, 2
-    mov qword ptr [rsp+24], rax
-    add rax, 6
-    mov qword ptr [rsp+32], rax
-    mov rdi, rdx
-    mov rsi, qword ptr [rsp]
-    mov rcx, qword ptr [rsp+8]
-    cld
-    rep movsb
-    mov qword ptr [rsp+48], 1
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rsp+40], rax
+	sub rsp, 96
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov qword ptr [rsp+16], rdx
+	mov rax, rsi
+	shr rax, 2
+	mov qword ptr [rsp+24], rax
+	add rax, 6
+	mov qword ptr [rsp+32], rax
+	mov rdi, rdx
+	mov rsi, qword ptr [rsp]
+	mov rcx, qword ptr [rsp+8]
+	cld
+	rep movsb
+	mov qword ptr [rsp+48], 1
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rsp+40], rax
 .Laes_exp_loop:
-    mov rax, qword ptr [rsp+32]
-    inc rax
-    shl rax, 2
-    cmp qword ptr [rsp+40], rax
-    jae .Laes_exp_done
-    mov rax, qword ptr [rsp+40]
-    dec rax
-    shl rax, 2
-    add rax, qword ptr [rsp+16]
-    mov eax, dword ptr [rax]
-    mov dword ptr [rsp+56], eax
-    mov rax, qword ptr [rsp+40]
-    xor edx, edx
-    div qword ptr [rsp+24]
-    test rdx, rdx
-    jnz .Laes_exp_mid
-    movzx eax, byte ptr [rsp+56]
-    mov qword ptr [rsp+64], rax
-    movzx eax, byte ptr [rsp+57]
-    lea rcx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rcx+rax]
-    mov byte ptr [rsp+56], al
-    movzx eax, byte ptr [rsp+58]
-    lea rcx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rcx+rax]
-    mov byte ptr [rsp+57], al
-    movzx eax, byte ptr [rsp+59]
-    lea rcx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rcx+rax]
-    mov byte ptr [rsp+58], al
-    mov rax, qword ptr [rsp+64]
-    lea rcx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rcx+rax]
-    mov byte ptr [rsp+59], al
-    mov rax, qword ptr [rsp+48]
-    xor byte ptr [rsp+56], al
-    mov rax, qword ptr [rsp+48]
-    shl rax, 1
-    test rax, 256
-    jz .Laes_exp_rcon
-    xor rax, 0x11b
+	mov rax, qword ptr [rsp+32]
+	inc rax
+	shl rax, 2
+	cmp qword ptr [rsp+40], rax
+	jae .Laes_exp_done
+	mov rax, qword ptr [rsp+40]
+	dec rax
+	shl rax, 2
+	add rax, qword ptr [rsp+16]
+	mov eax, dword ptr [rax]
+	mov dword ptr [rsp+56], eax
+	mov rax, qword ptr [rsp+40]
+	xor edx, edx
+	div qword ptr [rsp+24]
+	test rdx, rdx
+	jnz .Laes_exp_mid
+	movzx eax, byte ptr [rsp+56]
+	mov qword ptr [rsp+64], rax
+	movzx eax, byte ptr [rsp+57]
+	lea rcx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rcx+rax]
+	mov byte ptr [rsp+56], al
+	movzx eax, byte ptr [rsp+58]
+	lea rcx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rcx+rax]
+	mov byte ptr [rsp+57], al
+	movzx eax, byte ptr [rsp+59]
+	lea rcx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rcx+rax]
+	mov byte ptr [rsp+58], al
+	mov rax, qword ptr [rsp+64]
+	lea rcx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rcx+rax]
+	mov byte ptr [rsp+59], al
+	mov rax, qword ptr [rsp+48]
+	xor byte ptr [rsp+56], al
+	mov rax, qword ptr [rsp+48]
+	shl rax, 1
+	test rax, 256
+	jz .Laes_exp_rcon
+	xor rax, 0x11b
 .Laes_exp_rcon:
-    and rax, 255
-    mov qword ptr [rsp+48], rax
-    jmp .Laes_exp_xor
+	and rax, 255
+	mov qword ptr [rsp+48], rax
+	jmp .Laes_exp_xor
 .Laes_exp_mid:
-    cmp qword ptr [rsp+24], 6
-    jbe .Laes_exp_xor
-    cmp rdx, 4
-    jne .Laes_exp_xor
-    movzx eax, byte ptr [rsp+56]
-    lea rcx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rcx+rax]
-    mov byte ptr [rsp+56], al
-    movzx eax, byte ptr [rsp+57]
-    lea rcx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rcx+rax]
-    mov byte ptr [rsp+57], al
-    movzx eax, byte ptr [rsp+58]
-    lea rcx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rcx+rax]
-    mov byte ptr [rsp+58], al
-    movzx eax, byte ptr [rsp+59]
-    lea rcx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rcx+rax]
-    mov byte ptr [rsp+59], al
+	cmp qword ptr [rsp+24], 6
+	jbe .Laes_exp_xor
+	cmp rdx, 4
+	jne .Laes_exp_xor
+	movzx eax, byte ptr [rsp+56]
+	lea rcx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rcx+rax]
+	mov byte ptr [rsp+56], al
+	movzx eax, byte ptr [rsp+57]
+	lea rcx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rcx+rax]
+	mov byte ptr [rsp+57], al
+	movzx eax, byte ptr [rsp+58]
+	lea rcx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rcx+rax]
+	mov byte ptr [rsp+58], al
+	movzx eax, byte ptr [rsp+59]
+	lea rcx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rcx+rax]
+	mov byte ptr [rsp+59], al
 .Laes_exp_xor:
-    mov rax, qword ptr [rsp+40]
-    shl rax, 2
-    add rax, 0
-    add rax, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+40]
-    sub rcx, qword ptr [rsp+24]
-    shl rcx, 2
-    add rcx, 0
-    add rcx, qword ptr [rsp+16]
-    movzx edx, byte ptr [rcx]
-    xor dl, byte ptr [rsp+56]
-    mov byte ptr [rax], dl
-    mov rax, qword ptr [rsp+40]
-    shl rax, 2
-    add rax, 1
-    add rax, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+40]
-    sub rcx, qword ptr [rsp+24]
-    shl rcx, 2
-    add rcx, 1
-    add rcx, qword ptr [rsp+16]
-    movzx edx, byte ptr [rcx]
-    xor dl, byte ptr [rsp+57]
-    mov byte ptr [rax], dl
-    mov rax, qword ptr [rsp+40]
-    shl rax, 2
-    add rax, 2
-    add rax, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+40]
-    sub rcx, qword ptr [rsp+24]
-    shl rcx, 2
-    add rcx, 2
-    add rcx, qword ptr [rsp+16]
-    movzx edx, byte ptr [rcx]
-    xor dl, byte ptr [rsp+58]
-    mov byte ptr [rax], dl
-    mov rax, qword ptr [rsp+40]
-    shl rax, 2
-    add rax, 3
-    add rax, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+40]
-    sub rcx, qword ptr [rsp+24]
-    shl rcx, 2
-    add rcx, 3
-    add rcx, qword ptr [rsp+16]
-    movzx edx, byte ptr [rcx]
-    xor dl, byte ptr [rsp+59]
-    mov byte ptr [rax], dl
-    inc qword ptr [rsp+40]
-    jmp .Laes_exp_loop
+	mov rax, qword ptr [rsp+40]
+	shl rax, 2
+	add rax, 0
+	add rax, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+40]
+	sub rcx, qword ptr [rsp+24]
+	shl rcx, 2
+	add rcx, 0
+	add rcx, qword ptr [rsp+16]
+	movzx edx, byte ptr [rcx]
+	xor dl, byte ptr [rsp+56]
+	mov byte ptr [rax], dl
+	mov rax, qword ptr [rsp+40]
+	shl rax, 2
+	add rax, 1
+	add rax, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+40]
+	sub rcx, qword ptr [rsp+24]
+	shl rcx, 2
+	add rcx, 1
+	add rcx, qword ptr [rsp+16]
+	movzx edx, byte ptr [rcx]
+	xor dl, byte ptr [rsp+57]
+	mov byte ptr [rax], dl
+	mov rax, qword ptr [rsp+40]
+	shl rax, 2
+	add rax, 2
+	add rax, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+40]
+	sub rcx, qword ptr [rsp+24]
+	shl rcx, 2
+	add rcx, 2
+	add rcx, qword ptr [rsp+16]
+	movzx edx, byte ptr [rcx]
+	xor dl, byte ptr [rsp+58]
+	mov byte ptr [rax], dl
+	mov rax, qword ptr [rsp+40]
+	shl rax, 2
+	add rax, 3
+	add rax, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+40]
+	sub rcx, qword ptr [rsp+24]
+	shl rcx, 2
+	add rcx, 3
+	add rcx, qword ptr [rsp+16]
+	movzx edx, byte ptr [rcx]
+	xor dl, byte ptr [rsp+59]
+	mov byte ptr [rax], dl
+	inc qword ptr [rsp+40]
+	jmp .Laes_exp_loop
 .Laes_exp_done:
-    mov rax, qword ptr [rsp+32]
-    add rsp, 96
-    ret
+	mov rax, qword ptr [rsp+32]
+	add rsp, 96
+	ret
 .Laes_block:
-    call .Laes_features
-    test eax, 1
-    jz .Laes_block_sw
-    movdqu xmm0, [rsi]
-    movdqu xmm1, [rdx]
-    pxor xmm0, xmm1
-    mov eax, 1
+	call .Laes_features
+	test eax, 1
+	jz .Laes_block_sw
+	movdqu xmm0, [rsi]
+	movdqu xmm1, [rdx]
+	pxor xmm0, xmm1
+	mov eax, 1
 .Laes_blk_hw:
-    cmp rax, rcx
-    jae .Laes_blk_hw_last
-    add rdx, 16
-    movdqu xmm1, [rdx]
-    aesenc xmm0, xmm1
-    inc rax
-    jmp .Laes_blk_hw
+	cmp rax, rcx
+	jae .Laes_blk_hw_last
+	add rdx, 16
+	movdqu xmm1, [rdx]
+	aesenc xmm0, xmm1
+	inc rax
+	jmp .Laes_blk_hw
 .Laes_blk_hw_last:
-    add rdx, 16
-    movdqu xmm1, [rdx]
-    aesenclast xmm0, xmm1
-    movdqu [rdi], xmm0
-    ret
+	add rdx, 16
+	movdqu xmm1, [rdx]
+	aesenclast xmm0, xmm1
+	movdqu [rdi], xmm0
+	ret
 .Laes_block_sw:
-    sub rsp, 96
-    mov qword ptr [rsp+32], rdi
-    mov qword ptr [rsp+40], rdx
-    mov qword ptr [rsp+48], rcx
-    lea rdi, [rsp]
-    mov ecx, 16
-    cld
-    rep movsb
-    mov qword ptr [rsp+56], 0
-    xor ecx, ecx
+	sub rsp, 96
+	mov qword ptr [rsp+32], rdi
+	mov qword ptr [rsp+40], rdx
+	mov qword ptr [rsp+48], rcx
+	lea rdi, [rsp]
+	mov ecx, 16
+	cld
+	rep movsb
+	mov qword ptr [rsp+56], 0
+	xor ecx, ecx
 .Laes_ark_0:
-    cmp rcx, 16
-    jae .Laes_arkd_0
-    mov rax, qword ptr [rsp+56]
-    shl rax, 4
-    add rax, rcx
-    add rax, qword ptr [rsp+40]
-    movzx eax, byte ptr [rax]
-    xor byte ptr [rsp+rcx], al
-    inc rcx
-    jmp .Laes_ark_0
+	cmp rcx, 16
+	jae .Laes_arkd_0
+	mov rax, qword ptr [rsp+56]
+	shl rax, 4
+	add rax, rcx
+	add rax, qword ptr [rsp+40]
+	movzx eax, byte ptr [rax]
+	xor byte ptr [rsp+rcx], al
+	inc rcx
+	jmp .Laes_ark_0
 .Laes_arkd_0:
-    mov qword ptr [rsp+56], 1
+	mov qword ptr [rsp+56], 1
 .Laes_blk_loop:
-    xor ecx, ecx
+	xor ecx, ecx
 .Laes_sub:
-    cmp rcx, 16
-    jae .Laes_subd
-    movzx eax, byte ptr [rsp+rcx]
-    lea rdx, [rip+.Laes_sbox]
-    movzx eax, byte ptr [rdx+rax]
-    mov byte ptr [rsp+rcx], al
-    inc rcx
-    jmp .Laes_sub
+	cmp rcx, 16
+	jae .Laes_subd
+	movzx eax, byte ptr [rsp+rcx]
+	lea rdx, [rip+.Laes_sbox]
+	movzx eax, byte ptr [rdx+rax]
+	mov byte ptr [rsp+rcx], al
+	inc rcx
+	jmp .Laes_sub
 .Laes_subd:
-    lea rsi, [rsp]
-    lea rdi, [rsp+16]
-    mov ecx, 16
-    rep movsb
-    movzx eax, byte ptr [rsp+16]
-    mov byte ptr [rsp+0], al
-    movzx eax, byte ptr [rsp+20]
-    mov byte ptr [rsp+4], al
-    movzx eax, byte ptr [rsp+24]
-    mov byte ptr [rsp+8], al
-    movzx eax, byte ptr [rsp+28]
-    mov byte ptr [rsp+12], al
-    movzx eax, byte ptr [rsp+21]
-    mov byte ptr [rsp+1], al
-    movzx eax, byte ptr [rsp+25]
-    mov byte ptr [rsp+5], al
-    movzx eax, byte ptr [rsp+29]
-    mov byte ptr [rsp+9], al
-    movzx eax, byte ptr [rsp+17]
-    mov byte ptr [rsp+13], al
-    movzx eax, byte ptr [rsp+26]
-    mov byte ptr [rsp+2], al
-    movzx eax, byte ptr [rsp+30]
-    mov byte ptr [rsp+6], al
-    movzx eax, byte ptr [rsp+18]
-    mov byte ptr [rsp+10], al
-    movzx eax, byte ptr [rsp+22]
-    mov byte ptr [rsp+14], al
-    movzx eax, byte ptr [rsp+31]
-    mov byte ptr [rsp+3], al
-    movzx eax, byte ptr [rsp+19]
-    mov byte ptr [rsp+7], al
-    movzx eax, byte ptr [rsp+23]
-    mov byte ptr [rsp+11], al
-    movzx eax, byte ptr [rsp+27]
-    mov byte ptr [rsp+15], al
-    mov rax, qword ptr [rsp+56]
-    cmp rax, qword ptr [rsp+48]
-    jae .Laes_blk_ark
-    lea rsi, [rsp]
-    lea rdi, [rsp+16]
-    mov ecx, 16
-    rep movsb
-    movzx eax, byte ptr [rsp+16]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+17]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+18]
-    xor al, byte ptr [rsp+19]
-    mov byte ptr [rsp+0], al
-    movzx eax, byte ptr [rsp+17]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+18]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+19]
-    xor al, byte ptr [rsp+16]
-    mov byte ptr [rsp+1], al
-    movzx eax, byte ptr [rsp+18]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+19]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+16]
-    xor al, byte ptr [rsp+17]
-    mov byte ptr [rsp+2], al
-    movzx eax, byte ptr [rsp+19]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+16]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+17]
-    xor al, byte ptr [rsp+18]
-    mov byte ptr [rsp+3], al
-    movzx eax, byte ptr [rsp+20]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+21]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+22]
-    xor al, byte ptr [rsp+23]
-    mov byte ptr [rsp+4], al
-    movzx eax, byte ptr [rsp+21]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+22]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+23]
-    xor al, byte ptr [rsp+20]
-    mov byte ptr [rsp+5], al
-    movzx eax, byte ptr [rsp+22]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+23]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+20]
-    xor al, byte ptr [rsp+21]
-    mov byte ptr [rsp+6], al
-    movzx eax, byte ptr [rsp+23]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+20]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+21]
-    xor al, byte ptr [rsp+22]
-    mov byte ptr [rsp+7], al
-    movzx eax, byte ptr [rsp+24]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+25]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+26]
-    xor al, byte ptr [rsp+27]
-    mov byte ptr [rsp+8], al
-    movzx eax, byte ptr [rsp+25]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+26]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+27]
-    xor al, byte ptr [rsp+24]
-    mov byte ptr [rsp+9], al
-    movzx eax, byte ptr [rsp+26]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+27]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+24]
-    xor al, byte ptr [rsp+25]
-    mov byte ptr [rsp+10], al
-    movzx eax, byte ptr [rsp+27]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+24]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+25]
-    xor al, byte ptr [rsp+26]
-    mov byte ptr [rsp+11], al
-    movzx eax, byte ptr [rsp+28]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+29]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+30]
-    xor al, byte ptr [rsp+31]
-    mov byte ptr [rsp+12], al
-    movzx eax, byte ptr [rsp+29]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+30]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+31]
-    xor al, byte ptr [rsp+28]
-    mov byte ptr [rsp+13], al
-    movzx eax, byte ptr [rsp+30]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+31]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+28]
-    xor al, byte ptr [rsp+29]
-    mov byte ptr [rsp+14], al
-    movzx eax, byte ptr [rsp+31]
-    call .Laes_xtime
-    mov byte ptr [rsp+64], al
-    movzx eax, byte ptr [rsp+28]
-    mov byte ptr [rsp+65], al
-    call .Laes_xtime
-    xor al, byte ptr [rsp+65]
-    xor al, byte ptr [rsp+64]
-    xor al, byte ptr [rsp+29]
-    xor al, byte ptr [rsp+30]
-    mov byte ptr [rsp+15], al
+	lea rsi, [rsp]
+	lea rdi, [rsp+16]
+	mov ecx, 16
+	rep movsb
+	movzx eax, byte ptr [rsp+16]
+	mov byte ptr [rsp+0], al
+	movzx eax, byte ptr [rsp+20]
+	mov byte ptr [rsp+4], al
+	movzx eax, byte ptr [rsp+24]
+	mov byte ptr [rsp+8], al
+	movzx eax, byte ptr [rsp+28]
+	mov byte ptr [rsp+12], al
+	movzx eax, byte ptr [rsp+21]
+	mov byte ptr [rsp+1], al
+	movzx eax, byte ptr [rsp+25]
+	mov byte ptr [rsp+5], al
+	movzx eax, byte ptr [rsp+29]
+	mov byte ptr [rsp+9], al
+	movzx eax, byte ptr [rsp+17]
+	mov byte ptr [rsp+13], al
+	movzx eax, byte ptr [rsp+26]
+	mov byte ptr [rsp+2], al
+	movzx eax, byte ptr [rsp+30]
+	mov byte ptr [rsp+6], al
+	movzx eax, byte ptr [rsp+18]
+	mov byte ptr [rsp+10], al
+	movzx eax, byte ptr [rsp+22]
+	mov byte ptr [rsp+14], al
+	movzx eax, byte ptr [rsp+31]
+	mov byte ptr [rsp+3], al
+	movzx eax, byte ptr [rsp+19]
+	mov byte ptr [rsp+7], al
+	movzx eax, byte ptr [rsp+23]
+	mov byte ptr [rsp+11], al
+	movzx eax, byte ptr [rsp+27]
+	mov byte ptr [rsp+15], al
+	mov rax, qword ptr [rsp+56]
+	cmp rax, qword ptr [rsp+48]
+	jae .Laes_blk_ark
+	lea rsi, [rsp]
+	lea rdi, [rsp+16]
+	mov ecx, 16
+	rep movsb
+	movzx eax, byte ptr [rsp+16]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+17]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+18]
+	xor al, byte ptr [rsp+19]
+	mov byte ptr [rsp+0], al
+	movzx eax, byte ptr [rsp+17]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+18]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+19]
+	xor al, byte ptr [rsp+16]
+	mov byte ptr [rsp+1], al
+	movzx eax, byte ptr [rsp+18]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+19]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+16]
+	xor al, byte ptr [rsp+17]
+	mov byte ptr [rsp+2], al
+	movzx eax, byte ptr [rsp+19]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+16]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+17]
+	xor al, byte ptr [rsp+18]
+	mov byte ptr [rsp+3], al
+	movzx eax, byte ptr [rsp+20]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+21]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+22]
+	xor al, byte ptr [rsp+23]
+	mov byte ptr [rsp+4], al
+	movzx eax, byte ptr [rsp+21]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+22]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+23]
+	xor al, byte ptr [rsp+20]
+	mov byte ptr [rsp+5], al
+	movzx eax, byte ptr [rsp+22]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+23]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+20]
+	xor al, byte ptr [rsp+21]
+	mov byte ptr [rsp+6], al
+	movzx eax, byte ptr [rsp+23]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+20]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+21]
+	xor al, byte ptr [rsp+22]
+	mov byte ptr [rsp+7], al
+	movzx eax, byte ptr [rsp+24]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+25]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+26]
+	xor al, byte ptr [rsp+27]
+	mov byte ptr [rsp+8], al
+	movzx eax, byte ptr [rsp+25]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+26]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+27]
+	xor al, byte ptr [rsp+24]
+	mov byte ptr [rsp+9], al
+	movzx eax, byte ptr [rsp+26]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+27]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+24]
+	xor al, byte ptr [rsp+25]
+	mov byte ptr [rsp+10], al
+	movzx eax, byte ptr [rsp+27]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+24]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+25]
+	xor al, byte ptr [rsp+26]
+	mov byte ptr [rsp+11], al
+	movzx eax, byte ptr [rsp+28]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+29]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+30]
+	xor al, byte ptr [rsp+31]
+	mov byte ptr [rsp+12], al
+	movzx eax, byte ptr [rsp+29]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+30]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+31]
+	xor al, byte ptr [rsp+28]
+	mov byte ptr [rsp+13], al
+	movzx eax, byte ptr [rsp+30]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+31]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+28]
+	xor al, byte ptr [rsp+29]
+	mov byte ptr [rsp+14], al
+	movzx eax, byte ptr [rsp+31]
+	call .Laes_xtime
+	mov byte ptr [rsp+64], al
+	movzx eax, byte ptr [rsp+28]
+	mov byte ptr [rsp+65], al
+	call .Laes_xtime
+	xor al, byte ptr [rsp+65]
+	xor al, byte ptr [rsp+64]
+	xor al, byte ptr [rsp+29]
+	xor al, byte ptr [rsp+30]
+	mov byte ptr [rsp+15], al
 .Laes_blk_ark:
-    xor ecx, ecx
+	xor ecx, ecx
 .Laes_ark_r:
-    cmp rcx, 16
-    jae .Laes_arkd_r
-    mov rax, qword ptr [rsp+56]
-    shl rax, 4
-    add rax, rcx
-    add rax, qword ptr [rsp+40]
-    movzx eax, byte ptr [rax]
-    xor byte ptr [rsp+rcx], al
-    inc rcx
-    jmp .Laes_ark_r
+	cmp rcx, 16
+	jae .Laes_arkd_r
+	mov rax, qword ptr [rsp+56]
+	shl rax, 4
+	add rax, rcx
+	add rax, qword ptr [rsp+40]
+	movzx eax, byte ptr [rax]
+	xor byte ptr [rsp+rcx], al
+	inc rcx
+	jmp .Laes_ark_r
 .Laes_arkd_r:
-    inc qword ptr [rsp+56]
-    mov rax, qword ptr [rsp+56]
-    cmp rax, qword ptr [rsp+48]
-    jbe .Laes_blk_loop
-    mov rdi, qword ptr [rsp+32]
-    lea rsi, [rsp]
-    mov ecx, 16
-    rep movsb
-    add rsp, 96
-    ret
+	inc qword ptr [rsp+56]
+	mov rax, qword ptr [rsp+56]
+	cmp rax, qword ptr [rsp+48]
+	jbe .Laes_blk_loop
+	mov rdi, qword ptr [rsp+32]
+	lea rsi, [rsp]
+	mov ecx, 16
+	rep movsb
+	add rsp, 96
+	ret
 .Laes_xtime:
-    shl eax, 1
-    test eax, 256
-    jz .Laes_xt_done
-    xor eax, 0x11b
+	shl eax, 1
+	test eax, 256
+	jz .Laes_xt_done
+	xor eax, 0x11b
 .Laes_xt_done:
-    and eax, 255
-    ret
+	and eax, 255
+	ret
 .Laes_gmul:
-    call .Laes_features
-    and eax, 6
-    cmp eax, 6
-    je .Laes_gm_hw
-    jmp .Laes_gm_sw
+	call .Laes_features
+	and eax, 6
+	cmp eax, 6
+	je .Laes_gm_hw
+	jmp .Laes_gm_sw
 # PCLMULQDQ GHASH multiply (needs PCLMUL+SSSE3): per-byte
 # bit-reverse both operands, carry-less 128x128, reduce modulo
 # x^128+x^7+x^2+x+1 by folding the high half with 0x87 twice,
@@ -538,265 +538,265 @@ use super::*;
 # src qword (verified on hardware, 67 random/edge vectors
 # against the software loop below).
 .Laes_gm_hw:
-    movdqu xmm0, [rsi]
-    call .Laes_revbytebits
-    movdqa xmm6, xmm0
-    movdqu xmm0, [rdx]
-    call .Laes_revbytebits
-    movdqa xmm1, xmm0
-    movdqa xmm0, xmm6
-    movdqa xmm2, xmm0
-    pclmulqdq xmm2, xmm1, 0x00
-    movdqa xmm3, xmm0
-    pclmulqdq xmm3, xmm1, 0x10
-    movdqa xmm4, xmm0
-    pclmulqdq xmm4, xmm1, 0x01
-    movdqa xmm5, xmm0
-    pclmulqdq xmm5, xmm1, 0x11
-    pxor xmm3, xmm4
-    movdqa xmm4, xmm3
-    pslldq xmm4, 8
-    pxor xmm2, xmm4
-    psrldq xmm3, 8
-    pxor xmm5, xmm3
-    movdqu xmm6, [rip+.Laes_const87]
-    movdqa xmm3, xmm5
-    pclmulqdq xmm3, xmm6, 0x00
-    movdqa xmm4, xmm5
-    pclmulqdq xmm4, xmm6, 0x01
-    movdqa xmm7, xmm4
-    psrldq xmm7, 8
-    pslldq xmm4, 8
-    pxor xmm2, xmm3
-    pxor xmm2, xmm4
-    pclmulqdq xmm7, xmm6, 0x00
-    pxor xmm2, xmm7
-    movdqa xmm0, xmm2
-    call .Laes_revbytebits
-    movdqu [rdi], xmm0
-    ret
+	movdqu xmm0, [rsi]
+	call .Laes_revbytebits
+	movdqa xmm6, xmm0
+	movdqu xmm0, [rdx]
+	call .Laes_revbytebits
+	movdqa xmm1, xmm0
+	movdqa xmm0, xmm6
+	movdqa xmm2, xmm0
+	pclmulqdq xmm2, xmm1, 0x00
+	movdqa xmm3, xmm0
+	pclmulqdq xmm3, xmm1, 0x10
+	movdqa xmm4, xmm0
+	pclmulqdq xmm4, xmm1, 0x01
+	movdqa xmm5, xmm0
+	pclmulqdq xmm5, xmm1, 0x11
+	pxor xmm3, xmm4
+	movdqa xmm4, xmm3
+	pslldq xmm4, 8
+	pxor xmm2, xmm4
+	psrldq xmm3, 8
+	pxor xmm5, xmm3
+	movdqu xmm6, [rip+.Laes_const87]
+	movdqa xmm3, xmm5
+	pclmulqdq xmm3, xmm6, 0x00
+	movdqa xmm4, xmm5
+	pclmulqdq xmm4, xmm6, 0x01
+	movdqa xmm7, xmm4
+	psrldq xmm7, 8
+	pslldq xmm4, 8
+	pxor xmm2, xmm3
+	pxor xmm2, xmm4
+	pclmulqdq xmm7, xmm6, 0x00
+	pxor xmm2, xmm7
+	movdqa xmm0, xmm2
+	call .Laes_revbytebits
+	movdqu [rdi], xmm0
+	ret
 .Laes_gm_sw:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rbx, qword ptr [rsi]
-    bswap rbx
-    mov rbp, qword ptr [rsi+8]
-    bswap rbp
-    mov r14, qword ptr [rdx]
-    bswap r14
-    mov r15, qword ptr [rdx+8]
-    bswap r15
-    xor r12d, r12d
-    xor r13d, r13d
-    mov ecx, 128
+	push rbx
+	push rbp
+	push r12
+	push r13
+	push r14
+	push r15
+	mov rbx, qword ptr [rsi]
+	bswap rbx
+	mov rbp, qword ptr [rsi+8]
+	bswap rbp
+	mov r14, qword ptr [rdx]
+	bswap r14
+	mov r15, qword ptr [rdx+8]
+	bswap r15
+	xor r12d, r12d
+	xor r13d, r13d
+	mov ecx, 128
 .Laes_gm_loop:
-    mov rax, rbx
-    shr rax, 63
-    shl rbx, 1
-    mov rdx, rbp
-    shr rdx, 63
-    or rbx, rdx
-    shl rbp, 1
-    neg rax
-    mov rdx, r14
-    and rdx, rax
-    xor r12, rdx
-    mov rdx, r15
-    and rdx, rax
-    xor r13, rdx
+	mov rax, rbx
+	shr rax, 63
+	shl rbx, 1
+	mov rdx, rbp
+	shr rdx, 63
+	or rbx, rdx
+	shl rbp, 1
+	neg rax
+	mov rdx, r14
+	and rdx, rax
+	xor r12, rdx
+	mov rdx, r15
+	and rdx, rax
+	xor r13, rdx
 .Laes_gm_shift:
-    mov rax, r15
-    and eax, 1
-    mov rdx, r14
-    shl rdx, 63
-    shr r15, 1
-    or r15, rdx
-    shr r14, 1
-    neg rax
-    mov rdx, 0xe100000000000000
-    and rdx, rax
-    xor r14, rdx
+	mov rax, r15
+	and eax, 1
+	mov rdx, r14
+	shl rdx, 63
+	shr r15, 1
+	or r15, rdx
+	shr r14, 1
+	neg rax
+	mov rdx, 0xe100000000000000
+	and rdx, rax
+	xor r14, rdx
 .Laes_gm_next:
-    dec ecx
-    jnz .Laes_gm_loop
-    bswap r12
-    mov qword ptr [rdi], r12
-    bswap r13
-    mov qword ptr [rdi+8], r13
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
+	dec ecx
+	jnz .Laes_gm_loop
+	bswap r12
+	mov qword ptr [rdi], r12
+	bswap r13
+	mov qword ptr [rdi+8], r13
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbp
+	pop rbx
+	ret
 .Laes_ghash:
-    sub rsp, 160
-    mov qword ptr [rsp+48], rdi
-    mov qword ptr [rsp+56], rsi
-    mov qword ptr [rsp+112], rdx
-    mov qword ptr [rsp+96], rcx
-    mov qword ptr [rsp+120], r8
-    mov qword ptr [rsp+104], r9
-    xor eax, eax
-    mov qword ptr [rsp], rax
-    mov qword ptr [rsp+8], rax
-    mov qword ptr [rsp+88], 0
+	sub rsp, 160
+	mov qword ptr [rsp+48], rdi
+	mov qword ptr [rsp+56], rsi
+	mov qword ptr [rsp+112], rdx
+	mov qword ptr [rsp+96], rcx
+	mov qword ptr [rsp+120], r8
+	mov qword ptr [rsp+104], r9
+	xor eax, eax
+	mov qword ptr [rsp], rax
+	mov qword ptr [rsp+8], rax
+	mov qword ptr [rsp+88], 0
 .Laes_gh_phase:
-    cmp qword ptr [rsp+88], 2
-    jae .Laes_gh_lens
-    cmp qword ptr [rsp+88], 0
-    jne .Laes_gh_ct
-    mov rax, qword ptr [rsp+112]
-    mov qword ptr [rsp+64], rax
-    mov rax, qword ptr [rsp+96]
-    mov qword ptr [rsp+72], rax
-    jmp .Laes_gh_seg
+	cmp qword ptr [rsp+88], 2
+	jae .Laes_gh_lens
+	cmp qword ptr [rsp+88], 0
+	jne .Laes_gh_ct
+	mov rax, qword ptr [rsp+112]
+	mov qword ptr [rsp+64], rax
+	mov rax, qword ptr [rsp+96]
+	mov qword ptr [rsp+72], rax
+	jmp .Laes_gh_seg
 .Laes_gh_ct:
-    mov rax, qword ptr [rsp+120]
-    mov qword ptr [rsp+64], rax
-    mov rax, qword ptr [rsp+104]
-    mov qword ptr [rsp+72], rax
+	mov rax, qword ptr [rsp+120]
+	mov qword ptr [rsp+64], rax
+	mov rax, qword ptr [rsp+104]
+	mov qword ptr [rsp+72], rax
 .Laes_gh_seg:
-    mov qword ptr [rsp+80], 0
+	mov qword ptr [rsp+80], 0
 .Laes_gh_loop:
-    mov rax, qword ptr [rsp+80]
-    cmp rax, qword ptr [rsp+72]
-    jae .Laes_gh_nextphase
-    xor eax, eax
-    mov qword ptr [rsp+16], rax
-    mov qword ptr [rsp+24], rax
-    mov rcx, qword ptr [rsp+72]
-    sub rcx, qword ptr [rsp+80]
-    cmp rcx, 16
-    jbe .Laes_gh_n
-    mov ecx, 16
+	mov rax, qword ptr [rsp+80]
+	cmp rax, qword ptr [rsp+72]
+	jae .Laes_gh_nextphase
+	xor eax, eax
+	mov qword ptr [rsp+16], rax
+	mov qword ptr [rsp+24], rax
+	mov rcx, qword ptr [rsp+72]
+	sub rcx, qword ptr [rsp+80]
+	cmp rcx, 16
+	jbe .Laes_gh_n
+	mov ecx, 16
 .Laes_gh_n:
-    lea rdi, [rsp+16]
-    mov rsi, qword ptr [rsp+64]
-    add rsi, qword ptr [rsp+80]
-    cld
-    rep movsb
-    xor ecx, ecx
+	lea rdi, [rsp+16]
+	mov rsi, qword ptr [rsp+64]
+	add rsi, qword ptr [rsp+80]
+	cld
+	rep movsb
+	xor ecx, ecx
 .Laes_gh_xor:
-    cmp rcx, 16
-    jae .Laes_gh_mul
-    movzx eax, byte ptr [rsp+rcx]
-    xor al, byte ptr [rsp+16+rcx]
-    mov byte ptr [rsp+32+rcx], al
-    inc rcx
-    jmp .Laes_gh_xor
+	cmp rcx, 16
+	jae .Laes_gh_mul
+	movzx eax, byte ptr [rsp+rcx]
+	xor al, byte ptr [rsp+16+rcx]
+	mov byte ptr [rsp+32+rcx], al
+	inc rcx
+	jmp .Laes_gh_xor
 .Laes_gh_mul:
-    lea rdi, [rsp]
-    lea rsi, [rsp+32]
-    mov rdx, qword ptr [rsp+56]
-    call .Laes_gmul
-    add qword ptr [rsp+80], 16
-    jmp .Laes_gh_loop
+	lea rdi, [rsp]
+	lea rsi, [rsp+32]
+	mov rdx, qword ptr [rsp+56]
+	call .Laes_gmul
+	add qword ptr [rsp+80], 16
+	jmp .Laes_gh_loop
 .Laes_gh_nextphase:
-    inc qword ptr [rsp+88]
-    jmp .Laes_gh_phase
+	inc qword ptr [rsp+88]
+	jmp .Laes_gh_phase
 .Laes_gh_lens:
-    xor eax, eax
-    mov qword ptr [rsp+16], rax
-    mov qword ptr [rsp+24], rax
-    mov rax, qword ptr [rsp+96]
-    shl rax, 3
-    bswap rax
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsp+104]
-    shl rax, 3
-    bswap rax
-    mov qword ptr [rsp+24], rax
-    xor ecx, ecx
+	xor eax, eax
+	mov qword ptr [rsp+16], rax
+	mov qword ptr [rsp+24], rax
+	mov rax, qword ptr [rsp+96]
+	shl rax, 3
+	bswap rax
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsp+104]
+	shl rax, 3
+	bswap rax
+	mov qword ptr [rsp+24], rax
+	xor ecx, ecx
 .Laes_gh_xor2:
-    cmp rcx, 16
-    jae .Laes_gh_mul2
-    movzx eax, byte ptr [rsp+rcx]
-    xor al, byte ptr [rsp+16+rcx]
-    mov byte ptr [rsp+32+rcx], al
-    inc rcx
-    jmp .Laes_gh_xor2
+	cmp rcx, 16
+	jae .Laes_gh_mul2
+	movzx eax, byte ptr [rsp+rcx]
+	xor al, byte ptr [rsp+16+rcx]
+	mov byte ptr [rsp+32+rcx], al
+	inc rcx
+	jmp .Laes_gh_xor2
 .Laes_gh_mul2:
-    mov rdi, qword ptr [rsp+48]
-    lea rsi, [rsp+32]
-    mov rdx, qword ptr [rsp+56]
-    call .Laes_gmul
-    add rsp, 160
-    ret
+	mov rdi, qword ptr [rsp+48]
+	lea rsi, [rsp+32]
+	mov rdx, qword ptr [rsp+56]
+	call .Laes_gmul
+	add rsp, 160
+	ret
 .Laes_gcm_core:
-    sub rsp, 512
-    mov qword ptr [rsp+376], rdx
-    mov qword ptr [rsp+8], rdi
-    mov qword ptr [rsp], rsi
-    mov rax, qword ptr [rsi]
-    mov rdi, rax
-    mov rsi, qword ptr [rsi+8]
-    lea rdx, [rsp+16]
-    call .Laes_expand
-    mov qword ptr [rsp+352], rax
-    xor eax, eax
-    mov qword ptr [rsp+304], rax
-    mov qword ptr [rsp+312], rax
-    lea rdi, [rsp+256]
-    lea rsi, [rsp+304]
-    lea rdx, [rsp+16]
-    mov rcx, qword ptr [rsp+352]
-    call .Laes_block
-    mov rax, qword ptr [rsp]
-    mov rsi, qword ptr [rax+16]
-    lea rdi, [rsp+272]
-    mov ecx, 12
-    cld
-    rep movsb
-    xor eax, eax
-    mov dword ptr [rsp+284], eax
-    mov byte ptr [rsp+287], 1
-    lea rsi, [rsp+272]
-    lea rdi, [rsp+288]
-    mov ecx, 16
-    rep movsb
-    mov rax, qword ptr [rsp]
-    mov rax, qword ptr [rax+48]
-    cmp qword ptr [rsp+8], 0
-    jne .Laes_bodylen
-    sub rax, 16
+	sub rsp, 512
+	mov qword ptr [rsp+376], rdx
+	mov qword ptr [rsp+8], rdi
+	mov qword ptr [rsp], rsi
+	mov rax, qword ptr [rsi]
+	mov rdi, rax
+	mov rsi, qword ptr [rsi+8]
+	lea rdx, [rsp+16]
+	call .Laes_expand
+	mov qword ptr [rsp+352], rax
+	xor eax, eax
+	mov qword ptr [rsp+304], rax
+	mov qword ptr [rsp+312], rax
+	lea rdi, [rsp+256]
+	lea rsi, [rsp+304]
+	lea rdx, [rsp+16]
+	mov rcx, qword ptr [rsp+352]
+	call .Laes_block
+	mov rax, qword ptr [rsp]
+	mov rsi, qword ptr [rax+16]
+	lea rdi, [rsp+272]
+	mov ecx, 12
+	cld
+	rep movsb
+	xor eax, eax
+	mov dword ptr [rsp+284], eax
+	mov byte ptr [rsp+287], 1
+	lea rsi, [rsp+272]
+	lea rdi, [rsp+288]
+	mov ecx, 16
+	rep movsb
+	mov rax, qword ptr [rsp]
+	mov rax, qword ptr [rax+48]
+	cmp qword ptr [rsp+8], 0
+	jne .Laes_bodylen
+	sub rax, 16
 .Laes_bodylen:
-    mov qword ptr [rsp+384], rax
-    mov qword ptr [rsp+360], 0
+	mov qword ptr [rsp+384], rax
+	mov qword ptr [rsp+360], 0
 .Laes_ctr_loop:
-    mov rax, qword ptr [rsp+384]
-    cmp qword ptr [rsp+360], rax
-    jae .Laes_ctr_done
-    mov eax, dword ptr [rsp+300]
-    bswap eax
-    inc eax
-    bswap eax
-    mov dword ptr [rsp+300], eax
-    lea rdi, [rsp+304]
-    lea rsi, [rsp+288]
-    lea rdx, [rsp+16]
-    mov rcx, qword ptr [rsp+352]
-    call .Laes_block
-    mov rcx, qword ptr [rsp+384]
-    sub rcx, qword ptr [rsp+360]
-    cmp rcx, 16
-    jbe .Laes_ctr_n
-    mov ecx, 16
+	mov rax, qword ptr [rsp+384]
+	cmp qword ptr [rsp+360], rax
+	jae .Laes_ctr_done
+	mov eax, dword ptr [rsp+300]
+	bswap eax
+	inc eax
+	bswap eax
+	mov dword ptr [rsp+300], eax
+	lea rdi, [rsp+304]
+	lea rsi, [rsp+288]
+	lea rdx, [rsp+16]
+	mov rcx, qword ptr [rsp+352]
+	call .Laes_block
+	mov rcx, qword ptr [rsp+384]
+	sub rcx, qword ptr [rsp+360]
+	cmp rcx, 16
+	jbe .Laes_ctr_n
+	mov ecx, 16
 .Laes_ctr_n:
-    mov qword ptr [rsp+368], rcx
-    xor ecx, ecx
+	mov qword ptr [rsp+368], rcx
+	xor ecx, ecx
 .Laes_ctr_xor:
-    cmp rcx, qword ptr [rsp+368]
-    jae .Laes_ctr_next
-    mov rax, qword ptr [rsp]
-    mov rax, qword ptr [rax+40]
-    add rax, qword ptr [rsp+360]
-    movzx eax, byte ptr [rax+rcx]
-    xor al, byte ptr [rsp+304+rcx]
-    mov rdx, qword ptr [rsp]
-    mov rdx, qword ptr [rdx+56]"#;
+	cmp rcx, qword ptr [rsp+368]
+	jae .Laes_ctr_next
+	mov rax, qword ptr [rsp]
+	mov rax, qword ptr [rax+40]
+	add rax, qword ptr [rsp+360]
+	movzx eax, byte ptr [rax+rcx]
+	xor al, byte ptr [rsp+304+rcx]
+	mov rdx, qword ptr [rsp]
+	mov rdx, qword ptr [rdx+56]"#;

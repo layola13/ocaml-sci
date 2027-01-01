@@ -51,24 +51,24 @@ impl Interp {
     pub fn r11_task_arm(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         match name {
-            sa_base::__INTERN_885 => self.r11_spawn(name, args, 2),
+            sa_base::__INTERN_889 => self.r11_spawn(name, args, 2),
             sa_base::__INTERN_230 => {
                 // sink/sink_ctx (args 2/3) ignored, as oracle
                 self.r11_spawn(name, args, 4)
             }
-            sa_base::__INTERN_798 => {
+            sa_base::__INTERN_802 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let hit = R11.lock().tasks_done
                     .remove(&(self.nhc_id, h));
                 Ok(TValue::VInt(if hit.is_some() { 0 } else { 2 }))
             }
-            sa_base::__INTERN_721 | sa_base::__INTERN_483 => {
+            sa_base::__INTERN_724 | sa_base::__INTERN_484 => {
                 self.nhc_store(name, args, 0, PrimType::U64, 0)?;
                 Ok(TValue::VInt(0))
             }
             sa_base::__INTERN_184 => Ok(TValue::VInt(0)),
-            sa_base::__INTERN_539 => Ok(TValue::VInt(2)),
-            sa_base::__INTERN_722 => {
+            sa_base::__INTERN_540 => Ok(TValue::VInt(2)),
+            sa_base::__INTERN_725 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let done = R11.lock().tasks_done
                     .contains_key(&(self.nhc_id, h));
@@ -90,7 +90,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_620 => {
+            sa_base::__INTERN_623 => {
                 let interest = self.nhc_ai(name, args, 1)?;
                 self.nhc_store(name, args, 3, PrimType::U32, 0)?;
                 if interest == 0 || interest & !7 != 0 {
@@ -99,7 +99,7 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_946 => {
+            sa_base::__INTERN_950 => {
                 let cap = self.nhc_ai(name, args, 0)?;
                 let h = self.r11_next_handle();
                 {
@@ -111,7 +111,7 @@ impl Interp {
                 self.nhc_store(name, args, 1, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_948 => {
+            sa_base::__INTERN_952 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if R11.lock().chan_closed
                     .contains_key(&(self.nhc_id, h))
@@ -132,7 +132,7 @@ impl Interp {
                     .push((v, second));
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_947 => {
+            sa_base::__INTERN_951 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let outv = self.need(name, args, 1)?;
                 self.r11_chan_of(h);
@@ -169,7 +169,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1098 => {
+            sa_base::__INTERN_1102 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let hit = R11.lock().chans
                     .get(&(self.nhc_id, h))
@@ -183,7 +183,7 @@ impl Interp {
                     None => Ok(TValue::VInt(3)),
                 }
             }
-            sa_base::__INTERN_1097 => {
+            sa_base::__INTERN_1101 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let hit = R11.lock().chan_caps
                     .get(&(self.nhc_id, h)).cloned();
@@ -196,7 +196,7 @@ impl Interp {
                     None => Ok(TValue::VInt(3)),
                 }
             }
-            sa_base::__INTERN_682 => {
+            sa_base::__INTERN_685 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if h == 0 {
                     return Ok(TValue::VInt(1));
@@ -211,7 +211,7 @@ impl Interp {
                     Ok(TValue::VInt(3))
                 }
             }
-            sa_base::__INTERN_866 => {
+            sa_base::__INTERN_870 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if h == 0 {
                     return Ok(TValue::VInt(1));
@@ -224,14 +224,14 @@ impl Interp {
                     Ok(TValue::VInt(3))
                 }
             }
-            sa_base::__INTERN_772 => self.r11_chan_select(name, args),
-            sa_base::__INTERN_538 => {
+            sa_base::__INTERN_776 => self.r11_chan_select(name, args),
+            sa_base::__INTERN_539 => {
                 let h = self.r11_next_handle();
                 R11.lock().mutexes.insert((self.nhc_id, h), false);
                 self.nhc_store(name, args, 0, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_854 => {
+            sa_base::__INTERN_857 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 R11.lock().mutexes.insert((self.nhc_id, h), true);
                 Ok(TValue::VInt(0))
@@ -257,13 +257,13 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_649 => {
+            sa_base::__INTERN_652 => {
                 let h = self.r11_next_handle();
                 R11.lock().waitgroups.insert((self.nhc_id, h), 0);
                 self.nhc_store(name, args, 0, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_648 => {
+            sa_base::__INTERN_651 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let delta = self.nhc_ai(name, args, 1)?;
                 let mut g = R11.lock();
@@ -278,7 +278,7 @@ impl Interp {
                 g.waitgroups.insert((self.nhc_id, h), nv);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_581 => {
+            sa_base::__INTERN_583 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut g = R11.lock();
                 if let Some(c) = g.waitgroups
@@ -290,8 +290,8 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_582 => Ok(TValue::VInt(0)),
-            sa_base::__INTERN_482 => {
+            sa_base::__INTERN_584 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_483 => {
                 let h = self.r11_next_handle();
                 R11.lock().rwlocks.insert((self.nhc_id, h), 0);
                 self.nhc_store(name, args, 0, PrimType::U64, h)?;
@@ -325,7 +325,7 @@ impl Interp {
                     None => Ok(TValue::VInt(3)),
                 }
             }
-            sa_base::__INTERN_420 => {
+            sa_base::__INTERN_421 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut g = R11.lock();
                 if g.rwlocks.contains_key(&(self.nhc_id, h)) {
@@ -345,13 +345,13 @@ impl Interp {
                     Ok(TValue::VInt(3))
                 }
             }
-            sa_base::__INTERN_619 => {
+            sa_base::__INTERN_622 => {
                 let h = self.r11_next_handle();
                 R11.lock().onces.insert((self.nhc_id, h), false);
                 self.nhc_store(name, args, 0, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_720 => {
+            sa_base::__INTERN_723 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let hit = R11.lock().onces
                     .get(&(self.nhc_id, h)).cloned();
@@ -377,7 +377,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_719 => {
+            sa_base::__INTERN_722 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if h == 0 {
                     return Ok(TValue::VInt(1));
@@ -399,12 +399,12 @@ impl Interp {
                 }
             }
             // interp.ml 33562-33572
-            sa_base::__INTERN_752 => {
+            sa_base::__INTERN_755 => {
                 self.nhc_store(name, args, 0, PrimType::I32, 0)?;
                 Ok(TValue::VInt(1))
             }
-            sa_base::__INTERN_1148 => Ok(TValue::VInt(0)),
-            sa_base::__INTERN_954 => {
+            sa_base::__INTERN_1154 => Ok(TValue::VInt(0)),
+            sa_base::__INTERN_958 => {
                 let entry = self.need(name, args, 0)?;
                 let arg = self.need(name, args, 1)?;
                 if let TValue::VFn(fname) = &entry {

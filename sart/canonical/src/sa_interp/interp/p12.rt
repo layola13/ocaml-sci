@@ -18,18 +18,18 @@ pub fn json_escape_append(buf: &mut Vec<u8>, s: &Vec<u8>,
     buf.push(34);
     let n = s.len();
     let mut i: usize = 0;
-    let hexd = bs(sa_base::__INTERN_1438);
+    let hexd = bs(sa_base::__INTERN_943);
     while i < n && !fail {
         let c = s[i] as i64;
-        if c == 34 { bextend(buf, &bs(sa_base::__INTERN_1918)); i += 1; }
-        else if c == 92 { bextend(buf, &bs(sa_base::__INTERN_1919)); i += 1; }
-        else if c == 10 { bextend(buf, &bs(sa_base::__INTERN_1998)); i += 1; }
-        else if c == 13 { bextend(buf, &bs(sa_base::__INTERN_1999)); i += 1; }
-        else if c == 9 { bextend(buf, &bs(sa_base::__INTERN_2000)); i += 1; }
+        if c == 34 { bextend(buf, &bs(sa_base::__INTERN_1866)); i += 1; }
+        else if c == 92 { bextend(buf, &bs(sa_base::__INTERN_1867)); i += 1; }
+        else if c == 10 { bextend(buf, &bs(sa_base::__INTERN_1937)); i += 1; }
+        else if c == 13 { bextend(buf, &bs(sa_base::__INTERN_1938)); i += 1; }
+        else if c == 9 { bextend(buf, &bs(sa_base::__INTERN_1939)); i += 1; }
         else if c == 8 { bextend(buf, &bs("\\b")); i += 1; }
         else if c == 12 { bextend(buf, &bs("\\f")); i += 1; }
         else if c < 32 {
-            bextend(buf, &bs("\\u00"));
+            bextend(buf, &bs(sa_base::__INTERN_2364));
             buf.push(hexd[((c >> 4) & 15) as usize]);
             buf.push(hexd[(c & 15) as usize]);
             i += 1;
@@ -72,7 +72,7 @@ pub fn json_escape_append(buf: &mut Vec<u8>, s: &Vec<u8>,
 }
 
 pub fn add_u_escape(buf: &mut Vec<u8>, cp: i64) {
-    let hexd = bs(sa_base::__INTERN_1438);
+    let hexd = bs(sa_base::__INTERN_943);
     bextend(buf, &bs("\\u"));
     buf.push(hexd[((cp >> 12) & 15) as usize]);
     buf.push(hexd[((cp >> 8) & 15) as usize]);
@@ -138,9 +138,9 @@ impl Interp {
                          idx: i64) -> bool {
         let node = self.jpool[idx as usize].clone();
         match node.kind {
-            0 => { bextend(buf, &bs(sa_base::__INTERN_593)); true }
+            0 => { bextend(buf, &bs(sa_base::__INTERN_596)); true }
             1 => {
-                bextend(buf, &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 }));
+                bextend(buf, &bs(if node.b { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 }));
                 true
             }
             2 => {
@@ -258,19 +258,19 @@ impl Interp {
             self.jpool[v as usize].s = txt;
             Some(v)
         } else if c == 116 {
-            if *pos + 4 <= n && bsub(s, *pos, *pos + 4) == bs(sa_base::__INTERN_120) {
+            if *pos + 4 <= n && bsub(s, *pos, *pos + 4) == bs(sa_base::__INTERN_110) {
                 *pos += 4;
                 let v = self.jnew(1);
                 self.jpool[v as usize].b = true;
                 Some(v)
             } else { None }
         } else if c == 102 {
-            if *pos + 5 <= n && bsub(s, *pos, *pos + 5) == bs(sa_base::__INTERN_87) {
+            if *pos + 5 <= n && bsub(s, *pos, *pos + 5) == bs(sa_base::__INTERN_80) {
                 *pos += 5;
                 Some(self.jnew(1))
             } else { None }
         } else if c == 110 {
-            if *pos + 4 <= n && bsub(s, *pos, *pos + 4) == bs(sa_base::__INTERN_593) {
+            if *pos + 4 <= n && bsub(s, *pos, *pos + 4) == bs(sa_base::__INTERN_596) {
                 *pos += 4;
                 Some(self.jnew(0))
             } else { None }
@@ -347,9 +347,9 @@ impl Interp {
                              idx: i64, depth: i64) -> bool {
         let node = self.jpool[idx as usize].clone();
         match node.kind {
-            0 => { bextend(buf, &bs(sa_base::__INTERN_593)); true }
+            0 => { bextend(buf, &bs(sa_base::__INTERN_596)); true }
             1 => {
-                bextend(buf, &bs(if node.b { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 }));
+                bextend(buf, &bs(if node.b { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 }));
                 true
             }
             2 => {
@@ -531,7 +531,7 @@ pub fn json_indent_unit(ws: i64) -> Vec<u8> {
         1 => bs(" "),
         2 => bs("  "),
         3 => bs("   "),
-        4 => bs(sa_base::__INTERN_937),
+        4 => bs(sa_base::__INTERN_940),
         5 => bs("        "),
         6 => bs("\t"),
         _ => Vec::new(),
@@ -604,11 +604,11 @@ pub fn jw_f64_text(w: &JWriter, v: f64) -> Option<Vec<u8>> {
             if w.nonportable {
                 let mut buf: Vec<u8> = Vec::new();
                 let word = if v.is_nan() {
-                    sa_base::__INTERN_1928
+                    sa_base::__INTERN_1946
                 } else if v == f64::INFINITY {
-                    sa_base::__INTERN_2063
+                    sa_base::__INTERN_2082
                 } else {
-                    sa_base::__INTERN_1992
+                    sa_base::__INTERN_2010
                 };
                 json_escape_append(&mut buf, &bs(word), false);
                 Some(buf)
@@ -775,11 +775,11 @@ pub fn json_scan_token(text: &Vec<u8>, start: i64, ended: bool)
     if c == 93 { return (3, None, pos + 1, 0); }
     if c == 116 || c == 102 || c == 110 {
         let (word, kind) = if c == 116 {
-            (bs(sa_base::__INTERN_120), 4)
+            (bs(sa_base::__INTERN_110), 4)
         } else if c == 102 {
-            (bs(sa_base::__INTERN_87), 5)
+            (bs(sa_base::__INTERN_80), 5)
         } else {
-            (bs(sa_base::__INTERN_593), 6)
+            (bs(sa_base::__INTERN_596), 6)
         };
         let wl = word.len() as i64;
         if pos + wl > n {

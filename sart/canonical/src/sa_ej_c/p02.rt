@@ -1,0 +1,167 @@
+// sart round21 line3: sa_ej_c piece 2/6 (item-level move from app::glue)
+use super::*;
+use sa_base::{sa_types, syntax};
+
+pub const EJ_EXTERN_RUNTIME_J_2: &str = r#"        out.push(acc & 255);
+        acc >>= 8; bits -= 8;
+      }
+    }
+    if (bits > 0) out.push(acc & 255);
+  }
+  return new Uint8Array(out);
+}
+function sa_x_mlk_decode(bytes, k, d) {
+  const polys = [];
+  const per = 32 * d;
+  for (let p = 0; p < k; p++) {
+    const f = new Array(256);
+    let acc = 0, bits = 0, pos = p * per;
+    for (let i = 0; i < 256; i++) {
+      while (bits < d) {
+        acc += bytes[pos++] << bits;
+        bits += 8;
+      }
+      f[i] = acc & ((1 << d) - 1);
+      acc >>= d; bits -= d;
+    }
+    polys.push(f);
+  }
+  return polys;
+}
+function sa_x_mlk_compress(f, d) {
+  const q = SA_MLK_Q;
+  return f.map((x) => {
+    const v = Math.round(x * (1 << d) / q) % (1 << d);
+    return v;
+  });
+}
+function sa_x_mlk_decompress(f, d) {
+  return f.map((x) => Math.round(x * SA_MLK_Q / (1 << d)));
+}
+function sa_x_mlk_matrix(rho, transposed) {
+  const A = [];
+  for (let i = 0; i < 3; i++) {
+    A.push([]);
+    for (let j = 0; j < 3; j++)
+      A[i].push(transposed
+        ? sa_x_mlk_sample_ntt(rho, j, i)
+        : sa_x_mlk_sample_ntt(rho, i, j));
+  }
+  return A;
+}
+function sa_x_mlk_keygen(d, z) {
+  const g = sa_x_mlk_hash("sha3-512", [d, new Uint8Array([3])]);
+  const rho = g.subarray(0, 32), sigma = g.subarray(32, 64);
+  const A = sa_x_mlk_matrix(rho, false);
+  const s = [], e = [];
+  for (let i = 0; i < 3; i++) {
+    s.push(sa_x_mlk_ntt(sa_x_mlk_cbd(2, sigma, i)));
+    e.push(sa_x_mlk_ntt(sa_x_mlk_cbd(2, sigma, 3 + i)));
+  }
+  const t = [];
+  for (let i = 0; i < 3; i++) {
+    let acc = e[i];
+    for (let j = 0; j < 3; j++)
+      acc = sa_x_mlk_add(acc, sa_x_mlk_mul_ntt(A[i][j], s[j]));
+    t.push(acc);
+  }
+  const ek = new Uint8Array(1184);
+  ek.set(sa_x_mlk_encode(t, 12));
+  ek.set(rho, 1152);
+  const dk = new Uint8Array(2400);
+  dk.set(sa_x_mlk_encode(s, 12));
+  dk.set(ek, 1152);
+  dk.set(sa_x_mlk_hash("sha3-256", [ek]), 2336);
+  dk.set(z, 2368);
+  return { ek: ek, dk: dk };
+}
+function sa_x_mlk_encrypt(ek, m, r) {
+  const t = sa_x_mlk_decode(ek, 3, 12);
+  const rho = ek.subarray(1152, 1184);
+  const A = sa_x_mlk_matrix(rho, true);
+  const y = [], e1 = [];
+  for (let i = 0; i < 3; i++) {
+    y.push(sa_x_mlk_ntt(sa_x_mlk_cbd(2, r, i)));
+    e1.push(sa_x_mlk_cbd(2, r, 3 + i));
+  }
+  const e2 = sa_x_mlk_cbd(2, r, 6);
+  const u = [];
+  for (let i = 0; i < 3; i++) {
+    let acc = new Array(256).fill(0);
+    for (let j = 0; j < 3; j++)
+      acc = sa_x_mlk_add(acc, sa_x_mlk_mul_ntt(A[i][j], y[j]));
+    u.push(sa_x_mlk_add(sa_x_mlk_intt(acc), e1[i]));
+  }
+  let vacc = new Array(256).fill(0);
+  for (let i = 0; i < 3; i++)
+    vacc = sa_x_mlk_add(vacc, sa_x_mlk_mul_ntt(t[i], y[i]));
+  const mu = sa_x_mlk_decompress(
+    sa_x_mlk_decode(m, 1, 1)[0], 1);
+  const v = sa_x_mlk_add(
+    sa_x_mlk_add(sa_x_mlk_intt(vacc), e2), mu);
+  const ct = new Uint8Array(1088);
+  ct.set(sa_x_mlk_encode(u.map((f) =>
+    sa_x_mlk_compress(f, 10)), 10));
+  ct.set(sa_x_mlk_encode([sa_x_mlk_compress(v, 4)], 4), 960);
+  return ct;
+}
+function sa_x_mlk_decrypt(dkPke, ct) {
+  const s = sa_x_mlk_decode(dkPke, 3, 12);
+  const u = sa_x_mlk_decode(ct, 3, 10)
+    .map((f) => sa_x_mlk_decompress(f, 10));
+  const v = sa_x_mlk_decompress(
+    sa_x_mlk_decode(ct.subarray(960), 1, 4)[0], 4);
+  let acc = new Array(256).fill(0);
+  for (let i = 0; i < 3; i++)
+    acc = sa_x_mlk_add(acc,
+      sa_x_mlk_mul_ntt(s[i], sa_x_mlk_ntt(u[i])));
+  const w = sa_x_mlk_sub(v, sa_x_mlk_intt(acc));
+  return sa_x_mlk_encode([sa_x_mlk_compress(w, 1)], 1);
+}
+sa_x_def(["sa_mlkem768_keygen"], (a) => {
+  const d = sa_x_bytes(a[0], 32n);
+  const z = sa_x_bytes(a[1], 32n);
+  const { ek, dk } = sa_x_mlk_keygen(d, z);
+  if (a[2] !== 0n) sa_mem.set(ek, sa_chk(a[2], 1184));
+  if (a[3] !== 0n) sa_mem.set(dk, sa_chk(a[3], 2400));
+  return 0n;
+});
+sa_x_def(["sa_mlkem768_encaps"], (a) => {
+  const ek = sa_x_bytes(a[0], 1184n);
+  const m = sa_x_bytes(a[1], 32n);
+  // modulus check: coefficients of ek must be < q
+  const t = sa_x_mlk_decode(ek, 3, 12);
+  for (const f of t)
+    for (const x of f) if (x >= SA_MLK_Q) return 1n;
+  const g = sa_x_mlk_hash("sha3-512",
+    [m, sa_x_mlk_hash("sha3-256", [ek])]);
+  const K = g.subarray(0, 32), r = g.subarray(32, 64);
+  const ct = sa_x_mlk_encrypt(ek, m, r);
+  if (a[2] !== 0n) sa_mem.set(K, sa_chk(a[2], 32));
+  if (a[3] !== 0n) sa_mem.set(ct, sa_chk(a[3], 1088));
+  return 0n;
+});
+sa_x_def(["sa_mlkem768_decaps"], (a) => {
+  const dk = sa_x_bytes(a[0], 2400n);
+  const ct = sa_x_bytes(a[1], 1088n);
+  const dkPke = dk.subarray(0, 1152);
+  const ek = dk.subarray(1152, 2336);
+  const h = dk.subarray(2336, 2368);
+  const z = dk.subarray(2368, 2400);
+  const hReal = sa_x_mlk_hash("sha3-256", [ek]);
+  for (let i = 0; i < 32; i++)
+    if (h[i] !== hReal[i]) return 1n;
+  const m = sa_x_mlk_decrypt(dkPke, ct);
+  const g = sa_x_mlk_hash("sha3-512", [m, h]);
+  const Kp = g.subarray(0, 32), r = g.subarray(32, 64);
+  const ct2 = sa_x_mlk_encrypt(ek, m, r);
+  let same = true;
+  for (let i = 0; i < 1088; i++)
+    if (ct[i] !== ct2[i]) same = false;
+  const ss = same ? Kp
+    : sa_x_mlk_hash("shake256", [z, ct], 32);
+  if (a[2] !== 0n) sa_mem.set(ss, sa_chk(a[2], 32));
+  return 0n;
+});
+
+"#;

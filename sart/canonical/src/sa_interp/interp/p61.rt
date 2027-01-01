@@ -546,7 +546,7 @@ pub fn r10_ifaddrs_json() -> Vec<u8> {
             String::from_utf8_lossy(&mask_s),
             prefix,
             if bcast_s.is_empty() {
-                String::from(sa_base::__INTERN_593)
+                String::from(sa_base::__INTERN_596)
             } else {
                 format!("\"{}\"",
                         String::from_utf8_lossy(&bcast_s))

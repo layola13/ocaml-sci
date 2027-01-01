@@ -14,17 +14,19 @@ pub fn collect_macros(ctx: &mut Ctx, known: Option<bool>,
         let mut any = false;
         let mut i: usize = 0;
         while i < lines.len() {
-            if starts_word(&lines[i].text, sa_base::__INTERN_1578) { any = true; }
+            if starts_word(&lines[i].text, sa_base::__INTERN_1586) { any = true; }
             i += 1;
         }
         if !any { return lines; }
     }
     let mut out: Vec<Line> = Vec::new();
+    let mut lines = lines; // parse-mem: move lines out
     let n = lines.len() as i64;
     let mut i: i64 = 0;
     while i < n {
-        let ln = lines[i as usize].clone();
-        if starts_word(&ln.text, sa_base::__INTERN_1578) {
+        let ln = std::mem::replace(
+            &mut lines[i as usize], empty_line());
+        if starts_word(&ln.text, sa_base::__INTERN_1586) {
             let t = trim(&ln.text);
             let rest0 = trim(&sub(&t, 7, slen(&t)));
             let mut rest = String::new();
@@ -36,7 +38,7 @@ pub fn collect_macros(ctx: &mut Ctx, known: Option<bool>,
             }
             let toks = util::split_ws(&rest);
             if toks.is_empty() {
-                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                          "[MACRO] requires a name");
             }
             let name = toks[0].clone();
@@ -47,20 +49,21 @@ pub fn collect_macros(ctx: &mut Ctx, known: Option<bool>,
             let mut closed = false;
             i += 1;
             while i < n && !closed {
-                let bl = lines[i as usize].clone();
+                let bl = std::mem::replace(
+                    &mut lines[i as usize], empty_line());
                 let bt = trim(&bl.text);
-                if bt == sa_base::__INTERN_1771 {
+                if bt == sa_base::__INTERN_1782 {
                     closed = true;
-                } else if starts_word(&bt, sa_base::__INTERN_1578) {
-                    trap_msg(Trap::Forbidden_syntax, &bl.file, bl.lineno,
+                } else if starts_word(&bt, sa_base::__INTERN_1586) {
+                    trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(bl.file), bl.lineno,
                              "nested [MACRO] definition");
                 } else {
-                    body.push(bl.text.clone());
+                    body.push(bl.text);
                 }
                 i += 1;
             }
             if !closed {
-                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                          "unterminated [MACRO] (missing [END_MACRO])");
             }
             let new_mac = MacroDef {
@@ -71,7 +74,7 @@ pub fn collect_macros(ctx: &mut Ctx, known: Option<bool>,
                 Some(old) => {
                     if old.mparams != new_mac.mparams
                         || old.mbody != new_mac.mbody {
-                        trap_msg(Trap::Duplicate_def, &ln.file, ln.lineno,
+                        trap_msg(Trap::Duplicate_def, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                                  &format!("duplicate macro '{}'", name));
                     }
                 }
@@ -276,20 +279,20 @@ pub fn register_def(ctx: &mut Ctx, ln: &Line, t: &str) {
         Some(expr) => {
             let name = trim(&name0);
             if !util::is_ident(&name) {
-                trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+                trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                          &format!("invalid #def name '{}'", name));
             }
-            let v = eval_def_expr(&ln.file, ln.lineno, &ctx.defs, &trim(&expr));
+            let v = eval_def_expr(&sa_base::syntax::mem_file_of(ln.file), ln.lineno, &ctx.defs, &trim(&expr));
             match ctx.defs.get(&name) {
                 Some(old) if *old != v => {
-                    trap_msg(Trap::Duplicate_def, &ln.file, ln.lineno,
+                    trap_msg(Trap::Duplicate_def, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                              &format!("#def {} redefined with a different value", name));
                 }
                 _ => { ctx.defs.insert(name, v); }
             }
         }
         None => {
-            trap_msg(Trap::Forbidden_syntax, &ln.file, ln.lineno,
+            trap_msg(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(ln.file), ln.lineno,
                      "#def requires NAME = expression");
         }
     }
@@ -302,16 +305,17 @@ pub fn collect_defs(ctx: &mut Ctx, known: Option<bool>,
         let mut any = false;
         let mut i: usize = 0;
         while i < lines.len() {
-            if starts_word(&lines[i].text, sa_base::__INTERN_2150) { any = true; }
+            if starts_word(&lines[i].text, sa_base::__INTERN_2170) { any = true; }
             i += 1;
         }
         if !any { return lines; }
     }
     let mut out = line_buf_create();
+    let mut lines = lines; // parse-mem: move lines out
     let mut i: usize = 0;
     while i < lines.len() {
-        let ln = lines[i].clone();
-        if first_non_ws(&ln.text) == b'#' && starts_word(&ln.text, sa_base::__INTERN_2150) {
+        let ln = std::mem::replace(&mut lines[i], empty_line());
+        if first_non_ws(&ln.text) == b'#' && starts_word(&ln.text, sa_base::__INTERN_2170) {
             register_def(ctx, &ln, &trim(&ln.text));
         } else {
             line_buf_push(&mut out, ln);
@@ -557,7 +561,7 @@ pub fn parse_value(ctx: &Ctx, tok0: &str, file: &str, lineno: i64) -> Value {
         tok.clone()
     } else {
         let toks = util::split_ws(&tok);
-        if toks.len() == 3 && (toks[1] == sa_base::__INTERN_1920 || toks[1] == "to") {
+        if toks.len() == 3 && (toks[1] == sa_base::__INTERN_1940 || toks[1] == "to") {
             toks[0].clone()
         } else {
             tok.clone()
@@ -625,22 +629,18 @@ pub fn parse_base_offset(tok0: &str, file: &str,
 }
 
 pub fn dummy_inst() -> Instruction {
-    Instruction { body: Body::Early_return, source_line: 0,
-                  expanded_line: 0, upstream: None,
-                  origin_file: String::new(), raw_text: String::new(),
-                  from_macro: false }
+    Instruction { body: Body::Early_return, lines: 0, upstream: -1,
+                  origin_file: -1, raw_text: 0 }
 }
 
 pub fn append_inst(ctx: &mut Ctx, ln: &Line, body: Body, raw: &str) {
     ctx.expanded_counter += 1;
     let inst = Instruction {
         body: body,
-        source_line: ln.lineno,
-        expanded_line: ctx.expanded_counter,
-        upstream: ctx.pending_upstream.clone(),
-        origin_file: ln.file.clone(),
-        raw_text: String::from(raw), // r10: DCE reads it
-        from_macro: ctx.macro_depth > 0,
+        lines: (ln.lineno << 32) | (ctx.expanded_counter & 0x7fffffff) | if ctx.macro_depth > 0 { -9223372036854775808 } else { 0 },
+        upstream: sa_base::syntax::mem_intern_upstream(&ctx.pending_upstream),
+        origin_file: ln.file,
+        raw_text: sa_base::syntax::mem_intern_raw(raw),
     };
     ctx.pending_upstream = None;
     ctx.inst_buf.push(inst);
@@ -676,7 +676,7 @@ pub fn split_as_type(toks: &Vec<String>) -> (Vec<String>, Option<String>) {
     // tails == the LAST as/to that is second-from-end; only exact
     // trailing pair matches, so this is just a trailing-pair check.
     let n = toks.len();
-    if n >= 2 && (toks[n - 2] == sa_base::__INTERN_1920 || toks[n - 2] == "to") {
+    if n >= 2 && (toks[n - 2] == sa_base::__INTERN_1940 || toks[n - 2] == "to") {
         (util::take((n - 2) as i64, toks), Some(toks[n - 1].clone()))
     } else {
         (toks.clone(), None)
@@ -757,8 +757,8 @@ pub fn find_matching_paren(s: &str, open_idx: i64) -> Option<i64> {
 pub fn parse_call_rhs(ctx: &Ctx, rhs0: &str, file: &str, lineno: i64)
     -> (Value, Vec<CallArg>, Option<String>) {
     let rhs = trim(rhs0);
-    let indirect = util::starts_with(&rhs, sa_base::__INTERN_371);
-    let kw = if indirect { sa_base::__INTERN_371 } else { sa_base::__INTERN_1094 };
+    let indirect = util::starts_with(&rhs, sa_base::__INTERN_372);
+    let kw = if indirect { sa_base::__INTERN_372 } else { sa_base::__INTERN_1098 };
     if !starts_word(&rhs, kw) {
         trap_msg(Trap::Forbidden_syntax, file, lineno,
                  &format!("expected '{} ...'", kw));
@@ -861,8 +861,8 @@ pub fn parse_param(frag0: &str, file: &str, lineno: i64) -> Param {
 }
 
 pub fn header_kind_of_prefix(t: &str) -> Option<(FuncKind, &'static str)> {
-    if starts_word(t, sa_base::__INTERN_2156) {
-        Some((FuncKind::Ffi_wrapper, sa_base::__INTERN_2156))
+    if starts_word(t, sa_base::__INTERN_2177) {
+        Some((FuncKind::Ffi_wrapper, sa_base::__INTERN_2177))
     } else if starts_word(t, "@extern") {
         Some((FuncKind::External, "@extern"))
     } else if starts_word(t, "@export") {
@@ -877,14 +877,14 @@ pub fn header_kind_of_prefix(t: &str) -> Option<(FuncKind, &'static str)> {
 }
 
 pub fn contract_fails_kinds_ok(s: &str) -> bool {
-    if s == sa_base::__INTERN_1863 { return true; }
+    if s == sa_base::__INTERN_1878 { return true; }
     if s.is_empty() { return false; }
     let parts = util::split_on_char(b',', s);
     let mut i: usize = 0;
     while i < parts.len() {
         let k = &parts[i];
         if !(k == "io" || k == "net" || k == "oom" || k == "parse"
-             || k == "arith" || k == sa_base::__INTERN_1837) {
+             || k == "arith" || k == sa_base::__INTERN_1849) {
             return false;
         }
         i += 1;
@@ -893,7 +893,7 @@ pub fn contract_fails_kinds_ok(s: &str) -> bool {
 }
 pub fn contract_ref_ok(s: &str) -> bool {
     let parts = util::split_on_char(b':', s);
-    if parts.len() != 3 || parts[0] != sa_base::__INTERN_1192 { return false; }
+    if parts.len() != 3 || parts[0] != sa_base::__INTERN_1198 { return false; }
     if !util::is_ident(&parts[1]) { return false; }
     let n = &parts[2];
     if n.is_empty() { return false; }
@@ -907,8 +907,8 @@ pub fn contract_ref_ok(s: &str) -> bool {
 }
 pub fn contract_line_ok(t: &str) -> bool {
     let toks = util::split_ws(t);
-    toks.len() == 5 && toks[0] == sa_base::__INTERN_1192 && util::is_ident(&toks[1])
-        && (toks[2] == sa_base::__INTERN_544 || toks[2] == sa_base::__INTERN_394 || toks[2] == sa_base::__INTERN_1510)
+    toks.len() == 5 && toks[0] == sa_base::__INTERN_1198 && util::is_ident(&toks[1])
+        && (toks[2] == sa_base::__INTERN_545 || toks[2] == sa_base::__INTERN_395 || toks[2] == sa_base::__INTERN_1519)
         && toks[3] == "line"
         && contract_ref_ok(&format!("contract:{}:{}", toks[1], toks[4]))
 }
@@ -917,6 +917,6 @@ pub fn handle_line_ok(t: &str) -> bool {
     toks.len() == 4 && toks[0] == "handle"
         && util::starts_with(&toks[1], "fails=")
         && contract_fails_kinds_ok(&sub(&toks[1], 6, slen(&toks[1])))
-        && toks[2] == sa_base::__INTERN_1697
-        && (toks[3] == sa_base::__INTERN_678 || contract_ref_ok(&toks[3]))
+        && toks[2] == sa_base::__INTERN_1708
+        && (toks[3] == sa_base::__INTERN_681 || contract_ref_ok(&toks[3]))
 }

@@ -28,10 +28,10 @@ impl Interp {
             sa_base::__INTERN_157 => {
                 self.dsc_ecdsa_sign_arm(name, args)
             }
-            sa_base::__INTERN_814 | sa_base::__INTERN_1303 => {
+            sa_base::__INTERN_817 | sa_base::__INTERN_1310 => {
                 self.dsc_aes_gcm_arm(name, args)
             }
-            sa_base::__INTERN_404 => {
+            sa_base::__INTERN_405 => {
                 self.dsc_rsa_verify_arm(name, args)
             }
             sa_base::__INTERN_189 => {
@@ -40,7 +40,7 @@ impl Interp {
             sa_base::__INTERN_54 => {
                 self.dsc_rsa_oaep_arm(name, args)
             }
-            sa_base::__INTERN_1635 => {
+            sa_base::__INTERN_1643 => {
                 if self.dsc_null(name, args, 0)?
                     || self.dsc_null(name, args, 1)?
                     || self.dsc_null(name, args, 2)? {
@@ -193,7 +193,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_1149 => {
+            sa_base::__INTERN_1155 => {
                 if self.dsc_null(name, args, 0)?
                     || self.dsc_null(name, args, 1)? {
                     return Ok(TValue::VInt(1));
@@ -208,7 +208,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_1517 => {
+            sa_base::__INTERN_1526 => {
                 let mlen = self.dsc_ai(name, args, 2)?;
                 if self.dsc_null(name, args, 0)?
                     || self.dsc_null(name, args, 3)? || mlen < 0
@@ -229,7 +229,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_1370 => {
+            sa_base::__INTERN_1377 => {
                 if self.dsc_null(name, args, 4)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -263,7 +263,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1940 => {
+            sa_base::__INTERN_1957 => {
                 if self.dsc_null(name, args, 0)?
                     || self.dsc_null(name, args, 1)?
                     || self.dsc_null(name, args, 2)?
@@ -291,7 +291,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_1939 => {
+            sa_base::__INTERN_1956 => {
                 if self.dsc_null(name, args, 0)?
                     || self.dsc_null(name, args, 1)?
                     || self.dsc_null(name, args, 2)?
@@ -319,7 +319,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_1938 => {
+            sa_base::__INTERN_1955 => {
                 if self.dsc_null(name, args, 0)?
                     || self.dsc_null(name, args, 1)?
                     || self.dsc_null(name, args, 2)? {
@@ -342,7 +342,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_522 => {
+            sa_base::__INTERN_523 => {
                 if self.dsc_null(name, args, 2)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -389,7 +389,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_653 => {
+            sa_base::__INTERN_656 => {
                 if self.dsc_null(name, args, 2)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -427,7 +427,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_868 => {
+            sa_base::__INTERN_872 => {
                 if self.dsc_null(name, args, 2)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -444,8 +444,8 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_1345 | sa_base::__INTERN_1086
-            | sa_base::__INTERN_1346 => {
+            sa_base::__INTERN_1352 | sa_base::__INTERN_1090
+            | sa_base::__INTERN_1353 => {
                 let cert = match self.dsc_slice(name, args, 0, 1)? {
                     Some(v) => v,
                     None => return Ok(TValue::VInt(1)),
@@ -455,12 +455,12 @@ impl Interp {
                         Some(v) => v,
                         None => return Ok(TValue::VInt(1)),
                     };
-                if name == sa_base::__INTERN_1345 {
+                if name == sa_base::__INTERN_1352 {
                     let rc = self.dsc_write_out(
                         name, args, 2, 3, 4, &spki.full)?;
                     return Ok(TValue::VInt(rc));
                 }
-                if name == sa_base::__INTERN_1086 {
+                if name == sa_base::__INTERN_1090 {
                     let rc = self.dsc_write_out(
                         name, args, 2, 3, 4, &subject.full)?;
                     return Ok(TValue::VInt(rc));
@@ -482,7 +482,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1344 => {
+            sa_base::__INTERN_1351 => {
                 if self.dsc_null(name, args, 5)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -537,7 +537,7 @@ impl Interp {
                                             &key)?;
                 Ok(TValue::VInt(rc))
             }
-            sa_base::__INTERN_1478 => {
+            sa_base::__INTERN_1487 => {
                 if self.dsc_null(name, args, 2)?
                     || self.dsc_null(name, args, 3)? {
                     return Ok(TValue::VInt(1));
@@ -570,7 +570,7 @@ impl Interp {
                 self.dsc_store(name, args, 3, PrimType::I64, na)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_729 => {
+            sa_base::__INTERN_732 => {
                 if self.dsc_null(name, args, 2)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -587,7 +587,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_730 => {
+            sa_base::__INTERN_733 => {
                 if self.dsc_null(name, args, 0)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -603,7 +603,7 @@ impl Interp {
                                             &der)?;
                 Ok(TValue::VInt(rc))
             }
-            sa_base::__INTERN_1144 => {
+            sa_base::__INTERN_1150 => {
                 if self.dsc_null(name, args, 5)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -639,7 +639,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_945 => {
+            sa_base::__INTERN_949 => {
                 if self.dsc_null(name, args, 4)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -670,10 +670,10 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_698 => {
+            sa_base::__INTERN_701 => {
                 Ok(TValue::VInt(dsc_keyring_available()))
             }
-            sa_base::__INTERN_1157 => {
+            sa_base::__INTERN_1163 => {
                 if self.dsc_null(name, args, 2)?
                     || self.dsc_null(name, args, 4)?
                     || self.dsc_ai(name, args, 3)? == 0 {
@@ -707,7 +707,7 @@ impl Interp {
                 Ok(TValue::VInt(dsc_keyring_set(
                     &collection, &key, &secret)))
             }
-            sa_base::__INTERN_1156 => {
+            sa_base::__INTERN_1162 => {
                 if self.dsc_null(name, args, 4)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -738,7 +738,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(1)),
                 }
             }
-            sa_base::__INTERN_897 => {
+            sa_base::__INTERN_901 => {
                 if self.dsc_null(name, args, 0)?
                     || self.dsc_ai(name, args, 1)? == 0 {
                     return Ok(TValue::VInt(1));

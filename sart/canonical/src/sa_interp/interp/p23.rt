@@ -397,10 +397,10 @@ pub fn nhc_md5(data: &Vec<u8>) -> Vec<u8> {
 
 pub fn nhc_digest(name: &str, data: &Vec<u8>) -> Vec<u8> {
     match name {
-        sa_base::__INTERN_1717 => nhc_md5(data),
-        sa_base::__INTERN_1599 => nhc_sha1(data),
-        sa_base::__INTERN_1330 => nhc_sha384(data),
-        sa_base::__INTERN_1331 => nhc_sha512(data),
+        sa_base::__INTERN_1728 => nhc_md5(data),
+        sa_base::__INTERN_1608 => nhc_sha1(data),
+        sa_base::__INTERN_1337 => nhc_sha384(data),
+        sa_base::__INTERN_1338 => nhc_sha512(data),
         _ => nhc_sha256(data),
     }
 }
@@ -884,7 +884,7 @@ pub fn nhc_net_error_name(c: i64) -> &'static str {
         23 => "already_exists", 24 => "interrupted",
         25 => "unexpected_eof", 26 => "invalid_data",
         27 => "network_down", 28 => "write_zero",
-        _ => sa_base::__INTERN_1837,
+        _ => sa_base::__INTERN_1849,
     }
 }
 

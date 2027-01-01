@@ -8,13 +8,19 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
     pub fn do_call(st: &mut State, fctx: &Fctx<'_>, inst: &Instruction,
                    dst: &Option<String>, func: &str, args: &Vec<CallArg>,
-                   callee_info: &Option<(FuncSig, i64)>) {
-        let (callee, nparams, prechecked) = match callee_info {
-            Some((s, np)) => (s.clone(), *np, true),
-            None => match sa_base::syntax::find_sig_cached(func) {
+                   callee_info: i64) {
+        let resolved: Option<(FuncSig, i64)> = if callee_info >= 0 {
+            let s = &fctx.sigs_all[callee_info as usize];
+            Some((s.clone(), s.params.len() as i64))
+        } else if callee_info < -1 {
+            Some(fctx.synth_all[(-2 - callee_info) as usize].clone())
+        } else { None };
+        let (callee, nparams, prechecked) = match resolved {
+            Some((s, np)) => (s, np, true),
+            None => match fctx.sigs_all.iter().find(|s| s.fname == func) {
                 Some(s) => {
                     let np = s.params.len() as i64;
-                    (s, np, false)
+                    (s.clone(), np, false)
                 }
                 None => {
                     if sa_base::util::starts_with(func, "sys_") {
@@ -92,7 +98,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                                                          rname,
                                                          if is_ffi_wrapper(&callee) {
                                                              "ffi_wrapper"
-                                                         } else { sa_base::__INTERN_2179 }),
+                                                         } else { sa_base::__INTERN_2201 }),
                                                  Some(rname), None, None, None);
                                         }
                                     }
@@ -261,7 +267,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 let first = roots[roots.len() - 1].clone(); // OCaml List.hd of consed list
                 fail(fctx, inst, Trap::Early_return_leak,
                      format!("heap register(s) would leak on the '?' early-return path: {}",
-                             roots.join(sa_base::__INTERN_85)),
+                             roots.join(sa_base::__INTERN_79)),
                      Some(&first),
                      Some("release heap allocations before using ?, or handle the error manually"),
                      None, None);
@@ -325,8 +331,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 let mut o = bind_opts();
                 o.stack = *stack;
                 o.arena = *arena;
-                o.alloc_root = !*stack && !*arena && !inst.from_macro;
-                o.ephemeral = inst.from_macro;
+                o.alloc_root = !*stack && !*arena && !(inst.lines < 0);
+                o.ephemeral = (inst.lines < 0);
                 let id = rid(fctx, inst, dst);
                 let _ = bind(st, fctx, inst, id, cap::MASK_ACTIVE, &o);
             }
@@ -615,8 +621,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             Body::Jmp(_) | Body::Br { .. } | Body::Br_null { .. }
             | Body::Label(_) => {}
             Body::Call { dst, func, args } => {
-                let callee_info = fctx.callees[(idx - fctx.lo) as usize].clone();
-                do_call(st, fctx, inst, dst, func, args, &callee_info);
+                let callee_info = fctx.callees[(idx - fctx.lo) as usize];
+                do_call(st, fctx, inst, dst, func, args, callee_info);
             }
             Body::Call_indirect { dst, fn_, args, .. } => {
                 check_value_read(st, fctx, inst, fn_);
@@ -787,7 +793,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 if !is_ffi_wrapper(fctx.sig_) {
                     fail(fctx, inst, Trap::Illegal_unsafe_context,
                          String::from("assume_safe outside @ffi_wrapper"),
-                         Some(src), Some(sa_base::__INTERN_1692),
+                         Some(src), Some(sa_base::__INTERN_1701),
                          None, None);
                 }
                 let sid = rid(fctx, inst, src);
@@ -804,7 +810,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 if !is_ffi_wrapper(fctx.sig_) {
                     fail(fctx, inst, Trap::Illegal_unsafe_context,
                          String::from("assume_borrow outside @ffi_wrapper"),
-                         Some(src), Some(sa_base::__INTERN_1692),
+                         Some(src), Some(sa_base::__INTERN_1701),
                          None, None);
                 }
                 let sid = rid(fctx, inst, src);

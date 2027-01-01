@@ -1,833 +1,833 @@
 // sart round17 line5 regen: sa_emit::builtins piece 20/197
 use super::*;
     pub const T0298: &str = r#"sa_time_format_utc:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 96
-    mov r12, rdi
-    mov r13, rsi
-    cmp r13, 3
-    ja .Ltime_fmt_empty
-    mov rdi, r12
-    lea rsi, [rsp]
-    call .Ltime_civil
-    mov r8, 128
-    call .Ltime_alloc_raw
-    test rax, rax
-    jz .Ltime_fmt_zero
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    mov rdi, [rsp+56]
-    add rdi, 4
-    mov rsi, 7
-    call .Ltime_div_floor
-    mov [rsp+64], rdx
-    cmp r13, 1
-    je .Ltime_fmt_f1
-    cmp r13, 2
-    je .Ltime_fmt_f2
-    cmp r13, 3
-    je .Ltime_fmt_f3
-    mov rax, [rsp+64]
-    lea rsi, [rip + sa_time_weekdays]
-    mov rsi, [rsi+rax*8]
-    mov ecx, 3
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    mov rax, [rsp+8]
-    dec rax
-    lea rsi, [rip + sa_time_months]
-    mov rsi, [rsi+rax*8]
-    mov ecx, 3
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    mov rdi, [rsp+16]
-    mov rsi, 2
-    mov rbx, r15
-    call .Ltime_append_num
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    mov rdi, [rsp]
-    mov rbx, r15
-    call .Ltime_append_four
-    mov r15, rbx
-    jmp .Ltime_fmt_time0
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 96
+	mov r12, rdi
+	mov r13, rsi
+	cmp r13, 3
+	ja .Ltime_fmt_empty
+	mov rdi, r12
+	lea rsi, [rsp]
+	call .Ltime_civil
+	mov r8, 128
+	call .Ltime_alloc_raw
+	test rax, rax
+	jz .Ltime_fmt_zero
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	mov rdi, [rsp+56]
+	add rdi, 4
+	mov rsi, 7
+	call .Ltime_div_floor
+	mov [rsp+64], rdx
+	cmp r13, 1
+	je .Ltime_fmt_f1
+	cmp r13, 2
+	je .Ltime_fmt_f2
+	cmp r13, 3
+	je .Ltime_fmt_f3
+	mov rax, [rsp+64]
+	lea rsi, [rip + sa_time_weekdays]
+	mov rsi, [rsi+rax*8]
+	mov ecx, 3
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	mov rax, [rsp+8]
+	dec rax
+	lea rsi, [rip + sa_time_months]
+	mov rsi, [rsi+rax*8]
+	mov ecx, 3
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	mov rdi, [rsp+16]
+	mov rsi, 2
+	mov rbx, r15
+	call .Ltime_append_num
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	mov rdi, [rsp]
+	mov rbx, r15
+	call .Ltime_append_four
+	mov r15, rbx
+	jmp .Ltime_fmt_time0
 .Ltime_fmt_f1:
-    mov rax, [rsp+64]
-    lea rsi, [rip + sa_time_weekdays]
-    mov rsi, [rsi+rax*8]
-    mov ecx, 3
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    mov rax, [rsp+8]
-    dec rax
-    lea rsi, [rip + sa_time_months]
-    mov rsi, [rsi+rax*8]
-    mov ecx, 3
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    mov rdi, [rsp+16]
-    mov rsi, 2
-    mov rbx, r15
-    call .Ltime_append_num
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    mov rdi, [rsp]
-    mov rbx, r15
-    call .Ltime_append_four
-    mov r15, rbx
-    jmp .Ltime_fmt_done
+	mov rax, [rsp+64]
+	lea rsi, [rip + sa_time_weekdays]
+	mov rsi, [rsi+rax*8]
+	mov ecx, 3
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	mov rax, [rsp+8]
+	dec rax
+	lea rsi, [rip + sa_time_months]
+	mov rsi, [rsi+rax*8]
+	mov ecx, 3
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	mov rdi, [rsp+16]
+	mov rsi, 2
+	mov rbx, r15
+	call .Ltime_append_num
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	mov rdi, [rsp]
+	mov rbx, r15
+	call .Ltime_append_four
+	mov r15, rbx
+	jmp .Ltime_fmt_done
 .Ltime_fmt_time0:
-    mov byte ptr [r15], 32
-    inc r15
+	mov byte ptr [r15], 32
+	inc r15
 .Ltime_fmt_hms:
-    mov rdi, [rsp+24]
-    mov rsi, 2
-    mov rbx, r15
-    call .Ltime_append_num
-    mov r15, rbx
-    mov byte ptr [r15], 58
-    inc r15
-    mov rdi, [rsp+32]
-    mov rsi, 2
-    mov rbx, r15
-    call .Ltime_append_num
-    mov r15, rbx
-    mov byte ptr [r15], 58
-    inc r15
-    mov rdi, [rsp+40]
-    mov rsi, 2
-    mov rbx, r15
-    call .Ltime_append_num
-    mov r15, rbx
-    cmp r13, 3
-    je .Ltime_fmt_gmt3
-    lea rsi, [rip + sa_time_gmt0]
-    mov ecx, 38
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    jmp .Ltime_fmt_done
+	mov rdi, [rsp+24]
+	mov rsi, 2
+	mov rbx, r15
+	call .Ltime_append_num
+	mov r15, rbx
+	mov byte ptr [r15], 58
+	inc r15
+	mov rdi, [rsp+32]
+	mov rsi, 2
+	mov rbx, r15
+	call .Ltime_append_num
+	mov r15, rbx
+	mov byte ptr [r15], 58
+	inc r15
+	mov rdi, [rsp+40]
+	mov rsi, 2
+	mov rbx, r15
+	call .Ltime_append_num
+	mov r15, rbx
+	cmp r13, 3
+	je .Ltime_fmt_gmt3
+	lea rsi, [rip + sa_time_gmt0]
+	mov ecx, 38
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	jmp .Ltime_fmt_done
 .Ltime_fmt_gmt3:
-    lea rsi, [rip + sa_time_gmt3]
-    mov ecx, 4
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    jmp .Ltime_fmt_done
+	lea rsi, [rip + sa_time_gmt3]
+	mov ecx, 4
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	jmp .Ltime_fmt_done
 .Ltime_fmt_f2:
-    jmp .Ltime_fmt_hms
+	jmp .Ltime_fmt_hms
 .Ltime_fmt_f3:
-    mov rax, [rsp+64]
-    lea rsi, [rip + sa_time_weekdays]
-    mov rsi, [rsi+rax*8]
-    mov ecx, 3
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    lea rsi, [rip + sa_time_comma_sp]
-    mov ecx, 2
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    mov rdi, [rsp+16]
-    mov rsi, 2
-    mov rbx, r15
-    call .Ltime_append_num
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    mov rax, [rsp+8]
-    dec rax
-    lea rsi, [rip + sa_time_months]
-    mov rsi, [rsi+rax*8]
-    mov ecx, 3
-    mov rbx, r15
-    call .Ltime_append_str
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    mov rdi, [rsp]
-    mov rbx, r15
-    call .Ltime_append_four
-    mov r15, rbx
-    mov byte ptr [r15], 32
-    inc r15
-    jmp .Ltime_fmt_hms
+	mov rax, [rsp+64]
+	lea rsi, [rip + sa_time_weekdays]
+	mov rsi, [rsi+rax*8]
+	mov ecx, 3
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	lea rsi, [rip + sa_time_comma_sp]
+	mov ecx, 2
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	mov rdi, [rsp+16]
+	mov rsi, 2
+	mov rbx, r15
+	call .Ltime_append_num
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	mov rax, [rsp+8]
+	dec rax
+	lea rsi, [rip + sa_time_months]
+	mov rsi, [rsi+rax*8]
+	mov ecx, 3
+	mov rbx, r15
+	call .Ltime_append_str
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	mov rdi, [rsp]
+	mov rbx, r15
+	call .Ltime_append_four
+	mov r15, rbx
+	mov byte ptr [r15], 32
+	inc r15
+	jmp .Ltime_fmt_hms
 .Ltime_fmt_done:
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    mov qword ptr [rax+8], 1179992660
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	mov qword ptr [rax+8], 1179992660
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ltime_fmt_empty:
-    mov r8, 24
-    call .Ltime_alloc_raw
-    test rax, rax
-    jz .Ltime_fmt_zero
-    lea rax, [rax+8]
-    mov qword ptr [rax], 0
-    mov qword ptr [rax+8], 1179992660
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov r8, 24
+	call .Ltime_alloc_raw
+	test rax, rax
+	jz .Ltime_fmt_zero
+	lea rax, [rax+8]
+	mov qword ptr [rax], 0
+	mov qword ptr [rax+8], 1179992660
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ltime_fmt_zero:
-    xor eax, eax
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	xor eax, eax
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0299: &str = r#"sa_time_set_field:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 96
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov rdi, r12
-    lea rsi, [rsp]
-    call .Ltime_civil
-    mov rax, [rsp+24]
-    imul rax, rax, 3600000
-    mov rcx, [rsp+32]
-    imul rcx, rcx, 60000
-    add rax, rcx
-    mov rcx, [rsp+40]
-    imul rcx, rcx, 1000
-    add rax, rcx
-    add rax, [rsp+48]
-    mov [rsp+64], rax
-    cmp r13, 6
-    ja .Ltime_sf_ret_orig
-    cmp r13, 0
-    je .Ltime_sf_year
-    cmp r13, 1
-    je .Ltime_sf_month
-    cmp r13, 2
-    je .Ltime_sf_day
-    cmp r13, 3
-    je .Ltime_sf_hour
-    cmp r13, 4
-    je .Ltime_sf_min
-    cmp r13, 5
-    je .Ltime_sf_sec
-    mov rdi, [rsp+64]
-    mov rsi, 1000
-    call .Ltime_div_floor
-    imul rax, rax, 1000
-    add rax, r14
-    mov [rsp+64], rax
-    jmp .Ltime_sf_norm
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 96
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov rdi, r12
+	lea rsi, [rsp]
+	call .Ltime_civil
+	mov rax, [rsp+24]
+	imul rax, rax, 3600000
+	mov rcx, [rsp+32]
+	imul rcx, rcx, 60000
+	add rax, rcx
+	mov rcx, [rsp+40]
+	imul rcx, rcx, 1000
+	add rax, rcx
+	add rax, [rsp+48]
+	mov [rsp+64], rax
+	cmp r13, 6
+	ja .Ltime_sf_ret_orig
+	cmp r13, 0
+	je .Ltime_sf_year
+	cmp r13, 1
+	je .Ltime_sf_month
+	cmp r13, 2
+	je .Ltime_sf_day
+	cmp r13, 3
+	je .Ltime_sf_hour
+	cmp r13, 4
+	je .Ltime_sf_min
+	cmp r13, 5
+	je .Ltime_sf_sec
+	mov rdi, [rsp+64]
+	mov rsi, 1000
+	call .Ltime_div_floor
+	imul rax, rax, 1000
+	add rax, r14
+	mov [rsp+64], rax
+	jmp .Ltime_sf_norm
 .Ltime_sf_year:
-    mov [rsp], r14
-    jmp .Ltime_sf_norm
+	mov [rsp], r14
+	jmp .Ltime_sf_norm
 .Ltime_sf_month:
-    mov rax, [rsp]
-    imul rax, rax, 12
-    add rax, r14
-    mov rdi, rax
-    mov rsi, 12
-    call .Ltime_div_floor
-    mov [rsp], rax
-    mov rax, rdx
-    inc rax
-    mov [rsp+8], rax
-    jmp .Ltime_sf_norm
+	mov rax, [rsp]
+	imul rax, rax, 12
+	add rax, r14
+	mov rdi, rax
+	mov rsi, 12
+	call .Ltime_div_floor
+	mov [rsp], rax
+	mov rax, rdx
+	inc rax
+	mov [rsp+8], rax
+	jmp .Ltime_sf_norm
 .Ltime_sf_day:
-    mov [rsp+16], r14
-    jmp .Ltime_sf_norm
+	mov [rsp+16], r14
+	jmp .Ltime_sf_norm
 .Ltime_sf_hour:
-    mov rdi, [rsp+64]
-    mov rsi, 3600000
-    call .Ltime_div_floor
-    imul r14, r14, 3600000
-    add r14, rdx
-    mov [rsp+64], r14
-    jmp .Ltime_sf_norm
+	mov rdi, [rsp+64]
+	mov rsi, 3600000
+	call .Ltime_div_floor
+	imul r14, r14, 3600000
+	add r14, rdx
+	mov [rsp+64], r14
+	jmp .Ltime_sf_norm
 .Ltime_sf_min:
-    mov rax, [rsp+64]
-    mov rdi, rax
-    mov rsi, 3600000
-    call .Ltime_div_floor
-    imul rax, rax, 3600000
-    mov r8, rax
-    mov rdi, [rsp+64]
-    mov rsi, 60000
-    call .Ltime_div_floor
-    imul r14, r14, 60000
-    add r8, r14
-    mov rdi, [rsp+64]
-    mov rsi, 60000
-    call .Ltime_div_floor
-    add r8, rdx
-    mov [rsp+64], r8
-    jmp .Ltime_sf_norm
+	mov rax, [rsp+64]
+	mov rdi, rax
+	mov rsi, 3600000
+	call .Ltime_div_floor
+	imul rax, rax, 3600000
+	mov r8, rax
+	mov rdi, [rsp+64]
+	mov rsi, 60000
+	call .Ltime_div_floor
+	imul r14, r14, 60000
+	add r8, r14
+	mov rdi, [rsp+64]
+	mov rsi, 60000
+	call .Ltime_div_floor
+	add r8, rdx
+	mov [rsp+64], r8
+	jmp .Ltime_sf_norm
 .Ltime_sf_sec:
-    mov rdi, [rsp+64]
-    mov rsi, 60000
-    call .Ltime_div_floor
-    imul rax, rax, 60000
-    mov r8, rax
-    imul r14, r14, 1000
-    add r8, r14
-    mov rdi, [rsp+64]
-    mov rsi, 1000
-    call .Ltime_div_floor
-    add r8, rdx
-    mov [rsp+64], r8
+	mov rdi, [rsp+64]
+	mov rsi, 60000
+	call .Ltime_div_floor
+	imul rax, rax, 60000
+	mov r8, rax
+	imul r14, r14, 1000
+	add r8, r14
+	mov rdi, [rsp+64]
+	mov rsi, 1000
+	call .Ltime_div_floor
+	add r8, rdx
+	mov [rsp+64], r8
 .Ltime_sf_norm:
-    mov rax, [rsp]
-    imul rax, rax, 12
-    mov rcx, [rsp+8]
-    add rax, rcx
-    dec rax
-    mov rdi, rax
-    mov rsi, 12
-    call .Ltime_div_floor
-    mov [rsp+72], rax
-    mov rax, rdx
-    inc rax
-    mov [rsp+80], rax
-    mov rdi, [rsp+72]
-    mov rsi, [rsp+80]
-    mov edx, 1
-    call .Ltime_days_from_civil
-    mov rcx, [rsp+16]
-    dec rcx
-    add rax, rcx
-    mov [rsp+88], rax
-    mov rdi, [rsp+64]
-    mov rsi, 86400000
-    call .Ltime_div_floor
-    add rax, [rsp+88]
-    mov [rsp+88], rax
-    mov rdi, [rsp+64]
-    mov rsi, 86400000
-    call .Ltime_div_floor
-    mov [rsp+64], rdx
-    mov rax, [rsp+88]
-    imul rax, rax, 86400000
-    add rax, [rsp+64]
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov rax, [rsp]
+	imul rax, rax, 12
+	mov rcx, [rsp+8]
+	add rax, rcx
+	dec rax
+	mov rdi, rax
+	mov rsi, 12
+	call .Ltime_div_floor
+	mov [rsp+72], rax
+	mov rax, rdx
+	inc rax
+	mov [rsp+80], rax
+	mov rdi, [rsp+72]
+	mov rsi, [rsp+80]
+	mov edx, 1
+	call .Ltime_days_from_civil
+	mov rcx, [rsp+16]
+	dec rcx
+	add rax, rcx
+	mov [rsp+88], rax
+	mov rdi, [rsp+64]
+	mov rsi, 86400000
+	call .Ltime_div_floor
+	add rax, [rsp+88]
+	mov [rsp+88], rax
+	mov rdi, [rsp+64]
+	mov rsi, 86400000
+	call .Ltime_div_floor
+	mov [rsp+64], rdx
+	mov rax, [rsp+88]
+	imul rax, rax, 86400000
+	add rax, [rsp+64]
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ltime_sf_ret_orig:
-    mov rax, r12
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	mov rax, r12
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0300: &str = r#"sa_time_parse_iso:
-    test rdx, rdx
-    jnz .Ltime_pi_go
-    mov qword ptr [rip + sa_std_last_error_state], 1
-    mov eax, 1
-    ret
+	test rdx, rdx
+	jnz .Ltime_pi_go
+	mov qword ptr [rip + sa_std_last_error_state], 1
+	mov eax, 1
+	ret
 .Ltime_pi_go:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 96
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov qword ptr [r14], 0
-    test r12, r12
-    jz .Ltime_pi_bad
-    xor r15, r15
-    cmp r13, 4
-    jb .Ltime_pi_bad
-    xor r11d, r11d
-    xor r8, r8
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 96
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov qword ptr [r14], 0
+	test r12, r12
+	jz .Ltime_pi_bad
+	xor r15, r15
+	cmp r13, 4
+	jb .Ltime_pi_bad
+	xor r11d, r11d
+	xor r8, r8
 .Ltime_pi_y:
-    cmp r8, 4
-    jae .Ltime_pi_ym
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_bad
-    cmp al, 57
-    ja .Ltime_pi_bad
-    sub eax, 48
-    imul r11, r11, 10
-    add r11, rax
-    inc r8
-    jmp .Ltime_pi_y
+	cmp r8, 4
+	jae .Ltime_pi_ym
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_bad
+	cmp al, 57
+	ja .Ltime_pi_bad
+	sub eax, 48
+	imul r11, r11, 10
+	add r11, rax
+	inc r8
+	jmp .Ltime_pi_y
 .Ltime_pi_ym:
-    mov [rsp], r11
-    cmp r13, 5
-    jbe .Ltime_pi_bad
-    cmp byte ptr [r12+4], 45
-    jne .Ltime_pi_bad
-    mov r8, 5
-    xor r11d, r11d
+	mov [rsp], r11
+	cmp r13, 5
+	jbe .Ltime_pi_bad
+	cmp byte ptr [r12+4], 45
+	jne .Ltime_pi_bad
+	mov r8, 5
+	xor r11d, r11d
 .Ltime_pi_m:
-    cmp r8, 7
-    jae .Ltime_pi_mm
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_bad
-    cmp al, 57
-    ja .Ltime_pi_bad
-    sub eax, 48
-    imul r11, r11, 10
-    add r11, rax
-    inc r8
-    jmp .Ltime_pi_m
+	cmp r8, 7
+	jae .Ltime_pi_mm
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_bad
+	cmp al, 57
+	ja .Ltime_pi_bad
+	sub eax, 48
+	imul r11, r11, 10
+	add r11, rax
+	inc r8
+	jmp .Ltime_pi_m
 .Ltime_pi_mm:
-    mov [rsp+8], r11
-    cmp r13, 8
-    jbe .Ltime_pi_bad
-    cmp byte ptr [r12+7], 45
-    jne .Ltime_pi_bad
-    mov r8, 8
-    xor r11d, r11d
+	mov [rsp+8], r11
+	cmp r13, 8
+	jbe .Ltime_pi_bad
+	cmp byte ptr [r12+7], 45
+	jne .Ltime_pi_bad
+	mov r8, 8
+	xor r11d, r11d
 .Ltime_pi_d:
-    cmp r8, 10
-    jae .Ltime_pi_dm
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_bad
-    cmp al, 57
-    ja .Ltime_pi_bad
-    sub eax, 48
-    imul r11, r11, 10
-    add r11, rax
-    inc r8
-    jmp .Ltime_pi_d
+	cmp r8, 10
+	jae .Ltime_pi_dm
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_bad
+	cmp al, 57
+	ja .Ltime_pi_bad
+	sub eax, 48
+	imul r11, r11, 10
+	add r11, rax
+	inc r8
+	jmp .Ltime_pi_d
 .Ltime_pi_dm:
-    mov [rsp+16], r11
-    mov [rsp+24], r8
-    mov qword ptr [rsp+32], 0
-    mov qword ptr [rsp+40], 0
-    mov qword ptr [rsp+48], 0
-    mov qword ptr [rsp+56], 0
-    mov qword ptr [rsp+64], 0
-    cmp r8, r13
-    jae .Ltime_pi_offset
-    movzx eax, byte ptr [r12+r8]"#;
-    pub const T0301: &str = r#"    cmp al, 90
-    je .Ltime_pi_offset
-    cmp al, 122
-    je .Ltime_pi_offset
-    cmp al, 43
-    je .Ltime_pi_offset
-    cmp al, 45
-    je .Ltime_pi_offset
-    cmp al, 84
-    je .Ltime_pi_tsep
-    cmp al, 116
-    je .Ltime_pi_tsep
-    cmp al, 32
-    je .Ltime_pi_tsep
-    jmp .Ltime_pi_bad
+	mov [rsp+16], r11
+	mov [rsp+24], r8
+	mov qword ptr [rsp+32], 0
+	mov qword ptr [rsp+40], 0
+	mov qword ptr [rsp+48], 0
+	mov qword ptr [rsp+56], 0
+	mov qword ptr [rsp+64], 0
+	cmp r8, r13
+	jae .Ltime_pi_offset
+	movzx eax, byte ptr [r12+r8]"#;
+    pub const T0301: &str = r#"	cmp al, 90
+	je .Ltime_pi_offset
+	cmp al, 122
+	je .Ltime_pi_offset
+	cmp al, 43
+	je .Ltime_pi_offset
+	cmp al, 45
+	je .Ltime_pi_offset
+	cmp al, 84
+	je .Ltime_pi_tsep
+	cmp al, 116
+	je .Ltime_pi_tsep
+	cmp al, 32
+	je .Ltime_pi_tsep
+	jmp .Ltime_pi_bad
 .Ltime_pi_tsep:
-    inc r8
-    mov [rsp+24], r8
-    xor r11d, r11d
-    mov r9, 2
+	inc r8
+	mov [rsp+24], r8
+	xor r11d, r11d
+	mov r9, 2
 .Ltime_pi_h:
-    cmp r9, 0
-    je .Ltime_pi_hm
-    cmp r8, r13
-    jae .Ltime_pi_bad
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_bad
-    cmp al, 57
-    ja .Ltime_pi_bad
-    sub eax, 48
-    imul r11, r11, 10
-    add r11, rax
-    inc r8
-    dec r9
-    jmp .Ltime_pi_h
+	cmp r9, 0
+	je .Ltime_pi_hm
+	cmp r8, r13
+	jae .Ltime_pi_bad
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_bad
+	cmp al, 57
+	ja .Ltime_pi_bad
+	sub eax, 48
+	imul r11, r11, 10
+	add r11, rax
+	inc r8
+	dec r9
+	jmp .Ltime_pi_h
 .Ltime_pi_hm:
-    mov [rsp+32], r11
-    cmp r8, r13
-    jae .Ltime_pi_bad
-    cmp byte ptr [r12+r8], 58
-    jne .Ltime_pi_bad
-    inc r8
-    xor r11d, r11d
-    mov r9, 2
+	mov [rsp+32], r11
+	cmp r8, r13
+	jae .Ltime_pi_bad
+	cmp byte ptr [r12+r8], 58
+	jne .Ltime_pi_bad
+	inc r8
+	xor r11d, r11d
+	mov r9, 2
 .Ltime_pi_mi:
-    cmp r9, 0
-    je .Ltime_pi_mim
-    cmp r8, r13
-    jae .Ltime_pi_bad
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_bad
-    cmp al, 57
-    ja .Ltime_pi_bad
-    sub eax, 48
-    imul r11, r11, 10
-    add r11, rax
-    inc r8
-    dec r9
-    jmp .Ltime_pi_mi
+	cmp r9, 0
+	je .Ltime_pi_mim
+	cmp r8, r13
+	jae .Ltime_pi_bad
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_bad
+	cmp al, 57
+	ja .Ltime_pi_bad
+	sub eax, 48
+	imul r11, r11, 10
+	add r11, rax
+	inc r8
+	dec r9
+	jmp .Ltime_pi_mi
 .Ltime_pi_mim:
-    mov [rsp+40], r11
-    cmp r8, r13
-    jae .Ltime_pi_bad
-    cmp byte ptr [r12+r8], 58
-    jne .Ltime_pi_bad
-    inc r8
-    xor r11d, r11d
-    mov r9, 2
+	mov [rsp+40], r11
+	cmp r8, r13
+	jae .Ltime_pi_bad
+	cmp byte ptr [r12+r8], 58
+	jne .Ltime_pi_bad
+	inc r8
+	xor r11d, r11d
+	mov r9, 2
 .Ltime_pi_s:
-    cmp r9, 0
-    je .Ltime_pi_sm
-    cmp r8, r13
-    jae .Ltime_pi_bad
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_bad
-    cmp al, 57
-    ja .Ltime_pi_bad
-    sub eax, 48
-    imul r11, r11, 10
-    add r11, rax
-    inc r8
-    dec r9
-    jmp .Ltime_pi_s
+	cmp r9, 0
+	je .Ltime_pi_sm
+	cmp r8, r13
+	jae .Ltime_pi_bad
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_bad
+	cmp al, 57
+	ja .Ltime_pi_bad
+	sub eax, 48
+	imul r11, r11, 10
+	add r11, rax
+	inc r8
+	dec r9
+	jmp .Ltime_pi_s
 .Ltime_pi_sm:
-    mov [rsp+48], r11
-    cmp r8, r13
-    jae .Ltime_pi_offset
-    cmp byte ptr [r12+r8], 46
-    jne .Ltime_pi_offset
-    inc r8
-    mov [rsp+72], r8
-    xor r9, r9
+	mov [rsp+48], r11
+	cmp r8, r13
+	jae .Ltime_pi_offset
+	cmp byte ptr [r12+r8], 46
+	jne .Ltime_pi_offset
+	inc r8
+	mov [rsp+72], r8
+	xor r9, r9
 .Ltime_pi_frac:
-    cmp r8, r13
-    jae .Ltime_pi_fracdone
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_fracdone
-    cmp al, 57
-    ja .Ltime_pi_fracdone
-    inc r8
-    inc r9
-    jmp .Ltime_pi_frac
+	cmp r8, r13
+	jae .Ltime_pi_fracdone
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_fracdone
+	cmp al, 57
+	ja .Ltime_pi_fracdone
+	inc r8
+	inc r9
+	jmp .Ltime_pi_frac
 .Ltime_pi_fracdone:
-    test r9, r9
-    jz .Ltime_pi_bad
-    cmp r9, 3
-    ja .Ltime_pi_bad
-    mov rax, [rsp+72]
-    xor r10, r10
-    xor r11, r11
+	test r9, r9
+	jz .Ltime_pi_bad
+	cmp r9, 3
+	ja .Ltime_pi_bad
+	mov rax, [rsp+72]
+	xor r10, r10
+	xor r11, r11
 .Ltime_pi_fracval:
-    cmp r10, r9
-    jae .Ltime_pi_fracscaled
-    movzx ecx, byte ptr [r12+rax]
-    sub ecx, 48
-    imul r11, r11, 10
-    add r11, rcx
-    inc rax
-    inc r10
-    jmp .Ltime_pi_fracval
+	cmp r10, r9
+	jae .Ltime_pi_fracscaled
+	movzx ecx, byte ptr [r12+rax]
+	sub ecx, 48
+	imul r11, r11, 10
+	add r11, rcx
+	inc rax
+	inc r10
+	jmp .Ltime_pi_fracval
 .Ltime_pi_fracscaled:
-    cmp r9, 1
-    jne .Ltime_pi_frac2
-    imul r11, r11, 100
-    jmp .Ltime_pi_fracstore
+	cmp r9, 1
+	jne .Ltime_pi_frac2
+	imul r11, r11, 100
+	jmp .Ltime_pi_fracstore
 .Ltime_pi_frac2:
-    cmp r9, 2
-    jne .Ltime_pi_fracstore
-    imul r11, r11, 10
+	cmp r9, 2
+	jne .Ltime_pi_fracstore
+	imul r11, r11, 10
 .Ltime_pi_fracstore:
-    mov [rsp+56], r11
+	mov [rsp+56], r11
 .Ltime_pi_offset:
-    mov [rsp+24], r8
-    cmp r8, r13
-    jae .Ltime_pi_validate
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 90
-    je .Ltime_pi_zoff
-    cmp al, 122
-    je .Ltime_pi_zoff
-    cmp al, 43
-    je .Ltime_pi_numoff
-    cmp al, 45
-    je .Ltime_pi_numoff
-    jmp .Ltime_pi_bad
+	mov [rsp+24], r8
+	cmp r8, r13
+	jae .Ltime_pi_validate
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 90
+	je .Ltime_pi_zoff
+	cmp al, 122
+	je .Ltime_pi_zoff
+	cmp al, 43
+	je .Ltime_pi_numoff
+	cmp al, 45
+	je .Ltime_pi_numoff
+	jmp .Ltime_pi_bad
 .Ltime_pi_zoff:
-    inc r8
-    mov [rsp+24], r8
-    jmp .Ltime_pi_validate
+	inc r8
+	mov [rsp+24], r8
+	jmp .Ltime_pi_validate
 .Ltime_pi_numoff:
-    mov r9, 0
-    cmp al, 45
-    jne .Ltime_pi_offsign
-    mov r9, 1
+	mov r9, 0
+	cmp al, 45
+	jne .Ltime_pi_offsign
+	mov r9, 1
 .Ltime_pi_offsign:
-    inc r8
-    xor r10, r10
-    mov r11, 2
+	inc r8
+	xor r10, r10
+	mov r11, 2
 .Ltime_pi_oh:
-    cmp r11, 0
-    je .Ltime_pi_ohm
-    cmp r8, r13
-    jae .Ltime_pi_bad
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_bad
-    cmp al, 57
-    ja .Ltime_pi_bad
-    sub eax, 48
-    imul r10, r10, 10
-    add r10, rax
-    inc r8
-    dec r11
-    jmp .Ltime_pi_oh
+	cmp r11, 0
+	je .Ltime_pi_ohm
+	cmp r8, r13
+	jae .Ltime_pi_bad
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_bad
+	cmp al, 57
+	ja .Ltime_pi_bad
+	sub eax, 48
+	imul r10, r10, 10
+	add r10, rax
+	inc r8
+	dec r11
+	jmp .Ltime_pi_oh
 .Ltime_pi_ohm:
-    mov [rsp+80], r10
-    cmp r8, r13
-    jae .Ltime_pi_bad
-    cmp byte ptr [r12+r8], 58
-    jne .Ltime_pi_bad
-    inc r8
-    xor r10, r10
-    mov r11, 2
+	mov [rsp+80], r10
+	cmp r8, r13
+	jae .Ltime_pi_bad
+	cmp byte ptr [r12+r8], 58
+	jne .Ltime_pi_bad
+	inc r8
+	xor r10, r10
+	mov r11, 2
 .Ltime_pi_om:
-    cmp r11, 0
-    je .Ltime_pi_omdone
-    cmp r8, r13
-    jae .Ltime_pi_bad
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 48
-    jb .Ltime_pi_bad
-    cmp al, 57
-    ja .Ltime_pi_bad
-    sub eax, 48
-    imul r10, r10, 10
-    add r10, rax
-    inc r8
-    dec r11
-    jmp .Ltime_pi_om
+	cmp r11, 0
+	je .Ltime_pi_omdone
+	cmp r8, r13
+	jae .Ltime_pi_bad
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 48
+	jb .Ltime_pi_bad
+	cmp al, 57
+	ja .Ltime_pi_bad
+	sub eax, 48
+	imul r10, r10, 10
+	add r10, rax
+	inc r8
+	dec r11
+	jmp .Ltime_pi_om
 .Ltime_pi_omdone:
-    cmp r10, 59
-    ja .Ltime_pi_bad
-    cmp qword ptr [rsp+80], 23
-    ja .Ltime_pi_bad
-    mov rax, [rsp+80]
-    imul rax, rax, 60
-    add rax, r10
-    test r9, r9
-    jz .Ltime_pi_offpos
-    neg rax
+	cmp r10, 59
+	ja .Ltime_pi_bad
+	cmp qword ptr [rsp+80], 23
+	ja .Ltime_pi_bad
+	mov rax, [rsp+80]
+	imul rax, rax, 60
+	add rax, r10
+	test r9, r9
+	jz .Ltime_pi_offpos
+	neg rax
 .Ltime_pi_offpos:
-    mov [rsp+64], rax
-    mov [rsp+24], r8
+	mov [rsp+64], rax
+	mov [rsp+24], r8
 .Ltime_pi_validate:
-    mov r8, [rsp+24]
-    cmp r8, r13
-    jne .Ltime_pi_bad
-    cmp qword ptr [rsp+8], 1
-    jb .Ltime_pi_bad
-    cmp qword ptr [rsp+8], 12
-    ja .Ltime_pi_bad
-    mov rax, [rsp]
-    mov rcx, 4
-    xor edx, edx
-    div rcx
-    mov r10, rdx
-    mov rax, [rsp]
-    mov rcx, 100
-    xor edx, edx
-    div rcx
-    mov r11, rdx
-    mov rax, [rsp]
-    mov rcx, 400
-    xor edx, edx
-    div rcx
-    mov r9, rdx
-    xor r8d, r8d
-    test r10, r10
-    jnz .Ltime_pi_dimdone
-    test r11, r11
-    jnz .Ltime_pi_leap
-    test r9, r9
-    jnz .Ltime_pi_dimdone
-    mov r8d, 1
-    jmp .Ltime_pi_dimdone
+	mov r8, [rsp+24]
+	cmp r8, r13
+	jne .Ltime_pi_bad
+	cmp qword ptr [rsp+8], 1
+	jb .Ltime_pi_bad
+	cmp qword ptr [rsp+8], 12
+	ja .Ltime_pi_bad
+	mov rax, [rsp]
+	mov rcx, 4
+	xor edx, edx
+	div rcx
+	mov r10, rdx
+	mov rax, [rsp]
+	mov rcx, 100
+	xor edx, edx
+	div rcx
+	mov r11, rdx
+	mov rax, [rsp]
+	mov rcx, 400
+	xor edx, edx
+	div rcx
+	mov r9, rdx
+	xor r8d, r8d
+	test r10, r10
+	jnz .Ltime_pi_dimdone
+	test r11, r11
+	jnz .Ltime_pi_leap
+	test r9, r9
+	jnz .Ltime_pi_dimdone
+	mov r8d, 1
+	jmp .Ltime_pi_dimdone
 .Ltime_pi_leap:
-    mov r8d, 1
+	mov r8d, 1
 .Ltime_pi_dimdone:
-    mov rax, [rsp+8]
-    cmp rax, 2
-    je .Ltime_pi_dimfeb
-    cmp rax, 4
-    je .Ltime_pi_dim30
-    cmp rax, 6
-    je .Ltime_pi_dim30
-    cmp rax, 9
-    je .Ltime_pi_dim30
-    cmp rax, 11
-    je .Ltime_pi_dim30
-    mov r9, 31
-    jmp .Ltime_pi_dimok
+	mov rax, [rsp+8]
+	cmp rax, 2
+	je .Ltime_pi_dimfeb
+	cmp rax, 4
+	je .Ltime_pi_dim30
+	cmp rax, 6
+	je .Ltime_pi_dim30
+	cmp rax, 9
+	je .Ltime_pi_dim30
+	cmp rax, 11
+	je .Ltime_pi_dim30
+	mov r9, 31
+	jmp .Ltime_pi_dimok
 .Ltime_pi_dimfeb:
-    mov r9, 28
-    add r9, r8
-    jmp .Ltime_pi_dimok
+	mov r9, 28
+	add r9, r8
+	jmp .Ltime_pi_dimok
 .Ltime_pi_dim30:
-    mov r9, 30
+	mov r9, 30
 .Ltime_pi_dimok:
-    cmp qword ptr [rsp+16], 1
-    jb .Ltime_pi_bad
-    mov rax, [rsp+16]
-    cmp rax, r9
-    ja .Ltime_pi_bad
-    cmp qword ptr [rsp+32], 23
-    ja .Ltime_pi_bad
-    cmp qword ptr [rsp+40], 59
-    ja .Ltime_pi_bad
-    cmp qword ptr [rsp+48], 59
-    ja .Ltime_pi_bad
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    call .Ltime_days_from_civil
-    imul rax, rax, 86400000
-    mov rcx, [rsp+32]
-    imul rcx, rcx, 3600000
-    add rax, rcx
-    mov rcx, [rsp+40]
-    imul rcx, rcx, 60000
-    add rax, rcx
-    mov rcx, [rsp+48]
-    imul rcx, rcx, 1000
-    add rax, rcx
-    add rax, [rsp+56]
-    mov rcx, [rsp+64]
-    imul rcx, rcx, 60000
-    sub rax, rcx
-    mov [r14], rax
-    mov qword ptr [rip + sa_std_last_error_state], 0
-    xor eax, eax
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	cmp qword ptr [rsp+16], 1
+	jb .Ltime_pi_bad
+	mov rax, [rsp+16]
+	cmp rax, r9
+	ja .Ltime_pi_bad
+	cmp qword ptr [rsp+32], 23
+	ja .Ltime_pi_bad
+	cmp qword ptr [rsp+40], 59
+	ja .Ltime_pi_bad
+	cmp qword ptr [rsp+48], 59
+	ja .Ltime_pi_bad
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	call .Ltime_days_from_civil
+	imul rax, rax, 86400000
+	mov rcx, [rsp+32]
+	imul rcx, rcx, 3600000
+	add rax, rcx
+	mov rcx, [rsp+40]
+	imul rcx, rcx, 60000
+	add rax, rcx
+	mov rcx, [rsp+48]
+	imul rcx, rcx, 1000
+	add rax, rcx
+	add rax, [rsp+56]
+	mov rcx, [rsp+64]
+	imul rcx, rcx, 60000
+	sub rax, rcx
+	mov [r14], rax
+	mov qword ptr [rip + sa_std_last_error_state], 0
+	xor eax, eax
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ltime_pi_bad:
-    mov qword ptr [rip + sa_std_last_error_state], 1
-    mov eax, 1
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	mov qword ptr [rip + sa_std_last_error_state], 1
+	mov eax, 1
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0302: &str = r#"sa_time_utc_now:
-    test rdi, rdi
-    jnz .Ltime_un_go
-    mov qword ptr [rip + sa_std_last_error_state], 1
-    mov eax, 1
-    ret
+	test rdi, rdi
+	jnz .Ltime_un_go
+	mov qword ptr [rip + sa_std_last_error_state], 1
+	mov eax, 1
+	ret
 .Ltime_un_go:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 96
-    mov r12, rdi
-    sub rsp, 16
-    xor edi, edi
-    mov rsi, rsp
-    mov eax, 228
-    syscall
-    mov rax, [rsp]
-    imul rax, rax, 1000
-    mov r10, rax
-    mov rax, [rsp+8]
-    xor edx, edx
-    mov rcx, 1000000
-    div rcx
-    add r10, rax
-    mov r13, r10
-    mov rax, [rsp]
-    imul rax, rax, 1000000000
-    add rax, [rsp+8]
-    mov r14, rax
-    add rsp, 16
-    mov rdi, r13
-    lea rsi, [rsp]
-    call .Ltime_civil
-    mov [r12], r13
-    mov [r12+8], r14
-    mov rax, [rsp]
-    mov [r12+16], ax
-    mov rax, [rsp+8]
-    mov [r12+18], al
-    mov rax, [rsp+16]
-    mov [r12+19], al
-    mov rax, [rsp+24]
-    mov [r12+20], al
-    mov rax, [rsp+32]
-    mov [r12+21], al
-    mov rax, [rsp+40]
-    mov [r12+22], al
-    mov rax, [rsp+48]
-    mov [r12+24], ax
-    mov qword ptr [rip + sa_std_last_error_state], 0
-    xor eax, eax
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 96
+	mov r12, rdi
+	sub rsp, 16
+	xor edi, edi
+	mov rsi, rsp
+	mov eax, 228
+	syscall
+	mov rax, [rsp]
+	imul rax, rax, 1000
+	mov r10, rax
+	mov rax, [rsp+8]
+	xor edx, edx
+	mov rcx, 1000000
+	div rcx
+	add r10, rax
+	mov r13, r10
+	mov rax, [rsp]
+	imul rax, rax, 1000000000
+	add rax, [rsp+8]
+	mov r14, rax
+	add rsp, 16
+	mov rdi, r13
+	lea rsi, [rsp]
+	call .Ltime_civil
+	mov [r12], r13
+	mov [r12+8], r14
+	mov rax, [rsp]
+	mov [r12+16], ax
+	mov rax, [rsp+8]
+	mov [r12+18], al
+	mov rax, [rsp+16]
+	mov [r12+19], al
+	mov rax, [rsp+24]
+	mov [r12+20], al
+	mov rax, [rsp+32]
+	mov [r12+21], al
+	mov rax, [rsp+40]
+	mov [r12+22], al
+	mov rax, [rsp+48]
+	mov [r12+24], ax
+	mov qword ptr [rip + sa_std_last_error_state], 0
+	xor eax, eax
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;

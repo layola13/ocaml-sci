@@ -1,802 +1,802 @@
 // sart round17 line5 regen: sa_emit::builtins piece 195/197
 use super::*;
     pub const T7_0087_2: &str = r#".Lmyd_dns_tcp_w2_init:
-    lea r12, [rsp+112]
-    mov r13, [rsp+56]
+	lea r12, [rsp+112]
+	mov r13, [rsp+56]
 .Lmyd_dns_tcp_w2:
-    test r13, r13
-    jz .Lmyd_dns_tcp_r1_init
-    mov rdi, [rsp+48]
-    mov rsi, r12
-    mov rdx, r13
-    mov eax, 1
-    syscall
-    cmp rax, -4
-    je .Lmyd_dns_tcp_w2
-    cmp rax, 0
-    jle .Lmyd_dns_tcp_close_ns
-    add r12, rax
-    sub r13, rax
-    jmp .Lmyd_dns_tcp_w2
+	test r13, r13
+	jz .Lmyd_dns_tcp_r1_init
+	mov rdi, [rsp+48]
+	mov rsi, r12
+	mov rdx, r13
+	mov eax, 1
+	syscall
+	cmp rax, -4
+	je .Lmyd_dns_tcp_w2
+	cmp rax, 0
+	jle .Lmyd_dns_tcp_close_ns
+	add r12, rax
+	sub r13, rax
+	jmp .Lmyd_dns_tcp_w2
 .Lmyd_dns_tcp_r1_init:
-    lea r12, [rsp+6784]
-    mov r13, 2
+	lea r12, [rsp+6784]
+	mov r13, 2
 .Lmyd_dns_tcp_r1:
-    test r13, r13
-    jz .Lmyd_dns_tcp_len
-    mov rdi, [rsp+48]
-    mov rsi, r12
-    mov rdx, r13
-    xor eax, eax
-    syscall
-    cmp rax, -4
-    je .Lmyd_dns_tcp_r1
-    cmp rax, 0
-    jle .Lmyd_dns_tcp_close_ns
-    add r12, rax
-    sub r13, rax
-    jmp .Lmyd_dns_tcp_r1
+	test r13, r13
+	jz .Lmyd_dns_tcp_len
+	mov rdi, [rsp+48]
+	mov rsi, r12
+	mov rdx, r13
+	xor eax, eax
+	syscall
+	cmp rax, -4
+	je .Lmyd_dns_tcp_r1
+	cmp rax, 0
+	jle .Lmyd_dns_tcp_close_ns
+	add r12, rax
+	sub r13, rax
+	jmp .Lmyd_dns_tcp_r1
 .Lmyd_dns_tcp_len:
-    movzx eax, byte ptr [rsp+6784]
-    shl eax, 8
-    movzx ecx, byte ptr [rsp+6785]
-    or eax, ecx
-    cmp rax, 12
-    jl .Lmyd_dns_tcp_close_ns
-    cmp rax, 6144
-    ja .Lmyd_dns_tcp_close_ns
-    mov [rsp+6800], rax
-    lea r12, [rsp+624]
-    mov r13, rax
+	movzx eax, byte ptr [rsp+6784]
+	shl eax, 8
+	movzx ecx, byte ptr [rsp+6785]
+	or eax, ecx
+	cmp rax, 12
+	jl .Lmyd_dns_tcp_close_ns
+	cmp rax, 6144
+	ja .Lmyd_dns_tcp_close_ns
+	mov [rsp+6800], rax
+	lea r12, [rsp+624]
+	mov r13, rax
 .Lmyd_dns_tcp_r2:
-    test r13, r13
-    jz .Lmyd_dns_tcp_done
-    mov rdi, [rsp+48]
-    mov rsi, r12
-    mov rdx, r13
-    xor eax, eax
-    syscall
-    cmp rax, -4
-    je .Lmyd_dns_tcp_r2
-    cmp rax, 0
-    jle .Lmyd_dns_tcp_close_ns
-    add r12, rax
-    sub r13, rax
-    jmp .Lmyd_dns_tcp_r2
+	test r13, r13
+	jz .Lmyd_dns_tcp_done
+	mov rdi, [rsp+48]
+	mov rsi, r12
+	mov rdx, r13
+	xor eax, eax
+	syscall
+	cmp rax, -4
+	je .Lmyd_dns_tcp_r2
+	cmp rax, 0
+	jle .Lmyd_dns_tcp_close_ns
+	add r12, rax
+	sub r13, rax
+	jmp .Lmyd_dns_tcp_r2
 .Lmyd_dns_tcp_done:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    lea rbx, [rsp+624]
-    movzx eax, byte ptr [rbx]
-    shl eax, 8
-    movzx ecx, byte ptr [rbx+1]
-    or eax, ecx
-    mov rcx, [rsp+64]
-    and ecx, 65535
-    cmp eax, ecx
-    jne .Lmyd_dns_nsnext
-    test byte ptr [rbx+2], 128
-    jz .Lmyd_dns_nsnext
-    jmp .Lmyd_dns_rcode
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	lea rbx, [rsp+624]
+	movzx eax, byte ptr [rbx]
+	shl eax, 8
+	movzx ecx, byte ptr [rbx+1]
+	or eax, ecx
+	mov rcx, [rsp+64]
+	and ecx, 65535
+	cmp eax, ecx
+	jne .Lmyd_dns_nsnext
+	test byte ptr [rbx+2], 128
+	jz .Lmyd_dns_nsnext
+	jmp .Lmyd_dns_rcode
 .Lmyd_dns_tcp_close_ns:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    jmp .Lmyd_dns_nsnext
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	jmp .Lmyd_dns_nsnext
 .Lmyd_dns_close_attempt:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    jmp .Lmyd_dns_attempt
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	jmp .Lmyd_dns_attempt
 .Lmyd_dns_nsnext:
-    inc qword ptr [rsp+40]
-    jmp .Lmyd_dns_nsloop
+	inc qword ptr [rsp+40]
+	jmp .Lmyd_dns_nsloop
 .Lmyd_dns_fail:
-    mov eax, 1
+	mov eax, 1
 .Lmyd_dns_out:
-    add rsp, 8192
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 8192
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lmyd_hosts_path: .ascii "/etc/hosts\0"
 .Lmyd_resolv_path: .ascii "/etc/resolv.conf\0"
 .Lmyd_dns_env: .ascii "SA_DNS_NAMESERVER="
 .Lmyd_ns_word: .ascii "nameserver"
-    # .Lmy_parse_ipv4: rdi ptr rsi len -> eax addr BE bytes in low32 or -1
+	# .Lmy_parse_ipv4: rdi ptr rsi len -> eax addr BE bytes in low32 or -1
 .Lmy_parse_ipv4:
-    xor r8d, r8d
-    xor ecx, ecx
-    xor r9d, r9d
+	xor r8d, r8d
+	xor ecx, ecx
+	xor r9d, r9d
 .Lmyip_octet:
-    xor edx, edx
-    xor r10d, r10d
+	xor edx, edx
+	xor r10d, r10d
 .Lmyip_digit:
-    cmp rcx, rsi
-    jae .Lmyip_end
-    movzx eax, byte ptr [rdi+rcx]
-    cmp eax, 0x2E
-    je .Lmyip_dot
-    cmp eax, 0x30
-    jb .Lmyip_bad
-    cmp eax, 0x39
-    ja .Lmyip_bad
-    imul edx, edx, 10
-    sub eax, 0x30
-    add edx, eax
-    cmp edx, 255
-    ja .Lmyip_bad
-    inc r10d
-    inc rcx
-    jmp .Lmyip_digit
+	cmp rcx, rsi
+	jae .Lmyip_end
+	movzx eax, byte ptr [rdi+rcx]
+	cmp eax, 0x2E
+	je .Lmyip_dot
+	cmp eax, 0x30
+	jb .Lmyip_bad
+	cmp eax, 0x39
+	ja .Lmyip_bad
+	imul edx, edx, 10
+	sub eax, 0x30
+	add edx, eax
+	cmp edx, 255
+	ja .Lmyip_bad
+	inc r10d
+	inc rcx
+	jmp .Lmyip_digit
 .Lmyip_dot:
-    test r10d, r10d
-    jz .Lmyip_bad
-    cmp r9d, 3
-    jae .Lmyip_bad
-    mov eax, r9d
-    shl eax, 3
-    mov r11d, ecx
-    mov ecx, eax
-    shl edx, cl
-    or r8d, edx
-    mov ecx, r11d
-    inc r9d
-    inc rcx
-    jmp .Lmyip_octet
+	test r10d, r10d
+	jz .Lmyip_bad
+	cmp r9d, 3
+	jae .Lmyip_bad
+	mov eax, r9d
+	shl eax, 3
+	mov r11d, ecx
+	mov ecx, eax
+	shl edx, cl
+	or r8d, edx
+	mov ecx, r11d
+	inc r9d
+	inc rcx
+	jmp .Lmyip_octet
 .Lmyip_end:
-    test r10d, r10d
-    jz .Lmyip_bad
-    cmp r9d, 3
-    jne .Lmyip_bad
-    shl edx, 24
-    or r8d, edx
-    mov eax, r8d
-    ret
+	test r10d, r10d
+	jz .Lmyip_bad
+	cmp r9d, 3
+	jne .Lmyip_bad
+	shl edx, 24
+	or r8d, edx
+	mov eax, r8d
+	ret
 .Lmyip_bad:
-    mov rax, -1
-    ret
+	mov rax, -1
+	ret
 sa_mysql_supported:
-    test rdi, rdi
-    jz .Lmysup_bad
-    mov dword ptr [rdi], 1
-    xor eax, eax
-    ret
+	test rdi, rdi
+	jz .Lmysup_bad
+	mov dword ptr [rdi], 1
+	xor eax, eax
+	ret
 .Lmysup_bad:
-    mov rax, -22
-    ret
+	mov rax, -22
+	ret
 sa_mysql_connect:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov [rsp+40], r9
-    mov rax, [rsp+552]
-    mov [rsp+48], rax
-    mov rax, [rsp+560]
-    mov [rsp+56], rax
-    mov rax, [rsp+568]
-    mov [rsp+64], rax
-    mov rax, [rsp+576]
-    mov [rsp+72], rax
-    test rax, rax
-    jz .Lmyc_bad22
-    mov qword ptr [rax], 0
-    cmp qword ptr [rsp+8], 0
-    je .Lmyc_bad22
-    cmp qword ptr [rsp+32], 0
-    je .Lmyc_bad22
-    cmp qword ptr [rsp+16], 0
-    je .Lmyc_bad22
-    cmp qword ptr [rsp+16], 65535
-    ja .Lmyc_bad22
-    cmp qword ptr [rsp+24], 0
-    je .Lmyc_bad22
-    cmp qword ptr [rsp+32], 65446
-    ja .Lmyc_bad22
-    cmp qword ptr [rsp+64], 65446
-    ja .Lmyc_bad22
-    mov rax, [rsp+32]
-    add rax, [rsp+64]
-    cmp rax, 65446
-    ja .Lmyc_bad22
-    cmp qword ptr [rsp+64], 0
-    je .Lmyc_dbptr_ok
-    cmp qword ptr [rsp+56], 0
-    je .Lmyc_bad22
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov [rsp+40], r9
+	mov rax, [rsp+552]
+	mov [rsp+48], rax
+	mov rax, [rsp+560]
+	mov [rsp+56], rax
+	mov rax, [rsp+568]
+	mov [rsp+64], rax
+	mov rax, [rsp+576]
+	mov [rsp+72], rax
+	test rax, rax
+	jz .Lmyc_bad22
+	mov qword ptr [rax], 0
+	cmp qword ptr [rsp+8], 0
+	je .Lmyc_bad22
+	cmp qword ptr [rsp+32], 0
+	je .Lmyc_bad22
+	cmp qword ptr [rsp+16], 0
+	je .Lmyc_bad22
+	cmp qword ptr [rsp+16], 65535
+	ja .Lmyc_bad22
+	cmp qword ptr [rsp+24], 0
+	je .Lmyc_bad22
+	cmp qword ptr [rsp+32], 65446
+	ja .Lmyc_bad22
+	cmp qword ptr [rsp+64], 65446
+	ja .Lmyc_bad22
+	mov rax, [rsp+32]
+	add rax, [rsp+64]
+	cmp rax, 65446
+	ja .Lmyc_bad22
+	cmp qword ptr [rsp+64], 0
+	je .Lmyc_dbptr_ok
+	cmp qword ptr [rsp+56], 0
+	je .Lmyc_bad22
 .Lmyc_dbptr_ok:
-    cmp qword ptr [rsp+48], 0
-    je .Lmyc_passptr_ok
-    cmp qword ptr [rsp+40], 0
-    je .Lmyc_bad22
+	cmp qword ptr [rsp+48], 0
+	je .Lmyc_passptr_ok
+	cmp qword ptr [rsp+40], 0
+	je .Lmyc_bad22
 .Lmyc_passptr_ok:
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lmy_has_nul
-    test eax, eax
-    jnz .Lmyc_bad22
-    mov rdi, [rsp+24]
-    mov rsi, [rsp+32]
-    call .Lmy_has_nul
-    test eax, eax
-    jnz .Lmyc_bad22
-    cmp qword ptr [rsp+64], 0
-    je .Lmyc_nul_ok
-    mov rdi, [rsp+56]
-    mov rsi, [rsp+64]
-    call .Lmy_has_nul
-    test eax, eax
-    jnz .Lmyc_bad22
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lmy_has_nul
+	test eax, eax
+	jnz .Lmyc_bad22
+	mov rdi, [rsp+24]
+	mov rsi, [rsp+32]
+	call .Lmy_has_nul
+	test eax, eax
+	jnz .Lmyc_bad22
+	cmp qword ptr [rsp+64], 0
+	je .Lmyc_nul_ok
+	mov rdi, [rsp+56]
+	mov rsi, [rsp+64]
+	call .Lmy_has_nul
+	test eax, eax
+	jnz .Lmyc_bad22
 .Lmyc_nul_ok:
-    xor ecx, ecx
+	xor ecx, ecx
 .Lmyc_find:
-    cmp rcx, 4
-    jae .Lmyc_io
-    lea rax, [rip + sa_my_conns]
-    mov rdx, rcx
-    shl rdx, 10
-    cmp qword ptr [rax+rdx], 0
-    je .Lmyc_found
-    inc rcx
-    jmp .Lmyc_find
+	cmp rcx, 4
+	jae .Lmyc_io
+	lea rax, [rip + sa_my_conns]
+	mov rdx, rcx
+	shl rdx, 10
+	cmp qword ptr [rax+rdx], 0
+	je .Lmyc_found
+	inc rcx
+	jmp .Lmyc_find
 .Lmyc_found:
-    mov [rsp+80], rcx
-    lea rax, [rip + sa_my_conns]
-    mov rdx, rcx
-    shl rdx, 10
-    add rax, rdx
-    mov r12, rax
-    mov rdi, rax
-    xor eax, eax
-    mov ecx, 128
-    cld
-    rep stosq
-    mov qword ptr [r12], 1
-    mov qword ptr [r12+16], 1
-    mov rax, [rsp+80]
-    mov [r12+400], rax
-    lea rdi, [r12+120]
-    mov dword ptr [rdi], 0x30303030
-    mov byte ptr [rdi+4], 0x30
-    mov rax, [rsp+80]
-    add rax, 710001
-    mov rcx, [rsp+72]
-    mov [rcx], rax
-    cmp qword ptr [rsp+8], 9
-    jne .Lmyc_ipv4
-    xor ecx, ecx
+	mov [rsp+80], rcx
+	lea rax, [rip + sa_my_conns]
+	mov rdx, rcx
+	shl rdx, 10
+	add rax, rdx
+	mov r12, rax
+	mov rdi, rax
+	xor eax, eax
+	mov ecx, 128
+	cld
+	rep stosq
+	mov qword ptr [r12], 1
+	mov qword ptr [r12+16], 1
+	mov rax, [rsp+80]
+	mov [r12+400], rax
+	lea rdi, [r12+120]
+	mov dword ptr [rdi], 0x30303030
+	mov byte ptr [rdi+4], 0x30
+	mov rax, [rsp+80]
+	add rax, 710001
+	mov rcx, [rsp+72]
+	mov [rcx], rax
+	cmp qword ptr [rsp+8], 9
+	jne .Lmyc_ipv4
+	xor ecx, ecx
 .Lmyc_lh:
-    cmp rcx, 9
-    jae .Lmyc_local
-    lea rax, [rip + .Lmy_localhost]
-    mov al, [rax+rcx]
-    mov rdx, [rsp]
-    cmp al, [rdx+rcx]
-    jne .Lmyc_ipv4
-    inc rcx
-    jmp .Lmyc_lh
+	cmp rcx, 9
+	jae .Lmyc_local
+	lea rax, [rip + .Lmy_localhost]
+	mov al, [rax+rcx]
+	mov rdx, [rsp]
+	cmp al, [rdx+rcx]
+	jne .Lmyc_ipv4
+	inc rcx
+	jmp .Lmyc_lh
 .Lmyc_local:
-    mov dword ptr [rsp+88], 0x0100007F
-    jmp .Lmyc_socket
+	mov dword ptr [rsp+88], 0x0100007F
+	jmp .Lmyc_socket
 .Lmyc_ipv4:
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lmy_parse_ipv4
-    cmp rax, -1
-    jne .Lmyc_ipv4_ok
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    lea rdx, [rsp+88]
-    call .Lmyd_hosts_lookup
-    test eax, eax
-    jz .Lmyc_socket
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov edx, 1
-    lea rcx, [rsp+88]
-    call .Lmyd_dns_lookup
-    test eax, eax
-    jnz .Lmyc_io
-    jmp .Lmyc_socket
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lmy_parse_ipv4
+	cmp rax, -1
+	jne .Lmyc_ipv4_ok
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	lea rdx, [rsp+88]
+	call .Lmyd_hosts_lookup
+	test eax, eax
+	jz .Lmyc_socket
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov edx, 1
+	lea rcx, [rsp+88]
+	call .Lmyd_dns_lookup
+	test eax, eax
+	jnz .Lmyc_io
+	jmp .Lmyc_socket
 .Lmyc_ipv4_ok:
-    mov [rsp+88], eax
+	mov [rsp+88], eax
 .Lmyc_socket:
-    mov edi, 2
-    mov esi, 1
-    xor edx, edx
-    mov eax, 41
-    syscall
-    cmp rax, 0
-    jl .Lmyc_io
-    mov [r12+8], rax
-    lea rdi, [rsp+96]
-    mov word ptr [rdi], 2
-    mov rax, [rsp+16]
-    xchg al, ah
-    mov [rdi+2], ax
-    mov eax, [rsp+88]
-    mov [rdi+4], eax
-    mov qword ptr [rdi+8], 0
-    mov rdi, [r12+8]
-    lea rsi, [rsp+96]
-    mov edx, 16
-    mov eax, 42
-    syscall
-    test rax, rax
-    jnz .Lmyc_io_close
-    mov qword ptr [r12+16], 0
-    mov qword ptr [r12+24], 0
-    mov rdi, r12
-    call .Lmy_read_packet
-    cmp rax, -1
-    je .Lmyc_io_close
-    cmp rax, -2
-    je .Lmyc_proto
-    mov rdi, r12
-    call .Lmy_msgbuf
-    mov r13, rax
-    cmp qword ptr [r12+408], 0
-    je .Lmyc_proto
-    cmp byte ptr [r13], 0xFF
-    je .Lmyc_server
-    mov rcx, 1
+	mov edi, 2
+	mov esi, 1
+	xor edx, edx
+	mov eax, 41
+	syscall
+	cmp rax, 0
+	jl .Lmyc_io
+	mov [r12+8], rax
+	lea rdi, [rsp+96]
+	mov word ptr [rdi], 2
+	mov rax, [rsp+16]
+	xchg al, ah
+	mov [rdi+2], ax
+	mov eax, [rsp+88]
+	mov [rdi+4], eax
+	mov qword ptr [rdi+8], 0
+	mov rdi, [r12+8]
+	lea rsi, [rsp+96]
+	mov edx, 16
+	mov eax, 42
+	syscall
+	test rax, rax
+	jnz .Lmyc_io_close
+	mov qword ptr [r12+16], 0
+	mov qword ptr [r12+24], 0
+	mov rdi, r12
+	call .Lmy_read_packet
+	cmp rax, -1
+	je .Lmyc_io_close
+	cmp rax, -2
+	je .Lmyc_proto
+	mov rdi, r12
+	call .Lmy_msgbuf
+	mov r13, rax
+	cmp qword ptr [r12+408], 0
+	je .Lmyc_proto
+	cmp byte ptr [r13], 0xFF
+	je .Lmyc_server
+	mov rcx, 1
 .Lmyc_ver:
-    cmp rcx, [r12+408]
-    jae .Lmyc_proto
-    cmp byte ptr [r13+rcx], 0
-    je .Lmyc_ver_done
-    inc rcx
-    jmp .Lmyc_ver
+	cmp rcx, [r12+408]
+	jae .Lmyc_proto
+	cmp byte ptr [r13+rcx], 0
+	je .Lmyc_ver_done
+	inc rcx
+	jmp .Lmyc_ver
 .Lmyc_ver_done:
-    lea rax, [rcx-1]
-    cmp rax, 63
-    jbe .Lmyc_ver_len
-    mov eax, 63
+	lea rax, [rcx-1]
+	cmp rax, 63
+	jbe .Lmyc_ver_len
+	mov eax, 63
 .Lmyc_ver_len:
-    mov [r12+32], rax
-    lea rdi, [r12+40]
-    lea rsi, [r13+1]
-    mov rcx, rax
-    cld
-    rep movsb
-    lea rcx, [rcx+1]
-    mov rax, [rsp+80]
-    mov rcx, [r12+32]
-    inc rcx
-    add rcx, 1
-    mov [rsp+112], rcx
-    mov rax, rcx
-    add rax, 31
-    cmp rax, [r12+408]
-    ja .Lmyc_proto
-    mov eax, [r13+rcx]
-    mov [r12+104], rax
-    lea rdi, [rsp+128]
-    lea rsi, [r13+rcx+4]
-    mov ecx, 8
-    cld
-    rep movsb
-    mov rcx, [rsp+112]
-    movzx eax, word ptr [r13+rcx+13]
-    mov [rsp+120], rax
-    movzx eax, word ptr [r13+rcx+18]
-    shl eax, 16
-    or [rsp+120], rax
-    movzx eax, byte ptr [r13+rcx+20]
-    mov [rsp+176], rax
-    lea rcx, [rcx+31]
-    mov [rsp+184], rcx
-    test qword ptr [rsp+120], 0x8000
-    jz .Lmyc_salt_done
-    mov rax, [rsp+176]
-    cmp rax, 8
-    jbe .Lmyc_part2_13
-    sub rax, 8
-    cmp rax, 13
-    jae .Lmyc_part2
+	mov [r12+32], rax
+	lea rdi, [r12+40]
+	lea rsi, [r13+1]
+	mov rcx, rax
+	cld
+	rep movsb
+	lea rcx, [rcx+1]
+	mov rax, [rsp+80]
+	mov rcx, [r12+32]
+	inc rcx
+	add rcx, 1
+	mov [rsp+112], rcx
+	mov rax, rcx
+	add rax, 31
+	cmp rax, [r12+408]
+	ja .Lmyc_proto
+	mov eax, [r13+rcx]
+	mov [r12+104], rax
+	lea rdi, [rsp+128]
+	lea rsi, [r13+rcx+4]
+	mov ecx, 8
+	cld
+	rep movsb
+	mov rcx, [rsp+112]
+	movzx eax, word ptr [r13+rcx+13]
+	mov [rsp+120], rax
+	movzx eax, word ptr [r13+rcx+18]
+	shl eax, 16
+	or [rsp+120], rax
+	movzx eax, byte ptr [r13+rcx+20]
+	mov [rsp+176], rax
+	lea rcx, [rcx+31]
+	mov [rsp+184], rcx
+	test qword ptr [rsp+120], 0x8000
+	jz .Lmyc_salt_done
+	mov rax, [rsp+176]
+	cmp rax, 8
+	jbe .Lmyc_part2_13
+	sub rax, 8
+	cmp rax, 13
+	jae .Lmyc_part2
 .Lmyc_part2_13:
-    mov eax, 13
+	mov eax, 13
 .Lmyc_part2:
-    mov [rsp+192], rax
-    mov rcx, [rsp+184]
-    add rcx, rax
-    cmp rcx, [r12+408]
-    ja .Lmyc_proto
-    mov rcx, rax
-    cmp rcx, 12
-    jbe .Lmyc_copy2
-    mov ecx, 12
+	mov [rsp+192], rax
+	mov rcx, [rsp+184]
+	add rcx, rax
+	cmp rcx, [r12+408]
+	ja .Lmyc_proto
+	mov rcx, rax
+	cmp rcx, 12
+	jbe .Lmyc_copy2
+	mov ecx, 12
 .Lmyc_copy2:
-    test rcx, rcx
-    jz .Lmyc_salt_len8
-    mov rax, [rsp+184]
-    lea rax, [r13+rax]
-    cmp byte ptr [rax+rcx-1], 0
-    jne .Lmyc_copy2_go
-    dec rcx
+	test rcx, rcx
+	jz .Lmyc_salt_len8
+	mov rax, [rsp+184]
+	lea rax, [r13+rax]
+	cmp byte ptr [rax+rcx-1], 0
+	jne .Lmyc_copy2_go
+	dec rcx
 .Lmyc_copy2_go:
-    mov [rsp+200], rcx
-    lea rdi, [rsp+136]
-    mov rsi, rax
-    cld
-    rep movsb
-    mov rax, [rsp+200]
-    add rax, 8
-    mov [rsp+208], rax
-    jmp .Lmyc_plugin
+	mov [rsp+200], rcx
+	lea rdi, [rsp+136]
+	mov rsi, rax
+	cld
+	rep movsb
+	mov rax, [rsp+200]
+	add rax, 8
+	mov [rsp+208], rax
+	jmp .Lmyc_plugin
 .Lmyc_salt_len8:
-    mov qword ptr [rsp+208], 8
-    jmp .Lmyc_plugin
+	mov qword ptr [rsp+208], 8
+	jmp .Lmyc_plugin
 .Lmyc_salt_done:
-    mov qword ptr [rsp+208], 8
-    mov qword ptr [rsp+192], 0
+	mov qword ptr [rsp+208], 8
+	mov qword ptr [rsp+192], 0
 .Lmyc_plugin:
-    mov qword ptr [rsp+216], 0
-    test qword ptr [rsp+120], 0x80000
-    jz .Lmyc_auth
-    mov rax, [rsp+184]
-    add rax, [rsp+192]
-    cmp rax, [r12+408]
-    jae .Lmyc_auth
-    mov [rsp+224], rax
-    mov rcx, rax
+	mov qword ptr [rsp+216], 0
+	test qword ptr [rsp+120], 0x80000
+	jz .Lmyc_auth
+	mov rax, [rsp+184]
+	add rax, [rsp+192]
+	cmp rax, [r12+408]
+	jae .Lmyc_auth
+	mov [rsp+224], rax
+	mov rcx, rax
 .Lmyc_plugin_scan:
-    cmp rcx, [r12+408]
-    jae .Lmyc_plugin_len
-    cmp byte ptr [r13+rcx], 0
-    je .Lmyc_plugin_len
-    inc rcx
-    jmp .Lmyc_plugin_scan
+	cmp rcx, [r12+408]
+	jae .Lmyc_plugin_len
+	cmp byte ptr [r13+rcx], 0
+	je .Lmyc_plugin_len
+	inc rcx
+	jmp .Lmyc_plugin_scan
 .Lmyc_plugin_len:
-    sub rcx, [rsp+224]
-    mov rdi, r13
-    add rdi, [rsp+224]
-    mov rsi, rcx
-    call .Lmy_plugin_kind
-    cmp rax, -1
-    je .Lmyc_plugin_bad
-    mov [rsp+216], rax
+	sub rcx, [rsp+224]
+	mov rdi, r13
+	add rdi, [rsp+224]
+	mov rsi, rcx
+	call .Lmy_plugin_kind
+	cmp rax, -1
+	je .Lmyc_plugin_bad
+	mov [rsp+216], rax
 .Lmyc_auth:
-    mov rdi, [rsp+216]
-    mov rsi, [rsp+40]
-    mov rdx, [rsp+48]
-    lea rcx, [rsp+128]
-    mov r8, [rsp+208]
-    lea r9, [rsp+256]
-    call .Lmy_auth_token
-    mov [rsp+232], rax
-    lea r14, [rip + sa_my_scratch]
-    mov rax, 0x1
-    or rax, 0x4
-    or rax, 0x200
-    or rax, 0x2000
-    or rax, 0x8000
-    or rax, 0x80000
-    and rax, [rsp+120]
-    or rax, 0x200
-    or rax, 0x8000
-    or rax, 0x80000
-    cmp qword ptr [rsp+64], 0
-    je .Lmyc_caps
-    or rax, 0x8
+	mov rdi, [rsp+216]
+	mov rsi, [rsp+40]
+	mov rdx, [rsp+48]
+	lea rcx, [rsp+128]
+	mov r8, [rsp+208]
+	lea r9, [rsp+256]
+	call .Lmy_auth_token
+	mov [rsp+232], rax
+	lea r14, [rip + sa_my_scratch]
+	mov rax, 0x1
+	or rax, 0x4
+	or rax, 0x200
+	or rax, 0x2000
+	or rax, 0x8000
+	or rax, 0x80000
+	and rax, [rsp+120]
+	or rax, 0x200
+	or rax, 0x8000
+	or rax, 0x80000
+	cmp qword ptr [rsp+64], 0
+	je .Lmyc_caps
+	or rax, 0x8
 .Lmyc_caps:
-    mov [r14], eax
-    mov dword ptr [r14+4], 0
-    mov byte ptr [r14+8], 45
-    lea rdi, [r14+9]
-    xor eax, eax
-    mov ecx, 23
-    cld
-    rep stosb
-    lea rdi, [r14+32]
-    mov rsi, [rsp+24]
-    mov rcx, [rsp+32]
-    cld
-    rep movsb
-    lea rax, [r14+32]
-    add rax, [rsp+32]
-    mov byte ptr [rax], 0
-    inc rax
-    mov rcx, [rsp+232]
-    mov [rax], cl
-    inc rax
-    mov rdi, rax
-    lea rsi, [rsp+256]
-    mov rcx, [rsp+232]
-    cld
-    rep movsb
-    lea rax, [r14+32]
-    add rax, [rsp+32]
-    add rax, 2
-    add rax, [rsp+232]
-    cmp qword ptr [rsp+64], 0
-    je .Lmyc_plugin_name
-    mov rdi, rax
-    mov rsi, [rsp+56]
-    mov rcx, [rsp+64]
-    cld
-    rep movsb
-    add rax, [rsp+64]
-    mov byte ptr [rax], 0
-    inc rax
+	mov [r14], eax
+	mov dword ptr [r14+4], 0
+	mov byte ptr [r14+8], 45
+	lea rdi, [r14+9]
+	xor eax, eax
+	mov ecx, 23
+	cld
+	rep stosb
+	lea rdi, [r14+32]
+	mov rsi, [rsp+24]
+	mov rcx, [rsp+32]
+	cld
+	rep movsb
+	lea rax, [r14+32]
+	add rax, [rsp+32]
+	mov byte ptr [rax], 0
+	inc rax
+	mov rcx, [rsp+232]
+	mov [rax], cl
+	inc rax
+	mov rdi, rax
+	lea rsi, [rsp+256]
+	mov rcx, [rsp+232]
+	cld
+	rep movsb
+	lea rax, [r14+32]
+	add rax, [rsp+32]
+	add rax, 2
+	add rax, [rsp+232]
+	cmp qword ptr [rsp+64], 0
+	je .Lmyc_plugin_name
+	mov rdi, rax
+	mov rsi, [rsp+56]
+	mov rcx, [rsp+64]
+	cld
+	rep movsb
+	add rax, [rsp+64]
+	mov byte ptr [rax], 0
+	inc rax
 .Lmyc_plugin_name:
-    cmp qword ptr [rsp+216], 0
-    je .Lmyc_name_native
-    lea rsi, [rip + .Lmy_caching_name]
-    jmp .Lmyc_name_copy
+	cmp qword ptr [rsp+216], 0
+	je .Lmyc_name_native
+	lea rsi, [rip + .Lmy_caching_name]
+	jmp .Lmyc_name_copy
 .Lmyc_name_native:
-    lea rsi, [rip + .Lmy_native_name]
+	lea rsi, [rip + .Lmy_native_name]
 .Lmyc_name_copy:
-    mov rdi, rax
-    mov ecx, 21
-    cld
-    rep movsb
-    add rax, 21
-    mov byte ptr [rax], 0
-    inc rax
-    sub rax, r14
-    mov rdi, r12
-    mov rsi, r14
-    mov rdx, rax
-    call .Lmy_write_packet
-    test rax, rax
-    jnz .Lmyc_io_close
-    mov qword ptr [rsp+240], 0
-    mov qword ptr [rsp+248], 0
+	mov rdi, rax
+	mov ecx, 21
+	cld
+	rep movsb
+	add rax, 21
+	mov byte ptr [rax], 0
+	inc rax
+	sub rax, r14
+	mov rdi, r12
+	mov rsi, r14
+	mov rdx, rax
+	call .Lmy_write_packet
+	test rax, rax
+	jnz .Lmyc_io_close
+	mov qword ptr [rsp+240], 0
+	mov qword ptr [rsp+248], 0
 .Lmyc_auth_loop:
-    inc qword ptr [rsp+240]
-    cmp qword ptr [rsp+240], 8
-    ja .Lmyc_proto
-    mov rdi, r12
-    call .Lmy_read_packet
-    cmp rax, -1
-    je .Lmyc_io_close
-    cmp rax, -2
-    je .Lmyc_proto
-    mov rdi, r12
-    call .Lmy_msgbuf
-    mov r13, rax
-    cmp qword ptr [r12+408], 0
-    je .Lmyc_proto
-    cmp byte ptr [r13], 0
-    je .Lmyc_ok
-    cmp byte ptr [r13], 0xFF
-    je .Lmyc_server
-    cmp byte ptr [r13], 0xFE
-    je .Lmyc_switch
-    cmp byte ptr [r13], 0x01
-    je .Lmyc_more
-    jmp .Lmyc_proto
+	inc qword ptr [rsp+240]
+	cmp qword ptr [rsp+240], 8
+	ja .Lmyc_proto
+	mov rdi, r12
+	call .Lmy_read_packet
+	cmp rax, -1
+	je .Lmyc_io_close
+	cmp rax, -2
+	je .Lmyc_proto
+	mov rdi, r12
+	call .Lmy_msgbuf
+	mov r13, rax
+	cmp qword ptr [r12+408], 0
+	je .Lmyc_proto
+	cmp byte ptr [r13], 0
+	je .Lmyc_ok
+	cmp byte ptr [r13], 0xFF
+	je .Lmyc_server
+	cmp byte ptr [r13], 0xFE
+	je .Lmyc_switch
+	cmp byte ptr [r13], 0x01
+	je .Lmyc_more
+	jmp .Lmyc_proto
 .Lmyc_more:
-    cmp qword ptr [rsp+216], 1
-    jne .Lmyc_proto
-    cmp qword ptr [r12+408], 2
-    jb .Lmyc_proto
-    cmp byte ptr [r13+1], 0x03
-    je .Lmyc_fast
-    cmp byte ptr [r13+1], 0x04
-    je .Lmyc_full
-    jmp .Lmyc_proto
+	cmp qword ptr [rsp+216], 1
+	jne .Lmyc_proto
+	cmp qword ptr [r12+408], 2
+	jb .Lmyc_proto
+	cmp byte ptr [r13+1], 0x03
+	je .Lmyc_fast
+	cmp byte ptr [r13+1], 0x04
+	je .Lmyc_full
+	jmp .Lmyc_proto
 .Lmyc_fast:
-    cmp qword ptr [rsp+248], 0
-    jne .Lmyc_proto
-    mov qword ptr [rsp+248], 1
-    jmp .Lmyc_auth_loop
+	cmp qword ptr [rsp+248], 0
+	jne .Lmyc_proto
+	mov qword ptr [rsp+248], 1
+	jmp .Lmyc_auth_loop
 .Lmyc_full:
-    mov qword ptr [r12+16], 1
-    mov rax, -103
-    jmp .Lmyc_ret
+	mov qword ptr [r12+16], 1
+	mov rax, -103
+	jmp .Lmyc_ret
 .Lmyc_switch:
-    cmp qword ptr [rsp+248], 2
-    je .Lmyc_proto
-    mov qword ptr [rsp+248], 2
-    mov rcx, 1
+	cmp qword ptr [rsp+248], 2
+	je .Lmyc_proto
+	mov qword ptr [rsp+248], 2
+	mov rcx, 1
 .Lmyc_sw_scan:
-    cmp rcx, [r12+408]
-    jae .Lmyc_proto
-    cmp byte ptr [r13+rcx], 0
-    je .Lmyc_sw_found
-    inc rcx
-    jmp .Lmyc_sw_scan
+	cmp rcx, [r12+408]
+	jae .Lmyc_proto
+	cmp byte ptr [r13+rcx], 0
+	je .Lmyc_sw_found
+	inc rcx
+	jmp .Lmyc_sw_scan
 .Lmyc_sw_found:
-    mov [rsp+224], rcx
-    lea rdi, [r13+1]
-    lea rsi, [rcx-1]
-    call .Lmy_plugin_kind
-    cmp rax, -1
-    je .Lmyc_plugin_bad
-    mov [rsp+216], rax
-    mov rax, [r12+408]
-    sub rax, [rsp+224]
-    dec rax
-    cmp rax, 0
-    je .Lmyc_sw_salt
-    lea rcx, [r13+1]
-    add rcx, [rsp+224]
-    cmp byte ptr [rcx+rax-1], 0
-    jne .Lmyc_sw_salt
-    dec rax
+	mov [rsp+224], rcx
+	lea rdi, [r13+1]
+	lea rsi, [rcx-1]
+	call .Lmy_plugin_kind
+	cmp rax, -1
+	je .Lmyc_plugin_bad
+	mov [rsp+216], rax
+	mov rax, [r12+408]
+	sub rax, [rsp+224]
+	dec rax
+	cmp rax, 0
+	je .Lmyc_sw_salt
+	lea rcx, [r13+1]
+	add rcx, [rsp+224]
+	cmp byte ptr [rcx+rax-1], 0
+	jne .Lmyc_sw_salt
+	dec rax
 .Lmyc_sw_salt:
-    cmp rax, 20
-    ja .Lmyc_proto
-    mov [rsp+208], rax
-    lea rdi, [rsp+128]
-    lea rsi, [r13+1]
-    add rsi, [rsp+224]
-    mov rcx, rax
-    cld
-    rep movsb
-    mov rdi, [rsp+216]
-    mov rsi, [rsp+40]
-    mov rdx, [rsp+48]
-    lea rcx, [rsp+128]
-    mov r8, [rsp+208]
-    lea r9, [rsp+256]
-    call .Lmy_auth_token
-    mov rdi, r12
-    lea rsi, [rsp+256]
-    mov rdx, rax
-    call .Lmy_write_packet
-    test rax, rax
-    jnz .Lmyc_io_close
-    jmp .Lmyc_auth_loop
+	cmp rax, 20
+	ja .Lmyc_proto
+	mov [rsp+208], rax
+	lea rdi, [rsp+128]
+	lea rsi, [r13+1]
+	add rsi, [rsp+224]
+	mov rcx, rax
+	cld
+	rep movsb
+	mov rdi, [rsp+216]
+	mov rsi, [rsp+40]
+	mov rdx, [rsp+48]
+	lea rcx, [rsp+128]
+	mov r8, [rsp+208]
+	lea r9, [rsp+256]
+	call .Lmy_auth_token
+	mov rdi, r12
+	lea rsi, [rsp+256]
+	mov rdx, rax
+	call .Lmy_write_packet
+	test rax, rax
+	jnz .Lmyc_io_close
+	jmp .Lmyc_auth_loop
 .Lmyc_ok:
-    xor eax, eax
-    jmp .Lmyc_ret
+	xor eax, eax
+	jmp .Lmyc_ret
 .Lmyc_server:
-    mov rdi, r12
-    call .Lmy_record_error
-    mov qword ptr [r12+16], 1
-    mov rax, -101
-    jmp .Lmyc_ret
+	mov rdi, r12
+	call .Lmy_record_error
+	mov qword ptr [r12+16], 1
+	mov rax, -101
+	jmp .Lmyc_ret
 .Lmyc_plugin_bad:
-    mov qword ptr [r12+16], 1
-    mov rax, -104
-    jmp .Lmyc_ret
+	mov qword ptr [r12+16], 1
+	mov rax, -104
+	jmp .Lmyc_ret
 .Lmyc_proto:
-    mov qword ptr [r12+16], 1
-    mov rax, -102
-    jmp .Lmyc_ret
+	mov qword ptr [r12+16], 1
+	mov rax, -102
+	jmp .Lmyc_ret
 .Lmyc_io_close:
-    mov qword ptr [r12+16], 1
+	mov qword ptr [r12+16], 1
 .Lmyc_io:
-    mov rax, -5
-    jmp .Lmyc_ret
+	mov rax, -5
+	jmp .Lmyc_ret
 .Lmyc_bad22:
-    mov rax, -22
+	mov rax, -22
 .Lmyc_ret:
-    add rsp, 512
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	add rsp, 512
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 sa_mysql_close:
-    push r12
-    push r13
-    mov r13, rdi
-    call .Lmy_conn_of
-    test rax, rax
-    jz .Lmycl_bad
-    mov r12, rax
-    cmp qword ptr [r12+16], 0
-    jne .Lmycl_free
-    mov qword ptr [r12+24], 0
-    lea rax, [rip + sa_my_scratch]
-    mov byte ptr [rax], 0x01
-    mov rdi, r12
-    mov rsi, rax
-    mov edx, 1
-    call .Lmy_write_packet
+	push r12
+	push r13
+	mov r13, rdi
+	call .Lmy_conn_of
+	test rax, rax
+	jz .Lmycl_bad
+	mov r12, rax
+	cmp qword ptr [r12+16], 0
+	jne .Lmycl_free
+	mov qword ptr [r12+24], 0
+	lea rax, [rip + sa_my_scratch]
+	mov byte ptr [rax], 0x01
+	mov rdi, r12
+	mov rsi, rax
+	mov edx, 1
+	call .Lmy_write_packet
 .Lmycl_free:
-    mov rdi, [r12+8]
-    test rdi, rdi
-    jz .Lmycl_slots
-    mov eax, 3
-    syscall
+	mov rdi, [r12+8]
+	test rdi, rdi
+	jz .Lmycl_slots
+	mov eax, 3
+	syscall
 .Lmycl_slots:
-    mov qword ptr [r12], 0
-    xor ecx, ecx
+	mov qword ptr [r12], 0
+	xor ecx, ecx
 .Lmycl_stmts:
-    cmp rcx, 16
-    jae .Lmycl_results
-    lea rax, [rip + sa_my_stmts]
-    mov rdx, rcx
-    imul rdx, rdx, 4352
-    cmp qword ptr [rax+rdx], 0
-    je .Lmycl_stmt_next
-    cmp [rax+rdx+8], r13
-    jne .Lmycl_stmt_next
-    mov qword ptr [rax+rdx], 0
+	cmp rcx, 16
+	jae .Lmycl_results
+	lea rax, [rip + sa_my_stmts]
+	mov rdx, rcx
+	imul rdx, rdx, 4352
+	cmp qword ptr [rax+rdx], 0
+	je .Lmycl_stmt_next
+	cmp [rax+rdx+8], r13
+	jne .Lmycl_stmt_next
+	mov qword ptr [rax+rdx], 0
 .Lmycl_stmt_next:
-    inc rcx
-    jmp .Lmycl_stmts
+	inc rcx
+	jmp .Lmycl_stmts
 .Lmycl_results:
-    xor ecx, ecx
+	xor ecx, ecx
 .Lmycl_res:
-    cmp rcx, 8
-    jae .Lmycl_ok
-    lea rax, [rip + sa_my_results]
-    mov rdx, rcx
-    shl rdx, 8
-    cmp qword ptr [rax+rdx], 0
-    je .Lmycl_res_next
-    cmp [rax+rdx+8], r13
-    jne .Lmycl_res_next
-    mov qword ptr [rax+rdx], 0
+	cmp rcx, 8
+	jae .Lmycl_ok
+	lea rax, [rip + sa_my_results]
+	mov rdx, rcx
+	shl rdx, 8
+	cmp qword ptr [rax+rdx], 0
+	je .Lmycl_res_next
+	cmp [rax+rdx+8], r13
+	jne .Lmycl_res_next
+	mov qword ptr [rax+rdx], 0
 .Lmycl_res_next:
-    inc rcx
-    jmp .Lmycl_res
+	inc rcx
+	jmp .Lmycl_res
 .Lmycl_ok:
-    xor eax, eax
-    pop r13
-    pop r12
-    ret
+	xor eax, eax
+	pop r13
+	pop r12
+	ret
 .Lmycl_bad:
-    mov rax, -22
-    pop r13
-    pop r12
-    ret
+	mov rax, -22
+	pop r13
+	pop r12
+	ret
 sa_mysql_ping:
-    push r12
-    call .Lmy_conn_of
-    test rax, rax
-    jz .Lmypi_bad
-    mov r12, rax
-    cmp qword ptr [r12+16], 0
-    jne .Lmypi_proto
-    mov rdi, r12
-    call .Lmy_clear_error
-    mov qword ptr [r12+24], 0
-    lea rax, [rip + sa_my_scratch]
-    mov byte ptr [rax], 0x0E
-    mov rdi, r12
-    mov rsi, rax
-    mov edx, 1
-    call .Lmy_write_packet
-    test rax, rax
-    jnz .Lmypi_io
-    mov rdi, r12
-    call .Lmy_read_packet
-    cmp rax, -1
-    je .Lmypi_io
-    cmp rax, -2
-    je .Lmypi_proto
-    mov rdi, r12
-    call .Lmy_msgbuf
-    cmp qword ptr [r12+408], 0
-    je .Lmypi_proto2
-    cmp byte ptr [rax], 0xFF
-    je .Lmypi_server
-    cmp byte ptr [rax], 0
-    jne .Lmypi_proto2
-    xor eax, eax
-    pop r12
-    ret
+	push r12
+	call .Lmy_conn_of
+	test rax, rax
+	jz .Lmypi_bad
+	mov r12, rax
+	cmp qword ptr [r12+16], 0
+	jne .Lmypi_proto
+	mov rdi, r12
+	call .Lmy_clear_error
+	mov qword ptr [r12+24], 0
+	lea rax, [rip + sa_my_scratch]
+	mov byte ptr [rax], 0x0E
+	mov rdi, r12
+	mov rsi, rax
+	mov edx, 1
+	call .Lmy_write_packet
+	test rax, rax
+	jnz .Lmypi_io
+	mov rdi, r12
+	call .Lmy_read_packet
+	cmp rax, -1
+	je .Lmypi_io
+	cmp rax, -2
+	je .Lmypi_proto
+	mov rdi, r12
+	call .Lmy_msgbuf
+	cmp qword ptr [r12+408], 0
+	je .Lmypi_proto2
+	cmp byte ptr [rax], 0xFF
+	je .Lmypi_server
+	cmp byte ptr [rax], 0
+	jne .Lmypi_proto2
+	xor eax, eax
+	pop r12
+	ret
 .Lmypi_server:
-    mov rdi, r12
-    call .Lmy_record_error
-    mov rax, -101
-    pop r12
-    ret
+	mov rdi, r12
+	call .Lmy_record_error
+	mov rax, -101
+	pop r12
+	ret
 .Lmypi_proto2:
-    mov qword ptr [r12+16], 1
+	mov qword ptr [r12+16], 1
 .Lmypi_proto:
-    mov rax, -102
-    pop r12
-    ret
+	mov rax, -102
+	pop r12
+	ret
 .Lmypi_io:
-    mov qword ptr [r12+16], 1
-    mov rax, -5
-    pop r12
-    ret
+	mov qword ptr [r12+16], 1
+	mov rax, -5
+	pop r12
+	ret
 .Lmypi_bad:"#;

@@ -256,6 +256,16 @@ use sa_base::syntax::*;
         }
     }
 
+    pub fn ty_lookup_idx(
+        idx: &Option<std::collections::HashMap<String, PrimType>>,
+        ty_map: &Vec<(String, PrimType)>, r: &str) -> PrimType {
+        match idx {
+            Some(m) => match m.get(r) {
+                Some(t) => *t, None => PrimType::I64 },
+            None => ty_lookup(ty_map, r),
+        }
+    }
+
     pub fn ty_lookup(ty_map: &Vec<(String, PrimType)>, r: &str) -> PrimType {
         let mut i: usize = 0;
         while i < ty_map.len() {
@@ -399,6 +409,31 @@ use sa_base::syntax::*;
             (Some(_), Some(t)) => t,
             _ => &targets,
         };
+        // r18 line5: index large tables once (see emit18_patch)
+        let ty_idx: Option<std::collections::HashMap<String, PrimType>> =
+            if ty_map.len() > 64 {
+                let mut m: std::collections::HashMap<String, PrimType> =
+                    std::collections::HashMap::with_capacity(ty_map.len());
+                let mut ti: usize = 0;
+                while ti < ty_map.len() {
+                    if !m.contains_key(&ty_map[ti].0) {
+                        m.insert(ty_map[ti].0.clone(), ty_map[ti].1);
+                    }
+                    ti += 1;
+                }
+                Some(m)
+            } else { None };
+        let single_set: Option<std::collections::HashMap<String, bool>> =
+            if single_regs.len() > 64 {
+                let mut m: std::collections::HashMap<String, bool> =
+                    std::collections::HashMap::with_capacity(single_regs.len());
+                let mut si: usize = 0;
+                while si < single_regs.len() {
+                    m.insert(single_regs[si].clone(), true);
+                    si += 1;
+                }
+                Some(m)
+            } else { None };
         let mut removed_uses: Vec<String> = Vec::new();
         let mut removed_br_uses: Vec<String> = Vec::new();
         let mut consts: Vec<(String, i64)> = Vec::new();
@@ -445,7 +480,7 @@ use sa_base::syntax::*;
                     };
                     match lookup(&consts, &src_eff) {
                         Some(v) => {
-                            record(single_regs, &mut consts,
+                            record(single_regs, &single_set, &mut consts,
                                    &mut non_entry, in_entry, dst, v);
                         }
                         None => {}
@@ -460,7 +495,7 @@ use sa_base::syntax::*;
                 }
                 Body::Op { dst, op, a, b, c, target_ty } => {
                     let lhs_ty = match a {
-                        Value::Reg(r) => ty_lookup(ty_map, r),
+                        Value::Reg(r) => ty_lookup_idx(&ty_idx, ty_map, r),
                         _ => PrimType::I64,
                     };
                     let av = lookup(&consts, a);
@@ -505,7 +540,7 @@ use sa_base::syntax::*;
                                             removed_uses.push(r.clone()),
                                         _ => {}
                                     }
-                                    record(single_regs, &mut consts,
+                                    record(single_regs, &single_set, &mut consts,
                                            &mut non_entry, in_entry,
                                            dst, v);
                                     new_body = Some(Body::Assign {
@@ -604,10 +639,10 @@ use sa_base::syntax::*;
                         new_body = Some(Body::Cmpxchg {
                             dst: dst.clone(), ok: ok.clone(),
                             base: base.clone(), offset: *offset,
-                            expected: match se { Some(v) => v,
-                                                 None => expected.clone() },
-                            new_value: match sn { Some(v) => v,
-                                                  None => new_value.clone() },
+                            expected: Box::new(match se { Some(v) => v,
+                                                 None => (**expected).clone() }),
+                            new_value: Box::new(match sn { Some(v) => v,
+                                                  None => (**new_value).clone() }),
                             ty: *ty, succ_ordering: *succ_ordering,
                             fail_ordering: *fail_ordering,
                         });
@@ -773,10 +808,16 @@ use sa_base::syntax::*;
         defs.push((String::from(r), 1));
     }
 
-    pub fn record(single_regs: &Vec<String>, consts: &mut Vec<(String, i64)>,
+    pub fn record(single_regs: &Vec<String>,
+              single_set: &Option<std::collections::HashMap<String, bool>>,
+              consts: &mut Vec<(String, i64)>,
               non_entry: &mut Vec<String>, in_entry: bool,
               dst: &str, v: i64) {
-        if single_regs.iter().any(|r| r == dst) {
+        let is_single = match single_set {
+            Some(m) => m.contains_key(dst),
+            None => single_regs.iter().any(|r| r == dst),
+        };
+        if is_single {
             // Hashtbl.replace: update in place or insert
             let mut i: usize = 0;
             let mut found = false;

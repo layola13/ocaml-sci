@@ -15,7 +15,9 @@ pub mod inline_asm {
 }
 pub mod dataflow {
     pub mod p01;
+    pub mod p02;
     pub use p01::*;
+    pub use p02::*;
 }
 pub mod dataflow2 {
     pub mod p01;

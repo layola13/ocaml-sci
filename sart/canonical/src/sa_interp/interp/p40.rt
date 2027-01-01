@@ -102,7 +102,7 @@ impl Interp {
                 self.nhc_store(name, args, 6, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_510 => {
+            sa_base::__INTERN_511 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let entry = {
                     let g = R8.lock();
@@ -145,7 +145,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_509 => {
+            sa_base::__INTERN_510 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let entry = {
                     let g = R8.lock();
@@ -164,7 +164,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_433 => {
+            sa_base::__INTERN_434 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let g = R8.lock();
                 match g.sse.get(&(iid, h)) {
@@ -174,7 +174,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_508 => {
+            sa_base::__INTERN_509 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut g = R8.lock();
                 if g.sse.remove(&(iid, h)).is_some() {
@@ -317,11 +317,11 @@ impl Interp {
                 }
             };
             if api_mode == 0 {
-                let ty = r8_jstr(r8_json_get(&root, sa_base::__INTERN_2376));
+                let ty = r8_jstr(r8_json_get(&root, sa_base::__INTERN_2399));
                 match ty.as_deref() {
                     Some(b"response.output_text.delta") => {
                         if let Some(ds) =
-                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2060))
+                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2079))
                         {
                             self.out_bytes(&ds, false);
                             text.extend_from_slice(&ds);
@@ -330,7 +330,7 @@ impl Interp {
                     Some(b"response.reasoning_summary_text.delta")
                     | Some(b"response.reasoning_text.delta") => {
                         if let Some(ds) =
-                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2060))
+                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2079))
                         {
                             reasoning.extend_from_slice(&ds);
                         }
@@ -339,7 +339,7 @@ impl Interp {
                         if let Some(item) =
                             r8_json_get(&root, "item")
                         {
-                            if r8_jstr(r8_json_get(item, sa_base::__INTERN_2376))
+                            if r8_jstr(r8_json_get(item, sa_base::__INTERN_2399))
                                 .as_deref()
                                 == Some(b"function_call".as_slice())
                             {
@@ -347,7 +347,7 @@ impl Interp {
                                     r8_json_get(item, "call_id"))
                                     .unwrap_or_default();
                                 let nm = r8_jstr(
-                                    r8_json_get(item, sa_base::__INTERN_2189))
+                                    r8_json_get(item, sa_base::__INTERN_2213))
                                     .unwrap_or_default();
                                 r8_finalize_key(
                                     &mut active, &mut calls, &cid);
@@ -377,7 +377,7 @@ impl Interp {
                         }
                         if let (Some(j), Some(ds)) = (
                             idx,
-                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2060)))
+                            r8_jstr(r8_json_get(&root, sa_base::__INTERN_2079)))
                         {
                             let mut a = active[j].3.clone();
                             a.extend_from_slice(&ds);
@@ -396,7 +396,7 @@ impl Interp {
                     if !choices.is_empty() {
                         let choice = choices[0].clone();
                         if let Some(delta) =
-                            r8_json_get(&choice, sa_base::__INTERN_2060).cloned()
+                            r8_json_get(&choice, sa_base::__INTERN_2079).cloned()
                         {
                             if let Some(cs) = r8_jstr(
                                 r8_json_get(&delta, "content"))
@@ -438,19 +438,19 @@ impl Interp {
                                                 &mut calls, &idx);
                                             let func =
                                                 r8_json_get(
-                                                    tc, sa_base::__INTERN_2009)
+                                                    tc, sa_base::__INTERN_2026)
                                                     .cloned();
                                             let nm = match &func {
                                                 Some(f) => r8_jstr(
                                                     r8_json_get(
-                                                        f, sa_base::__INTERN_2189))
+                                                        f, sa_base::__INTERN_2213))
                                                     .unwrap_or_default(),
                                                 None => Vec::new(),
                                             };
                                             let ag = match &func {
                                                 Some(f) => r8_jstr(
                                                     r8_json_get(
-                                                        f, sa_base::__INTERN_2282))
+                                                        f, sa_base::__INTERN_2307))
                                                     .unwrap_or_default(),
                                                 None => Vec::new(),
                                             };
@@ -470,11 +470,11 @@ impl Interp {
                                             }
                                             if let (Some(j), Some(f)) =
                                                 (found, r8_json_get(
-                                                    tc, sa_base::__INTERN_2009))
+                                                    tc, sa_base::__INTERN_2026))
                                             {
                                                 if let Some(ds) =
                                                     r8_jstr(r8_json_get(
-                                                        f, sa_base::__INTERN_2282))
+                                                        f, sa_base::__INTERN_2307))
                                                 {
                                                     let mut a =
                                                         active[j].3

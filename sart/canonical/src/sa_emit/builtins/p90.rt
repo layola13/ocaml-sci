@@ -2,66 +2,66 @@
 use super::*;
     // ---- emit_builtins batch4 body src 56199..79496 ----
     pub fn emit_batch4(buf: &mut String, env: &Env) {
-  if declared(env, sa_base::__INTERN_383) && !(defined(env, sa_base::__INTERN_383)) {
+  if declared(env, sa_base::__INTERN_384) && !(defined(env, sa_base::__INTERN_384)) {
     e(buf, "sa_std_net_error_code_from_native_error:");
     e(buf, "    jmp sa_std_net_error_code_from_posix_errno");
   }
-  if declared(env, sa_base::__INTERN_923) && !(defined(env, sa_base::__INTERN_923)) {
+  if declared(env, sa_base::__INTERN_926) && !(defined(env, sa_base::__INTERN_926)) {
     e(buf, "sa_std_net_error_platform:");
-    e(buf, sa_base::__INTERN_86);
+    e(buf, sa_base::__INTERN_87);
     e(buf, sa_base::__INTERN_3);
   }
-  if declared(env, sa_base::__INTERN_878) && !(defined(env, sa_base::__INTERN_878)) {
-    e(buf, T4_0001); // src 56209..56458
+  if declared(env, sa_base::__INTERN_882) && !(defined(env, sa_base::__INTERN_882)) {
+    e_t(buf, T4_0001); // src 56209..56458
   }
-  if declared(env, sa_base::__INTERN_1169) && !(defined(env, sa_base::__INTERN_1169)) {
-    e(buf, T4_0002); // src 56461..56516
+  if declared(env, sa_base::__INTERN_1175) && !(defined(env, sa_base::__INTERN_1175)) {
+    e_t(buf, T4_0002); // src 56461..56516
   }
-  if declared(env, sa_base::__INTERN_1214) && !(defined(env, sa_base::__INTERN_1214)) {
-    e(buf, T4_0003); // src 56519..56657
+  if declared(env, sa_base::__INTERN_1220) && !(defined(env, sa_base::__INTERN_1220)) {
+    e_t(buf, T4_0003); // src 56519..56657
   }
-  if declared(env, sa_base::__INTERN_1034) && !(defined(env, sa_base::__INTERN_1034)) {
-    e(buf, T4_0004); // src 56660..56904
+  if declared(env, sa_base::__INTERN_1038) && !(defined(env, sa_base::__INTERN_1038)) {
+    e_t(buf, T4_0004); // src 56660..56904
   }
-  if declared(env, sa_base::__INTERN_925) && !(defined(env, sa_base::__INTERN_925)) {
-    e(buf, T4_0005); // src 56907..57042
+  if declared(env, sa_base::__INTERN_928) && !(defined(env, sa_base::__INTERN_928)) {
+    e_t(buf, T4_0005); // src 56907..57042
   }
-  if declared(env, sa_base::__INTERN_647) && !(defined(env, sa_base::__INTERN_647)) {
-    e(buf, T4_0006); // src 57045..57187
+  if declared(env, sa_base::__INTERN_650) && !(defined(env, sa_base::__INTERN_650)) {
+    e_t(buf, T4_0006); // src 57045..57187
   }
-  if declared(env, sa_base::__INTERN_1472) && !(defined(env, sa_base::__INTERN_1472)) {
-    e(buf, T4_0007); // src 57190..57215
+  if declared(env, sa_base::__INTERN_1481) && !(defined(env, sa_base::__INTERN_1481)) {
+    e_t(buf, T4_0007); // src 57190..57215
   }
   { // List.iter src 57217..57378
-      let items_1: &[(&str, bool)] = &[(sa_base::__INTERN_1178, true), (sa_base::__INTERN_1539, false)];
+      let items_1: &[(&str, bool)] = &[(sa_base::__INTERN_1184, true), (sa_base::__INTERN_1548, false)];
       let mut idx_1: usize = 0;
       while idx_1 < items_1.len() {
           let (nm, masked_variant) = items_1[idx_1];
        if declared(env, nm) && !(defined(env, nm)) {
          let lp = format!(".Lwsb_{}_", nm);
          e(buf, &format!("{}:", nm));
-         e(buf, T4_0008); // src 57222..57226
+         e_t(buf, T4_0008); // src 57222..57226
          if masked_variant {
-           e(buf, T4_0009); // src 57228..57232
-           e(buf, sa_base::__INTERN_1809);
+           e_t(buf, T4_0009); // src 57228..57232
+           e(buf, sa_base::__INTERN_1821);
          } else {
-           e(buf, T4_0010); // src 57235..57238
-           e(buf, sa_base::__INTERN_1809);
+           e_t(buf, T4_0010); // src 57235..57238
+           e(buf, sa_base::__INTERN_1821);
          }
          e(buf, "    mov rax, [rsp+56]");
          e(buf, sa_base::__INTERN_12);
          e(buf, &format!("    jz {}", format!("{}bad1", &lp)));
          e(buf, sa_base::__INTERN_22);
-         e(buf, sa_base::__INTERN_1552);
+         e(buf, sa_base::__INTERN_1560);
          e(buf, &format!("    je {}", format!("{}noplen", &lp)));
          e(buf, "    cmp qword ptr [rsp+16], 0");
          e(buf, &format!("    je {}", format!("{}bad1", &lp)));
          e(buf, &format!("{}noplen:", &lp));
          e(buf, "    cmp qword ptr [rsp+40], 0");
          e(buf, &format!("    je {}", format!("{}bad1", &lp)));
-         e(buf, T4_0011); // src 57252..57265
+         e_t(buf, T4_0011); // src 57252..57265
          e(buf, &format!("    jb {}", format!("{}h2", &lp)));
-         e(buf, sa_base::__INTERN_1396);
+         e(buf, sa_base::__INTERN_1403);
          e(buf, &format!("    jbe {}", format!("{}h4", &lp)));
          e(buf, "    mov qword ptr [rsp+64], 10");
          e(buf, &format!("    jmp {}", format!("{}hdone", &lp)));
@@ -71,201 +71,201 @@ use super::*;
          e(buf, &format!("{}h4:", &lp));
          e(buf, "    mov qword ptr [rsp+64], 4");
          e(buf, &format!("{}hdone:", &lp));
-         e(buf, sa_base::__INTERN_1553);
+         e(buf, sa_base::__INTERN_1561);
          e(buf, &format!("    je {}", format!("{}nomasklen", &lp)));
          e(buf, "    add qword ptr [rsp+64], 4");
          e(buf, &format!("{}nomasklen:", &lp));
-         e(buf, T4_0012); // src 57281..57284
+         e_t(buf, T4_0012); // src 57281..57284
          e(buf, &format!("    ja {}", format!("{}trunc", &lp)));
-         e(buf, T4_0013); // src 57286..57295
+         e_t(buf, T4_0013); // src 57286..57295
          e(buf, &format!("    jb {}", format!("{}small", &lp)));
-         e(buf, sa_base::__INTERN_1396);
+         e(buf, sa_base::__INTERN_1403);
          e(buf, &format!("    jbe {}", format!("{}mid", &lp)));
-         e(buf, T4_0014); // src 57299..57303
+         e_t(buf, T4_0014); // src 57299..57303
          e(buf, &format!("{}bigloop:", &lp));
-         e(buf, T4_0015); // src 57305..57312
+         e_t(buf, T4_0015); // src 57305..57312
          e(buf, &format!("    jne {}", format!("{}bigloop", &lp)));
          e(buf, &format!("    jmp {}", format!("{}payload", &lp)));
          e(buf, &format!("{}mid:", &lp));
-         e(buf, T4_0016); // src 57316..57326
+         e_t(buf, T4_0016); // src 57316..57326
          e(buf, &format!("    jmp {}", format!("{}payload", &lp)));
          e(buf, &format!("{}small:", &lp));
-         e(buf, T4_0017); // src 57329..57332
+         e_t(buf, T4_0017); // src 57329..57332
          e(buf, &format!("{}payload:", &lp));
-         e(buf, sa_base::__INTERN_1553);
+         e(buf, sa_base::__INTERN_1561);
          e(buf, &format!("    je {}", format!("{}copypayload", &lp)));
-         e(buf, T4_0018); // src 57336..57340
+         e_t(buf, T4_0018); // src 57336..57340
          e(buf, &format!("{}xorloop:", &lp));
-         e(buf, sa_base::__INTERN_1138);
+         e(buf, sa_base::__INTERN_1142);
          e(buf, "    cmp rax, [rsp+24]");
          e(buf, &format!("    jae {}", format!("{}wdone", &lp)));
-         e(buf, T4_0019); // src 57345..57354
+         e_t(buf, T4_0019); // src 57345..57354
          e(buf, &format!("    jmp {}", format!("{}xorloop", &lp)));
          e(buf, &format!("{}copypayload:", &lp));
-         e(buf, T4_0020); // src 57357..57360
+         e_t(buf, T4_0020); // src 57357..57360
          e(buf, &format!("{}wdone:", &lp));
-         e(buf, T4_0021); // src 57362..57367
+         e_t(buf, T4_0021); // src 57362..57367
          e(buf, &format!("{}trunc:", &lp));
          e(buf, "    mov eax, 9");
-         e(buf, sa_base::__INTERN_1969);
+         e(buf, sa_base::__INTERN_1987);
          e(buf, sa_base::__INTERN_3);
          e(buf, &format!("{}bad1:", &lp));
-         e(buf, sa_base::__INTERN_86);
-         e(buf, sa_base::__INTERN_1969);
+         e(buf, sa_base::__INTERN_87);
+         e(buf, sa_base::__INTERN_1987);
          e(buf, sa_base::__INTERN_3);
           }
           idx_1 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_1002) && !(defined(env, sa_base::__INTERN_1002)) {
+  if declared(env, sa_base::__INTERN_1006) && !(defined(env, sa_base::__INTERN_1006)) {
     // sci parseInt(u16): optional leading '+', underscores
     // ignored, at least one digit, per-digit overflow check.
-    e(buf, T4_0022); // src 57382..57692
+    e_t(buf, T4_0022); // src 57382..57692
   }
   if exists_undef(env, "sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data\nsa_std_tls_client_buffer_free sa_std_tls_client_buffer_len\nsa_std_tls_client_close sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_client_connect sa_std_tls_client_connect_config\nsa_std_tls_client_read sa_std_tls_client_start_tls\nsa_std_tls_client_status_json sa_std_tls_client_write\nsa_std_tls_server_accept sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_close sa_std_tls_server_ctx_create\nsa_std_tls_server_ctx_create_memory sa_std_tls_server_ctx_free\nsa_std_tls_server_ctx_require_client_cert sa_std_tls_server_ctx_set_alpn\nsa_std_tls_server_ctx_set_version_bounds\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_read sa_std_tls_server_session_verify_result\nsa_std_tls_server_write sa_std_tls_shaped_buffer_data\nsa_std_tls_shaped_buffer_free sa_std_tls_shaped_buffer_len\nsa_std_tls_shaped_close sa_std_tls_shaped_hello_ja3\nsa_std_tls_shaped_hello_ja3_string sa_std_tls_shaped_hello_ja4\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_read sa_std_tls_shaped_session_blob\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_write\nsa_std_dtls_server_ctx_create sa_std_dtls_server_ctx_free\nsa_std_dtls_server_accept sa_std_dtls_server_read\nsa_std_dtls_server_write sa_std_dtls_server_close\nsa_std_quic_endpoint_create sa_std_quic_endpoint_destroy\nsa_std_quic_client_connect sa_std_quic_server_listen\nsa_std_quic_server_poll sa_std_quic_server_accept sa_std_quic_conn_poll\nsa_std_quic_conn_handshake_completed sa_std_quic_conn_close\nsa_std_quic_stream_open sa_std_quic_stream_write sa_std_quic_stream_read\nsa_std_http3_session_create sa_std_http3_session_bind\nsa_std_http3_session_destroy sa_std_http3_submit_request\nsa_std_http3_server_next_request sa_std_http3_request_field\nsa_std_http3_submit_response sa_std_http3_response_status\nsa_std_http3_stream_read sa_std_quic_supported sa_std_http3_supported\nsa_std_quic_capabilities_json sa_std_quic_constants_json\nsa_std_http3_constants_json sa_std_quic_buffer_data\nsa_std_quic_buffer_len sa_std_quic_buffer_free sa_std_dtls_supported\nsa_std_dtls_status_json sa_std_dtls_buffer_data sa_std_dtls_buffer_len\nsa_std_dtls_buffer_free sa_std_tls_server_supported\nsa_std_tls_server_status_json sa_std_tls_server_buffer_data\nsa_std_tls_server_buffer_len sa_std_tls_server_buffer_free\nsa_std_http2_supported sa_std_http2_status_json\nsa_std_http2_constants_json sa_std_http2_get_default_settings_json\nsa_std_http2_sensitive_headers sa_std_http2_nghttp2_version_json\nsa_std_http2_buffer_data sa_std_http2_buffer_len\nsa_std_http2_buffer_free sa_std_http2_client_request\nsa_std_http2_client_request_with_settings\nsa_std_http2_get_packed_settings sa_std_http2_get_unpacked_settings_json\nsa_std_http2_perform_server_handshake sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_ws_client_status_json sa_std_ws_client_buffer_data\nsa_std_ws_client_buffer_len sa_std_ws_client_buffer_free\nsa_std_ws_client_supported sa_std_ws_client_connect\nsa_std_ws_client_send_text sa_std_ws_client_send_binary\nsa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close\nsa_std_ws_client_add_ca_file sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_http2_client_request sa_std_http2_client_request_with_settings\nsa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound\nsa_netx_broadcast sa_netx_close_slot sa_netx_shutdown\nsa_std_ws_client_add_ca_file sa_std_ws_client_send_text\nsa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv\nsa_std_ws_client_close sa_netx_init sa_netx_listen sa_netx_recv_ticket\nsa_netx_push_outbound sa_netx_broadcast sa_netx_close_slot\nsa_netx_shutdown sa_std_ssh_supported sa_std_ssh_buffer_data\nsa_std_ssh_buffer_len sa_std_ssh_buffer_free sa_std_ssh_client_connect\nsa_std_ssh_hostkey_fingerprint sa_std_ssh_auth_password\nsa_std_ssh_auth_keyfile sa_std_ssh_exec sa_std_ssh_sftp_read\nsa_std_ssh_sftp_write sa_std_ssh_sftp_stat sa_std_ssh_session_close\nsa_std_ssh_server_listen sa_std_ssh_server_bind_close\nsa_std_ssh_server_accept sa_std_ssh_server_auth_next\nsa_std_ssh_server_auth_accept sa_std_ssh_server_auth_deny\nsa_std_ssh_server_channel_accept sa_std_ssh_server_channel_exec\nsa_std_ssh_channel_write sa_std_ssh_channel_read\nsa_std_ssh_channel_send_exit sa_std_ssh_channel_close\nsa_std_ssh_server_session_close sa_ts_available sa_ts_parser_new\nsa_ts_parser_free sa_ts_parser_set_language sa_ts_parse sa_ts_tree_free\nsa_ts_tree_root sa_ts_tree_sexp sa_ts_node_free sa_ts_node_type\nsa_ts_node_text sa_ts_node_byte_range sa_ts_node_child_count\nsa_ts_node_named_child_count sa_ts_node_child sa_ts_node_child_by_field\nsa_ts_node_parent sa_ts_node_is_named sa_ts_node_is_missing\nsa_ts_node_has_error sa_ts_node_start_point sa_ts_node_end_point\nsa_ts_query_new sa_ts_query_free sa_ts_query_pattern_count\nsa_ts_query_capture_count sa_ts_query_capture_name\nsa_ts_query_cursor_new sa_ts_query_cursor_free sa_ts_query_exec\nsa_ts_query_next_match sa_ts_query_match_capture sa_ts_tree_edit\nsa_ts_parse_incremental sa_http_server_set_max_body_bytes\nsa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server\n_v2 sa_http_server_websocket sa_http_server_set_max_body_bytes\nsa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server\n_v2 sa_http_server_websocket sa_std_ssh_client_connect\nsa_std_ssh_hostkey_fingerprint sa_std_net_sha256_hex\nsa_std_net_ja4_hash12 sa_std_net_ja3_hash sa_std_ws_accept_key\nsa_std_ws_client_connect sa_std_ws_client_send_text\nsa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv\nsa_std_ws_client_close sa_std_ws_client_add_ca_file\nsa_http_client_websocket_connect sa_http_websocket_read\nsa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_http2_client_request sa_std_http2_client_request_with_settings\nsa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound\nsa_netx_broadcast sa_netx_close_slot sa_netx_shutdown\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_upgrade_v2\nsa_md5 sa_sha1 sa_sha256 sa_sha384 sa_sha512 sa_hmac_sha1 sa_hmac_sha256\nsa_hmac_sha512 sa_hmac_sha1_hex sa_hmac_sha256_hex sa_pbkdf2_hmac_sha256\nsa_hkdf_sha256 sa_ecdsa_p256_verify sa_ecdsa_p256_sign sa_ecdsa_p384_verify sa_ecdsa_p384_verify_prehashed sa_x25519\nsa_ed25519_public_key sa_rsa_oaep_sha256_decrypt sa_ed25519_sign\nsa_ed25519_verify sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute sa_mysql_connect\nsa_std_ws_client_connect sa_std_ws_client_send_text\nsa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv\nsa_std_ws_client_close sa_std_ws_client_add_ca_file\nsa_http_client_websocket_connect sa_http_websocket_read\nsa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_tls_shaped_connect sa_std_tls_shaped_start_tls\nsa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_client_connect sa_std_tls_client_connect_config\nsa_std_tls_client_start_tls sa_std_tls_server_accept\nsa_std_tls_shaped_connect sa_std_tls_shaped_start_tls\nsa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_session_verify_result") || env.gate_http_server_v2 || exists_undef(env, sa_base::__INTERN_8) || declared(env, sa_base::__INTERN_28) || env.gate_http_server_v2 || declared(env, sa_base::__INTERN_97) || declared(env, sa_base::__INTERN_158) || declared(env, sa_base::__INTERN_28) {
-    e(buf, T4_0023_1);
-    e(buf, T4_0023_2);
-    e(buf, T4_0023_3);
-    e(buf, T4_0023_4);
-    e(buf, T4_0023_5);
-    e(buf, T4_0023_6);
-    e(buf, T4_0023_7);
-    e(buf, T4_0023_8);
-    e(buf, T4_0023_9);
-    e(buf, T4_0023_10);
-    e(buf, T4_0023_11); // src 57884..66157
+    e_t(buf, T4_0023_1);
+    e_t(buf, T4_0023_2);
+    e_t(buf, T4_0023_3);
+    e_t(buf, T4_0023_4);
+    e_t(buf, T4_0023_5);
+    e_t(buf, T4_0023_6);
+    e_t(buf, T4_0023_7);
+    e_t(buf, T4_0023_8);
+    e_t(buf, T4_0023_9);
+    e_t(buf, T4_0023_10);
+    e_t(buf, T4_0023_11); // src 57884..66157
 }
-  if declared(env, sa_base::__INTERN_1170) && !(defined(env, sa_base::__INTERN_1170)) {
-    e(buf, T4_0024); // src 66160..66200
+  if declared(env, sa_base::__INTERN_1176) && !(defined(env, sa_base::__INTERN_1176)) {
+    e_t(buf, T4_0024); // src 66160..66200
   }
-  if declared(env, sa_base::__INTERN_643) && !(defined(env, sa_base::__INTERN_643)) {
-    e(buf, T4_0025); // src 66203..66243
+  if declared(env, sa_base::__INTERN_646) && !(defined(env, sa_base::__INTERN_646)) {
+    e_t(buf, T4_0025); // src 66203..66243
   }
-  if declared(env, sa_base::__INTERN_410) && !(defined(env, sa_base::__INTERN_410)) {
-    e(buf, T4_0026); // src 66246..66286
+  if declared(env, sa_base::__INTERN_411) && !(defined(env, sa_base::__INTERN_411)) {
+    e_t(buf, T4_0026); // src 66246..66286
   }
-  if declared(env, sa_base::__INTERN_1220) && !(defined(env, sa_base::__INTERN_1220)) {
-    e(buf, T4_0027); // src 66289..66349
+  if declared(env, sa_base::__INTERN_1226) && !(defined(env, sa_base::__INTERN_1226)) {
+    e_t(buf, T4_0027); // src 66289..66349
 }
-  if declared(env, sa_base::__INTERN_1153) && !(defined(env, sa_base::__INTERN_1153)) {
+  if declared(env, sa_base::__INTERN_1159) && !(defined(env, sa_base::__INTERN_1159)) {
     e(buf, "sa_host_is_bun:");
     e(buf, sa_base::__INTERN_6);
     e(buf, sa_base::__INTERN_3);
 }
-  if declared(env, sa_base::__INTERN_442) && !(defined(env, sa_base::__INTERN_442)) {
-    e(buf, T4_0028); // src 66357..66365
+  if declared(env, sa_base::__INTERN_443) && !(defined(env, sa_base::__INTERN_443)) {
+    e_t(buf, T4_0028); // src 66357..66365
 }
-  if declared(env, sa_base::__INTERN_723) && !(defined(env, sa_base::__INTERN_723)) {
-    e(buf, T4_0029); // src 66368..66410
+  if declared(env, sa_base::__INTERN_726) && !(defined(env, sa_base::__INTERN_726)) {
+    e_t(buf, T4_0029); // src 66368..66410
 }
-  if declared(env, sa_base::__INTERN_1100) && !(defined(env, sa_base::__INTERN_1100)) {
-    e(buf, T4_0030); // src 66413..66450
+  if declared(env, sa_base::__INTERN_1104) && !(defined(env, sa_base::__INTERN_1104)) {
+    e_t(buf, T4_0030); // src 66413..66450
 }
-  if declared(env, sa_base::__INTERN_817) && !(defined(env, sa_base::__INTERN_817)) {
-    e(buf, T4_0031); // src 66453..66497
+  if declared(env, sa_base::__INTERN_820) && !(defined(env, sa_base::__INTERN_820)) {
+    e_t(buf, T4_0031); // src 66453..66497
 }
   if exists_undef(env, "sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data\nsa_std_tls_client_buffer_free sa_std_tls_client_buffer_len\nsa_std_tls_client_close sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_client_connect sa_std_tls_client_connect_config\nsa_std_tls_client_read sa_std_tls_client_start_tls\nsa_std_tls_client_status_json sa_std_tls_client_write\nsa_std_tls_server_accept sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_close sa_std_tls_server_ctx_create\nsa_std_tls_server_ctx_create_memory sa_std_tls_server_ctx_free\nsa_std_tls_server_ctx_require_client_cert sa_std_tls_server_ctx_set_alpn\nsa_std_tls_server_ctx_set_version_bounds\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_read sa_std_tls_server_session_verify_result\nsa_std_tls_server_write sa_std_tls_shaped_buffer_data\nsa_std_tls_shaped_buffer_free sa_std_tls_shaped_buffer_len\nsa_std_tls_shaped_close sa_std_tls_shaped_hello_ja3\nsa_std_tls_shaped_hello_ja3_string sa_std_tls_shaped_hello_ja4\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_read sa_std_tls_shaped_session_blob\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_write\nsa_std_dtls_server_ctx_create sa_std_dtls_server_ctx_free\nsa_std_dtls_server_accept sa_std_dtls_server_read\nsa_std_dtls_server_write sa_std_dtls_server_close\nsa_std_quic_endpoint_create sa_std_quic_endpoint_destroy\nsa_std_quic_client_connect sa_std_quic_server_listen\nsa_std_quic_server_poll sa_std_quic_server_accept sa_std_quic_conn_poll\nsa_std_quic_conn_handshake_completed sa_std_quic_conn_close\nsa_std_quic_stream_open sa_std_quic_stream_write sa_std_quic_stream_read\nsa_std_http3_session_create sa_std_http3_session_bind\nsa_std_http3_session_destroy sa_std_http3_submit_request\nsa_std_http3_server_next_request sa_std_http3_request_field\nsa_std_http3_submit_response sa_std_http3_response_status\nsa_std_http3_stream_read sa_std_quic_supported sa_std_http3_supported\nsa_std_quic_capabilities_json sa_std_quic_constants_json\nsa_std_http3_constants_json sa_std_quic_buffer_data\nsa_std_quic_buffer_len sa_std_quic_buffer_free sa_std_dtls_supported\nsa_std_dtls_status_json sa_std_dtls_buffer_data sa_std_dtls_buffer_len\nsa_std_dtls_buffer_free sa_std_tls_server_supported\nsa_std_tls_server_status_json sa_std_tls_server_buffer_data\nsa_std_tls_server_buffer_len sa_std_tls_server_buffer_free\nsa_std_http2_supported sa_std_http2_status_json\nsa_std_http2_constants_json sa_std_http2_get_default_settings_json\nsa_std_http2_sensitive_headers sa_std_http2_nghttp2_version_json\nsa_std_http2_buffer_data sa_std_http2_buffer_len\nsa_std_http2_buffer_free sa_std_http2_client_request\nsa_std_http2_client_request_with_settings\nsa_std_http2_get_packed_settings sa_std_http2_get_unpacked_settings_json\nsa_std_http2_perform_server_handshake sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_ws_client_status_json sa_std_ws_client_buffer_data\nsa_std_ws_client_buffer_len sa_std_ws_client_buffer_free\nsa_std_ws_client_supported sa_std_ws_client_connect\nsa_std_ws_client_send_text sa_std_ws_client_send_binary\nsa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close\nsa_std_ws_client_add_ca_file sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_http2_client_request sa_std_http2_client_request_with_settings\nsa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound\nsa_netx_broadcast sa_netx_close_slot sa_netx_shutdown\nsa_std_ws_client_add_ca_file sa_std_ws_client_send_text\nsa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv\nsa_std_ws_client_close sa_netx_init sa_netx_listen sa_netx_recv_ticket\nsa_netx_push_outbound sa_netx_broadcast sa_netx_close_slot\nsa_netx_shutdown sa_std_ssh_supported sa_std_ssh_buffer_data\nsa_std_ssh_buffer_len sa_std_ssh_buffer_free sa_std_ssh_client_connect\nsa_std_ssh_hostkey_fingerprint sa_std_ssh_auth_password\nsa_std_ssh_auth_keyfile sa_std_ssh_exec sa_std_ssh_sftp_read\nsa_std_ssh_sftp_write sa_std_ssh_sftp_stat sa_std_ssh_session_close\nsa_std_ssh_server_listen sa_std_ssh_server_bind_close\nsa_std_ssh_server_accept sa_std_ssh_server_auth_next\nsa_std_ssh_server_auth_accept sa_std_ssh_server_auth_deny\nsa_std_ssh_server_channel_accept sa_std_ssh_server_channel_exec\nsa_std_ssh_channel_write sa_std_ssh_channel_read\nsa_std_ssh_channel_send_exit sa_std_ssh_channel_close\nsa_std_ssh_server_session_close sa_ts_available sa_ts_parser_new\nsa_ts_parser_free sa_ts_parser_set_language sa_ts_parse sa_ts_tree_free\nsa_ts_tree_root sa_ts_tree_sexp sa_ts_node_free sa_ts_node_type\nsa_ts_node_text sa_ts_node_byte_range sa_ts_node_child_count\nsa_ts_node_named_child_count sa_ts_node_child sa_ts_node_child_by_field\nsa_ts_node_parent sa_ts_node_is_named sa_ts_node_is_missing\nsa_ts_node_has_error sa_ts_node_start_point sa_ts_node_end_point\nsa_ts_query_new sa_ts_query_free sa_ts_query_pattern_count\nsa_ts_query_capture_count sa_ts_query_capture_name\nsa_ts_query_cursor_new sa_ts_query_cursor_free sa_ts_query_exec\nsa_ts_query_next_match sa_ts_query_match_capture sa_ts_tree_edit\nsa_ts_parse_incremental sa_http_server_set_max_body_bytes\nsa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server\n_v2 sa_http_server_websocket sa_http_server_set_max_body_bytes\nsa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server\n_v2 sa_http_server_websocket sa_md5 sa_sha1 sa_sha256 sa_sha384\nsa_sha512 sa_hmac_sha1 sa_hmac_sha256 sa_hmac_sha512 sa_hmac_sha1_hex\nsa_hmac_sha256_hex sa_pbkdf2_hmac_sha256 sa_hkdf_sha256\nsa_ecdsa_p384_verify sa_ecdsa_p384_verify_prehashed sa_x25519 sa_ecdsa_p256_sign sa_ed25519_public_key sa_ed25519_sign\nsa_ed25519_verify sa_rsa_oaep_sha256_decrypt sa_std_ssh_auth_keyfile\nsa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute sa_mysql_connect sa_std_ws_client_connect\nsa_std_ws_client_send_text sa_std_ws_client_send_binary\nsa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close\nsa_std_ws_client_add_ca_file sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_tls_shaped_connect sa_std_tls_shaped_start_tls\nsa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_client_connect sa_std_tls_client_connect_config\nsa_std_tls_client_start_tls sa_std_tls_server_accept\nsa_std_tls_shaped_connect sa_std_tls_shaped_start_tls\nsa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_session_verify_result") || env.gate_http_server_v2 || exists_undef(env, sa_base::__INTERN_8) {
-    e(buf, T4_0032); // src 66658..67126
+    e_t(buf, T4_0032); // src 66658..67126
   }
-  if declared(env, sa_base::__INTERN_1717) && !(defined(env, sa_base::__INTERN_1717)) {
-    e(buf, T4_0033); // src 67129..67139
+  if declared(env, sa_base::__INTERN_1728) && !(defined(env, sa_base::__INTERN_1728)) {
+    e_t(buf, T4_0033); // src 67129..67139
   }
-  if declared(env, sa_base::__INTERN_1599) && !(defined(env, sa_base::__INTERN_1599)) {
-    e(buf, T4_0034); // src 67142..67152
+  if declared(env, sa_base::__INTERN_1608) && !(defined(env, sa_base::__INTERN_1608)) {
+    e_t(buf, T4_0034); // src 67142..67152
   }
-  if (declared(env, sa_base::__INTERN_1626) || declared(env, sa_base::__INTERN_54)) && !(defined(env, sa_base::__INTERN_1626)) {
-    e(buf, T4_0035); // src 67155..67165
+  if (declared(env, sa_base::__INTERN_1634) || declared(env, sa_base::__INTERN_54)) && !(defined(env, sa_base::__INTERN_1634)) {
+    e_t(buf, T4_0035); // src 67155..67165
   }
-  if declared(env, sa_base::__INTERN_1330) && !(defined(env, sa_base::__INTERN_1330)) {
-    e(buf, T4_0036); // src 67168..67180
+  if declared(env, sa_base::__INTERN_1337) && !(defined(env, sa_base::__INTERN_1337)) {
+    e_t(buf, T4_0036); // src 67168..67180
   }
-  if declared(env, sa_base::__INTERN_1331) && !(defined(env, sa_base::__INTERN_1331)) {
-    e(buf, T4_0037); // src 67183..67195
+  if declared(env, sa_base::__INTERN_1338) && !(defined(env, sa_base::__INTERN_1338)) {
+    e_t(buf, T4_0037); // src 67183..67195
   }
   if exists_undef(env, "sa_hmac_sha1 sa_hmac_sha256 sa_hmac_sha512") {
-    if !(defined(env, sa_base::__INTERN_1707)) {
-        e(buf, T4_0038); // src 67198..67200
+    if !(defined(env, sa_base::__INTERN_1718)) {
+        e_t(buf, T4_0038); // src 67198..67200
     }
-    if !(defined(env, sa_base::__INTERN_1590)) {
-        e(buf, T4_0039); // src 67201..67203
+    if !(defined(env, sa_base::__INTERN_1599)) {
+        e_t(buf, T4_0039); // src 67201..67203
     }
-    if !(defined(env, sa_base::__INTERN_1591)) {
-        e(buf, T4_0040); // src 67204..67205
+    if !(defined(env, sa_base::__INTERN_1600)) {
+        e_t(buf, T4_0040); // src 67204..67205
     }
-    e(buf, T4_0041); // src 67206..67219
+    e_t(buf, T4_0041); // src 67206..67219
   }
   if exists_undef(env, "sa_hmac_sha1_hex sa_hmac_sha256_hex") {
-    if !(defined(env, sa_base::__INTERN_968)) {
-        e(buf, T4_0042); // src 67222..67226
+    if !(defined(env, sa_base::__INTERN_972)) {
+        e_t(buf, T4_0042); // src 67222..67226
     }
-    if !(defined(env, sa_base::__INTERN_1318)) {
-        e(buf, T4_0043); // src 67227..67230
+    if !(defined(env, sa_base::__INTERN_1325)) {
+        e_t(buf, T4_0043); // src 67227..67230
     }
-    e(buf, T4_0044); // src 67231..67285
+    e_t(buf, T4_0044); // src 67231..67285
   }
-  if declared(env, sa_base::__INTERN_642) && !(defined(env, sa_base::__INTERN_642)) {
-    e(buf, T4_0045); // src 67288..67414
+  if declared(env, sa_base::__INTERN_645) && !(defined(env, sa_base::__INTERN_645)) {
+    e_t(buf, T4_0045); // src 67288..67414
   }
-  if declared(env, sa_base::__INTERN_1152) && !(defined(env, sa_base::__INTERN_1152)) {
-    e(buf, T4_0046); // src 67417..67543
+  if declared(env, sa_base::__INTERN_1158) && !(defined(env, sa_base::__INTERN_1158)) {
+    e_t(buf, T4_0046); // src 67417..67543
   }
   if exists_undef(env, "sa_deno_random_uuid sa_pem_decode") {
-    e(buf, T4_0047); // src 67547..67561
-    if !(defined(env, sa_base::__INTERN_753)) {
-        e(buf, T4_0048); // src 67562..67631
+    e_t(buf, T4_0047); // src 67547..67561
+    if !(defined(env, sa_base::__INTERN_756)) {
+        e_t(buf, T4_0048); // src 67562..67631
     }
-    if !(defined(env, sa_base::__INTERN_1243)) {
-        e(buf, T4_0049); // src 67632..67954
+    if !(defined(env, sa_base::__INTERN_1249)) {
+        e_t(buf, T4_0049); // src 67632..67954
     }
   }
   // ---- sa_cookie value layer (ASM, RFC 6265) ----
   if env.gate_tls_shaped_undef || exists_undef(env, "sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data\nsa_std_tls_client_buffer_free sa_std_tls_client_buffer_len\nsa_std_tls_client_close sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_client_connect sa_std_tls_client_connect_config\nsa_std_tls_client_read sa_std_tls_client_start_tls\nsa_std_tls_client_status_json sa_std_tls_client_write\nsa_std_tls_server_accept sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_close sa_std_tls_server_ctx_create\nsa_std_tls_server_ctx_create_memory sa_std_tls_server_ctx_free\nsa_std_tls_server_ctx_require_client_cert sa_std_tls_server_ctx_set_alpn\nsa_std_tls_server_ctx_set_version_bounds\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_read sa_std_tls_server_session_verify_result\nsa_std_tls_server_write sa_std_tls_shaped_buffer_data\nsa_std_tls_shaped_buffer_free sa_std_tls_shaped_buffer_len\nsa_std_tls_shaped_close sa_std_tls_shaped_hello_ja3\nsa_std_tls_shaped_hello_ja3_string sa_std_tls_shaped_hello_ja4\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_read sa_std_tls_shaped_session_blob\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_write\nsa_std_dtls_server_ctx_create sa_std_dtls_server_ctx_free\nsa_std_dtls_server_accept sa_std_dtls_server_read\nsa_std_dtls_server_write sa_std_dtls_server_close\nsa_std_quic_endpoint_create sa_std_quic_endpoint_destroy\nsa_std_quic_client_connect sa_std_quic_server_listen\nsa_std_quic_server_poll sa_std_quic_server_accept sa_std_quic_conn_poll\nsa_std_quic_conn_handshake_completed sa_std_quic_conn_close\nsa_std_quic_stream_open sa_std_quic_stream_write sa_std_quic_stream_read\nsa_std_http3_session_create sa_std_http3_session_bind\nsa_std_http3_session_destroy sa_std_http3_submit_request\nsa_std_http3_server_next_request sa_std_http3_request_field\nsa_std_http3_submit_response sa_std_http3_response_status\nsa_std_http3_stream_read sa_std_quic_supported sa_std_http3_supported\nsa_std_quic_capabilities_json sa_std_quic_constants_json\nsa_std_http3_constants_json sa_std_quic_buffer_data\nsa_std_quic_buffer_len sa_std_quic_buffer_free sa_std_dtls_supported\nsa_std_dtls_status_json sa_std_dtls_buffer_data sa_std_dtls_buffer_len\nsa_std_dtls_buffer_free sa_std_tls_server_supported\nsa_std_tls_server_status_json sa_std_tls_server_buffer_data\nsa_std_tls_server_buffer_len sa_std_tls_server_buffer_free\nsa_std_http2_supported sa_std_http2_status_json\nsa_std_http2_constants_json sa_std_http2_get_default_settings_json\nsa_std_http2_sensitive_headers sa_std_http2_nghttp2_version_json\nsa_std_http2_buffer_data sa_std_http2_buffer_len\nsa_std_http2_buffer_free sa_std_http2_client_request\nsa_std_http2_client_request_with_settings\nsa_std_http2_get_packed_settings sa_std_http2_get_unpacked_settings_json\nsa_std_http2_perform_server_handshake sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_ws_client_status_json sa_std_ws_client_buffer_data\nsa_std_ws_client_buffer_len sa_std_ws_client_buffer_free\nsa_std_ws_client_supported sa_std_ws_client_connect\nsa_std_ws_client_send_text sa_std_ws_client_send_binary\nsa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close\nsa_std_ws_client_add_ca_file sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_http2_client_request sa_std_http2_client_request_with_settings\nsa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound\nsa_netx_broadcast sa_netx_close_slot sa_netx_shutdown\nsa_std_ws_client_add_ca_file sa_std_ws_client_send_text\nsa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv\nsa_std_ws_client_close sa_netx_init sa_netx_listen sa_netx_recv_ticket\nsa_netx_push_outbound sa_netx_broadcast sa_netx_close_slot\nsa_netx_shutdown sa_std_ssh_supported sa_std_ssh_buffer_data\nsa_std_ssh_buffer_len sa_std_ssh_buffer_free sa_std_ssh_client_connect\nsa_std_ssh_hostkey_fingerprint sa_std_ssh_auth_password\nsa_std_ssh_auth_keyfile sa_std_ssh_exec sa_std_ssh_sftp_read\nsa_std_ssh_sftp_write sa_std_ssh_sftp_stat sa_std_ssh_session_close\nsa_std_ssh_server_listen sa_std_ssh_server_bind_close\nsa_std_ssh_server_accept sa_std_ssh_server_auth_next\nsa_std_ssh_server_auth_accept sa_std_ssh_server_auth_deny\nsa_std_ssh_server_channel_accept sa_std_ssh_server_channel_exec\nsa_std_ssh_channel_write sa_std_ssh_channel_read\nsa_std_ssh_channel_send_exit sa_std_ssh_channel_close\nsa_std_ssh_server_session_close sa_ts_available sa_ts_parser_new\nsa_ts_parser_free sa_ts_parser_set_language sa_ts_parse sa_ts_tree_free\nsa_ts_tree_root sa_ts_tree_sexp sa_ts_node_free sa_ts_node_type\nsa_ts_node_text sa_ts_node_byte_range sa_ts_node_child_count\nsa_ts_node_named_child_count sa_ts_node_child sa_ts_node_child_by_field\nsa_ts_node_parent sa_ts_node_is_named sa_ts_node_is_missing\nsa_ts_node_has_error sa_ts_node_start_point sa_ts_node_end_point\nsa_ts_query_new sa_ts_query_free sa_ts_query_pattern_count\nsa_ts_query_capture_count sa_ts_query_capture_name\nsa_ts_query_cursor_new sa_ts_query_cursor_free sa_ts_query_exec\nsa_ts_query_next_match sa_ts_query_match_capture sa_ts_tree_edit\nsa_ts_parse_incremental sa_http_server_set_max_body_bytes\nsa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server\n_v2 sa_http_server_websocket sa_http_server_set_max_body_bytes\nsa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server\n_v2 sa_http_server_websocket sa_std_ssh_client_connect\nsa_std_ssh_hostkey_fingerprint sa_std_net_sha256_hex\nsa_std_net_ja4_hash12 sa_cookie_parse_set_cookie sa_cookie_last_error\nsa_cookie_free sa_cookie_new sa_cookie_name sa_cookie_value\nsa_cookie_domain sa_cookie_path sa_cookie_expires sa_cookie_max_age\nsa_cookie_flags sa_cookie_same_site sa_cookie_is_host_only\nsa_cookie_set_domain sa_cookie_set_path sa_cookie_set_expires\nsa_cookie_set_max_age sa_cookie_clear_expiry sa_cookie_set_secure\nsa_cookie_set_http_only sa_cookie_set_partitioned\nsa_cookie_set_same_site sa_cookie_serialize sa_cookie_serialize_pair\nsa_cookie_is_expired sa_cookie_domain_match sa_cookie_path_match\nsa_cookie_header_pair_count sa_cookie_header_pair_at sa_cookie_jar_new\nsa_cookie_jar_free sa_cookie_jar_set_policy sa_cookie_jar_policy\nsa_cookie_jar_store sa_cookie_jar_header sa_cookie_jar_count\nsa_cookie_jar_at sa_cookie_jar_clear sa_cookie_jar_evict_expired\nsa_cookie_jar_save sa_cookie_jar_load sa_cookie_jar_request_header\nsa_cookie_jar_store_response sa_std_tls_client_config_new\nsa_std_ws_client_connect sa_std_ws_client_send_text\nsa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv\nsa_std_ws_client_close sa_std_ws_client_add_ca_file\nsa_http_client_websocket_connect sa_http_websocket_read\nsa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_tls_shaped_connect sa_std_tls_shaped_start_tls\nsa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_client_connect sa_std_tls_client_connect_config\nsa_std_tls_client_start_tls sa_std_tls_server_accept\nsa_std_tls_shaped_connect sa_std_tls_shaped_start_tls\nsa_std_tls_shaped_read sa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_session_verify_result") || env.gate_http_server_v2 || exists_undef(env, sa_base::__INTERN_8) {
-    e(buf, T4_0050_1);
-    e(buf, T4_0050_2);
-    e(buf, T4_0050_3);
-    e(buf, T4_0050_4);
-    e(buf, T4_0050_5);
-    e(buf, T4_0050_6); // src 68129..72590
+    e_t(buf, T4_0050_1);
+    e_t(buf, T4_0050_2);
+    e_t(buf, T4_0050_3);
+    e_t(buf, T4_0050_4);
+    e_t(buf, T4_0050_5);
+    e_t(buf, T4_0050_6); // src 68129..72590
   }
-  if (declared(env, sa_base::__INTERN_749) || declared(env, sa_base::__INTERN_167) || declared(env, sa_base::__INTERN_166)) && !(defined(env, sa_base::__INTERN_749)) {
-    e(buf, T4_0051); // src 72593..72759
+  if (declared(env, sa_base::__INTERN_752) || declared(env, sa_base::__INTERN_167) || declared(env, sa_base::__INTERN_166)) && !(defined(env, sa_base::__INTERN_752)) {
+    e_t(buf, T4_0051); // src 72593..72759
 }
-  if (declared(env, sa_base::__INTERN_748) || declared(env, sa_base::__INTERN_166) || declared(env, sa_base::__INTERN_167)) && !(defined(env, sa_base::__INTERN_748)) {
-    e(buf, T4_0052); // src 72762..72967
+  if (declared(env, sa_base::__INTERN_751) || declared(env, sa_base::__INTERN_166) || declared(env, sa_base::__INTERN_167)) && !(defined(env, sa_base::__INTERN_751)) {
+    e_t(buf, T4_0052); // src 72762..72967
 }
-    e(buf, T4_0053); // src 72969..72985
-  if declared(env, sa_base::__INTERN_1260) && !(defined(env, sa_base::__INTERN_1260)) {
-    e(buf, T4_0054); // src 72987..73012
+    e_t(buf, T4_0053); // src 72969..72985
+  if declared(env, sa_base::__INTERN_1266) && !(defined(env, sa_base::__INTERN_1266)) {
+    e_t(buf, T4_0054); // src 72987..73012
 }
   if declared(env, sa_base::__INTERN_278) && !(defined(env, sa_base::__INTERN_278)) {
-    e(buf, T4_0055); // src 73015..73085
+    e_t(buf, T4_0055); // src 73015..73085
 }
   if declared(env, sa_base::__INTERN_156) && !(defined(env, sa_base::__INTERN_156)) {
-    e(buf, T4_0056); // src 73088..73124
+    e_t(buf, T4_0056); // src 73088..73124
 }
   if (declared(env, sa_base::__INTERN_278) && !(defined(env, sa_base::__INTERN_278))) || (declared(env, sa_base::__INTERN_156) && !(defined(env, sa_base::__INTERN_156))) {
-      e(buf, T4_0057); // src 73126..73175
+      e_t(buf, T4_0057); // src 73126..73175
   }
-  if declared(env, sa_base::__INTERN_1195) && !(defined(env, sa_base::__INTERN_1195)) {
-    e(buf, T4_0058); // src 73177..73193
+  if declared(env, sa_base::__INTERN_1201) && !(defined(env, sa_base::__INTERN_1201)) {
+    e_t(buf, T4_0058); // src 73177..73193
 }
-  if declared(env, sa_base::__INTERN_1259) && !(defined(env, sa_base::__INTERN_1259)) {
-    e(buf, T4_0059); // src 73196..73210
+  if declared(env, sa_base::__INTERN_1265) && !(defined(env, sa_base::__INTERN_1265)) {
+    e_t(buf, T4_0059); // src 73196..73210
 }
-  if declared(env, sa_base::__INTERN_1145) && !(defined(env, sa_base::__INTERN_1145)) {
-    e(buf, T4_0060); // src 73213..73233
+  if declared(env, sa_base::__INTERN_1151) && !(defined(env, sa_base::__INTERN_1151)) {
+    e_t(buf, T4_0060); // src 73213..73233
 }
-  if declared(env, sa_base::__INTERN_1196) && !(defined(env, sa_base::__INTERN_1196)) {
-    e(buf, T4_0061); // src 73236..73251
+  if declared(env, sa_base::__INTERN_1202) && !(defined(env, sa_base::__INTERN_1202)) {
+    e_t(buf, T4_0061); // src 73236..73251
 }
   if declared(env, sa_base::__INTERN_152) && !(defined(env, sa_base::__INTERN_152)) {
-    e(buf, T4_0062); // src 73254..73317
+    e_t(buf, T4_0062); // src 73254..73317
 }
-  if declared(env, sa_base::__INTERN_573) && !(defined(env, sa_base::__INTERN_573)) {
-    e(buf, T4_0063); // src 73320..73354
+  if declared(env, sa_base::__INTERN_575) && !(defined(env, sa_base::__INTERN_575)) {
+    e_t(buf, T4_0063); // src 73320..73354
   }
   { // List.iter src 73356..73388
-      let items_2: &[(&str, i64)] = &[(sa_base::__INTERN_924, 51), (sa_base::__INTERN_1727, 52)];
+      let items_2: &[(&str, i64)] = &[(sa_base::__INTERN_927, 51), (sa_base::__INTERN_1738, 52)];
       let mut idx_2: usize = 0;
       while idx_2 < items_2.len() {
           let (nm, sys) = items_2[idx_2];
@@ -276,7 +276,7 @@ use super::*;
          e(buf, sa_base::__INTERN_26);
          e(buf, sa_base::__INTERN_53);
          e(buf, &format!("    jl {}", format!(".Ludpaddr_{}", nm)));
-         e(buf, T4_0065); // src 73374..73381
+         e_t(buf, T4_0065); // src 73374..73381
          e(buf, &format!(".Ludpaddr_{}:", nm));
          e(buf, sa_base::__INTERN_36);
          e(buf, sa_base::__INTERN_23);
@@ -286,20 +286,20 @@ use super::*;
       }
   }
   if declared(env, sa_base::__INTERN_344) && !(defined(env, sa_base::__INTERN_344)) {
-    e(buf, T4_0066); // src 73390..73419
+    e_t(buf, T4_0066); // src 73390..73419
   }
   { // List.iter src 73421..73456
-      let items_3: &[(&str, i64, bool)] = &[(sa_base::__INTERN_1897, 0, true), (sa_base::__INTERN_1896, 0, false), (sa_base::__INTERN_1280, 2, false)];
+      let items_3: &[(&str, i64, bool)] = &[(sa_base::__INTERN_1916, 0, true), (sa_base::__INTERN_1915, 0, false), (sa_base::__INTERN_1286, 2, false)];
       let mut idx_3: usize = 0;
       while idx_3 < items_3.len() {
           let (nm, flags, is_send) = items_3[idx_3];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T4_0067); // src 73425..73435
+         e_t(buf, T4_0067); // src 73425..73435
          e(buf, &format!("    mov ecx, {}", flags));
-         e(buf, sa_base::__INTERN_938);
-         e(buf, sa_base::__INTERN_939);
-         e(buf, sa_base::__INTERN_1983);
+         e(buf, sa_base::__INTERN_941);
+         e(buf, sa_base::__INTERN_942);
+         e(buf, sa_base::__INTERN_2001);
          e(buf, &format!("    mov eax, {}", (if is_send { 44 } else { 45 })));
          e(buf, sa_base::__INTERN_26);
          e(buf, sa_base::__INTERN_53);
@@ -314,13 +314,13 @@ use super::*;
       }
   }
   { // List.iter src 73457..73478
-      let items_4: &[&str] = &[sa_base::__INTERN_1729];
+      let items_4: &[&str] = &[sa_base::__INTERN_1740];
       let mut idx_4: usize = 0;
       while idx_4 < items_4.len() {
           let nm = items_4[idx_4];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T4_0069); // src 73461..73466
+         e_t(buf, T4_0069); // src 73461..73466
          e(buf, &format!("    jz {}", format!(".Ludpclone_{}", nm)));
          e(buf, T4_0070); // src 73468..73472
          e(buf, &format!(".Ludpclone_{}:", nm));
@@ -331,11 +331,11 @@ use super::*;
           idx_4 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_880) && !(defined(env, sa_base::__INTERN_880)) {
-    e(buf, T4_0071); // src 73480..73498
+  if declared(env, sa_base::__INTERN_884) && !(defined(env, sa_base::__INTERN_884)) {
+    e_t(buf, T4_0071); // src 73480..73498
   }
   { // List.iter src 73500..73514
-      let items_5: &[&str] = &[sa_base::__INTERN_1537, sa_base::__INTERN_877];
+      let items_5: &[&str] = &[sa_base::__INTERN_1546, sa_base::__INTERN_881];
       let mut idx_5: usize = 0;
       while idx_5 < items_5.len() {
           let nm = items_5[idx_5];
@@ -346,27 +346,27 @@ use super::*;
           idx_5 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_789) && !(defined(env, sa_base::__INTERN_789)) {
-    e(buf, T4_0073); // src 73516..73584
+  if declared(env, sa_base::__INTERN_793) && !(defined(env, sa_base::__INTERN_793)) {
+    e_t(buf, T4_0073); // src 73516..73584
   }
-  if declared(env, sa_base::__INTERN_661) && !(defined(env, sa_base::__INTERN_661)) {
-    e(buf, T4_0074); // src 73587..73659
+  if declared(env, sa_base::__INTERN_664) && !(defined(env, sa_base::__INTERN_664)) {
+    e_t(buf, T4_0074); // src 73587..73659
   }
-  if declared(env, sa_base::__INTERN_574) && !(defined(env, sa_base::__INTERN_574)) {
-    e(buf, T4_0075); // src 73662..73735
+  if declared(env, sa_base::__INTERN_576) && !(defined(env, sa_base::__INTERN_576)) {
+    e_t(buf, T4_0075); // src 73662..73735
   }
   { // List.iter src 73737..73768
-      let items_6: &[(&str, bool, i64)] = &[(sa_base::__INTERN_1531, true, 0), (sa_base::__INTERN_1530, false, 0), (sa_base::__INTERN_1077, false, 2)];
+      let items_6: &[(&str, bool, i64)] = &[(sa_base::__INTERN_1540, true, 0), (sa_base::__INTERN_1539, false, 0), (sa_base::__INTERN_1081, false, 2)];
       let mut idx_6: usize = 0;
       while idx_6 < items_6.len() {
           let (nm, is_send, flags) = items_6[idx_6];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T4_0076); // src 73741..73748
+         e_t(buf, T4_0076); // src 73741..73748
          e(buf, &format!("    mov ecx, {}", flags));
-         e(buf, sa_base::__INTERN_938);
-         e(buf, sa_base::__INTERN_939);
-         e(buf, sa_base::__INTERN_1983);
+         e(buf, sa_base::__INTERN_941);
+         e(buf, sa_base::__INTERN_942);
+         e(buf, sa_base::__INTERN_2001);
          e(buf, &format!("    mov eax, {}", (if is_send { 44 } else { 45 })));
          e(buf, sa_base::__INTERN_26);
          e(buf, sa_base::__INTERN_53);
@@ -375,61 +375,61 @@ use super::*;
          e(buf, sa_base::__INTERN_3);
          e(buf, &format!(".Lnbuio_{}:", nm));
          e(buf, sa_base::__INTERN_36);
-         e(buf, sa_base::__INTERN_2210);
-    e(buf, sa_base::__INTERN_1256);
+         e(buf, sa_base::__INTERN_2234);
+    e(buf, sa_base::__INTERN_1262);
          e(buf, sa_base::__INTERN_29);
          e(buf, sa_base::__INTERN_3);
           }
           idx_6 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_832) && !(defined(env, sa_base::__INTERN_832)) {
-    e(buf, T4_0077); // src 73770..73814
+  if declared(env, sa_base::__INTERN_835) && !(defined(env, sa_base::__INTERN_835)) {
+    e_t(buf, T4_0077); // src 73770..73814
   }
   { // List.iter src 73816..73862
-      let items_7: &[(&str, i64)] = &[(sa_base::__INTERN_1208, 0), (sa_base::__INTERN_702, 2)];
+      let items_7: &[(&str, i64)] = &[(sa_base::__INTERN_1214, 0), (sa_base::__INTERN_705, 2)];
       let mut idx_7: usize = 0;
       while idx_7 < items_7.len() {
           let (nm, flags) = items_7[idx_7];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T4_0078); // src 73820..73825
+         e_t(buf, T4_0078); // src 73820..73825
          e(buf, &format!("    jz {}", format!(".Lnburx_go_{}", nm)));
          e(buf, "    mov qword ptr [rcx], 0");
          e(buf, &format!(".Lnburx_go_{}:", nm));
-         e(buf, T4_0079); // src 73829..73832
+         e_t(buf, T4_0079); // src 73829..73832
          e(buf, &format!("    mov ecx, {}", flags));
          e(buf, T4_0080); // src 73834..73840
          e(buf, &format!("    jl {}", format!(".Lnburx_{}", nm)));
          e(buf, "    mov [rsp+32], rax");
-         e(buf, sa_base::__INTERN_1552);
+         e(buf, sa_base::__INTERN_1560);
          e(buf, &format!("    je {}", format!(".Lnburx_ret_{}", nm)));
-         e(buf, T4_0081); // src 73845..73849
+         e_t(buf, T4_0081); // src 73845..73849
          e(buf, &format!(".Lnburx_ret_{}:", nm));
          e(buf, "    mov rax, [rsp+32]");
          e(buf, sa_base::__INTERN_23);
          e(buf, sa_base::__INTERN_3);
          e(buf, &format!(".Lnburx_{}:", nm));
          e(buf, sa_base::__INTERN_36);
-         e(buf, sa_base::__INTERN_2210);
-    e(buf, sa_base::__INTERN_1256);
+         e(buf, sa_base::__INTERN_2234);
+    e(buf, sa_base::__INTERN_1262);
          e(buf, sa_base::__INTERN_23);
          e(buf, sa_base::__INTERN_3);
           }
           idx_7 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_831) && !(defined(env, sa_base::__INTERN_831)) {
-    e(buf, T4_0082); // src 73864..73901
+  if declared(env, sa_base::__INTERN_834) && !(defined(env, sa_base::__INTERN_834)) {
+    e_t(buf, T4_0082); // src 73864..73901
   }
-  if declared(env, sa_base::__INTERN_983) && !(defined(env, sa_base::__INTERN_983)) {
-    e(buf, T4_0083); // src 73904..73918
+  if declared(env, sa_base::__INTERN_987) && !(defined(env, sa_base::__INTERN_987)) {
+    e_t(buf, T4_0083); // src 73904..73918
   }
-  if declared(env, sa_base::__INTERN_641) && !(defined(env, sa_base::__INTERN_641)) {
-    e(buf, T4_0084); // src 73921..73948
+  if declared(env, sa_base::__INTERN_644) && !(defined(env, sa_base::__INTERN_644)) {
+    e_t(buf, T4_0084); // src 73921..73948
   }
   { // List.iter src 73950..73964
-      let items_8: &[&str] = &[sa_base::__INTERN_1466, sa_base::__INTERN_1422, sa_base::__INTERN_1467, sa_base::__INTERN_1423, sa_base::__INTERN_319, sa_base::__INTERN_737, sa_base::__INTERN_785, sa_base::__INTERN_738];
+      let items_8: &[&str] = &[sa_base::__INTERN_1475, sa_base::__INTERN_1431, sa_base::__INTERN_1476, sa_base::__INTERN_1432, sa_base::__INTERN_319, sa_base::__INTERN_740, sa_base::__INTERN_789, sa_base::__INTERN_741];
       let mut idx_8: usize = 0;
       while idx_8 < items_8.len() {
           let nm = items_8[idx_8];
@@ -443,475 +443,475 @@ use super::*;
   }
   // ---- sa_toml document layer (ASM, TOML v1.0) ----
   if exists_undef(env, sa_base::__INTERN_5) {
-    e(buf, T4_0085_1);
-    e(buf, T4_0085_2);
-    e(buf, T4_0085_3);
-    e(buf, T4_0085_4);
-    e(buf, T4_0085_5);
-    e(buf, T4_0085_6);
-    e(buf, T4_0085_7); // src 73976..79495
+    e_t(buf, T4_0085_1);
+    e_t(buf, T4_0085_2);
+    e_t(buf, T4_0085_3);
+    e_t(buf, T4_0085_4);
+    e_t(buf, T4_0085_5);
+    e_t(buf, T4_0085_6);
+    e_t(buf, T4_0085_7); // src 73976..79495
   }
     }
 
     // ---- batch5 templates (verbatim, sha in src/manifest.json) ----
     pub const T5_0001: &str = r#".Lsa_net_unix_new_addr:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov r11, 256
-    call .Lsa_net_alloc
-    test rax, rax
-    jz .Lnuna_done0
-    mov [rsp+24], rax
-    mov rcx, [rsp]
-    mov [rax], rcx
-    mov rcx, [rsp+16]
-    mov [rax+8], rcx
-    cmp rcx, 200
-    jbe .Lnuna_copy
-    mov ecx, 200
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov r11, 256
+	call .Lsa_net_alloc
+	test rax, rax
+	jz .Lnuna_done0
+	mov [rsp+24], rax
+	mov rcx, [rsp]
+	mov [rax], rcx
+	mov rcx, [rsp+16]
+	mov [rax+8], rcx
+	cmp rcx, 200
+	jbe .Lnuna_copy
+	mov ecx, 200
 .Lnuna_copy:
-    mov rsi, [rsp+8]
-    mov rax, [rsp+24]
-    lea rdi, [rax+16]
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, [rsp+24]
-    add rsp, 40
-    ret
+	mov rsi, [rsp+8]
+	mov rax, [rsp+24]
+	lea rdi, [rax+16]
+	cld
+	rep movsb
+	mov byte ptr [rdi], 0
+	mov rax, [rsp+24]
+	add rsp, 40
+	ret
 .Lnuna_done0:
-    xor eax, eax
-    add rsp, 40
-    ret"#;
+	xor eax, eax
+	add rsp, 40
+	ret"#;
     pub const T5_0002: &str = r#".Lsa_net_unix_build_sa:
-    mov word ptr [rsi], 1
-    cmp qword ptr [rdi], 2
-    je .Lnubs_abstract
-    cmp qword ptr [rdi], 1
-    jne .Lnubs_unnamed
-    mov rcx, [rdi+8]
-    mov r8, rsi
-    lea rsi, [rdi+16]
-    lea rdi, [r8+2]
-    mov r9, rcx
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, r9
-    add rax, 2
-    ret
+	mov word ptr [rsi], 1
+	cmp qword ptr [rdi], 2
+	je .Lnubs_abstract
+	cmp qword ptr [rdi], 1
+	jne .Lnubs_unnamed
+	mov rcx, [rdi+8]
+	mov r8, rsi
+	lea rsi, [rdi+16]
+	lea rdi, [r8+2]
+	mov r9, rcx
+	cld
+	rep movsb
+	mov byte ptr [rdi], 0
+	mov rax, r9
+	add rax, 2
+	ret
 .Lnubs_abstract:
-    mov byte ptr [rsi+2], 0
-    mov rcx, [rdi+8]
-    mov r8, rsi
-    lea rsi, [rdi+16]
-    lea rdi, [r8+3]
-    mov r9, rcx
-    cld
-    rep movsb
-    mov rax, r9
-    add rax, 3
-    ret
+	mov byte ptr [rsi+2], 0
+	mov rcx, [rdi+8]
+	mov r8, rsi
+	lea rsi, [rdi+16]
+	lea rdi, [r8+3]
+	mov r9, rcx
+	cld
+	rep movsb
+	mov rax, r9
+	add rax, 3
+	ret
 .Lnubs_unnamed:
-    mov eax, 2
-    ret"#;
+	mov eax, 2
+	ret"#;
     pub const T5_0003: &str = r#".Lsa_net_unix_sa_to_addr:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    cmp rsi, 2
-    jbe .Lnusta_unnamed
-    cmp byte ptr [rdi+2], 0
-    je .Lnusta_abstract
-    mov rdx, [rsp+8]
-    sub rdx, 2
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	cmp rsi, 2
+	jbe .Lnusta_unnamed
+	cmp byte ptr [rdi+2], 0
+	je .Lnusta_abstract
+	mov rdx, [rsp+8]
+	sub rdx, 2
 .Lnusta_trim:
-    test rdx, rdx
-    jz .Lnusta_trimdone
-    mov rcx, [rsp]
-    mov rax, rdx
-    dec rax
-    cmp byte ptr [rcx+rax+2], 0
-    jne .Lnusta_trimdone
-    dec rdx
-    jmp .Lnusta_trim
+	test rdx, rdx
+	jz .Lnusta_trimdone
+	mov rcx, [rsp]
+	mov rax, rdx
+	dec rax
+	cmp byte ptr [rcx+rax+2], 0
+	jne .Lnusta_trimdone
+	dec rdx
+	jmp .Lnusta_trim
 .Lnusta_trimdone:
-    mov rdi, 1
-    mov rsi, [rsp]
-    add rsi, 2
-    call .Lsa_net_unix_new_addr
-    add rsp, 40
-    ret
+	mov rdi, 1
+	mov rsi, [rsp]
+	add rsi, 2
+	call .Lsa_net_unix_new_addr
+	add rsp, 40
+	ret
 .Lnusta_abstract:
-    mov rdi, 2
-    mov rsi, [rsp]
-    add rsi, 3
-    mov rdx, [rsp+8]
-    sub rdx, 3
-    call .Lsa_net_unix_new_addr
-    add rsp, 40
-    ret
+	mov rdi, 2
+	mov rsi, [rsp]
+	add rsi, 3
+	mov rdx, [rsp+8]
+	sub rdx, 3
+	call .Lsa_net_unix_new_addr
+	add rsp, 40
+	ret
 .Lnusta_unnamed:
-    xor edi, edi
-    mov rsi, [rsp]
-    xor edx, edx
-    call .Lsa_net_unix_new_addr
-    add rsp, 40
-    ret"#;
+	xor edi, edi
+	mov rsi, [rsp]
+	xor edx, edx
+	call .Lsa_net_unix_new_addr
+	add rsp, 40
+	ret"#;
     pub const T5_0004: &str = r#".Lsa_net_unix_bind_listen:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rdi, 1
-    mov rsi, [rsp+16]
-    xor edx, edx
-    mov eax, 41
-    syscall
-    cmp rax, 0
-    jl .Lnubl_map
-    mov [rsp+24], rax
-    mov rdi, rax
-    mov rsi, [rsp]
-    mov rdx, [rsp+8]
-    mov eax, 49
-    syscall
-    cmp rax, 0
-    jl .Lnubl_mapclose
-    cmp qword ptr [rsp+16], 2
-    je .Lnubl_make
-    mov rdi, [rsp+24]
-    mov esi, 128
-    mov eax, 50
-    syscall
-    cmp rax, 0
-    jl .Lnubl_mapclose
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rdi, 1
+	mov rsi, [rsp+16]
+	xor edx, edx
+	mov eax, 41
+	syscall
+	cmp rax, 0
+	jl .Lnubl_map
+	mov [rsp+24], rax
+	mov rdi, rax
+	mov rsi, [rsp]
+	mov rdx, [rsp+8]
+	mov eax, 49
+	syscall
+	cmp rax, 0
+	jl .Lnubl_mapclose
+	cmp qword ptr [rsp+16], 2
+	je .Lnubl_make
+	mov rdi, [rsp+24]
+	mov esi, 128
+	mov eax, 50
+	syscall
+	cmp rax, 0
+	jl .Lnubl_mapclose
 .Lnubl_make:
-    mov rdi, [rsp+24]
-    call .Lsa_net_new_sock
-    test rax, rax
-    jz .Lnubl_err6close
-    xor edx, edx
-    add rsp, 40
-    ret
+	mov rdi, [rsp+24]
+	call .Lsa_net_new_sock
+	test rax, rax
+	jz .Lnubl_err6close
+	xor edx, edx
+	add rsp, 40
+	ret
 .Lnubl_map:
-    call .Lsa_net_map_err
-    mov rdx, rax
-    xor eax, eax
-    add rsp, 40
-    ret
+	call .Lsa_net_map_err
+	mov rdx, rax
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lnubl_mapclose:
-    call .Lsa_net_map_err
-    mov [rsp+32], rax
-    mov rdi, [rsp+24]
-    mov eax, 3
-    syscall
-    mov rdx, [rsp+32]
-    xor eax, eax
-    add rsp, 40
-    ret
+	call .Lsa_net_map_err
+	mov [rsp+32], rax
+	mov rdi, [rsp+24]
+	mov eax, 3
+	syscall
+	mov rdx, [rsp+32]
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lnubl_err6close:
-    mov rdi, [rsp+24]
-    mov eax, 3
-    syscall
-    mov edx, 6
-    xor eax, eax
-    add rsp, 40
-    ret"#;
+	mov rdi, [rsp+24]
+	mov eax, 3
+	syscall
+	mov edx, 6
+	xor eax, eax
+	add rsp, 40
+	ret"#;
     pub const T5_0005: &str = r#".Lsa_net_unix_connect_fd:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rdi, 1
-    mov rsi, [rsp+16]
-    xor edx, edx
-    mov eax, 41
-    syscall
-    cmp rax, 0
-    jl .Lnucf_map
-    mov [rsp+24], rax
-    mov rdi, rax
-    mov rsi, [rsp]
-    mov rdx, [rsp+8]
-    mov eax, 42
-    syscall
-    cmp rax, 0
-    jl .Lnucf_mapclose
-    mov rdi, [rsp+24]
-    call .Lsa_net_new_sock
-    test rax, rax
-    jz .Lnucf_err6close
-    xor edx, edx
-    add rsp, 40
-    ret
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rdi, 1
+	mov rsi, [rsp+16]
+	xor edx, edx
+	mov eax, 41
+	syscall
+	cmp rax, 0
+	jl .Lnucf_map
+	mov [rsp+24], rax
+	mov rdi, rax
+	mov rsi, [rsp]
+	mov rdx, [rsp+8]
+	mov eax, 42
+	syscall
+	cmp rax, 0
+	jl .Lnucf_mapclose
+	mov rdi, [rsp+24]
+	call .Lsa_net_new_sock
+	test rax, rax
+	jz .Lnucf_err6close
+	xor edx, edx
+	add rsp, 40
+	ret
 .Lnucf_map:
-    call .Lsa_net_map_err
-    mov rdx, rax
-    xor eax, eax
-    add rsp, 40
-    ret
+	call .Lsa_net_map_err
+	mov rdx, rax
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lnucf_mapclose:
-    call .Lsa_net_map_err
-    mov [rsp+32], rax
-    mov rdi, [rsp+24]
-    mov eax, 3
-    syscall
-    mov rdx, [rsp+32]
-    xor eax, eax
-    add rsp, 40
-    ret
+	call .Lsa_net_map_err
+	mov [rsp+32], rax
+	mov rdi, [rsp+24]
+	mov eax, 3
+	syscall
+	mov rdx, [rsp+32]
+	xor eax, eax
+	add rsp, 40
+	ret
 .Lnucf_err6close:
-    mov rdi, [rsp+24]
-    mov eax, 3
-    syscall
-    mov edx, 6
-    xor eax, eax
-    add rsp, 40
-    ret"#;
-    pub const T5_0006: &str = r#"    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rax, rdx
-    mov qword ptr [rax], 0
-    cmp qword ptr [rsp+8], 105"#;
-    pub const T5_0007: &str = r#"    mov word ptr [rsp+128], 1
-    mov rcx, [rsp+8]
-    mov rsi, [rsp]
-    lea rdi, [rsp+130]
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    lea rdi, [rsp+128]
-    mov rsi, [rsp+8]
-    add rsi, 2"#;
-    pub const T5_0008: &str = r#"    mov rcx, [rsp+16]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 512
-    ret"#;
-    pub const T5_0009: &str = r#"    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov rax, rsi
-    mov qword ptr [rax], 0
-    test rdi, rdi"#;
-    pub const T5_0010: &str = r#"    mov rdi, [rsp]
-    lea rsi, [rsp+128]
-    call .Lsa_net_unix_build_sa
-    mov [rsp+16], rax
-    lea rdi, [rsp+128]
-    mov rsi, [rsp+16]"#;
+	mov rdi, [rsp+24]
+	mov eax, 3
+	syscall
+	mov edx, 6
+	xor eax, eax
+	add rsp, 40
+	ret"#;
+    pub const T5_0006: &str = r#"	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rax, rdx
+	mov qword ptr [rax], 0
+	cmp qword ptr [rsp+8], 105"#;
+    pub const T5_0007: &str = r#"	mov word ptr [rsp+128], 1
+	mov rcx, [rsp+8]
+	mov rsi, [rsp]
+	lea rdi, [rsp+130]
+	cld
+	rep movsb
+	mov byte ptr [rdi], 0
+	lea rdi, [rsp+128]
+	mov rsi, [rsp+8]
+	add rsi, 2"#;
+    pub const T5_0008: &str = r#"	mov rcx, [rsp+16]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 512
+	ret"#;
+    pub const T5_0009: &str = r#"	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov rax, rsi
+	mov qword ptr [rax], 0
+	test rdi, rdi"#;
+    pub const T5_0010: &str = r#"	mov rdi, [rsp]
+	lea rsi, [rsp+128]
+	call .Lsa_net_unix_build_sa
+	mov [rsp+16], rax
+	lea rdi, [rsp+128]
+	mov rsi, [rsp+16]"#;
     pub const T5_0011: &str = sa_base::__INTERN_333;
-    pub const T5_0012: &str = r#"    mov [rsp+24], rax
-    mov rdi, rax
-    call .Lsa_net_new_sock
-    test rax, rax"#;
-    pub const T5_0013: &str = r#"    lea rdi, [rsp+128]
-    mov rsi, [rsp+120]
-    call .Lsa_net_unix_sa_to_addr
-    mov rcx, [rsp+16]"#;
-    pub const T5_0014: &str = r#"    mov rdi, [rsp+24]
-    mov eax, 3
-    syscall
-    mov eax, 6
-    add rsp, 512"#;
-    pub const T5_0015: &str = r#"    sub rsp, 64
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov rax, rdi
-    mov qword ptr [rax], 0
-    mov rax, rsi
-    mov qword ptr [rax], 0
-    lea r10, [rsp+16]
-    mov edi, 1"#;
-    pub const T5_0016: &str = r#"    xor edx, edx
-    mov eax, 53
-    syscall
-    cmp rax, 0"#;
-    pub const T5_0017: &str = r#"    mov eax, [rsp+16]
-    mov [rsp+24], rax
-    mov rdi, rax
-    call .Lsa_net_new_sock
-    test rax, rax"#;
-    pub const T5_0018: &str = r#"    mov rcx, [rsp]
-    mov [rcx], rax
-    mov eax, [rsp+20]
-    mov rdi, rax
-    call .Lsa_net_new_sock
-    test rax, rax"#;
-    pub const T5_0019: &str = r#"    mov rcx, [rsp+8]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 64
-    ret"#;
+    pub const T5_0012: &str = r#"	mov [rsp+24], rax
+	mov rdi, rax
+	call .Lsa_net_new_sock
+	test rax, rax"#;
+    pub const T5_0013: &str = r#"	lea rdi, [rsp+128]
+	mov rsi, [rsp+120]
+	call .Lsa_net_unix_sa_to_addr
+	mov rcx, [rsp+16]"#;
+    pub const T5_0014: &str = r#"	mov rdi, [rsp+24]
+	mov eax, 3
+	syscall
+	mov eax, 6
+	add rsp, 512"#;
+    pub const T5_0015: &str = r#"	sub rsp, 64
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov rax, rdi
+	mov qword ptr [rax], 0
+	mov rax, rsi
+	mov qword ptr [rax], 0
+	lea r10, [rsp+16]
+	mov edi, 1"#;
+    pub const T5_0016: &str = r#"	xor edx, edx
+	mov eax, 53
+	syscall
+	cmp rax, 0"#;
+    pub const T5_0017: &str = r#"	mov eax, [rsp+16]
+	mov [rsp+24], rax
+	mov rdi, rax
+	call .Lsa_net_new_sock
+	test rax, rax"#;
+    pub const T5_0018: &str = r#"	mov rcx, [rsp]
+	mov [rcx], rax
+	mov eax, [rsp+20]
+	mov rdi, rax
+	call .Lsa_net_new_sock
+	test rax, rax"#;
+    pub const T5_0019: &str = r#"	mov rcx, [rsp+8]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 64
+	ret"#;
     pub const T5_0020: &str = r#"sa_std_net_unix_datagram_unbound:
-    sub rsp, 24
-    mov [rsp], rdi
-    mov rax, rdi
-    mov qword ptr [rax], 0
-    mov edi, 1
-    mov esi, 2
-    xor edx, edx
-    mov eax, 41
-    syscall
-    cmp rax, 0
-    jl .Lundu_map
-    mov rdi, rax
-    call .Lsa_net_new_sock
-    test rax, rax
-    jz .Lundu_err6
-    mov rcx, [rsp]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 24
-    ret
+	sub rsp, 24
+	mov [rsp], rdi
+	mov rax, rdi
+	mov qword ptr [rax], 0
+	mov edi, 1
+	mov esi, 2
+	xor edx, edx
+	mov eax, 41
+	syscall
+	cmp rax, 0
+	jl .Lundu_map
+	mov rdi, rax
+	call .Lsa_net_new_sock
+	test rax, rax
+	jz .Lundu_err6
+	mov rcx, [rsp]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 24
+	ret
 .Lundu_map:
-    call .Lsa_net_map_err
-    add rsp, 24
-    ret
+	call .Lsa_net_map_err
+	add rsp, 24
+	ret
 .Lundu_err6:
-    mov eax, 6
-    add rsp, 24
-    ret"#;
-    pub const T5_0021: &str = r#"    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rax, rdx
-    mov qword ptr [rax], 0"#;
-    pub const T5_0022: &str = r#"    mov rsi, [rsp]
-    mov rdx, [rsp+8]
-    call .Lsa_net_unix_new_addr
-    test rax, rax"#;
-    pub const T5_0023: &str = r#"    mov rcx, [rsp+16]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 40
-    ret"#;
+	mov eax, 6
+	add rsp, 24
+	ret"#;
+    pub const T5_0021: &str = r#"	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rax, rdx
+	mov qword ptr [rax], 0"#;
+    pub const T5_0022: &str = r#"	mov rsi, [rsp]
+	mov rdx, [rsp+8]
+	call .Lsa_net_unix_new_addr
+	test rax, rax"#;
+    pub const T5_0023: &str = r#"	mov rcx, [rsp+16]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 40
+	ret"#;
     pub const T5_0024: &str = sa_base::__INTERN_14;
-    pub const T5_0025: &str = r#"    lea rdi, [rsp+128]
-    mov rsi, [rsp+120]
-    call .Lsa_net_unix_sa_to_addr
-    mov rcx, [rsp+8]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 512
-    ret"#;
+    pub const T5_0025: &str = r#"	lea rdi, [rsp+128]
+	mov rsi, [rsp+120]
+	call .Lsa_net_unix_sa_to_addr
+	mov rcx, [rsp+8]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 512
+	ret"#;
     pub const T5_0026: &str = sa_base::__INTERN_38;
     pub const T5_0027: &str = sa_base::__INTERN_66;
-    pub const T5_0028: &str = sa_base::__INTERN_673;
-    pub const T5_0029: &str = r#"    sub rsp, 40
-    mov [rsp], rdi
-    mov eax, esi
-    mov [rsp+16], rax
-    test rdi, rdi"#;
-    pub const T5_0030: &str = r#"    mov rdi, [rsp]
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov esi, 1"#;
-    pub const T5_0031: &str = r#"    mov rax, [rdi+144]
-    mov [rsi], rax
-    xor eax, eax
-    ret"#;
-    pub const T5_0032: &str = r#"    sub rsp, 64
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov rax, rsi
-    mov qword ptr [rax], 0
-    mov rax, rdx
-    mov qword ptr [rax], 0
-    mov rax, rcx
-    mov qword ptr [rax], 0
-    call .Lsa_net_fd
-    mov rdi, rax
-    mov esi, 1
-    mov edx, 17
-    lea r10, [rsp+32]
-    lea r8, [rsp+48]
-    mov qword ptr [rsp+48], 12
-    mov eax, 55
-    syscall
-    cmp rax, 0"#;
-    pub const T5_0033: &str = r#"    mov rcx, [rsp+8]
-    mov eax, [rsp+32]
-    mov [rcx], rax
-    mov rcx, [rsp+16]
-    mov eax, [rsp+36]
-    mov [rcx], rax
-    mov rcx, [rsp+24]
-    mov eax, [rsp+40]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 64
-    ret"#;
+    pub const T5_0028: &str = sa_base::__INTERN_676;
+    pub const T5_0029: &str = r#"	sub rsp, 40
+	mov [rsp], rdi
+	mov eax, esi
+	mov [rsp+16], rax
+	test rdi, rdi"#;
+    pub const T5_0030: &str = r#"	mov rdi, [rsp]
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov esi, 1"#;
+    pub const T5_0031: &str = r#"	mov rax, [rdi+144]
+	mov [rsi], rax
+	xor eax, eax
+	ret"#;
+    pub const T5_0032: &str = r#"	sub rsp, 64
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov rax, rsi
+	mov qword ptr [rax], 0
+	mov rax, rdx
+	mov qword ptr [rax], 0
+	mov rax, rcx
+	mov qword ptr [rax], 0
+	call .Lsa_net_fd
+	mov rdi, rax
+	mov esi, 1
+	mov edx, 17
+	lea r10, [rsp+32]
+	lea r8, [rsp+48]
+	mov qword ptr [rsp+48], 12
+	mov eax, 55
+	syscall
+	cmp rax, 0"#;
+    pub const T5_0033: &str = r#"	mov rcx, [rsp+8]
+	mov eax, [rsp+32]
+	mov [rcx], rax
+	mov rcx, [rsp+16]
+	mov eax, [rsp+36]
+	mov [rcx], rax
+	mov rcx, [rsp+24]
+	mov eax, [rsp+40]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 64
+	ret"#;
     pub const T5_0034: &str = r#"sa_std_net_unix_datagram_connect:
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    cmp qword ptr [rsp+16], 105
-    ja .Ludgco_err6
-    mov word ptr [rsp+128], 1
-    mov rcx, [rsp+16]
-    mov rsi, [rsp+8]
-    lea rdi, [rsp+130]
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rdi, [rsp]
-    call .Lsa_net_fd
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    mov rdx, [rsp+16]
-    add rdx, 2
-    mov eax, 42
-    syscall
-    cmp rax, 0
-    jl .Ludgco_map
-    xor eax, eax
-    add rsp, 512
-    ret
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	cmp qword ptr [rsp+16], 105
+	ja .Ludgco_err6
+	mov word ptr [rsp+128], 1
+	mov rcx, [rsp+16]
+	mov rsi, [rsp+8]
+	lea rdi, [rsp+130]
+	cld
+	rep movsb
+	mov byte ptr [rdi], 0
+	mov rdi, [rsp]
+	call .Lsa_net_fd
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	mov rdx, [rsp+16]
+	add rdx, 2
+	mov eax, 42
+	syscall
+	cmp rax, 0
+	jl .Ludgco_map
+	xor eax, eax
+	add rsp, 512
+	ret
 .Ludgco_map:
-    call .Lsa_net_map_err
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	add rsp, 512
+	ret
 .Ludgco_err6:
-    mov eax, 6
-    add rsp, 512
-    ret"#;
+	mov eax, 6
+	add rsp, 512
+	ret"#;
     pub const T5_0035: &str = r#"sa_std_net_unix_datagram_connect_addr:
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    test rsi, rsi
-    jz .Ludgca_bad
-    mov rdi, [rsp+8]
-    lea rsi, [rsp+128]
-    call .Lsa_net_unix_build_sa
-    mov [rsp+16], rax
-    mov rdi, [rsp]
-    call .Lsa_net_fd
-    mov rdi, rax
-    lea rsi, [rsp+128]
-    mov rdx, [rsp+16]
-    mov eax, 42
-    syscall
-    cmp rax, 0
-    jl .Ludgca_map
-    xor eax, eax
-    add rsp, 512
-    ret
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	test rsi, rsi
+	jz .Ludgca_bad
+	mov rdi, [rsp+8]
+	lea rsi, [rsp+128]
+	call .Lsa_net_unix_build_sa
+	mov [rsp+16], rax
+	mov rdi, [rsp]
+	call .Lsa_net_fd
+	mov rdi, rax
+	lea rsi, [rsp+128]
+	mov rdx, [rsp+16]
+	mov eax, 42
+	syscall
+	cmp rax, 0
+	jl .Ludgca_map
+	xor eax, eax
+	add rsp, 512
+	ret
 .Ludgca_map:
-    call .Lsa_net_map_err
-    add rsp, 512
-    ret
+	call .Lsa_net_map_err
+	add rsp, 512
+	ret
 .Ludgca_bad:
-    mov eax, 2
-    add rsp, 512
-    ret"#;
+	mov eax, 2
+	add rsp, 512
+	ret"#;

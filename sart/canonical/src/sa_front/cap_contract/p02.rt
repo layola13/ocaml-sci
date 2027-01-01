@@ -50,7 +50,7 @@ use std::collections::HashMap;
                 Body::Call { func, args, .. } => {
                     let held = infos[fi].declared | grant;
                     infos[fi].call_sites.push(
-                        (inst.clone(), func.clone(), held));
+                        (i2, func.clone(), held));
                     let mut ai: usize = 0;
                     while ai < args.len() {
                         match &args[ai].aval {
@@ -66,7 +66,7 @@ use std::collections::HashMap;
                         Some(&cj) => {
                             infos[fi].callees.push(func.clone());
                             infos[fi].fails_edges.push(
-                                (inst.clone(), func.clone(), handled));
+                                (i2, func.clone(), handled));
                             callers_of[cj].push(fi);
                         }
                         None => {
@@ -78,7 +78,7 @@ use std::collections::HashMap;
                                     None => extern_fails_mask(func),
                                 };
                             infos[fi].fails_sites.push(
-                                (inst.clone(), fmask, handled,
+                                (i2, fmask, handled,
                                  func.clone()));
                             infos[fi].fails_base = infos[fi].fails_base
                                 | (fmask & !handled);
@@ -87,8 +87,8 @@ use std::collections::HashMap;
                 }
                 Body::Call_indirect { .. } => {
                     infos[fi].fails_sites.push(
-                        (inst.clone(), fails_unknown_bit, handled,
-                         String::from(sa_base::__INTERN_2139)));
+                        (i2, fails_unknown_bit, handled,
+                         String::from(sa_base::__INTERN_2159)));
                     infos[fi].fails_base = infos[fi].fails_base
                         | (fails_unknown_bit & !handled);
                     if infos[fi].annotated
@@ -101,11 +101,11 @@ use std::collections::HashMap;
                 }
                 Body::Assume_cap { cap, source } => {
                     let bit = cap_bit_of_name(&s, &inst, cap);
-                    if inst.from_macro {
+                    if (inst.lines < 0) {
                         fail_at(&s, &inst, format!(
                             "cap-contract: macro-generated assume_cap {} in function '{}' is forbidden (user macros cannot mint capability assumes)",
                             cap, s.fname));
-                    } else if source == sa_base::__INTERN_678 && is_root(&s) {
+                    } else if source == sa_base::__INTERN_681 && is_root(&s) {
                         grant = grant | bit;
                         infos[fi].entry_grant =
                             infos[fi].entry_grant | bit;
@@ -131,12 +131,12 @@ use std::collections::HashMap;
                     }
                 }
                 Body::Handle_fails { mask, source } => {
-                    if inst.from_macro {
+                    if (inst.lines < 0) {
                         fail_at(&s, &inst, format!(
                             "cap-contract: macro-generated handle fails={} in function '{}' is forbidden (user macros cannot mint failure handles)",
                             fails_mask_csv(*mask), s.fname));
-                    } else if !((source == sa_base::__INTERN_678 && is_root(&s))
-                        || contract_source_ok(registry, source, sa_base::__INTERN_1510)) {
+                    } else if !((source == sa_base::__INTERN_681 && is_root(&s))
+                        || contract_source_ok(registry, source, sa_base::__INTERN_1519)) {
                         fail_at(&s, &inst, format!(
                             "cap-contract: forged handle fails={} from '{}' in function '{}': source does not trace to entry policy or a registered fails contract",
                             fails_mask_csv(*mask), source, s.fname));
@@ -153,11 +153,11 @@ use std::collections::HashMap;
                         fail_at(&s, &inst, format!(
                             "cap-contract: assume_pred on capability token '{}' in function '{}'",
                             reg, s.fname));
-                    } else if inst.from_macro {
+                    } else if (inst.lines < 0) {
                         fail_at(&s, &inst, format!(
                             "cap-contract: macro-generated assume_pred in function '{}' is forbidden (user macros cannot mint predicate assumes)",
                             s.fname));
-                    } else if !((source == sa_base::__INTERN_678 && is_root(&s))
+                    } else if !((source == sa_base::__INTERN_681 && is_root(&s))
                         || contract_source_ok(registry, source, "pred")) {
                         fail_at(&s, &inst, format!(
                             "cap-contract: forged assume_pred from '{}' in function '{}': source does not trace to entry policy or a registered pred contract",
@@ -330,8 +330,8 @@ use std::collections::HashMap;
 
     pub fn cap_list(mask: i64) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        if mask & cap_fs_bit != 0 { out.push(String::from(sa_base::__INTERN_544)); }
-        if mask & cap_net_bit != 0 { out.push(String::from(sa_base::__INTERN_394)); }
+        if mask & cap_fs_bit != 0 { out.push(String::from(sa_base::__INTERN_545)); }
+        if mask & cap_net_bit != 0 { out.push(String::from(sa_base::__INTERN_395)); }
         out
     }
 
@@ -399,7 +399,7 @@ use std::collections::HashMap;
             let inst = &m.insts[ii];
             match &inst.body {
                 Body::Register_contract { id, kind, line }
-                    if !inst.from_macro
+                    if !(inst.lines < 0)
                         && !in_body_ranges(&body_ranges, ii as i64)
                         && !registry.contains_key(id) => {
                     registry.insert(id.clone(), (kind.clone(), *line));
@@ -552,18 +552,18 @@ use std::collections::HashMap;
                         infos[fi].di_fails_direct | fails_unknown_bit;
                     infos[fi].di_fails_sites.push(
                         (fails_unknown_bit, handled,
-                         String::from(sa_base::__INTERN_2139)));
+                         String::from(sa_base::__INTERN_2159)));
                 }
                 Body::Handle_fails { mask, source } => {
-                    if inst.from_macro {
+                    if (inst.lines < 0) {
                         infos[fi].di_invalid.push(format!(
                             "handle fails={} from {}",
                             fails_mask_csv(*mask), source));
-                    } else if source == sa_base::__INTERN_678 && is_root(&s) {
+                    } else if source == sa_base::__INTERN_681 && is_root(&s) {
                         handled = handled | *mask;
                         infos[fi].di_fails_handled =
                             infos[fi].di_fails_handled | *mask;
-                    } else if contract_source_ok(registry, source, sa_base::__INTERN_1510) {
+                    } else if contract_source_ok(registry, source, sa_base::__INTERN_1519) {
                         handled = handled | *mask;
                         infos[fi].di_fails_handled =
                             infos[fi].di_fails_handled | *mask;
@@ -574,17 +574,17 @@ use std::collections::HashMap;
                     }
                 }
                 Body::Assume_cap { cap, source } => {
-                    let bit = if cap == sa_base::__INTERN_544 {
+                    let bit = if cap == sa_base::__INTERN_545 {
                         cap_fs_bit
-                    } else if cap == sa_base::__INTERN_394 {
+                    } else if cap == sa_base::__INTERN_395 {
                         cap_net_bit
                     } else {
                         0
                     };
-                    if bit == 0 || inst.from_macro {
+                    if bit == 0 || (inst.lines < 0) {
                         infos[fi].di_invalid.push(format!(
                             "assume_cap {} from {}", cap, source));
-                    } else if source == sa_base::__INTERN_678 && is_root(&s) {
+                    } else if source == sa_base::__INTERN_681 && is_root(&s) {
                         infos[fi].di_grant = infos[fi].di_grant | bit;
                         infos[fi].di_entry_grant =
                             infos[fi].di_entry_grant | bit;
@@ -596,9 +596,9 @@ use std::collections::HashMap;
                     }
                 }
                 Body::Assert_cap { cap } => {
-                    let bit = if cap == sa_base::__INTERN_544 {
+                    let bit = if cap == sa_base::__INTERN_545 {
                         cap_fs_bit
-                    } else if cap == sa_base::__INTERN_394 {
+                    } else if cap == sa_base::__INTERN_395 {
                         cap_net_bit
                     } else {
                         0
@@ -750,7 +750,7 @@ use std::collections::HashMap;
         };
         let missing = used & !available;
         let verdict = if missing != 0 {
-            sa_base::__INTERN_1636
+            sa_base::__INTERN_1644
         } else if info.di_annotated {
             "covered"
         } else if entry {
@@ -852,7 +852,7 @@ use std::collections::HashMap;
         let mut entry_count: i64 = 0;
         let mut i: usize = 0;
         while i < rows.len() {
-            if rows[i].d_verdict == sa_base::__INTERN_1636 { uncovered += 1; }
+            if rows[i].d_verdict == sa_base::__INTERN_1644 { uncovered += 1; }
             if rows[i].d_entry { entry_count += 1; }
             i += 1;
         }
@@ -873,18 +873,18 @@ use std::collections::HashMap;
                 mask_names(r.d_missing), r.d_verdict,
                 match r.d_entry_coverage {
                     Some(true) => "covered",
-                    Some(false) => sa_base::__INTERN_1636,
+                    Some(false) => sa_base::__INTERN_1644,
                     None => "-",
                 }));
             if !r.d_callees.is_empty() {
                 buf.push_str(&format!("  callees: {}\n",
-                                      r.d_callees.join(sa_base::__INTERN_85)));
+                                      r.d_callees.join(sa_base::__INTERN_79)));
             }
             let mut k: usize = 0;
             while k < r.d_sources.len() {
                 let (cap, chain) = &r.d_sources[k];
                 buf.push_str(&format!("  {} source: {}\n", cap,
-                                      chain.join(sa_base::__INTERN_2148)));
+                                      chain.join(sa_base::__INTERN_2168)));
                 k += 1;
             }
             buf.push_str(&format!(
@@ -903,7 +903,7 @@ use std::collections::HashMap;
             while k2 < r.d_fails_sources.len() {
                 let (kind, chain) = &r.d_fails_sources[k2];
                 buf.push_str(&format!("  fails {} source: {}\n", kind,
-                                      chain.join(sa_base::__INTERN_2148)));
+                                      chain.join(sa_base::__INTERN_2168)));
                 k2 += 1;
             }
             let mut k3: usize = 0;

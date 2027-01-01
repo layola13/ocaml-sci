@@ -52,6 +52,20 @@ use super::*;
         buf.push('\n');
     }
 
+    // r23 line8: expand tab-encoded template indent (1 tab = 4 spaces)
+    pub fn e_t(buf: &mut String, s: &str) {
+        let mut first = true;
+        for part in s.split('\t') {
+            if !first {
+                buf.push_str("    ");
+            }
+            first = false;
+            buf.push_str(part);
+        }
+        buf.push('\n');
+    }
+
+
     pub fn declared(env: &Env, name: &str) -> bool {
         env.declared_set.contains_key(name)
     }
@@ -166,7 +180,7 @@ use super::*;
         let mut i: usize = 0;
         while i < env.sigs.len() {
             let s = &env.sigs[i];
-            if s.name == sa_base::__INTERN_1446 {
+            if s.name == sa_base::__INTERN_1455 {
                 if s.has_body { env.has_main = true; }
                 if !env.main_present && (s.has_body || runtime_mode) {
                     env.main_present = true;
@@ -174,7 +188,7 @@ use super::*;
                     env.main_fallible = s.fallible;
                 }
             }
-            if s.name == sa_base::__INTERN_1700 && !mmap_seen {
+            if s.name == sa_base::__INTERN_1711 && !mmap_seen {
                 mmap_seen = true;
                 env.mmap_demo = s.nparams <= 2;
             }
@@ -185,68 +199,68 @@ use super::*;
         i = 0;
         while i < env.sigs.len() {
             let n = env.sigs[i].name.clone();
-            if starts_with(&n, sa_base::__INTERN_2120)
-                && (ends_with(&n, sa_base::__INTERN_457)
+            if starts_with(&n, sa_base::__INTERN_2140)
+                && (ends_with(&n, sa_base::__INTERN_458)
                     || starts_with(&n, "sa_http_server_websocket")) {
                 env.gate_http_server_v2 = true;
             }
             if starts_with(&n, "sa_term_") { env.gate_term = true; }
-            if starts_with(&n, sa_base::__INTERN_2371) { env.gate_time = true; }
-            if starts_with(&n, "sa_env_") || n.as_str() == sa_base::__INTERN_1428 {
+            if starts_with(&n, sa_base::__INTERN_2394) { env.gate_time = true; }
+            if starts_with(&n, "sa_env_") || n.as_str() == sa_base::__INTERN_1437 {
                 env.gate_env = true;
             }
             if starts_with(&n, "sa_io_") { env.gate_io = true; }
             if starts_with(&n, "sa_std_multipart") {
                 env.gate_multipart = true;
             }
-            if starts_with(&n, "sa_growvec_") || n.as_str() == sa_base::__INTERN_1107
+            if starts_with(&n, "sa_growvec_") || n.as_str() == sa_base::__INTERN_1111
                 || n.as_str() == sa_base::__INTERN_179
-                || n.as_str() == sa_base::__INTERN_1528 {
+                || n.as_str() == sa_base::__INTERN_1537 {
                 env.gate_growvec_mem = true;
             }
-            if starts_with(&n, sa_base::__INTERN_2017) || starts_with(&n, sa_base::__INTERN_802)
-                || starts_with(&n, sa_base::__INTERN_1720) || starts_with(&n, sa_base::__INTERN_1947)
-                || starts_with(&n, sa_base::__INTERN_478)
-                || starts_with(&n, sa_base::__INTERN_470)
-                || starts_with(&n, sa_base::__INTERN_1248)
-                || starts_with(&n, sa_base::__INTERN_928)
-                || starts_with(&n, sa_base::__INTERN_1122) {
+            if starts_with(&n, sa_base::__INTERN_2036) || starts_with(&n, sa_base::__INTERN_806)
+                || starts_with(&n, sa_base::__INTERN_1731) || starts_with(&n, sa_base::__INTERN_1964)
+                || starts_with(&n, sa_base::__INTERN_479)
+                || starts_with(&n, sa_base::__INTERN_471)
+                || starts_with(&n, sa_base::__INTERN_1254)
+                || starts_with(&n, sa_base::__INTERN_931)
+                || starts_with(&n, sa_base::__INTERN_1126) {
                 env.gate_http_mega = true;
             }
             if !defined(&env, &n) {
-                if starts_with(&n, sa_base::__INTERN_1832)
-                    || starts_with(&n, sa_base::__INTERN_1420)
+                if starts_with(&n, sa_base::__INTERN_1844)
+                    || starts_with(&n, sa_base::__INTERN_1429)
                     || starts_with(&n, "sa_std_tls_server_")
-                    || starts_with(&n, sa_base::__INTERN_1946)
+                    || starts_with(&n, sa_base::__INTERN_1963)
                     || starts_with(&n, "sa_std_tls_client_")
-                    || starts_with(&n, sa_base::__INTERN_470)
-                    || starts_with(&n, sa_base::__INTERN_478)
-                    || starts_with(&n, sa_base::__INTERN_1249)
-                    || starts_with(&n, sa_base::__INTERN_1248)
-                    || starts_with(&n, sa_base::__INTERN_802)
-                    || starts_with(&n, sa_base::__INTERN_928)
-                    || starts_with(&n, sa_base::__INTERN_1947) {
+                    || starts_with(&n, sa_base::__INTERN_471)
+                    || starts_with(&n, sa_base::__INTERN_479)
+                    || starts_with(&n, sa_base::__INTERN_1255)
+                    || starts_with(&n, sa_base::__INTERN_1254)
+                    || starts_with(&n, sa_base::__INTERN_806)
+                    || starts_with(&n, sa_base::__INTERN_931)
+                    || starts_with(&n, sa_base::__INTERN_1964) {
                     env.gate_net_family_undef = true;
                 }
-                if starts_with(&n, sa_base::__INTERN_1832)
-                    || starts_with(&n, sa_base::__INTERN_1420) {
+                if starts_with(&n, sa_base::__INTERN_1844)
+                    || starts_with(&n, sa_base::__INTERN_1429) {
                     env.gate_net_undef = true;
                 }
-                if starts_with(&n, sa_base::__INTERN_1946) {
+                if starts_with(&n, sa_base::__INTERN_1963) {
                     env.gate_tls_shaped_undef = true;
                 }
-                if starts_with(&n, sa_base::__INTERN_1122)
-                    || starts_with(&n, sa_base::__INTERN_470)
-                    || starts_with(&n, sa_base::__INTERN_928)
-                    || starts_with(&n, sa_base::__INTERN_802)
-                    || starts_with(&n, sa_base::__INTERN_478)
-                    || starts_with(&n, sa_base::__INTERN_1249)
-                    || starts_with(&n, sa_base::__INTERN_1248)
-                    || starts_with(&n, sa_base::__INTERN_1720)
-                    || starts_with(&n, sa_base::__INTERN_1947)
+                if starts_with(&n, sa_base::__INTERN_1126)
+                    || starts_with(&n, sa_base::__INTERN_471)
+                    || starts_with(&n, sa_base::__INTERN_931)
+                    || starts_with(&n, sa_base::__INTERN_806)
+                    || starts_with(&n, sa_base::__INTERN_479)
+                    || starts_with(&n, sa_base::__INTERN_1255)
+                    || starts_with(&n, sa_base::__INTERN_1254)
+                    || starts_with(&n, sa_base::__INTERN_1731)
+                    || starts_with(&n, sa_base::__INTERN_1964)
                     || starts_with(&n, "sa_http_client_websocket")
                     || starts_with(&n, "sa_http_client_req_websocket")
-                    || starts_with(&n, sa_base::__INTERN_2120) {
+                    || starts_with(&n, sa_base::__INTERN_2140) {
                     env.gate_ecdsa_pfx_undef = true;
                 }
             }
@@ -260,7 +274,7 @@ use super::*;
     // emit_sigpipe_disposition (src 9828..9841, prologue manual pattern;
     // no call site inside batch 1, kept for later batches).
     pub fn emit_sigpipe_disposition(buf: &mut String, handler: i64) {
-        e(buf, sa_base::__INTERN_2046);
+        e(buf, sa_base::__INTERN_2064);
         e(buf, &format!("    mov qword ptr [rsp], {}", handler));
         e(buf, "    mov qword ptr [rsp+8], 0\n    mov qword ptr [rsp+16], 0\n    mov qword ptr [rsp+24], 0\n    mov edi, 13\n    mov rsi, rsp\n    xor edx, edx\n    mov r10d, 8\n    mov eax, 13\n    syscall\n    add rsp, 32");
     }
@@ -273,8 +287,8 @@ use super::*;
         let mut i: usize = 0;
         while i < bytes.len() {
             let c = bytes[i];
-            if c == 34 { out.push_str(sa_base::__INTERN_1918); }
-            else if c == 92 { out.push_str(sa_base::__INTERN_1919); }
+            if c == 34 { out.push_str(sa_base::__INTERN_1866); }
+            else if c == 92 { out.push_str(sa_base::__INTERN_1867); }
             else if c >= 32 && c <= 126 { out.push(c as char); }
             else {
                 // \ooo octal, digits built by hand
@@ -320,7 +334,7 @@ use super::*;
             let start = i;
             while i < bytes.len() && bytes[i] != 32 { i += 1; }
             if in_chunk == 0 { line = String::from("    .long "); }
-            else { line.push_str(sa_base::__INTERN_85); }
+            else { line.push_str(sa_base::__INTERN_79); }
             line.push_str(&data[start..i]);
             in_chunk += 1;
             if in_chunk == 12 {
@@ -388,11 +402,11 @@ use super::*;
         let mut i: usize = 0;
         while i < bytes.len() {
             let c = bytes[i];
-            if c == 34 { out.push_str(sa_base::__INTERN_1918); }
-            else if c == 92 { out.push_str(sa_base::__INTERN_1919); }
-            else if c == 10 { out.push_str(sa_base::__INTERN_1998); }
-            else if c == 13 { out.push_str(sa_base::__INTERN_1999); }
-            else if c == 9 { out.push_str(sa_base::__INTERN_2000); }
+            if c == 34 { out.push_str(sa_base::__INTERN_1866); }
+            else if c == 92 { out.push_str(sa_base::__INTERN_1867); }
+            else if c == 10 { out.push_str(sa_base::__INTERN_1937); }
+            else if c == 13 { out.push_str(sa_base::__INTERN_1938); }
+            else if c == 9 { out.push_str(sa_base::__INTERN_1939); }
             else if c >= 32 && c < 127 { out.push(c as char); }
             else { out.push_str(&format!("\\{:03}", c as i64)); }
             i += 1;
@@ -458,115 +472,115 @@ use super::*;
 # so slack bytes never leak across sessions.
 .Lsa_heap_lock_acq:
 .Lsa_heap_lock_try:
-    xor eax, eax
-    mov ecx, 1
-    lock cmpxchg [rip + sa_heap_lock], rcx
-    je .Lsa_heap_lock_done
-    pause
-    jmp .Lsa_heap_lock_try
+	xor eax, eax
+	mov ecx, 1
+	lock cmpxchg [rip + sa_heap_lock], rcx
+	je .Lsa_heap_lock_done
+	pause
+	jmp .Lsa_heap_lock_try
 .Lsa_heap_lock_done:
-    ret
+	ret
 .Lsa_heap_unlock:
-    mov qword ptr [rip + sa_heap_lock], 0
-    ret"#;
+	mov qword ptr [rip + sa_heap_lock], 0
+	ret"#;
     pub const T0002: &str = r#"# .Lsa_oom_die: edi=exit code -> stderr diagnostic, exit(edi)
 .Lsa_oom_die:
-    mov r8d, edi
-    lea rsi, [rip + .Lsa_oom_msg]"#;
-    pub const T0003: &str = r#"    mov edi, 2
-    mov eax, 1
-    syscall
+	mov r8d, edi
+	lea rsi, [rip + .Lsa_oom_msg]"#;
+    pub const T0003: &str = r#"	mov edi, 2
+	mov eax, 1
+	syscall
 # heap stats line: cursor/free/desc_free distinguishes trapped
 # free bytes (allocator isolation) from true leaks at exhaustion.
-    lea rsi, [rip + .Lsa_oom_stats]
-    mov edx, 52
-    mov edi, 2
-    mov eax, 1
-    syscall
-    mov rax, [rip + sa_heap_cursor]
-    call .Lsa_oom_num
-    mov rax, [rip + sa_heap_free_bytes]
-    call .Lsa_oom_num
-    mov rax, [rip + sa_desc_free_bytes]
-    call .Lsa_oom_num
-    mov rax, [rip + sa_oom_req]
-    call .Lsa_oom_num
-    mov rax, [rip + sa_stat_core_live]
-    call .Lsa_oom_num
-    mov rax, [rip + sa_stat_desc_live]
-    call .Lsa_oom_num
-    lea rsi, [rip + .Lsa_oom_nl]
-    mov edx, 1
-    mov edi, 2
-    mov eax, 1
-    syscall
-    mov edi, r8d
-    mov eax, 231
-    syscall
-    ud2
+	lea rsi, [rip + .Lsa_oom_stats]
+	mov edx, 52
+	mov edi, 2
+	mov eax, 1
+	syscall
+	mov rax, [rip + sa_heap_cursor]
+	call .Lsa_oom_num
+	mov rax, [rip + sa_heap_free_bytes]
+	call .Lsa_oom_num
+	mov rax, [rip + sa_desc_free_bytes]
+	call .Lsa_oom_num
+	mov rax, [rip + sa_oom_req]
+	call .Lsa_oom_num
+	mov rax, [rip + sa_stat_core_live]
+	call .Lsa_oom_num
+	mov rax, [rip + sa_stat_desc_live]
+	call .Lsa_oom_num
+	lea rsi, [rip + .Lsa_oom_nl]
+	mov edx, 1
+	mov edi, 2
+	mov eax, 1
+	syscall
+	mov edi, r8d
+	mov eax, 231
+	syscall
+	ud2
 .Lsa_oom_num:
-    sub rsp, 40
-    lea rsi, [rsp+39]
-    mov byte ptr [rsi], 32
-    mov rcx, 10
+	sub rsp, 40
+	lea rsi, [rsp+39]
+	mov byte ptr [rsi], 32
+	mov rcx, 10
 .Lsa_oom_num_loop:
-    xor edx, edx
-    div rcx
-    add dl, 48
-    dec rsi
-    mov [rsi], dl
-    test rax, rax
-    jnz .Lsa_oom_num_loop
-    lea rdx, [rsp+40]
-    sub rdx, rsi
-    mov edi, 2
-    mov eax, 1
-    syscall
-    add rsp, 40
-    ret
+	xor edx, edx
+	div rcx
+	add dl, 48
+	dec rsi
+	mov [rsi], dl
+	test rax, rax
+	jnz .Lsa_oom_num_loop
+	lea rdx, [rsp+40]
+	sub rdx, rsi
+	mov edi, 2
+	mov eax, 1
+	syscall
+	add rsp, 40
+	ret
 .Lsa_oom_stats: .ascii "heap cursor/free/desc_free/req/core_live/desc_live: "
 .Lsa_oom_nl: .ascii "\n"
 .Lsa_oom_msg:"#;
     pub const T0004: &str = r#"# Migrate quarantined blocks to the freelist (arena pressure
 # only).  Caller holds the heap lock; preserves r10/r11/r12/r13.
 .Lsa_ha_migrate_q:
-    push rbx
-    push r14
-    push r15
-    xor r15d, r15d
+	push rbx
+	push r14
+	push r15
+	xor r15d, r15d
 .Lsa_ha_mq_idx:
-    cmp r15, 44
-    ja .Lsa_ha_mq_done
+	cmp r15, 44
+	ja .Lsa_ha_mq_done
 .Lsa_ha_mq_node:
-    lea rdx, [rip + sa_heap_qlist]
-    mov rbx, [rdx+r15*8]
-    test rbx, rbx
-    jz .Lsa_ha_mq_next
-    mov rcx, [rbx-8]
-    mov rax, rbx
-    shr rax, 12
-    xor rcx, rax
-    mov [rdx+r15*8], rcx
-    lea rax, [rip + sa_heap]
-    mov rcx, rbx
-    sub rcx, rax
-    shr rcx, 4
-    lea rax, [rip + sa_heap_meta]
-    lea rdx, [r15+65]
-    mov byte ptr [rax+rcx], dl
-    lea rdx, [rip + sa_heap_freelist]
-    mov rcx, [rdx+r15*8]
-    mov rax, rbx
-    shr rax, 12
-    xor rcx, rax
-    mov [rbx-8], rcx
-    mov [rdx+r15*8], rbx
-    jmp .Lsa_ha_mq_node
+	lea rdx, [rip + sa_heap_qlist]
+	mov rbx, [rdx+r15*8]
+	test rbx, rbx
+	jz .Lsa_ha_mq_next
+	mov rcx, [rbx-8]
+	mov rax, rbx
+	shr rax, 12
+	xor rcx, rax
+	mov [rdx+r15*8], rcx
+	lea rax, [rip + sa_heap]
+	mov rcx, rbx
+	sub rcx, rax
+	shr rcx, 4
+	lea rax, [rip + sa_heap_meta]
+	lea rdx, [r15+65]
+	mov byte ptr [rax+rcx], dl
+	lea rdx, [rip + sa_heap_freelist]
+	mov rcx, [rdx+r15*8]
+	mov rax, rbx
+	shr rax, 12
+	xor rcx, rax
+	mov [rbx-8], rcx
+	mov [rdx+r15*8], rbx
+	jmp .Lsa_ha_mq_node
 .Lsa_ha_mq_next:
-    inc r15
-    jmp .Lsa_ha_mq_idx
+	inc r15
+	jmp .Lsa_ha_mq_idx
 .Lsa_ha_mq_done:
-    pop r15
-    pop r14
-    pop rbx
-    ret"#;
+	pop r15
+	pop r14
+	pop rbx
+	ret"#;

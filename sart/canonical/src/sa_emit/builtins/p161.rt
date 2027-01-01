@@ -1,847 +1,847 @@
 // sart round17 line5 regen: sa_emit::builtins piece 161/197
 use super::*;
-    pub const TX0115: &str = r#"    mov r14, [r12+24]
-    xor ecx, ecx
+    pub const TX0115: &str = r#"	mov r14, [r12+24]
+	xor ecx, ecx
 .Ltsdyn_ll_dir_copy:
-    mov al, [r14+rcx]
-    test al, al
-    jz .Ltsdyn_ll_mid
-    cmp rcx, 3950
-    jae .Ltsdyn_ll_bare
-    mov [rsp+rcx], al
-    inc rcx
-    jmp .Ltsdyn_ll_dir_copy
+	mov al, [r14+rcx]
+	test al, al
+	jz .Ltsdyn_ll_mid
+	cmp rcx, 3950
+	jae .Ltsdyn_ll_bare
+	mov [rsp+rcx], al
+	inc rcx
+	jmp .Ltsdyn_ll_dir_copy
 .Ltsdyn_ll_mid:
-    lea rsi, [rip + .Ltsdyn_grammar_mid]
-    xor edx, edx
+	lea rsi, [rip + .Ltsdyn_grammar_mid]
+	xor edx, edx
 .Ltsdyn_ll_mid_loop:
-    mov al, [rsi+rdx]
-    test al, al
-    jz .Ltsdyn_ll_name_path
-    mov [rsp+rcx], al
-    inc rcx
-    inc rdx
-    jmp .Ltsdyn_ll_mid_loop
+	mov al, [rsi+rdx]
+	test al, al
+	jz .Ltsdyn_ll_name_path
+	mov [rsp+rcx], al
+	inc rcx
+	inc rdx
+	jmp .Ltsdyn_ll_mid_loop
 .Ltsdyn_ll_name_path:
-    xor edx, edx
+	xor edx, edx
 .Ltsdyn_ll_name_path_loop:
-    mov al, [rbx+rdx]
-    test al, al
-    jz .Ltsdyn_ll_ext
-    mov [rsp+rcx], al
-    inc rcx
-    inc rdx
-    jmp .Ltsdyn_ll_name_path_loop
+	mov al, [rbx+rdx]
+	test al, al
+	jz .Ltsdyn_ll_ext
+	mov [rsp+rcx], al
+	inc rcx
+	inc rdx
+	jmp .Ltsdyn_ll_name_path_loop
 .Ltsdyn_ll_ext:
-    lea rsi, [rip + .Ltsdyn_so_ext]
-    xor edx, edx
+	lea rsi, [rip + .Ltsdyn_so_ext]
+	xor edx, edx
 .Ltsdyn_ll_ext_loop:
-    mov al, [rsi+rdx]
-    mov [rsp+rcx], al
-    test al, al
-    jz .Ltsdyn_ll_dlopen_dir
-    inc rcx
-    inc rdx
-    jmp .Ltsdyn_ll_ext_loop
+	mov al, [rsi+rdx]
+	mov [rsp+rcx], al
+	test al, al
+	jz .Ltsdyn_ll_dlopen_dir
+	inc rcx
+	inc rdx
+	jmp .Ltsdyn_ll_ext_loop
 .Ltsdyn_ll_dlopen_dir:
-    lea rdi, [rsp]
-    mov esi, 2
-    call dlopen@PLT
-    mov [rsp+4096], rax
-    test rax, rax
-    jnz .Ltsdyn_ll_symbol
+	lea rdi, [rsp]
+	mov esi, 2
+	call dlopen@PLT
+	mov [rsp+4096], rax
+	test rax, rax
+	jnz .Ltsdyn_ll_symbol
 .Ltsdyn_ll_bare:
-    lea rsi, [rip + .Ltsdyn_grammar_bare]
-    xor ecx, ecx
+	lea rsi, [rip + .Ltsdyn_grammar_bare]
+	xor ecx, ecx
 .Ltsdyn_ll_bare_loop:
-    mov al, [rsi+rcx]
-    test al, al
-    jz .Ltsdyn_ll_bare_name
-    mov [rsp+rcx], al
-    inc rcx
-    jmp .Ltsdyn_ll_bare_loop
+	mov al, [rsi+rcx]
+	test al, al
+	jz .Ltsdyn_ll_bare_name
+	mov [rsp+rcx], al
+	inc rcx
+	jmp .Ltsdyn_ll_bare_loop
 .Ltsdyn_ll_bare_name:
-    xor edx, edx
+	xor edx, edx
 .Ltsdyn_ll_bare_name_loop:
-    mov al, [rbx+rdx]
-    test al, al
-    jz .Ltsdyn_ll_bare_ext
-    mov [rsp+rcx], al
-    inc rcx
-    inc rdx
-    jmp .Ltsdyn_ll_bare_name_loop
+	mov al, [rbx+rdx]
+	test al, al
+	jz .Ltsdyn_ll_bare_ext
+	mov [rsp+rcx], al
+	inc rcx
+	inc rdx
+	jmp .Ltsdyn_ll_bare_name_loop
 .Ltsdyn_ll_bare_ext:
-    lea rsi, [rip + .Ltsdyn_so_ext]
-    xor edx, edx
+	lea rsi, [rip + .Ltsdyn_so_ext]
+	xor edx, edx
 .Ltsdyn_ll_bare_ext_loop:
-    mov al, [rsi+rdx]
-    mov [rsp+rcx], al
-    test al, al
-    jz .Ltsdyn_ll_dlopen_bare
-    inc rcx
-    inc rdx
-    jmp .Ltsdyn_ll_bare_ext_loop
+	mov al, [rsi+rdx]
+	mov [rsp+rcx], al
+	test al, al
+	jz .Ltsdyn_ll_dlopen_bare
+	inc rcx
+	inc rdx
+	jmp .Ltsdyn_ll_bare_ext_loop
 .Ltsdyn_ll_dlopen_bare:
-    lea rdi, [rsp]
-    mov esi, 2
-    call dlopen@PLT
-    mov [rsp+4096], rax
-    test rax, rax
-    jz .Ltsdyn_ll_fail
+	lea rdi, [rsp]
+	mov esi, 2
+	call dlopen@PLT
+	mov [rsp+4096], rax
+	test rax, rax
+	jz .Ltsdyn_ll_fail
 .Ltsdyn_ll_symbol:
-    lea rsi, [rip + .Ltsdyn_lang_prefix]
-    xor ecx, ecx
+	lea rsi, [rip + .Ltsdyn_lang_prefix]
+	xor ecx, ecx
 .Ltsdyn_ll_sym_loop:
-    mov al, [rsi+rcx]
-    test al, al
-    jz .Ltsdyn_ll_sym_name
-    mov [rsp+rcx], al
-    inc rcx
-    jmp .Ltsdyn_ll_sym_loop
+	mov al, [rsi+rcx]
+	test al, al
+	jz .Ltsdyn_ll_sym_name
+	mov [rsp+rcx], al
+	inc rcx
+	jmp .Ltsdyn_ll_sym_loop
 .Ltsdyn_ll_sym_name:
-    xor edx, edx
+	xor edx, edx
 .Ltsdyn_ll_sym_name_loop:
-    mov al, [rbx+rdx]
-    mov [rsp+rcx], al
-    test al, al
-    jz .Ltsdyn_ll_dlsym
-    inc rcx
-    inc rdx
-    jmp .Ltsdyn_ll_sym_name_loop
+	mov al, [rbx+rdx]
+	mov [rsp+rcx], al
+	test al, al
+	jz .Ltsdyn_ll_dlsym
+	inc rcx
+	inc rdx
+	jmp .Ltsdyn_ll_sym_name_loop
 .Ltsdyn_ll_dlsym:
-    mov rdi, [rsp+4096]
-    lea rsi, [rsp]
-    call dlsym@PLT
-    test rax, rax
-    jz .Ltsdyn_ll_fail_close
-    call rax
-    test rax, rax
-    jz .Ltsdyn_ll_fail_close
-    mov r14, rax
-    mov edi, 32
-    call malloc@PLT
-    test rax, rax
-    jz .Ltsdyn_ll_fail_close
-    mov r13, rax
-    mov rdi, rbx
-    call .Ltsdyn_strlen
-    mov rdi, rbx
-    mov rsi, rax
-    call .Ltsdyn_dup_len
-    test rax, rax
-    jz .Ltsdyn_ll_fail_entry
-    mov [r13], rax
-    mov rax, [rsp+4096]
-    mov [r13+8], rax
-    mov [r13+16], r14
-    mov rax, [r12+80]
-    mov [r13+24], rax
-    mov [r12+80], r13
-    mov rax, r14
-    jmp .Ltsdyn_ll_out
+	mov rdi, [rsp+4096]
+	lea rsi, [rsp]
+	call dlsym@PLT
+	test rax, rax
+	jz .Ltsdyn_ll_fail_close
+	call rax
+	test rax, rax
+	jz .Ltsdyn_ll_fail_close
+	mov r14, rax
+	mov edi, 32
+	call malloc@PLT
+	test rax, rax
+	jz .Ltsdyn_ll_fail_close
+	mov r13, rax
+	mov rdi, rbx
+	call .Ltsdyn_strlen
+	mov rdi, rbx
+	mov rsi, rax
+	call .Ltsdyn_dup_len
+	test rax, rax
+	jz .Ltsdyn_ll_fail_entry
+	mov [r13], rax
+	mov rax, [rsp+4096]
+	mov [r13+8], rax
+	mov [r13+16], r14
+	mov rax, [r12+80]
+	mov [r13+24], rax
+	mov [r12+80], r13
+	mov rax, r14
+	jmp .Ltsdyn_ll_out
 .Ltsdyn_ll_fail_entry:
-    mov rdi, r13
-    call free@PLT
+	mov rdi, r13
+	call free@PLT
 .Ltsdyn_ll_fail_close:
-    mov rdi, [rsp+4096]
-    call dlclose@PLT
+	mov rdi, [rsp+4096]
+	call dlclose@PLT
 .Ltsdyn_ll_fail:
-    xor eax, eax
+	xor eax, eax
 .Ltsdyn_ll_out:
-    add rsp, 4112
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	add rsp, 4112
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const TX0116: &str = r#"sa_ts_available:
-    sub rsp, 8
-    call .Ltsdyn_ensure
-    add rsp, 8
-    ret
+	sub rsp, 8
+	call .Ltsdyn_ensure
+	add rsp, 8
+	ret
 sa_ts_parser_new:
-    test rdi, rdi
-    jz .Ltsdyn_inv
-    mov qword ptr [rdi], 0
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    call .Ltsdyn_ensure
-    test eax, eax
-    jz .Ltsdyn_pn_unsup
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+88]
-    test rax, rax
-    jz .Ltsdyn_pn_io
-    mov r12, rax
-    mov edi, 24
-    call malloc@PLT
-    test rax, rax
-    jz .Ltsdyn_pn_nomem
-    mov r13, rax
-    mov [r13+8], r12
-    call .Ltsdyn_next_handle
-    mov [r13], rax
-    mov [rbx], rax
-    lea rcx, [rip + sa_ts_state]
-    mov rdx, [rcx+40]
-    mov [r13+16], rdx
-    mov [rcx+40], r13
-    xor eax, eax
-    jmp .Ltsdyn_pn_out
+	test rdi, rdi
+	jz .Ltsdyn_inv
+	mov qword ptr [rdi], 0
+	push rbx
+	push r12
+	push r13
+	mov rbx, rdi
+	call .Ltsdyn_ensure
+	test eax, eax
+	jz .Ltsdyn_pn_unsup
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+88]
+	test rax, rax
+	jz .Ltsdyn_pn_io
+	mov r12, rax
+	mov edi, 24
+	call malloc@PLT
+	test rax, rax
+	jz .Ltsdyn_pn_nomem
+	mov r13, rax
+	mov [r13+8], r12
+	call .Ltsdyn_next_handle
+	mov [r13], rax
+	mov [rbx], rax
+	lea rcx, [rip + sa_ts_state]
+	mov rdx, [rcx+40]
+	mov [r13+16], rdx
+	mov [rcx+40], r13
+	xor eax, eax
+	jmp .Ltsdyn_pn_out
 .Ltsdyn_pn_nomem:
-    mov rdi, r12
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+96]
-    mov eax, 5
-    jmp .Ltsdyn_pn_out
+	mov rdi, r12
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+96]
+	mov eax, 5
+	jmp .Ltsdyn_pn_out
 .Ltsdyn_pn_io:
-    mov eax, 6
-    jmp .Ltsdyn_pn_out
+	mov eax, 6
+	jmp .Ltsdyn_pn_out
 .Ltsdyn_pn_unsup:
-    mov eax, 8
+	mov eax, 8
 .Ltsdyn_pn_out:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ltsdyn_inv:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Ltsdyn_handle:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 sa_ts_parser_free:
-    push rbx
-    push r12
-    push r13
-    mov esi, 40
-    mov edx, 16
-    call .Ltsdyn_unlink
-    test rax, rax
-    jz .Ltsdyn_pf_handle
-    mov rbx, rax
-    mov rdi, [rbx+8]
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+96]
-    mov rdi, rbx
-    call free@PLT
-    xor eax, eax
-    jmp .Ltsdyn_pf_out
+	push rbx
+	push r12
+	push r13
+	mov esi, 40
+	mov edx, 16
+	call .Ltsdyn_unlink
+	test rax, rax
+	jz .Ltsdyn_pf_handle
+	mov rbx, rax
+	mov rdi, [rbx+8]
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+96]
+	mov rdi, rbx
+	call free@PLT
+	xor eax, eax
+	jmp .Ltsdyn_pf_out
 .Ltsdyn_pf_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_pf_out:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_ts_parser_set_language:
-    test rsi, rsi
-    jz .Ltsdyn_inv
-    test rdx, rdx
-    jz .Ltsdyn_inv
-    cmp rdx, 64
-    ja .Ltsdyn_inv
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov rdi, rsi
-    mov rsi, rdx
-    call .Ltsdyn_lang_ok
-    test eax, eax
-    jnz .Ltsdyn_sl_inv
-    call .Ltsdyn_ensure
-    test eax, eax
-    jz .Ltsdyn_sl_unsup
-    mov rdi, rbx
-    mov esi, 40
-    mov edx, 16
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_sl_handle
-    mov r14, rax
-    mov rdi, r12
-    mov rsi, r13
-    call .Ltsdyn_load_language
-    test rax, rax
-    jz .Ltsdyn_sl_notfound
-    mov r15, rax
-    mov rdi, rax
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+112]
-    cmp eax, 13
-    jb .Ltsdyn_sl_unsup
-    cmp eax, 15
-    ja .Ltsdyn_sl_unsup
-    mov rdi, [r14+8]
-    mov rsi, r15
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+104]
-    test eax, eax
-    jz .Ltsdyn_sl_unsup
-    xor eax, eax
-    jmp .Ltsdyn_sl_out
+	test rsi, rsi
+	jz .Ltsdyn_inv
+	test rdx, rdx
+	jz .Ltsdyn_inv
+	cmp rdx, 64
+	ja .Ltsdyn_inv
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov rdi, rsi
+	mov rsi, rdx
+	call .Ltsdyn_lang_ok
+	test eax, eax
+	jnz .Ltsdyn_sl_inv
+	call .Ltsdyn_ensure
+	test eax, eax
+	jz .Ltsdyn_sl_unsup
+	mov rdi, rbx
+	mov esi, 40
+	mov edx, 16
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_sl_handle
+	mov r14, rax
+	mov rdi, r12
+	mov rsi, r13
+	call .Ltsdyn_load_language
+	test rax, rax
+	jz .Ltsdyn_sl_notfound
+	mov r15, rax
+	mov rdi, rax
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+112]
+	cmp eax, 13
+	jb .Ltsdyn_sl_unsup
+	cmp eax, 15
+	ja .Ltsdyn_sl_unsup
+	mov rdi, [r14+8]
+	mov rsi, r15
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+104]
+	test eax, eax
+	jz .Ltsdyn_sl_unsup
+	xor eax, eax
+	jmp .Ltsdyn_sl_out
 .Ltsdyn_sl_inv:
-    mov eax, 1
-    jmp .Ltsdyn_sl_out
+	mov eax, 1
+	jmp .Ltsdyn_sl_out
 .Ltsdyn_sl_handle:
-    mov eax, 2
-    jmp .Ltsdyn_sl_out
+	mov eax, 2
+	jmp .Ltsdyn_sl_out
 .Ltsdyn_sl_notfound:
-    mov eax, 3
-    jmp .Ltsdyn_sl_out
+	mov eax, 3
+	jmp .Ltsdyn_sl_out
 .Ltsdyn_sl_unsup:
-    mov eax, 8
+	mov eax, 8
 .Ltsdyn_sl_out:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_ts_parse:
-    test rcx, rcx
-    jz .Ltsdyn_inv
-    mov qword ptr [rcx], 0
-    test rsi, rsi
-    jz .Ltsdyn_inv
-    mov rax, 4294967295
-    cmp rdx, rax
-    ja .Ltsdyn_inv
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    call .Ltsdyn_ensure
-    test eax, eax
-    jz .Ltsdyn_parse_unsup
-    mov rdi, rbx
-    mov esi, 40
-    mov edx, 16
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_parse_handle
-    mov rdi, [rax+8]
-    xor esi, esi
-    mov rdx, r12
-    mov ecx, r13d
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+120]
-    test rax, rax
-    jz .Ltsdyn_parse_inv
-    mov r15, rax
-    mov edi, 40
-    call malloc@PLT
-    test rax, rax
-    jz .Ltsdyn_parse_nomem
-    mov [rsp], rax
-    mov rdi, r13
-    test rdi, rdi
-    jnz .Ltsdyn_parse_src_alloc
-    mov edi, 1
+	test rcx, rcx
+	jz .Ltsdyn_inv
+	mov qword ptr [rcx], 0
+	test rsi, rsi
+	jz .Ltsdyn_inv
+	mov rax, 4294967295
+	cmp rdx, rax
+	ja .Ltsdyn_inv
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	call .Ltsdyn_ensure
+	test eax, eax
+	jz .Ltsdyn_parse_unsup
+	mov rdi, rbx
+	mov esi, 40
+	mov edx, 16
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_parse_handle
+	mov rdi, [rax+8]
+	xor esi, esi
+	mov rdx, r12
+	mov ecx, r13d
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+120]
+	test rax, rax
+	jz .Ltsdyn_parse_inv
+	mov r15, rax
+	mov edi, 40
+	call malloc@PLT
+	test rax, rax
+	jz .Ltsdyn_parse_nomem
+	mov [rsp], rax
+	mov rdi, r13
+	test rdi, rdi
+	jnz .Ltsdyn_parse_src_alloc
+	mov edi, 1
 .Ltsdyn_parse_src_alloc:
-    call malloc@PLT
-    test rax, rax
-    jz .Ltsdyn_parse_nomem_entry
-    mov rbx, [rsp]
-    mov [rbx+16], rax
-    mov [rbx+24], r13
-    mov [rbx+8], r15
-    mov rdi, rax
-    mov rsi, r12
-    mov rcx, r13
-    cld
-    rep movsb
-    call .Ltsdyn_next_handle
-    mov [rbx], rax
-    mov [r14], rax
-    lea rcx, [rip + sa_ts_state]
-    mov rdx, [rcx+48]
-    mov [rbx+32], rdx
-    mov [rcx+48], rbx
-    xor eax, eax
-    jmp .Ltsdyn_parse_out
+	call malloc@PLT
+	test rax, rax
+	jz .Ltsdyn_parse_nomem_entry
+	mov rbx, [rsp]
+	mov [rbx+16], rax
+	mov [rbx+24], r13
+	mov [rbx+8], r15
+	mov rdi, rax
+	mov rsi, r12
+	mov rcx, r13
+	cld
+	rep movsb
+	call .Ltsdyn_next_handle
+	mov [rbx], rax
+	mov [r14], rax
+	lea rcx, [rip + sa_ts_state]
+	mov rdx, [rcx+48]
+	mov [rbx+32], rdx
+	mov [rcx+48], rbx
+	xor eax, eax
+	jmp .Ltsdyn_parse_out
 .Ltsdyn_parse_nomem_entry:
-    mov rdi, [rsp]
-    call free@PLT
+	mov rdi, [rsp]
+	call free@PLT
 .Ltsdyn_parse_nomem:
-    mov rdi, r15
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+128]
-    mov eax, 5
-    jmp .Ltsdyn_parse_out
+	mov rdi, r15
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+128]
+	mov eax, 5
+	jmp .Ltsdyn_parse_out
 .Ltsdyn_parse_inv:
-    mov eax, 1
-    jmp .Ltsdyn_parse_out
+	mov eax, 1
+	jmp .Ltsdyn_parse_out
 .Ltsdyn_parse_handle:
-    mov eax, 2
-    jmp .Ltsdyn_parse_out
+	mov eax, 2
+	jmp .Ltsdyn_parse_out
 .Ltsdyn_parse_unsup:
-    mov eax, 8
+	mov eax, 8
 .Ltsdyn_parse_out:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_ts_tree_free:
-    push rbx
-    push r12
-    push r13
-    mov r12, rdi
-    mov esi, 48
-    mov edx, 32
-    call .Ltsdyn_unlink
-    test rax, rax
-    jz .Ltsdyn_tf_handle
-    mov rbx, rax"#;
-    pub const TX0117: &str = r#"    lea r13, [rip + sa_ts_state]
-    lea r13, [r13+56]
+	push rbx
+	push r12
+	push r13
+	mov r12, rdi
+	mov esi, 48
+	mov edx, 32
+	call .Ltsdyn_unlink
+	test rax, rax
+	jz .Ltsdyn_tf_handle
+	mov rbx, rax"#;
+    pub const TX0117: &str = r#"	lea r13, [rip + sa_ts_state]
+	lea r13, [r13+56]
 .Ltsdyn_tf_node_loop:
-    mov rax, [r13]
-    test rax, rax
-    jz .Ltsdyn_tf_nodes_done
-    cmp [rax+40], r12
-    jne .Ltsdyn_tf_node_next
-    mov rcx, [rax+48]
-    mov [r13], rcx
-    mov rdi, rax
-    call free@PLT
-    jmp .Ltsdyn_tf_node_loop
+	mov rax, [r13]
+	test rax, rax
+	jz .Ltsdyn_tf_nodes_done
+	cmp [rax+40], r12
+	jne .Ltsdyn_tf_node_next
+	mov rcx, [rax+48]
+	mov [r13], rcx
+	mov rdi, rax
+	call free@PLT
+	jmp .Ltsdyn_tf_node_loop
 .Ltsdyn_tf_node_next:
-    lea r13, [rax+48]
-    jmp .Ltsdyn_tf_node_loop
+	lea r13, [rax+48]
+	jmp .Ltsdyn_tf_node_loop
 .Ltsdyn_tf_nodes_done:
-    mov rdi, [rbx+8]
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+128]
-    mov rdi, [rbx+16]
-    call free@PLT
-    mov rdi, rbx
-    call free@PLT
-    xor eax, eax
-    jmp .Ltsdyn_tf_out
+	mov rdi, [rbx+8]
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+128]
+	mov rdi, [rbx+16]
+	call free@PLT
+	mov rdi, rbx
+	call free@PLT
+	xor eax, eax
+	jmp .Ltsdyn_tf_out
 .Ltsdyn_tf_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_tf_out:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_ts_node_free:
-    push rbx
-    push r12
-    push r13
-    mov esi, 56
-    mov edx, 48
-    call .Ltsdyn_unlink
-    test rax, rax
-    jz .Ltsdyn_nf_handle
-    mov rdi, rax
-    call free@PLT
-    xor eax, eax
-    jmp .Ltsdyn_nf_out
+	push rbx
+	push r12
+	push r13
+	mov esi, 56
+	mov edx, 48
+	call .Ltsdyn_unlink
+	test rax, rax
+	jz .Ltsdyn_nf_handle
+	mov rdi, rax
+	call free@PLT
+	xor eax, eax
+	jmp .Ltsdyn_nf_out
 .Ltsdyn_nf_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_nf_out:
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const TX0118: &str = r#"sa_ts_tree_root:
-    test rsi, rsi
-    jz .Ltsdyn_inv
-    mov qword ptr [rsi], 0
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 48
-    mov r12, rdi
-    mov rbx, rsi
-    mov esi, 48
-    mov edx, 32
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_root_handle
-    mov rsi, [rax+8]
-    lea rdi, [rsp]
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+136]
-    lea rdi, [rsp]
-    mov rsi, r12
-    call .Ltsdyn_register_node
-    test rax, rax
-    jz .Ltsdyn_root_nomem
-    mov [rbx], rax
-    xor eax, eax
-    jmp .Ltsdyn_root_out
+	test rsi, rsi
+	jz .Ltsdyn_inv
+	mov qword ptr [rsi], 0
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 48
+	mov r12, rdi
+	mov rbx, rsi
+	mov esi, 48
+	mov edx, 32
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_root_handle
+	mov rsi, [rax+8]
+	lea rdi, [rsp]
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+136]
+	lea rdi, [rsp]
+	mov rsi, r12
+	call .Ltsdyn_register_node
+	test rax, rax
+	jz .Ltsdyn_root_nomem
+	mov [rbx], rax
+	xor eax, eax
+	jmp .Ltsdyn_root_out
 .Ltsdyn_root_nomem:
-    mov eax, 5
-    jmp .Ltsdyn_root_out
+	mov eax, 5
+	jmp .Ltsdyn_root_out
 .Ltsdyn_root_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_root_out:
-    add rsp, 48
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	add rsp, 48
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const TX0119: &str = r#"sa_ts_tree_sexp:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 80
-    mov rbx, rsi
-    mov r12, rdx
-    mov r13, rcx
-    mov esi, 48
-    mov edx, 32
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_sexp_handle
-    mov rsi, [rax+8]
-    lea rdi, [rsp+32]
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+136]
-    lea rsi, [rsp+32]
-    mov rdi, rsp
-    mov ecx, 32
-    cld
-    rep movsb
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+144]
-    test rax, rax
-    jz .Ltsdyn_sexp_io
-    mov r14, rax
-    mov rdi, rax
-    call .Ltsdyn_strlen
-    mov rdi, r14
-    mov rsi, rax
-    mov rdx, rbx
-    mov rcx, r12
-    mov r8, r13
-    call .Ltsdyn_copyout
-    mov r15d, eax
-    mov rdi, r14
-    call free@PLT
-    mov eax, r15d
-    jmp .Ltsdyn_sexp_out
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 80
+	mov rbx, rsi
+	mov r12, rdx
+	mov r13, rcx
+	mov esi, 48
+	mov edx, 32
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_sexp_handle
+	mov rsi, [rax+8]
+	lea rdi, [rsp+32]
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+136]
+	lea rsi, [rsp+32]
+	mov rdi, rsp
+	mov ecx, 32
+	cld
+	rep movsb
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+144]
+	test rax, rax
+	jz .Ltsdyn_sexp_io
+	mov r14, rax
+	mov rdi, rax
+	call .Ltsdyn_strlen
+	mov rdi, r14
+	mov rsi, rax
+	mov rdx, rbx
+	mov rcx, r12
+	mov r8, r13
+	call .Ltsdyn_copyout
+	mov r15d, eax
+	mov rdi, r14
+	call free@PLT
+	mov eax, r15d
+	jmp .Ltsdyn_sexp_out
 .Ltsdyn_sexp_io:
-    mov eax, 6
-    jmp .Ltsdyn_sexp_out
+	mov eax, 6
+	jmp .Ltsdyn_sexp_out
 .Ltsdyn_sexp_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_sexp_out:
-    add rsp, 80
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	add rsp, 80
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const TX0120: &str = r#"sa_ts_node_type:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov esi, 56
-    mov edx, 48
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_ntype_handle
-    mov rbx, rax"#;
-    pub const TX0121: &str = r#"    test rax, rax
-    jz .Ltsdyn_ntype_io
-    mov r15, rax
-    mov rdi, rax
-    call .Ltsdyn_strlen
-    mov rdi, r15
-    mov rsi, rax
-    mov rdx, r12
-    mov rcx, r13
-    mov r8, r14
-    call .Ltsdyn_copyout
-    jmp .Ltsdyn_ntype_out
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov esi, 56
+	mov edx, 48
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_ntype_handle
+	mov rbx, rax"#;
+    pub const TX0121: &str = r#"	test rax, rax
+	jz .Ltsdyn_ntype_io
+	mov r15, rax
+	mov rdi, rax
+	call .Ltsdyn_strlen
+	mov rdi, r15
+	mov rsi, rax
+	mov rdx, r12
+	mov rcx, r13
+	mov r8, r14
+	call .Ltsdyn_copyout
+	jmp .Ltsdyn_ntype_out
 .Ltsdyn_ntype_io:
-    mov eax, 6
-    jmp .Ltsdyn_ntype_out
+	mov eax, 6
+	jmp .Ltsdyn_ntype_out
 .Ltsdyn_ntype_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_ntype_out:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const TX0122: &str = r#"sa_ts_node_text:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov esi, 56
-    mov edx, 48
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_ntext_handle
-    mov rbx, rax
-    mov rdi, [rbx+40]
-    mov esi, 48
-    mov edx, 32
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_ntext_handle
-    mov r15, rax"#;
-    pub const TX0123: &str = r#"    mov rcx, [rsp]
-    cmp rax, [r15+24]
-    ja .Ltsdyn_ntext_io
-    cmp rcx, rax
-    ja .Ltsdyn_ntext_io
-    mov rdi, [r15+16]
-    add rdi, rcx
-    mov rsi, rax
-    sub rsi, rcx
-    mov rdx, r12
-    mov rcx, r13
-    mov r8, r14
-    call .Ltsdyn_copyout
-    jmp .Ltsdyn_ntext_out
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov esi, 56
+	mov edx, 48
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_ntext_handle
+	mov rbx, rax
+	mov rdi, [rbx+40]
+	mov esi, 48
+	mov edx, 32
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_ntext_handle
+	mov r15, rax"#;
+    pub const TX0123: &str = r#"	mov rcx, [rsp]
+	cmp rax, [r15+24]
+	ja .Ltsdyn_ntext_io
+	cmp rcx, rax
+	ja .Ltsdyn_ntext_io
+	mov rdi, [r15+16]
+	add rdi, rcx
+	mov rsi, rax
+	sub rsi, rcx
+	mov rdx, r12
+	mov rcx, r13
+	mov r8, r14
+	call .Ltsdyn_copyout
+	jmp .Ltsdyn_ntext_out
 .Ltsdyn_ntext_io:
-    mov eax, 6
-    jmp .Ltsdyn_ntext_out
+	mov eax, 6
+	jmp .Ltsdyn_ntext_out
 .Ltsdyn_ntext_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_ntext_out:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const TX0124: &str = r#"sa_ts_node_child:
-    test rcx, rcx
-    jz .Ltsdyn_inv
-    mov qword ptr [rcx], 0
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 48
-    mov r12d, esi
-    mov r13d, edx
-    mov r14, rcx
-    mov esi, 56
-    mov edx, 48
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_child_handle
-    mov rbx, rax
-    mov r15, [rbx+40]
-    lea rsi, [rbx+8]
-    lea rdi, [rsp+32]
-    mov ecx, 32
-    cld
-    rep movsb
-    lea rsi, [rsp+32]
-    mov rdi, rsp
-    mov ecx, 32
-    cld
-    rep movsb"#;
-    pub const TX0125: &str = r#"    lea rdi, [rsp+32]
-    mov esi, r12d
-    test r13d, r13d
-    jz .Ltsdyn_child_plain
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+192]
-    jmp .Ltsdyn_child_done
+	test rcx, rcx
+	jz .Ltsdyn_inv
+	mov qword ptr [rcx], 0
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 48
+	mov r12d, esi
+	mov r13d, edx
+	mov r14, rcx
+	mov esi, 56
+	mov edx, 48
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_child_handle
+	mov rbx, rax
+	mov r15, [rbx+40]
+	lea rsi, [rbx+8]
+	lea rdi, [rsp+32]
+	mov ecx, 32
+	cld
+	rep movsb
+	lea rsi, [rsp+32]
+	mov rdi, rsp
+	mov ecx, 32
+	cld
+	rep movsb"#;
+    pub const TX0125: &str = r#"	lea rdi, [rsp+32]
+	mov esi, r12d
+	test r13d, r13d
+	jz .Ltsdyn_child_plain
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+192]
+	jmp .Ltsdyn_child_done
 .Ltsdyn_child_plain:
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+184]
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+184]
 .Ltsdyn_child_done:
-    lea rsi, [rsp+32]
-    mov rdi, rsp
-    mov ecx, 32
-    cld
-    rep movsb
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+160]
-    test eax, eax
-    jnz .Ltsdyn_child_absent
-    lea rdi, [rsp+32]
-    mov rsi, r15
-    call .Ltsdyn_register_node
-    test rax, rax
-    jz .Ltsdyn_child_nomem
-    mov [r14], rax
+	lea rsi, [rsp+32]
+	mov rdi, rsp
+	mov ecx, 32
+	cld
+	rep movsb
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+160]
+	test eax, eax
+	jnz .Ltsdyn_child_absent
+	lea rdi, [rsp+32]
+	mov rsi, r15
+	call .Ltsdyn_register_node
+	test rax, rax
+	jz .Ltsdyn_child_nomem
+	mov [r14], rax
 .Ltsdyn_child_absent:
-    xor eax, eax
-    jmp .Ltsdyn_child_out
+	xor eax, eax
+	jmp .Ltsdyn_child_out
 .Ltsdyn_child_nomem:
-    mov eax, 5
-    jmp .Ltsdyn_child_out
+	mov eax, 5
+	jmp .Ltsdyn_child_out
 .Ltsdyn_child_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_child_out:
-    add rsp, 48
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 48
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_ts_node_child_by_field:
-    test rcx, rcx
-    jz .Ltsdyn_inv
-    mov qword ptr [rcx], 0
-    test rsi, rsi
-    jz .Ltsdyn_inv
-    test rdx, rdx
-    jz .Ltsdyn_inv
-    cmp rdx, 64
-    ja .Ltsdyn_inv
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 48
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov esi, 56
-    mov edx, 48
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_cbf_handle
-    mov rbx, rax
-    mov r15, [rbx+40]
-    lea rsi, [rbx+8]
-    mov rdi, rsp
-    mov ecx, 32
-    cld
-    rep movsb
-    lea rdi, [rsp+32]
-    mov rsi, r12
-    mov edx, r13d
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+200]
-    lea rsi, [rsp+32]
-    mov rdi, rsp
-    mov ecx, 32
-    cld
-    rep movsb
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+160]
-    test eax, eax
-    jnz .Ltsdyn_cbf_absent
-    lea rdi, [rsp+32]
-    mov rsi, r15
-    call .Ltsdyn_register_node
-    test rax, rax
-    jz .Ltsdyn_cbf_nomem
-    mov [r14], rax
+	test rcx, rcx
+	jz .Ltsdyn_inv
+	mov qword ptr [rcx], 0
+	test rsi, rsi
+	jz .Ltsdyn_inv
+	test rdx, rdx
+	jz .Ltsdyn_inv
+	cmp rdx, 64
+	ja .Ltsdyn_inv
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 48
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov esi, 56
+	mov edx, 48
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_cbf_handle
+	mov rbx, rax
+	mov r15, [rbx+40]
+	lea rsi, [rbx+8]
+	mov rdi, rsp
+	mov ecx, 32
+	cld
+	rep movsb
+	lea rdi, [rsp+32]
+	mov rsi, r12
+	mov edx, r13d
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+200]
+	lea rsi, [rsp+32]
+	mov rdi, rsp
+	mov ecx, 32
+	cld
+	rep movsb
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+160]
+	test eax, eax
+	jnz .Ltsdyn_cbf_absent
+	lea rdi, [rsp+32]
+	mov rsi, r15
+	call .Ltsdyn_register_node
+	test rax, rax
+	jz .Ltsdyn_cbf_nomem
+	mov [r14], rax
 .Ltsdyn_cbf_absent:
-    xor eax, eax
-    jmp .Ltsdyn_cbf_out
+	xor eax, eax
+	jmp .Ltsdyn_cbf_out
 .Ltsdyn_cbf_nomem:
-    mov eax, 5
-    jmp .Ltsdyn_cbf_out
+	mov eax, 5
+	jmp .Ltsdyn_cbf_out
 .Ltsdyn_cbf_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_cbf_out:
-    add rsp, 48
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 48
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_ts_node_parent:
-    test rsi, rsi
-    jz .Ltsdyn_inv
-    mov qword ptr [rsi], 0
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 48
-    mov r14, rsi
-    mov esi, 56
-    mov edx, 48
-    call .Ltsdyn_find
-    test rax, rax
-    jz .Ltsdyn_parent_handle
-    mov rbx, rax
-    mov r15, [rbx+40]
-    lea rsi, [rbx+8]
-    mov rdi, rsp
-    mov ecx, 32
-    cld
-    rep movsb
-    lea rdi, [rsp+32]
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+224]
-    lea rsi, [rsp+32]
-    mov rdi, rsp
-    mov ecx, 32
-    cld
-    rep movsb
-    lea rax, [rip + sa_ts_state]
-    call qword ptr [rax+160]
-    test eax, eax
-    jnz .Ltsdyn_parent_absent
-    lea rdi, [rsp+32]
-    mov rsi, r15
-    call .Ltsdyn_register_node
-    test rax, rax
-    jz .Ltsdyn_parent_nomem
-    mov [r14], rax
+	test rsi, rsi
+	jz .Ltsdyn_inv
+	mov qword ptr [rsi], 0
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 48
+	mov r14, rsi
+	mov esi, 56
+	mov edx, 48
+	call .Ltsdyn_find
+	test rax, rax
+	jz .Ltsdyn_parent_handle
+	mov rbx, rax
+	mov r15, [rbx+40]
+	lea rsi, [rbx+8]
+	mov rdi, rsp
+	mov ecx, 32
+	cld
+	rep movsb
+	lea rdi, [rsp+32]
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+224]
+	lea rsi, [rsp+32]
+	mov rdi, rsp
+	mov ecx, 32
+	cld
+	rep movsb
+	lea rax, [rip + sa_ts_state]
+	call qword ptr [rax+160]
+	test eax, eax
+	jnz .Ltsdyn_parent_absent
+	lea rdi, [rsp+32]
+	mov rsi, r15
+	call .Ltsdyn_register_node
+	test rax, rax
+	jz .Ltsdyn_parent_nomem
+	mov [r14], rax
 .Ltsdyn_parent_absent:
-    xor eax, eax
-    jmp .Ltsdyn_parent_out
+	xor eax, eax
+	jmp .Ltsdyn_parent_out
 .Ltsdyn_parent_nomem:
-    mov eax, 5
-    jmp .Ltsdyn_parent_out
+	mov eax, 5
+	jmp .Ltsdyn_parent_out
 .Ltsdyn_parent_handle:
-    mov eax, 2
+	mov eax, 2
 .Ltsdyn_parent_out:
-    add rsp, 48
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	add rsp, 48
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;

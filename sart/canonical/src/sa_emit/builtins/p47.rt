@@ -1,922 +1,894 @@
 // sart round17 line5 regen: sa_emit::builtins piece 47/197
 use super::*;
+    pub const T3_0089: &str = r#".Lsa_fs_read_all:
+	sub rsp, 8768
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rax, rdx
+	mov qword ptr [rax], 0
+	mov rdi, [rsp]
+	lea rsi, [rsp+128]
+	mov eax, 5
+	syscall
+	cmp rax, 0
+	jl .Lfsra_alloc
+	mov rax, [rsp+8]
+	mov [rsp+24], rax
+	cmp rax, 0
+	je .Lfsra_alloc
+.Lfsra_sizechk:
+	cmp qword ptr [rsp+128+48], 0
+	je .Lfsra_alloc
+	mov rax, [rsp+128+48]
+	cmp rax, [rsp+24]
+	jae .Lfsra_alloc
+	mov [rsp+24], rax
+.Lfsra_alloc:
+	mov rax, [rsp+24]
+	cmp rax, SA_HEAP_BYTES-1
+	jbe .Lfsra_alloc2
+	mov qword ptr [rsp+24], SA_HEAP_BYTES-1
+.Lfsra_alloc2:
+	mov r11, [rsp+24]
+	call .Lsa_fs_alloc
+	test rax, rax
+	jz .Lfsra_err6
+	mov [rsp+32], rax
+	mov qword ptr [rsp+40], 0
+.Lfsra_loop:
+	mov rax, [rsp+40]
+	cmp rax, [rsp+24]
+	jae .Lfsra_done
+	mov rcx, [rsp+24]
+	sub rcx, rax
+	cmp rcx, 8192
+	jbe .Lfsra_want
+	mov ecx, 8192
+.Lfsra_want:
+	mov rdi, [rsp]
+	lea rsi, [rsp+512]
+	mov rdx, rcx
+	mov eax, 0
+	syscall
+	cmp rax, 0
+	jl .Lfsra_readerr
+	je .Lfsra_done
+	mov rcx, rax
+	lea rsi, [rsp+512]
+	mov rdi, [rsp+32]
+	add rdi, [rsp+40]
+	add rdi, 16
+	cld
+	rep movsb
+	add [rsp+40], rax
+	jmp .Lfsra_loop
+.Lfsra_done:
+	mov rax, [rsp+32]
+	mov rcx, [rsp+40]
+	mov byte ptr [rax+rcx+16], 0
+	mov [rax], rcx
+	add rsp, 8768
+	ret
+.Lfsra_readerr:
+	call .Lsa_fs_map_err
+	mov rcx, [rsp+16]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 8768
+	ret
+.Lfsra_err6:
+	mov rcx, [rsp+16]
+	mov qword ptr [rcx], 6
+	xor eax, eax
+	add rsp, 8768
+	ret"#;
+    pub const T3_0090: &str = r#"sa_fs_file_open:
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	cmp qword ptr [rsp+8], 4095
+	ja .Lfopen_err6
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	mov rsi, [rsp+16]
+	mov edx, 438
+	xor ecx, ecx
+	call .Lsa_fs_open
+	cmp rax, 0
+	jl .Lfopen_map
+	add rax, 1000000
+	add rsp, 4224
+	ret
+.Lfopen_map:
+	call .Lsa_fs_map_err
+	add rsp, 4224
+	ret
+.Lfopen_err6:
+	mov eax, 6
+	add rsp, 4224
+	ret"#;
+    pub const T3_0091: &str = r#"sa_fs_file_create:
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	cmp qword ptr [rsp+8], 4095
+	ja .Lfcreate_err6
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	mov esi, 577
+	mov edx, 438
+	mov eax, 2
+	syscall
+	cmp rax, 0
+	jl .Lfcreate_map
+	mov rdi, rax
+	mov eax, 3
+	syscall
+	xor eax, eax
+	add rsp, 4224
+	ret
+.Lfcreate_map:
+	call .Lsa_fs_map_err
+	add rsp, 4224
+	ret
+.Lfcreate_err6:
+	mov eax, 6
+	add rsp, 4224
+	ret"#;
+    pub const T3_0092: &str = r#"sa_fs_file_close:
+	call .Lsa_fs_fd
+	cmp rax, 2
+	jbe .Lfclose_bad
+	mov rdi, rax
+	mov eax, 3
+	syscall
+	cmp rax, 0
+	jl .Lfclose_map
+	xor eax, eax
+	ret
+.Lfclose_bad:
+	mov eax, 2
+	ret
+.Lfclose_map:
+	jmp .Lsa_fs_map_err"#;
+    pub const T3_0093: &str = r#"sa_fs_file_read:
+	call .Lsa_fs_fd
+	mov rdi, rax
+	mov eax, 0
+	syscall
+	cmp rax, 0
+	jl .Lfr_map
+	xor eax, eax
+	ret
+.Lfr_map:
+	jmp .Lsa_fs_map_err"#;
+    pub const T3_0094: &str = r#"sa_std_read:
+	sub rsp, 32
+	mov [rsp], rsi
+	mov [rsp+8], rdx
+	mov [rsp+16], rcx
+	mov qword ptr [rcx], 0
+	call .Lsa_fs_fd
+	mov rdi, rax
+	mov rsi, [rsp]
+	mov rdx, [rsp+8]
+	mov eax, 0
+	syscall
+	cmp rax, 0
+	jl .Lsrd_map
+	mov rcx, [rsp+16]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 32
+	ret
+.Lsrd_map:
+	call .Lsa_fs_map_err
+	add rsp, 32
+	ret"#;
+    pub const T3_0095: &str = r#"sys_write_file:
+	sub rsp, 4240
+	cmp rsi, 4096
+	jae .Lswf_fail
+	mov [rsp+4096], rdx
+	mov [rsp+4104], rcx
+	lea rdx, [rsp]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	mov esi, 577
+	mov edx, 438
+	mov eax, 2
+	syscall
+	cmp rax, 0
+	jl .Lswf_fail
+	mov [rsp+4112], rax
+	mov rdi, rax
+	mov rsi, [rsp+4096]
+	mov rdx, [rsp+4104]
+	call .Lsa_fs_write_all
+	mov [rsp+4120], rax
+	mov rdi, [rsp+4112]
+	mov eax, 3
+	syscall
+	cmp qword ptr [rsp+4120], 0
+	jne .Lswf_fail
+	mov rax, [rsp+4104]
+	add rsp, 4240
+	ret
+.Lswf_fail:
+	mov rax, -1
+	add rsp, 4240
+	ret"#;
     pub const T3_0096: &str = r#"sys_read_file:
-    sub rsp, 4240
-    mov qword ptr [rdx], 0
-    cmp rsi, 4096
-    jae .Lsrf_fail
-    mov [rsp+4096], rdx
-    lea rdx, [rsp]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    xor esi, esi
-    xor edx, edx
-    mov eax, 2
-    syscall
-    cmp rax, 0
-    jl .Lsrf_fail
-    mov [rsp+4104], rax
-    mov rdi, rax
-    xor esi, esi
-    mov edx, 2
-    mov eax, 8
-    syscall
-    cmp rax, 0
-    jl .Lsrf_close_fail
-    cmp rax, 1073741824
-    ja .Lsrf_close_fail
-    mov [rsp+4112], rax
-    mov rdi, [rsp+4104]
-    xor esi, esi
-    xor edx, edx
-    mov eax, 8
-    syscall
-    mov r8, [rsp+4112]
-    inc r8
-    cmp r8, SA_HEAP_BYTES
-    ja .Lsrf_close_fail
-    lea rdi, [r8+24]
-    call .Lsa_desc_alloc
-    test rax, rax
-    jz .Lsrf_close_fail
-    mov [rax], r8
-    mov byte ptr [rax+r8+8], 0
-    add rax, 8
-    mov [rsp+4120], rax
-    mov qword ptr [rsp+4128], 0
+	sub rsp, 4240
+	mov qword ptr [rdx], 0
+	cmp rsi, 4096
+	jae .Lsrf_fail
+	mov [rsp+4096], rdx
+	lea rdx, [rsp]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	xor esi, esi
+	xor edx, edx
+	mov eax, 2
+	syscall
+	cmp rax, 0
+	jl .Lsrf_fail
+	mov [rsp+4104], rax
+	mov rdi, rax
+	xor esi, esi
+	mov edx, 2
+	mov eax, 8
+	syscall
+	cmp rax, 0
+	jl .Lsrf_close_fail
+	cmp rax, 1073741824
+	ja .Lsrf_close_fail
+	mov [rsp+4112], rax
+	mov rdi, [rsp+4104]
+	xor esi, esi
+	xor edx, edx
+	mov eax, 8
+	syscall
+	mov r8, [rsp+4112]
+	inc r8
+	cmp r8, SA_HEAP_BYTES
+	ja .Lsrf_close_fail
+	lea rdi, [r8+24]
+	call .Lsa_desc_alloc
+	test rax, rax
+	jz .Lsrf_close_fail
+	mov [rax], r8
+	mov byte ptr [rax+r8+8], 0
+	add rax, 8
+	mov [rsp+4120], rax
+	mov qword ptr [rsp+4128], 0
 .Lsrf_loop:
-    mov rax, [rsp+4128]
-    cmp rax, [rsp+4112]
-    jae .Lsrf_done
-    mov rdi, [rsp+4104]
-    mov rsi, [rsp+4120]
-    add rsi, rax
-    mov rdx, [rsp+4112]
-    sub rdx, rax
-    mov eax, 0
-    syscall
-    cmp rax, 0
-    jle .Lsrf_close_fail
-    add [rsp+4128], rax
-    jmp .Lsrf_loop
+	mov rax, [rsp+4128]
+	cmp rax, [rsp+4112]
+	jae .Lsrf_done
+	mov rdi, [rsp+4104]
+	mov rsi, [rsp+4120]
+	add rsi, rax
+	mov rdx, [rsp+4112]
+	sub rdx, rax
+	mov eax, 0
+	syscall
+	cmp rax, 0
+	jle .Lsrf_close_fail
+	add [rsp+4128], rax
+	jmp .Lsrf_loop
 .Lsrf_done:
-    mov rax, [rsp+4120]
-    mov rcx, [rsp+4112]
-    mov byte ptr [rax+rcx], 0
-    mov rdi, [rsp+4104]
-    mov eax, 3
-    syscall
-    mov rcx, [rsp+4096]
-    mov rax, [rsp+4112]
-    mov [rcx], rax
-    mov rax, [rsp+4120]
-    add rsp, 4240
-    ret
+	mov rax, [rsp+4120]
+	mov rcx, [rsp+4112]
+	mov byte ptr [rax+rcx], 0
+	mov rdi, [rsp+4104]
+	mov eax, 3
+	syscall
+	mov rcx, [rsp+4096]
+	mov rax, [rsp+4112]
+	mov [rcx], rax
+	mov rax, [rsp+4120]
+	add rsp, 4240
+	ret
 .Lsrf_close_fail:
-    mov rdi, [rsp+4104]
-    mov eax, 3
-    syscall
+	mov rdi, [rsp+4104]
+	mov eax, 3
+	syscall
 .Lsrf_fail:
-    xor eax, eax
-    add rsp, 4240
-    ret"#;
+	xor eax, eax
+	add rsp, 4240
+	ret"#;
     pub const T3_0097: &str = r#"sa_fs_file_read_exact:
-    sub rsp, 32
-    call .Lsa_fs_fd
-    mov [rsp], rax
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov qword ptr [rsp+24], 0
+	sub rsp, 32
+	call .Lsa_fs_fd
+	mov [rsp], rax
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov qword ptr [rsp+24], 0
 .Lfre_loop:
-    mov rax, [rsp+24]
-    cmp rax, [rsp+16]
-    jae .Lfre_ok
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    add rsi, [rsp+24]
-    mov rdx, [rsp+16]
-    sub rdx, [rsp+24]
-    mov eax, 0
-    syscall
-    cmp rax, 0
-    jle .Lfre_err
-    add [rsp+24], rax
-    jmp .Lfre_loop
+	mov rax, [rsp+24]
+	cmp rax, [rsp+16]
+	jae .Lfre_ok
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	add rsi, [rsp+24]
+	mov rdx, [rsp+16]
+	sub rdx, [rsp+24]
+	mov eax, 0
+	syscall
+	cmp rax, 0
+	jle .Lfre_err
+	add [rsp+24], rax
+	jmp .Lfre_loop
 .Lfre_ok:
-    xor eax, eax
-    add rsp, 32
-    ret
+	xor eax, eax
+	add rsp, 32
+	ret
 .Lfre_err:
-    cmp rax, 0
-    je .Lfre_eof
-    call .Lsa_fs_map_err
-    add rsp, 32
-    ret
+	cmp rax, 0
+	je .Lfre_eof
+	call .Lsa_fs_map_err
+	add rsp, 32
+	ret
 .Lfre_eof:
-    mov eax, 6
-    add rsp, 32
-    ret"#;
+	mov eax, 6
+	add rsp, 32
+	ret"#;
     pub const T3_0098: &str = r#"sa_fs_file_write:
-    call .Lsa_fs_fd
-    mov rdi, rax
-    call .Lsa_fs_write_all
-    cmp rax, 0
-    jl .Lfw_map
-    xor eax, eax
-    ret
+	call .Lsa_fs_fd
+	mov rdi, rax
+	call .Lsa_fs_write_all
+	cmp rax, 0
+	jl .Lfw_map
+	xor eax, eax
+	ret
 .Lfw_map:
-    jmp .Lsa_fs_map_err"#;
+	jmp .Lsa_fs_map_err"#;
     pub const T3_0099: &str = r#"sa_fs_file_write_all:
-    call .Lsa_fs_fd
-    mov rdi, rax
-    call .Lsa_fs_write_all
-    cmp rax, 0
-    jl .Lfwa_map
-    xor eax, eax
-    ret
+	call .Lsa_fs_fd
+	mov rdi, rax
+	call .Lsa_fs_write_all
+	cmp rax, 0
+	jl .Lfwa_map
+	xor eax, eax
+	ret
 .Lfwa_map:
-    jmp .Lsa_fs_map_err"#;
+	jmp .Lsa_fs_map_err"#;
     pub const T3_0100: &str = r#"sa_fs_file_sync:
-    call .Lsa_fs_fd
-    mov rdi, rax
-    mov eax, 74
-    syscall
-    cmp rax, 0
-    jl .Lfsync_map
-    xor eax, eax
-    ret
+	call .Lsa_fs_fd
+	mov rdi, rax
+	mov eax, 74
+	syscall
+	cmp rax, 0
+	jl .Lfsync_map
+	xor eax, eax
+	ret
 .Lfsync_map:
-    jmp .Lsa_fs_map_err"#;
+	jmp .Lsa_fs_map_err"#;
     pub const T3_0101: &str = r#"sa_fs_file_sync_data:
-    call .Lsa_fs_fd
-    mov rdi, rax
-    mov eax, 74
-    syscall
-    cmp rax, 0
-    jl .Lfsyncd_map
-    xor eax, eax
-    ret
+	call .Lsa_fs_fd
+	mov rdi, rax
+	mov eax, 74
+	syscall
+	cmp rax, 0
+	jl .Lfsyncd_map
+	xor eax, eax
+	ret
 .Lfsyncd_map:
-    jmp .Lsa_fs_map_err"#;
+	jmp .Lsa_fs_map_err"#;
     pub const T3_0102: &str = r#"sa_fs_file_truncate:
-    call .Lsa_fs_fd
-    mov rdi, rax
-    mov eax, 77
-    syscall
-    cmp rax, 0
-    jl .Lftrunc_map
-    xor eax, eax
-    ret
+	call .Lsa_fs_fd
+	mov rdi, rax
+	mov eax, 77
+	syscall
+	cmp rax, 0
+	jl .Lftrunc_map
+	xor eax, eax
+	ret
 .Lftrunc_map:
-    jmp .Lsa_fs_map_err"#;
+	jmp .Lsa_fs_map_err"#;
     pub const T3_0103: &str = r#"sa_fs_file_seek:
-    cmp esi, 2
-    ja .Lfseek_bad
-    call .Lsa_fs_fd
-    mov rdi, rax
-    mov rcx, rdx
-    mov edx, esi
-    mov rsi, rcx
-    mov eax, 8
-    syscall
-    cmp rax, 0
-    jl .Lfseek_map
-    xor eax, eax
-    ret
+	cmp esi, 2
+	ja .Lfseek_bad
+	call .Lsa_fs_fd
+	mov rdi, rax
+	mov rcx, rdx
+	mov edx, esi
+	mov rsi, rcx
+	mov eax, 8
+	syscall
+	cmp rax, 0
+	jl .Lfseek_map
+	xor eax, eax
+	ret
 .Lfseek_bad:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Lfseek_map:
-    jmp .Lsa_fs_map_err"#;
+	jmp .Lsa_fs_map_err"#;
     pub const T3_0104: &str = r#"sa_std_fs_open_read:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rax, rdx
-    mov qword ptr [rax], 0
-    cmp qword ptr [rsp+8], 4095
-    ja .Lsfor_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    xor esi, esi
-    xor edx, edx
-    mov eax, 2
-    syscall
-    cmp rax, 0
-    jl .Lsfor_map
-    add rax, 1000000
-    mov rcx, [rsp+16]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 4224
-    ret
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rax, rdx
+	mov qword ptr [rax], 0
+	cmp qword ptr [rsp+8], 4095
+	ja .Lsfor_err6
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	xor esi, esi
+	xor edx, edx
+	mov eax, 2
+	syscall
+	cmp rax, 0
+	jl .Lsfor_map
+	add rax, 1000000
+	mov rcx, [rsp+16]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 4224
+	ret
 .Lsfor_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
+	call .Lsa_fs_map_err
+	add rsp, 4224
+	ret
 .Lsfor_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
+	mov eax, 6
+	add rsp, 4224
+	ret"#;
     pub const T3_0105: &str = r#"sa_std_fs_open_write:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov rax, rcx
-    mov qword ptr [rax], 0
-    cmp qword ptr [rsp+8], 4095
-    ja .Lsfow_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov esi, 66
-    cmp qword ptr [rsp+16], 0
-    jz .Lsfow_no_trunc
-    or esi, 512
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov rax, rcx
+	mov qword ptr [rax], 0
+	cmp qword ptr [rsp+8], 4095
+	ja .Lsfow_err6
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	mov esi, 66
+	cmp qword ptr [rsp+16], 0
+	jz .Lsfow_no_trunc
+	or esi, 512
 .Lsfow_no_trunc:
-    mov edx, 438
-    mov eax, 2
-    syscall
-    cmp rax, 0
-    jl .Lsfow_map
-    add rax, 1000000
-    mov rcx, [rsp+24]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 4224
-    ret
+	mov edx, 438
+	mov eax, 2
+	syscall
+	cmp rax, 0
+	jl .Lsfow_map
+	add rax, 1000000
+	mov rcx, [rsp+24]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 4224
+	ret
 .Lsfow_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
+	call .Lsa_fs_map_err
+	add rsp, 4224
+	ret
 .Lsfow_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
+	mov eax, 6
+	add rsp, 4224
+	ret"#;
     pub const T3_0106: &str = r#"sa_std_fs_open_options:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov [rsp+40], r9
-    mov rax, r9
-    mov qword ptr [rax], 0
-    cmp qword ptr [rsp+8], 4095
-    ja .Lsfoo_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov rsi, [rsp+16]
-    mov rdx, [rsp+24]
-    mov rcx, [rsp+32]
-    call .Lsa_fs_open
-    cmp rax, 0
-    jl .Lsfoo_map
-    add rax, 1000000
-    mov rcx, [rsp+40]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 4224
-    ret
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov [rsp+40], r9
+	mov rax, r9
+	mov qword ptr [rax], 0
+	cmp qword ptr [rsp+8], 4095
+	ja .Lsfoo_err6
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	mov rsi, [rsp+16]
+	mov rdx, [rsp+24]
+	mov rcx, [rsp+32]
+	call .Lsa_fs_open
+	cmp rax, 0
+	jl .Lsfoo_map
+	add rax, 1000000
+	mov rcx, [rsp+40]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 4224
+	ret
 .Lsfoo_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
+	call .Lsa_fs_map_err
+	add rsp, 4224
+	ret
 .Lsfoo_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
+	mov eax, 6
+	add rsp, 4224
+	ret"#;
     pub const T3_0107: &str = r#"sa_std_fs_open_create_excl:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rax, rdx
-    mov qword ptr [rax], 0
-    cmp qword ptr [rsp+8], 4095
-    ja .Lsfce_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov esi, 7
-    mov edx, 438
-    mov ecx, 128
-    call .Lsa_fs_open
-    cmp rax, 0
-    jl .Lsfce_map
-    add rax, 1000000
-    mov rcx, [rsp+16]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 4224
-    ret
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rax, rdx
+	mov qword ptr [rax], 0
+	cmp qword ptr [rsp+8], 4095
+	ja .Lsfce_err6
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	mov esi, 7
+	mov edx, 438
+	mov ecx, 128
+	call .Lsa_fs_open
+	cmp rax, 0
+	jl .Lsfce_map
+	add rax, 1000000
+	mov rcx, [rsp+16]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 4224
+	ret
 .Lsfce_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
+	call .Lsa_fs_map_err
+	add rsp, 4224
+	ret
 .Lsfce_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
+	mov eax, 6
+	add rsp, 4224
+	ret"#;
     pub const T3_0108: &str = r#"sa_std_fs_file_from_raw_fd:
-    mov rax, rsi
-    mov qword ptr [rax], 0
-    cmp rdi, 2147483647
-    ja .Lsffrf_bad
-    mov rax, rdi
-    add rax, 1000000
-    mov [rsi], rax
-    xor eax, eax
-    ret
+	mov rax, rsi
+	mov qword ptr [rax], 0
+	cmp rdi, 2147483647
+	ja .Lsffrf_bad
+	mov rax, rdi
+	add rax, 1000000
+	mov [rsi], rax
+	xor eax, eax
+	ret
 .Lsffrf_bad:
-    mov eax, 1
-    ret"#;
+	mov eax, 1
+	ret"#;
     pub const T3_0109: &str = r#"sa_std_fs_file_read:
-    sub rsp, 32
-    call .Lsa_fs_fd
-    mov [rsp], rax
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    mov eax, 0
-    syscall
-    cmp rax, 0
-    jl .Lsfread_map
-    mov rcx, [rsp+24]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 32
-    ret
+	sub rsp, 32
+	call .Lsa_fs_fd
+	mov [rsp], rax
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	mov eax, 0
+	syscall
+	cmp rax, 0
+	jl .Lsfread_map
+	mov rcx, [rsp+24]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 32
+	ret
 .Lsfread_map:
-    call .Lsa_fs_map_err
-    add rsp, 32
-    ret"#;
+	call .Lsa_fs_map_err
+	add rsp, 32
+	ret"#;
     pub const T3_0110: &str = r#"sa_std_fs_file_read_at:
-    sub rsp, 48
-    call .Lsa_fs_fd
-    mov [rsp], rax
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    mov rcx, [rsp+24]
-    mov r10, rcx
-    mov eax, 17
-    syscall
-    cmp rax, 0
-    jl .Lsfrat_map
-    mov rcx, [rsp+32]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 48
-    ret
+	sub rsp, 48
+	call .Lsa_fs_fd
+	mov [rsp], rax
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	mov rcx, [rsp+24]
+	mov r10, rcx
+	mov eax, 17
+	syscall
+	cmp rax, 0
+	jl .Lsfrat_map
+	mov rcx, [rsp+32]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 48
+	ret
 .Lsfrat_map:
-    call .Lsa_fs_map_err
-    add rsp, 48
-    ret"#;
+	call .Lsa_fs_map_err
+	add rsp, 48
+	ret"#;
     pub const T3_0111: &str = r#"sa_std_fs_file_read_exact_at:
-    sub rsp, 48
-    call .Lsa_fs_fd
-    mov [rsp], rax
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov qword ptr [rsp+32], 0
+	sub rsp, 48
+	call .Lsa_fs_fd
+	mov [rsp], rax
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov qword ptr [rsp+32], 0
 .Lsfratx_loop:
-    mov rax, [rsp+32]
-    cmp rax, [rsp+16]
-    jae .Lsfratx_ok
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    add rsi, [rsp+32]
-    mov rdx, [rsp+16]
-    sub rdx, [rsp+32]
-    mov rcx, [rsp+24]
-    add rcx, [rsp+32]
-    mov r10, rcx
-    mov eax, 17
-    syscall
-    cmp rax, 0
-    jle .Lsfratx_err
-    add [rsp+32], rax
-    jmp .Lsfratx_loop
+	mov rax, [rsp+32]
+	cmp rax, [rsp+16]
+	jae .Lsfratx_ok
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	add rsi, [rsp+32]
+	mov rdx, [rsp+16]
+	sub rdx, [rsp+32]
+	mov rcx, [rsp+24]
+	add rcx, [rsp+32]
+	mov r10, rcx
+	mov eax, 17
+	syscall
+	cmp rax, 0
+	jle .Lsfratx_err
+	add [rsp+32], rax
+	jmp .Lsfratx_loop
 .Lsfratx_ok:
-    xor eax, eax
-    add rsp, 48
-    ret
+	xor eax, eax
+	add rsp, 48
+	ret
 .Lsfratx_err:
-    cmp rax, 0
-    je .Lsfratx_eof
-    call .Lsa_fs_map_err
-    add rsp, 48
-    ret
+	cmp rax, 0
+	je .Lsfratx_eof
+	call .Lsa_fs_map_err
+	add rsp, 48
+	ret
 .Lsfratx_eof:
-    mov eax, 6
-    add rsp, 48
-    ret"#;
+	mov eax, 6
+	add rsp, 48
+	ret"#;
     pub const T3_0112: &str = r#"sa_std_fs_file_write:
-    sub rsp, 32
-    call .Lsa_fs_fd
-    mov [rsp], rax
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    mov eax, 1
-    syscall
-    cmp rax, 0
-    jl .Lsfrw_map
-    mov rcx, [rsp+24]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 32
-    ret
+	sub rsp, 32
+	call .Lsa_fs_fd
+	mov [rsp], rax
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	mov eax, 1
+	syscall
+	cmp rax, 0
+	jl .Lsfrw_map
+	mov rcx, [rsp+24]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 32
+	ret
 .Lsfrw_map:
-    call .Lsa_fs_map_err
-    add rsp, 32
-    ret"#;
+	call .Lsa_fs_map_err
+	add rsp, 32
+	ret"#;
     pub const T3_0113: &str = r#"sa_std_fs_file_write_at:
-    sub rsp, 48
-    call .Lsa_fs_fd
-    mov [rsp], rax
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    mov rcx, [rsp+24]
-    mov r10, rcx
-    mov eax, 18
-    syscall
-    cmp rax, 0
-    jl .Lsfrwat_map
-    mov rcx, [rsp+32]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 48
-    ret
+	sub rsp, 48
+	call .Lsa_fs_fd
+	mov [rsp], rax
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	mov rcx, [rsp+24]
+	mov r10, rcx
+	mov eax, 18
+	syscall
+	cmp rax, 0
+	jl .Lsfrwat_map
+	mov rcx, [rsp+32]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 48
+	ret
 .Lsfrwat_map:
-    call .Lsa_fs_map_err
-    add rsp, 48
-    ret"#;
+	call .Lsa_fs_map_err
+	add rsp, 48
+	ret"#;
     pub const T3_0114: &str = r#"sa_std_fs_file_write_all_at:
-    sub rsp, 48
-    call .Lsa_fs_fd
-    mov [rsp], rax
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov qword ptr [rsp+32], 0
+	sub rsp, 48
+	call .Lsa_fs_fd
+	mov [rsp], rax
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov qword ptr [rsp+32], 0
 .Lsfrwa_loop:
-    mov rax, [rsp+32]
-    cmp rax, [rsp+16]
-    jae .Lsfrwa_ok
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    add rsi, [rsp+32]
-    mov rdx, [rsp+16]
-    sub rdx, [rsp+32]
-    mov rcx, [rsp+24]
-    add rcx, [rsp+32]
-    mov r10, rcx
-    mov eax, 18
-    syscall
-    cmp rax, 0
-    jle .Lsfrwa_err
-    add [rsp+32], rax
-    jmp .Lsfrwa_loop
+	mov rax, [rsp+32]
+	cmp rax, [rsp+16]
+	jae .Lsfrwa_ok
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	add rsi, [rsp+32]
+	mov rdx, [rsp+16]
+	sub rdx, [rsp+32]
+	mov rcx, [rsp+24]
+	add rcx, [rsp+32]
+	mov r10, rcx
+	mov eax, 18
+	syscall
+	cmp rax, 0
+	jle .Lsfrwa_err
+	add [rsp+32], rax
+	jmp .Lsfrwa_loop
 .Lsfrwa_ok:
-    xor eax, eax
-    add rsp, 48
-    ret
+	xor eax, eax
+	add rsp, 48
+	ret
 .Lsfrwa_err:
-    cmp rax, 0
-    je .Lsfrwa_eof
-    call .Lsa_fs_map_err
-    add rsp, 48
-    ret
+	cmp rax, 0
+	je .Lsfrwa_eof
+	call .Lsa_fs_map_err
+	add rsp, 48
+	ret
 .Lsfrwa_eof:
-    mov eax, 6
-    add rsp, 48
-    ret"#;
+	mov eax, 6
+	add rsp, 48
+	ret"#;
     pub const T3_0115: &str = r#"sa_std_fs_file_seek:
-    sub rsp, 32
-    call .Lsa_fs_fd
-    mov [rsp], rax
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    cmp esi, 2
-    ja .Lsfseek_bad
-    mov rdi, [rsp]
-    mov rsi, [rsp+16]
-    mov edx, [rsp+8]
-    mov eax, 8
-    syscall
-    cmp rax, 0
-    jl .Lsfseek_map
-    mov rcx, [rsp+24]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 32
-    ret
+	sub rsp, 32
+	call .Lsa_fs_fd
+	mov [rsp], rax
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	cmp esi, 2
+	ja .Lsfseek_bad
+	mov rdi, [rsp]
+	mov rsi, [rsp+16]
+	mov edx, [rsp+8]
+	mov eax, 8
+	syscall
+	cmp rax, 0
+	jl .Lsfseek_map
+	mov rcx, [rsp+24]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 32
+	ret
 .Lsfseek_bad:
-    mov eax, 1
-    add rsp, 32
-    ret
+	mov eax, 1
+	add rsp, 32
+	ret
 .Lsfseek_map:
-    call .Lsa_fs_map_err
-    add rsp, 32
-    ret"#;
+	call .Lsa_fs_map_err
+	add rsp, 32
+	ret"#;
     pub const T3_0116: &str = r#"sa_std_close:
-    lea rcx, [rip + sa_heap]
-    mov rax, rdi
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-8
-    ja .Lsfsc_orig
-    mov rdi, [rdi]
-    cmp rdi, 2
-    jbe .Lsfsc_bad
-    mov eax, 3
-    syscall
-    cmp rax, 0
-    jl .Lsfsc_bad
-    xor eax, eax
-    ret
+	lea rcx, [rip + sa_heap]
+	mov rax, rdi
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-8
+	ja .Lsfsc_orig
+	mov rdi, [rdi]
+	cmp rdi, 2
+	jbe .Lsfsc_bad
+	mov eax, 3
+	syscall
+	cmp rax, 0
+	jl .Lsfsc_bad
+	xor eax, eax
+	ret
 .Lsfsc_orig:
-    cmp rdi, 1
-    jb .Lsfsc_bad
-    cmp rdi, 3
-    jbe .Lsfsc_zero
-    cmp rdi, 1000000
-    jb .Lsfsc_close
-    sub rdi, 1000000
-    cmp rdi, 2
-    jbe .Lsfsc_bad
+	cmp rdi, 1
+	jb .Lsfsc_bad
+	cmp rdi, 3
+	jbe .Lsfsc_zero
+	cmp rdi, 1000000
+	jb .Lsfsc_close
+	sub rdi, 1000000
+	cmp rdi, 2
+	jbe .Lsfsc_bad
 .Lsfsc_close:
-    mov eax, 3
-    syscall
-    cmp rax, 0
-    jl .Lsfsc_bad
+	mov eax, 3
+	syscall
+	cmp rax, 0
+	jl .Lsfsc_bad
 .Lsfsc_zero:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 .Lsfsc_bad:
-    mov eax, 2
-    ret"#;
+	mov eax, 2
+	ret"#;
     pub const T3_0117: &str = r#"sa_std_fs_remove:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    cmp qword ptr [rsp+8], 4095
-    ja .Lsfr_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov eax, 87
-    syscall
-    cmp rax, 0
-    jl .Lsfr_map
-    xor eax, eax
-    add rsp, 4224
-    ret
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	cmp qword ptr [rsp+8], 4095
+	ja .Lsfr_err6
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, rax
+	mov eax, 87
+	syscall
+	cmp rax, 0
+	jl .Lsfr_map
+	xor eax, eax
+	add rsp, 4224
+	ret
 .Lsfr_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
+	call .Lsa_fs_map_err
+	add rsp, 4224
+	ret
 .Lsfr_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
+	mov eax, 6
+	add rsp, 4224
+	ret"#;
     pub const T3_0118: &str = r#"sa_std_fs_exists:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfse_notfound
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, -100
-    mov rsi, rax
-    xor edx, edx
-    xor r10d, r10d
-    mov eax, 269
-    syscall
-    cmp rax, 0
-    jl .Lfse_notfound
-    xor eax, eax
-    add rsp, 4224
-    ret
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	cmp qword ptr [rsp+8], 4095
+	ja .Lfse_notfound
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, -100
+	mov rsi, rax
+	xor edx, edx
+	xor r10d, r10d
+	mov eax, 269
+	syscall
+	cmp rax, 0
+	jl .Lfse_notfound
+	xor eax, eax
+	add rsp, 4224
+	ret
 .Lfse_notfound:
-    mov eax, 3
-    add rsp, 4224
-    ret"#;
+	mov eax, 3
+	add rsp, 4224
+	ret"#;
     pub const T3_0119: &str = r#"sa_std_fs_try_exists:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rax, rdx
-    mov qword ptr [rax], 0
-    cmp qword ptr [rsp+8], 4095
-    ja .Lsfte_done
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, -100
-    mov rsi, rax
-    xor edx, edx
-    xor r10d, r10d
-    mov eax, 269
-    syscall
-    cmp rax, 0
-    jl .Lsfte_done
-    mov rcx, [rsp+16]
-    mov qword ptr [rcx], 1
+	sub rsp, 4224
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rax, rdx
+	mov qword ptr [rax], 0
+	cmp qword ptr [rsp+8], 4095
+	ja .Lsfte_done
+	lea rdx, [rsp+128]
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lsa_fs_pathz
+	mov rdi, -100
+	mov rsi, rax
+	xor edx, edx
+	xor r10d, r10d
+	mov eax, 269
+	syscall
+	cmp rax, 0
+	jl .Lsfte_done
+	mov rcx, [rsp+16]
+	mov qword ptr [rcx], 1
 .Lsfte_done:
-    xor eax, eax
-    add rsp, 4224
-    ret"#;
-    pub const T3_0120: &str = r#"sa_std_fs_len:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    cmp qword ptr [rsp+8], 4095
-    ja .Lslen_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, -100
-    mov rsi, rax
-    lea rdx, [rsp+128+4096-144]
-    xor r10d, r10d
-    mov eax, 262
-    syscall
-    cmp rax, 0
-    jl .Lslen_map
-    mov rcx, [rsp+16]
-    mov rax, [rsp+128+4096-144+48]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 4224
-    ret
-.Lslen_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
-.Lslen_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
-    pub const T3_0121: &str = r#"sa_fs_rename:
-    sub rsp, 8320
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfren_err6
-    cmp qword ptr [rsp+24], 4095
-    ja .Lfren_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov [rsp+32], rax
-    lea rdx, [rsp+4224]
-    mov rdi, [rsp+16]
-    mov rsi, [rsp+24]
-    call .Lsa_fs_pathz
-    mov rdi, [rsp+32]
-    mov rsi, rax
-    mov eax, 82
-    syscall
-    cmp rax, 0
-    jl .Lfren_map
-    xor eax, eax
-    add rsp, 8320
-    ret
-.Lfren_map:
-    call .Lsa_fs_map_err
-    add rsp, 8320
-    ret
-.Lfren_err6:
-    mov eax, 6
-    add rsp, 8320
-    ret"#;
-    pub const T3_0122: &str = r#"sa_fs_create_dir:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfcd_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov esi, 511
-    mov eax, 83
-    syscall
-    cmp rax, 0
-    jl .Lfcd_map
-    xor eax, eax
-    add rsp, 4224
-    ret
-.Lfcd_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
-.Lfcd_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
-    pub const T3_0123: &str = r#"sa_fs_create_dir_mode:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfcdm_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov rsi, [rsp+16]
-    mov eax, 83
-    syscall
-    cmp rax, 0
-    jl .Lfcdm_map
-    xor eax, eax
-    add rsp, 4224
-    ret
-.Lfcdm_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
-.Lfcdm_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
-    pub const T3_0124: &str = r#"sa_fs_make_dir:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfmd_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov esi, 511
-    call .Lsa_fs_mkdir_p
-    add rsp, 4224
-    ret
-.Lfmd_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
-    pub const T3_0125: &str = r#"sa_fs_make_dir_mode:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfmdm_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov rsi, [rsp+16]
-    call .Lsa_fs_mkdir_p
-    add rsp, 4224
-    ret
-.Lfmdm_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
-    pub const T3_0126: &str = r#"sa_fs_mkdir_p:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfmkp_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov esi, 511
-    call .Lsa_fs_mkdir_p
-    add rsp, 4224
-    ret
-.Lfmkp_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
-    pub const T3_0127: &str = r#"sa_fs_remove_dir:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfrd_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov eax, 84
-    syscall
-    cmp rax, 0
-    jl .Lfrd_map
-    xor eax, eax
-    add rsp, 4224
-    ret
-.Lfrd_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
-.Lfrd_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
-    pub const T3_0128: &str = r#"sa_fs_remove_path:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    cmp qword ptr [rsp+8], 4079
-    ja .Lfrp_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    call .Lsa_fs_rm_all
-    add rsp, 4224
-    ret
-.Lfrp_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
-    pub const T3_0129: &str = r#"sa_fs_set_permissions:
-    sub rsp, 4224
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    cmp qword ptr [rsp+8], 4095
-    ja .Lfsp_err6
-    lea rdx, [rsp+128]
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lsa_fs_pathz
-    mov rdi, rax
-    mov rsi, [rsp+16]
-    mov eax, 90
-    syscall
-    cmp rax, 0
-    jl .Lfsp_map
-    xor eax, eax
-    add rsp, 4224
-    ret
-.Lfsp_map:
-    call .Lsa_fs_map_err
-    add rsp, 4224
-    ret
-.Lfsp_err6:
-    mov eax, 6
-    add rsp, 4224
-    ret"#;
+	xor eax, eax
+	add rsp, 4224
+	ret"#;

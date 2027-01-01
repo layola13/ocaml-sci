@@ -1,165 +1,165 @@
 // sart round17 line5 regen: sa_emit::builtins piece 36/197
 use super::*;
     pub fn emit_batch2_part2(buf: &mut String, env: &Env) {
-  if declared(env, sa_base::__INTERN_947) && !(defined(env, sa_base::__INTERN_947)) {
-    e(buf, T0225); // src 22260..22299
+  if declared(env, sa_base::__INTERN_951) && !(defined(env, sa_base::__INTERN_951)) {
+    e_t(buf, T0225); // src 22260..22299
   }
-  if declared(env, sa_base::__INTERN_1098) && !(defined(env, sa_base::__INTERN_1098)) {
-    e(buf, T0226); // src 22302..22320
+  if declared(env, sa_base::__INTERN_1102) && !(defined(env, sa_base::__INTERN_1102)) {
+    e_t(buf, T0226); // src 22302..22320
   }
-  if declared(env, sa_base::__INTERN_1097) && !(defined(env, sa_base::__INTERN_1097)) {
-    e(buf, T0227); // src 22323..22339
+  if declared(env, sa_base::__INTERN_1101) && !(defined(env, sa_base::__INTERN_1101)) {
+    e_t(buf, T0227); // src 22323..22339
   }
-  if declared(env, sa_base::__INTERN_682) && !(defined(env, sa_base::__INTERN_682)) {
-    e(buf, T0228); // src 22342..22365
+  if declared(env, sa_base::__INTERN_685) && !(defined(env, sa_base::__INTERN_685)) {
+    e_t(buf, T0228); // src 22342..22365
   }
-  if declared(env, sa_base::__INTERN_866) && !(defined(env, sa_base::__INTERN_866)) {
-    e(buf, T0229); // src 22368..22386
+  if declared(env, sa_base::__INTERN_870) && !(defined(env, sa_base::__INTERN_870)) {
+    e_t(buf, T0229); // src 22368..22386
   }
-  if declared(env, sa_base::__INTERN_772) && !(defined(env, sa_base::__INTERN_772)) {
-    e(buf, T0230); // src 22389..22469
+  if declared(env, sa_base::__INTERN_776) && !(defined(env, sa_base::__INTERN_776)) {
+    e_t(buf, T0230); // src 22389..22469
     // Timeout semantics: has_default -> -1 at once; timeout=0 -> -2
     // at once; timeout>0 polls 1ms to deadline -> -2; timeout<0
     // sleeps 1ms then BLOCKED (retry-loop throttle, no core spin).
-    e(buf, T0231); // src 22473..22544
+    e_t(buf, T0231); // src 22473..22544
   }
-  if declared(env, sa_base::__INTERN_538) && !(defined(env, sa_base::__INTERN_538)) {
-    e(buf, T0232); // src 22547..22552
+  if declared(env, sa_base::__INTERN_539) && !(defined(env, sa_base::__INTERN_539)) {
+    e_t(buf, T0232); // src 22547..22552
     e(buf, sa_base::__INTERN_3);
   }
-  if declared(env, sa_base::__INTERN_854) && !(defined(env, sa_base::__INTERN_854)) {
-    e(buf, T0233); // src 22556..22563
+  if declared(env, sa_base::__INTERN_857) && !(defined(env, sa_base::__INTERN_857)) {
+    e_t(buf, T0233); // src 22556..22563
   }
   if declared(env, sa_base::__INTERN_362) && !(defined(env, sa_base::__INTERN_362)) {
-    e(buf, T0234); // src 22566..22573
+    e_t(buf, T0234); // src 22566..22573
   }
   if declared(env, sa_base::__INTERN_292) && !(defined(env, sa_base::__INTERN_292)) {
-    e(buf, T0235); // src 22576..22590
+    e_t(buf, T0235); // src 22576..22590
   }
-  if declared(env, sa_base::__INTERN_482) && !(defined(env, sa_base::__INTERN_482)) {
-    e(buf, T0236); // src 22593..22604
+  if declared(env, sa_base::__INTERN_483) && !(defined(env, sa_base::__INTERN_483)) {
+    e_t(buf, T0236); // src 22593..22604
   }
   if declared(env, sa_base::__INTERN_363) && !(defined(env, sa_base::__INTERN_363)) {
-    e(buf, T0237); // src 22607..22617
+    e_t(buf, T0237); // src 22607..22617
   }
   if declared(env, sa_base::__INTERN_293) && !(defined(env, sa_base::__INTERN_293)) {
-    e(buf, T0238); // src 22620..22630
+    e_t(buf, T0238); // src 22620..22630
   }
-  if declared(env, sa_base::__INTERN_420) && !(defined(env, sa_base::__INTERN_420)) {
-    e(buf, T0239); // src 22633..22640
+  if declared(env, sa_base::__INTERN_421) && !(defined(env, sa_base::__INTERN_421)) {
+    e_t(buf, T0239); // src 22633..22640
   }
   if declared(env, sa_base::__INTERN_329) && !(defined(env, sa_base::__INTERN_329)) {
-    e(buf, T0240); // src 22643..22650
+    e_t(buf, T0240); // src 22643..22650
   }
-  if declared(env, sa_base::__INTERN_619) && !(defined(env, sa_base::__INTERN_619)) {
-    e(buf, T0241); // src 22653..22664
+  if declared(env, sa_base::__INTERN_622) && !(defined(env, sa_base::__INTERN_622)) {
+    e_t(buf, T0241); // src 22653..22664
   }
-  if declared(env, sa_base::__INTERN_720) && !(defined(env, sa_base::__INTERN_720)) {
-    e(buf, T0242); // src 22667..22685
+  if declared(env, sa_base::__INTERN_723) && !(defined(env, sa_base::__INTERN_723)) {
+    e_t(buf, T0242); // src 22667..22685
   }
-  if declared(env, sa_base::__INTERN_719) && !(defined(env, sa_base::__INTERN_719)) {
-    e(buf, T0243); // src 22688..22706
+  if declared(env, sa_base::__INTERN_722) && !(defined(env, sa_base::__INTERN_722)) {
+    e_t(buf, T0243); // src 22688..22706
   }
-  if declared(env, sa_base::__INTERN_649) && !(defined(env, sa_base::__INTERN_649)) {
-    e(buf, T0244); // src 22709..22714
+  if declared(env, sa_base::__INTERN_652) && !(defined(env, sa_base::__INTERN_652)) {
+    e_t(buf, T0244); // src 22709..22714
     e(buf, sa_base::__INTERN_3);
   }
-  if declared(env, sa_base::__INTERN_648) && !(defined(env, sa_base::__INTERN_648)) {
-    e(buf, T0245); // src 22718..22725
+  if declared(env, sa_base::__INTERN_651) && !(defined(env, sa_base::__INTERN_651)) {
+    e_t(buf, T0245); // src 22718..22725
   }
-  if declared(env, sa_base::__INTERN_581) && !(defined(env, sa_base::__INTERN_581)) {
-    e(buf, T0246); // src 22728..22735
+  if declared(env, sa_base::__INTERN_583) && !(defined(env, sa_base::__INTERN_583)) {
+    e_t(buf, T0246); // src 22728..22735
   }
-  if declared(env, sa_base::__INTERN_582) && !(defined(env, sa_base::__INTERN_582)) { e(buf, "sa_sync_waitgroup_wait:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
-  if declared(env, sa_base::__INTERN_752) && !(defined(env, sa_base::__INTERN_752)) {
+  if declared(env, sa_base::__INTERN_584) && !(defined(env, sa_base::__INTERN_584)) { e(buf, "sa_sync_waitgroup_wait:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_755) && !(defined(env, sa_base::__INTERN_755)) {
     e(buf, "sa_coop_take_result:");
-    e(buf, sa_base::__INTERN_1643);
-    e(buf, sa_base::__INTERN_86);
+    e(buf, sa_base::__INTERN_1651);
+    e(buf, sa_base::__INTERN_87);
     e(buf, sa_base::__INTERN_3);
   }
-  if declared(env, sa_base::__INTERN_1148) && !(defined(env, sa_base::__INTERN_1148)) { e(buf, "sa_coop_finish:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
-  if declared(env, sa_base::__INTERN_954) && !(defined(env, sa_base::__INTERN_954)) {
-    e(buf, T0247); // src 22746..22758
+  if declared(env, sa_base::__INTERN_1154) && !(defined(env, sa_base::__INTERN_1154)) { e(buf, "sa_coop_finish:"); e(buf, sa_base::__INTERN_6); e(buf, sa_base::__INTERN_3); }
+  if declared(env, sa_base::__INTERN_958) && !(defined(env, sa_base::__INTERN_958)) {
+    e_t(buf, T0247); // src 22746..22758
   }
-  if declared(env, sa_base::__INTERN_896) && !(defined(env, sa_base::__INTERN_896)) {
-    e(buf, T0248); // src 22761..22818
+  if declared(env, sa_base::__INTERN_900) && !(defined(env, sa_base::__INTERN_900)) {
+    e_t(buf, T0248); // src 22761..22818
   }
   if declared(env, sa_base::__INTERN_307) && !(defined(env, sa_base::__INTERN_307)) {
-    e(buf, T0249); // src 22821..22866
+    e_t(buf, T0249); // src 22821..22866
   }
   // ---- sa_num checked arithmetic + sa_global cells (ASM) ----
   if declared(env, sa_base::__INTERN_163) && !(defined(env, sa_base::__INTERN_163)) {
-    e(buf, T0250); // src 22870..22879
+    e_t(buf, T0250); // src 22870..22879
   }
   if declared(env, sa_base::__INTERN_164) && !(defined(env, sa_base::__INTERN_164)) {
-    e(buf, T0251); // src 22882..22891
+    e_t(buf, T0251); // src 22882..22891
   }
-  if declared(env, sa_base::__INTERN_468) && !(defined(env, sa_base::__INTERN_468)) {
-    e(buf, T0252); // src 22894..22903
+  if declared(env, sa_base::__INTERN_469) && !(defined(env, sa_base::__INTERN_469)) {
+    e_t(buf, T0252); // src 22894..22903
   }
-  if declared(env, sa_base::__INTERN_524) && !(defined(env, sa_base::__INTERN_524)) {
-    e(buf, T0253); // src 22906..22956
+  if declared(env, sa_base::__INTERN_525) && !(defined(env, sa_base::__INTERN_525)) {
+    e_t(buf, T0253); // src 22906..22956
   }
   if declared(env, sa_base::__INTERN_284) && !(defined(env, sa_base::__INTERN_284)) {
-    e(buf, T0254); // src 22959..23014
+    e_t(buf, T0254); // src 22959..23014
   }
-  if declared(env, sa_base::__INTERN_399) && !(defined(env, sa_base::__INTERN_399)) {
-    e(buf, T0255); // src 23017..23102
+  if declared(env, sa_base::__INTERN_400) && !(defined(env, sa_base::__INTERN_400)) {
+    e_t(buf, T0255); // src 23017..23102
   }
-  if declared(env, sa_base::__INTERN_758) && !(defined(env, sa_base::__INTERN_758)) {
-    e(buf, T0256); // src 23105..23174
+  if declared(env, sa_base::__INTERN_761) && !(defined(env, sa_base::__INTERN_761)) {
+    e_t(buf, T0256); // src 23105..23174
   }
   // ---- sa_idmap / sa_idset (ASM) ----
-  if declared(env, sa_base::__INTERN_973) && !(defined(env, sa_base::__INTERN_973)) {
-    e(buf, T0257); // src 23178..23202
+  if declared(env, sa_base::__INTERN_977) && !(defined(env, sa_base::__INTERN_977)) {
+    e_t(buf, T0257); // src 23178..23202
+  }
+  if declared(env, sa_base::__INTERN_982) && !(defined(env, sa_base::__INTERN_982)) {
+    e_t(buf, T0258); // src 23205..23229
+  }
+  if declared(env, sa_base::__INTERN_875) && !(defined(env, sa_base::__INTERN_875)) {
+    e_t(buf, T0259); // src 23232..23276
+  }
+  if declared(env, sa_base::__INTERN_876) && !(defined(env, sa_base::__INTERN_876)) {
+    e_t(buf, T0260); // src 23279..23323
   }
   if declared(env, sa_base::__INTERN_978) && !(defined(env, sa_base::__INTERN_978)) {
-    e(buf, T0258); // src 23205..23229
-  }
-  if declared(env, sa_base::__INTERN_871) && !(defined(env, sa_base::__INTERN_871)) {
-    e(buf, T0259); // src 23232..23276
-  }
-  if declared(env, sa_base::__INTERN_872) && !(defined(env, sa_base::__INTERN_872)) {
-    e(buf, T0260); // src 23279..23323
-  }
-  if declared(env, sa_base::__INTERN_974) && !(defined(env, sa_base::__INTERN_974)) {
-    e(buf, T0261); // src 23326..23424
+    e_t(buf, T0261); // src 23326..23424
   }
   if declared(env, sa_base::__INTERN_353) && !(defined(env, sa_base::__INTERN_353)) {
-    e(buf, T0262); // src 23427..23516
+    e_t(buf, T0262); // src 23427..23516
   }
-  if declared(env, sa_base::__INTERN_970) && !(defined(env, sa_base::__INTERN_970)) {
-    e(buf, T0263); // src 23519..23599
+  if declared(env, sa_base::__INTERN_974) && !(defined(env, sa_base::__INTERN_974)) {
+    e_t(buf, T0263); // src 23519..23599
   }
-  if declared(env, sa_base::__INTERN_602) && !(defined(env, sa_base::__INTERN_602)) {
-    e(buf, T0264); // src 23602..23658
-  }
-  if declared(env, sa_base::__INTERN_971) && !(defined(env, sa_base::__INTERN_971)) {
-    e(buf, T0265); // src 23661..23717
-  }
-  if declared(env, sa_base::__INTERN_696) && !(defined(env, sa_base::__INTERN_696)) {
-    e(buf, T0266); // src 23720..23773
-  }
-  if declared(env, sa_base::__INTERN_972) && !(defined(env, sa_base::__INTERN_972)) {
-    e(buf, T0267); // src 23776..23808
-  }
-  if declared(env, sa_base::__INTERN_1154) && !(defined(env, sa_base::__INTERN_1154)) {
-    e(buf, T0268); // src 23811..23854
-  }
-  if declared(env, sa_base::__INTERN_976) && !(defined(env, sa_base::__INTERN_976)) {
-    e(buf, T0269); // src 23857..23913
-  }
-  if declared(env, sa_base::__INTERN_697) && !(defined(env, sa_base::__INTERN_697)) {
-    e(buf, T0270); // src 23916..23969
-  }
-  if declared(env, sa_base::__INTERN_977) && !(defined(env, sa_base::__INTERN_977)) {
-    e(buf, T0271); // src 23972..24004
-  }
-  if declared(env, sa_base::__INTERN_1155) && !(defined(env, sa_base::__INTERN_1155)) {
-    e(buf, T0272); // src 24007..24050
+  if declared(env, sa_base::__INTERN_605) && !(defined(env, sa_base::__INTERN_605)) {
+    e_t(buf, T0264); // src 23602..23658
   }
   if declared(env, sa_base::__INTERN_975) && !(defined(env, sa_base::__INTERN_975)) {
-    e(buf, T0273); // src 24053..24127
+    e_t(buf, T0265); // src 23661..23717
+  }
+  if declared(env, sa_base::__INTERN_699) && !(defined(env, sa_base::__INTERN_699)) {
+    e_t(buf, T0266); // src 23720..23773
+  }
+  if declared(env, sa_base::__INTERN_976) && !(defined(env, sa_base::__INTERN_976)) {
+    e_t(buf, T0267); // src 23776..23808
+  }
+  if declared(env, sa_base::__INTERN_1160) && !(defined(env, sa_base::__INTERN_1160)) {
+    e_t(buf, T0268); // src 23811..23854
+  }
+  if declared(env, sa_base::__INTERN_980) && !(defined(env, sa_base::__INTERN_980)) {
+    e_t(buf, T0269); // src 23857..23913
+  }
+  if declared(env, sa_base::__INTERN_700) && !(defined(env, sa_base::__INTERN_700)) {
+    e_t(buf, T0270); // src 23916..23969
+  }
+  if declared(env, sa_base::__INTERN_981) && !(defined(env, sa_base::__INTERN_981)) {
+    e_t(buf, T0271); // src 23972..24004
+  }
+  if declared(env, sa_base::__INTERN_1161) && !(defined(env, sa_base::__INTERN_1161)) {
+    e_t(buf, T0272); // src 24007..24050
+  }
+  if declared(env, sa_base::__INTERN_979) && !(defined(env, sa_base::__INTERN_979)) {
+    e_t(buf, T0273); // src 24053..24127
   }
   // ---- sa_term raw/winsize/epoll (ASM) ----
   if env.gate_term {
@@ -174,70 +174,70 @@ use super::*;
     // (like fs/net) removes the table, the cap and the unlocked
     // slot/next races entirely; create/ctl/wait/close are now
     // stateless and thread-safe.  komodo 81653.
-    e(buf, T0274); // src 24142..24173
+    e_t(buf, T0274); // src 24142..24173
     // .Lsa_term_err: rax=-errno -> rax=sa_std error code
-    e(buf, T0275); // src 24175..24202
+    e_t(buf, T0275); // src 24175..24202
   }
-  if declared(env, sa_base::__INTERN_900) && !(defined(env, sa_base::__INTERN_900)) {
-    e(buf, T0276); // src 24205..24282
+  if declared(env, sa_base::__INTERN_904) && !(defined(env, sa_base::__INTERN_904)) {
+    e_t(buf, T0276); // src 24205..24282
   }
-  if declared(env, sa_base::__INTERN_901) && !(defined(env, sa_base::__INTERN_901)) {
-    e(buf, T0277); // src 24285..24320
+  if declared(env, sa_base::__INTERN_905) && !(defined(env, sa_base::__INTERN_905)) {
+    e_t(buf, T0277); // src 24285..24320
   }
 
-  if (declared(env, sa_base::__INTERN_1049) || declared(env, sa_base::__INTERN_1658)) && !(defined(env, sa_base::__INTERN_1049)) {
+  if (declared(env, sa_base::__INTERN_1053) || declared(env, sa_base::__INTERN_1667)) && !(defined(env, sa_base::__INTERN_1053)) {
     // state: +0 active +8 have_termios +16 termios(36) +56 installed
     // +64 owner pid +72 seq_len +80 seq[256].  Mirrors term_stubs.c:
     // install(seq,len) copies seq (cap 255), saves stdin termios if a
     // tty, records owner pid, covers HUP/INT/QUIT/ABRT/BUS/FPE/SEGV/TERM,
     // always returns 0; handler restores only when active and pid=owner,
     // then resets to SIG_DFL, unblocks and re-raises.
-    e(buf, T0278); // src 24331..24462
+    e_t(buf, T0278); // src 24331..24462
   }
-  if declared(env, sa_base::__INTERN_1081) && !(defined(env, sa_base::__INTERN_1081)) {
-    e(buf, T0279); // src 24465..24493
+  if declared(env, sa_base::__INTERN_1085) && !(defined(env, sa_base::__INTERN_1085)) {
+    e_t(buf, T0279); // src 24465..24493
   }
   if declared(env, sa_base::__INTERN_364) && !(defined(env, sa_base::__INTERN_364)) {
-    e(buf, T0280); // src 24496..24524
+    e_t(buf, T0280); // src 24496..24524
   }
   if declared(env, sa_base::__INTERN_308) && !(defined(env, sa_base::__INTERN_308)) {
-    e(buf, T0281); // src 24527..24586
+    e_t(buf, T0281); // src 24527..24586
   }
-  if declared(env, sa_base::__INTERN_855) && !(defined(env, sa_base::__INTERN_855)) {
-    e(buf, T0282); // src 24589..24651
+  if declared(env, sa_base::__INTERN_858) && !(defined(env, sa_base::__INTERN_858)) {
+    e_t(buf, T0282); // src 24589..24651
     if env.thr_mode && !env.dynamic { e(buf, "    mov qword ptr fs:[16], 4"); } else { e(buf, "    mov qword ptr [rip + sa_last_errno_state], 4"); }
-    e(buf, T0283); // src 24656..24673
+    e_t(buf, T0283); // src 24656..24673
   }
-  if declared(env, sa_base::__INTERN_421) && !(defined(env, sa_base::__INTERN_421)) {
-    e(buf, T0284); // src 24676..24691
+  if declared(env, sa_base::__INTERN_422) && !(defined(env, sa_base::__INTERN_422)) {
+    e_t(buf, T0284); // src 24676..24691
   }
   // ---- sa_growvec_* + sa_mem_copy (ASM native) ----
   if env.gate_growvec_mem {
-      e(buf, T0285); // src 24695..24710
-      if !(defined(env, sa_base::__INTERN_1107)) { e(buf, "sa_mem_copy:"); }
+      e_t(buf, T0285); // src 24695..24710
+      if !(defined(env, sa_base::__INTERN_1111)) { e(buf, "sa_mem_copy:"); }
       if !(defined(env, sa_base::__INTERN_179)) { e(buf, "sa_mem_copy_nonoverlapping:"); }
-      if !(defined(env, sa_base::__INTERN_1107)) || !(defined(env, sa_base::__INTERN_179)) { e(buf, sa_base::__INTERN_1802); }
-      if !(defined(env, sa_base::__INTERN_1528)) { e(buf, T0286); }
+      if !(defined(env, sa_base::__INTERN_1111)) || !(defined(env, sa_base::__INTERN_179)) { e(buf, sa_base::__INTERN_1814); }
+      if !(defined(env, sa_base::__INTERN_1537)) { e_t(buf, T0286); }
   }
-  if declared(env, sa_base::__INTERN_777) && !(defined(env, sa_base::__INTERN_777)) {
-      e(buf, T0287); // src 24719..24781
+  if declared(env, sa_base::__INTERN_781) && !(defined(env, sa_base::__INTERN_781)) {
+      e_t(buf, T0287); // src 24719..24781
   }
-  if (declared(env, sa_base::__INTERN_1151) || declared(env, sa_base::__INTERN_1267) || declared(env, sa_base::__INTERN_1265) || declared(env, sa_base::__INTERN_1266) || declared(env, sa_base::__INTERN_759) || declared(env, sa_base::__INTERN_1521)) {
-      e(buf, T0288); // src 24784..24815
+  if (declared(env, sa_base::__INTERN_1157) || declared(env, sa_base::__INTERN_1273) || declared(env, sa_base::__INTERN_1271) || declared(env, sa_base::__INTERN_1272) || declared(env, sa_base::__INTERN_762) || declared(env, sa_base::__INTERN_1530)) {
+      e_t(buf, T0288); // src 24784..24815
   }
-  if declared(env, sa_base::__INTERN_432) && !(defined(env, sa_base::__INTERN_432)) {
-      e(buf, T0289); // src 24818..24860
+  if declared(env, sa_base::__INTERN_433) && !(defined(env, sa_base::__INTERN_433)) {
+      e_t(buf, T0289); // src 24818..24860
   }
   if declared(env, sa_base::__INTERN_88) && !(defined(env, sa_base::__INTERN_88)) {
-      e(buf, T0290); // src 24863..24908
+      e_t(buf, T0290); // src 24863..24908
   }
   // ---- sa_time_* (ASM) ----
   if env.gate_time {
-      e(buf, T0291); // src 24912..25216
-      if env.dynamic { e(buf, sa_base::__INTERN_422); }
-      e(buf, T0292); // src 25218..25238
-      if env.dynamic { e(buf, sa_base::__INTERN_1899); }
-      e(buf, T0293); // src 25240..25285
+      e_t(buf, T0291); // src 24912..25216
+      if env.dynamic { e(buf, sa_base::__INTERN_423); }
+      e_t(buf, T0292); // src 25218..25238
+      if env.dynamic { e(buf, sa_base::__INTERN_1918); }
+      e_t(buf, T0293); // src 25240..25285
   }
   // hark sla-size phase 3: per-turn heap regions (G119).
   // sa_heap_mark() returns the bump cursor; sa_heap_release(m)
@@ -250,376 +250,376 @@ use super::*;
   // allocated after the mark is reachable afterwards (a turn /
   // request boundary).  Single-threaded use only: the lock is
   // not taken.
-  if (declared(env, sa_base::__INTERN_1706) || declared(env, sa_base::__INTERN_1522)) && !(defined(env, sa_base::__INTERN_1706)) && !(defined(env, sa_base::__INTERN_1522)) { e(buf, T0294); }
-  if (declared(env, sa_base::__INTERN_856) || declared(env, sa_base::__INTERN_1184) || declared(env, sa_base::__INTERN_799) || declared(env, sa_base::__INTERN_724) || declared(env, sa_base::__INTERN_1082) || declared(env, sa_base::__INTERN_1011) || declared(env, sa_base::__INTERN_1010)) && !(defined(env, sa_base::__INTERN_856)) && !(defined(env, sa_base::__INTERN_799)) && !(defined(env, sa_base::__INTERN_724)) && !(defined(env, sa_base::__INTERN_1082)) && !(defined(env, sa_base::__INTERN_1011)) && !(defined(env, sa_base::__INTERN_1010)) {
-      e(buf, T0295); // src 25319..25414
+  if (declared(env, sa_base::__INTERN_1717) || declared(env, sa_base::__INTERN_1531)) && !(defined(env, sa_base::__INTERN_1717)) && !(defined(env, sa_base::__INTERN_1531)) { e_t(buf, T0294); }
+  if (declared(env, sa_base::__INTERN_859) || declared(env, sa_base::__INTERN_1190) || declared(env, sa_base::__INTERN_803) || declared(env, sa_base::__INTERN_727) || declared(env, sa_base::__INTERN_1086) || declared(env, sa_base::__INTERN_1015) || declared(env, sa_base::__INTERN_1014)) && !(defined(env, sa_base::__INTERN_859)) && !(defined(env, sa_base::__INTERN_803)) && !(defined(env, sa_base::__INTERN_727)) && !(defined(env, sa_base::__INTERN_1086)) && !(defined(env, sa_base::__INTERN_1015)) && !(defined(env, sa_base::__INTERN_1014)) {
+      e_t(buf, T0295); // src 25319..25414
   }
-  if (declared(env, sa_base::__INTERN_650) || declared(env, sa_base::__INTERN_904) || declared(env, sa_base::__INTERN_1009) || declared(env, sa_base::__INTERN_903) || declared(env, sa_base::__INTERN_767) || declared(env, sa_base::__INTERN_768) || declared(env, sa_base::__INTERN_486) || declared(env, sa_base::__INTERN_1540)) {
-      e(buf, T0296); // src 25417..25557
+  if (declared(env, sa_base::__INTERN_653) || declared(env, sa_base::__INTERN_908) || declared(env, sa_base::__INTERN_1013) || declared(env, sa_base::__INTERN_907) || declared(env, sa_base::__INTERN_770) || declared(env, sa_base::__INTERN_771) || declared(env, sa_base::__INTERN_487) || declared(env, sa_base::__INTERN_1549)) {
+      e_t(buf, T0296); // src 25417..25557
   }
   if declared(env, sa_base::__INTERN_231) && !(defined(env, sa_base::__INTERN_231)) {
-      e(buf, T0297); // src 25560..25647
+      e_t(buf, T0297); // src 25560..25647
   }
-  if declared(env, sa_base::__INTERN_485) && !(defined(env, sa_base::__INTERN_485)) {
-      e(buf, T0298); // src 25650..25858
+  if declared(env, sa_base::__INTERN_486) && !(defined(env, sa_base::__INTERN_486)) {
+      e_t(buf, T0298); // src 25650..25858
+  }
+  if declared(env, sa_base::__INTERN_542) && !(defined(env, sa_base::__INTERN_542)) {
+      e_t(buf, T0299); // src 25861..26010
   }
   if declared(env, sa_base::__INTERN_541) && !(defined(env, sa_base::__INTERN_541)) {
-      e(buf, T0299); // src 25861..26010
-  }
-  if declared(env, sa_base::__INTERN_540) && !(defined(env, sa_base::__INTERN_540)) {
-      e(buf, T0300); // src 26013..26102
+      e_t(buf, T0300); // src 26013..26102
       // sci: Z/offset may follow the date directly, no time part
-      e(buf, T0301); // src 26104..26424
+      e_t(buf, T0301); // src 26104..26424
   }
-  if declared(env, sa_base::__INTERN_1083) && !(defined(env, sa_base::__INTERN_1083)) {
-      e(buf, T0302); // src 26427..26487
+  if declared(env, sa_base::__INTERN_1087) && !(defined(env, sa_base::__INTERN_1087)) {
+      e_t(buf, T0302); // src 26427..26487
   }
   // ---- sa_env_* (ASM) ----
   if env.gate_env {
-      e(buf, T0303); // src 26491..26766
+      e_t(buf, T0303); // src 26491..26766
   }
-  if (declared(env, sa_base::__INTERN_1870) || declared(env, sa_base::__INTERN_2263)) {
-      e(buf, T0304); // src 26769..26792
+  if (declared(env, sa_base::__INTERN_1886) || declared(env, sa_base::__INTERN_2288)) {
+      e_t(buf, T0304); // src 26769..26792
   }
-  if (declared(env, sa_base::__INTERN_2119) || declared(env, sa_base::__INTERN_1961) || declared(env, sa_base::__INTERN_1428)) {
-      e(buf, T0305); // src 26795..26994
+  if (declared(env, sa_base::__INTERN_2139) || declared(env, sa_base::__INTERN_1979) || declared(env, sa_base::__INTERN_1437)) {
+      e_t(buf, T0305); // src 26795..26994
   }
-  if (declared(env, sa_base::__INTERN_1936) || declared(env, sa_base::__INTERN_1102) || declared(env, sa_base::__INTERN_1518) || declared(env, sa_base::__INTERN_1310) || declared(env, sa_base::__INTERN_2067) || declared(env, sa_base::__INTERN_1409)) {
-      e(buf, T0306); // src 26997..27199
+  if (declared(env, sa_base::__INTERN_1953) || declared(env, sa_base::__INTERN_1106) || declared(env, sa_base::__INTERN_1527) || declared(env, sa_base::__INTERN_1317) || declared(env, sa_base::__INTERN_2087) || declared(env, sa_base::__INTERN_1418)) {
+      e_t(buf, T0306); // src 26997..27199
   }
-  if (declared(env, sa_base::__INTERN_957) || declared(env, sa_base::__INTERN_1450)) {
-      e(buf, T0307); // src 27202..27556
+  if (declared(env, sa_base::__INTERN_961) || declared(env, sa_base::__INTERN_1459)) {
+      e_t(buf, T0307); // src 27202..27556
   }
-  if (declared(env, sa_base::__INTERN_1025) || declared(env, sa_base::__INTERN_1101)) {
-      e(buf, T0308); // src 27559..27874
+  if (declared(env, sa_base::__INTERN_1029) || declared(env, sa_base::__INTERN_1105)) {
+      e_t(buf, T0308); // src 27559..27874
   }
-  if (declared(env, sa_base::__INTERN_958) || declared(env, sa_base::__INTERN_869) || declared(env, sa_base::__INTERN_913) || declared(env, sa_base::__INTERN_912) || declared(env, sa_base::__INTERN_1202) || declared(env, sa_base::__INTERN_1103)) {
-      e(buf, T0309); // src 27877..28258
+  if (declared(env, sa_base::__INTERN_962) || declared(env, sa_base::__INTERN_873) || declared(env, sa_base::__INTERN_916) || declared(env, sa_base::__INTERN_915) || declared(env, sa_base::__INTERN_1208) || declared(env, sa_base::__INTERN_1107)) {
+      e_t(buf, T0309); // src 27877..28258
   }
-  if (declared(env, sa_base::__INTERN_1308) || declared(env, sa_base::__INTERN_1371) || declared(env, sa_base::__INTERN_1309)) {
-      e(buf, T0310); // src 28261..28303
+  if (declared(env, sa_base::__INTERN_1315) || declared(env, sa_base::__INTERN_1378) || declared(env, sa_base::__INTERN_1316)) {
+      e_t(buf, T0310); // src 28261..28303
   }
   // ---- sa_io_* (ASM) ----
   if env.gate_io {
-      e(buf, T0311); // src 28307..28392
+      e_t(buf, T0311); // src 28307..28392
   }
-  if (declared(env, sa_base::__INTERN_2234) || declared(env, sa_base::__INTERN_2199) || declared(env, sa_base::__INTERN_2198) || declared(env, sa_base::__INTERN_1781) || declared(env, sa_base::__INTERN_1780) || declared(env, sa_base::__INTERN_1372) || declared(env, sa_base::__INTERN_1457) || declared(env, sa_base::__INTERN_1373)) {
-      e(buf, T0312); // src 28395..28459
+  if (declared(env, sa_base::__INTERN_2256) || declared(env, sa_base::__INTERN_2222) || declared(env, sa_base::__INTERN_2221) || declared(env, sa_base::__INTERN_1793) || declared(env, sa_base::__INTERN_1792) || declared(env, sa_base::__INTERN_1379) || declared(env, sa_base::__INTERN_1466) || declared(env, sa_base::__INTERN_1380)) {
+      e_t(buf, T0312); // src 28395..28459
   }
-  if declared(env, sa_base::__INTERN_1412) && !(defined(env, sa_base::__INTERN_1412)) {
-      e(buf, T0313); // src 28462..28495
+  if declared(env, sa_base::__INTERN_1421) && !(defined(env, sa_base::__INTERN_1421)) {
+      e_t(buf, T0313); // src 28462..28495
   }
-  if declared(env, sa_base::__INTERN_1527) && !(defined(env, sa_base::__INTERN_1527)) {
-      e(buf, T0314); // src 28498..28511
+  if declared(env, sa_base::__INTERN_1536) && !(defined(env, sa_base::__INTERN_1536)) {
+      e_t(buf, T0314); // src 28498..28511
   }
-  if (declared(env, sa_base::__INTERN_1872) || declared(env, sa_base::__INTERN_1458)) {
-      e(buf, T0315); // src 28514..28591
+  if (declared(env, sa_base::__INTERN_1888) || declared(env, sa_base::__INTERN_1467)) {
+      e_t(buf, T0315); // src 28514..28591
   }
-  if declared(env, sa_base::__INTERN_1075) && !(defined(env, sa_base::__INTERN_1075)) {
-      e(buf, T0316); // src 28594..28656
+  if declared(env, sa_base::__INTERN_1079) && !(defined(env, sa_base::__INTERN_1079)) {
+      e_t(buf, T0316); // src 28594..28656
   }
-  if (declared(env, sa_base::__INTERN_1459) || declared(env, sa_base::__INTERN_829)) {
-      e(buf, T0317); // src 28659..28783
+  if (declared(env, sa_base::__INTERN_1468) || declared(env, sa_base::__INTERN_832)) {
+      e_t(buf, T0317); // src 28659..28783
   }
   // ---- sa_http client/server (ASM, sockets) ----
   if env.gate_http_mega {
-      e(buf, T0318); // src 28787..29187
+      e_t(buf, T0318); // src 28787..29187
       // .Lh_parse4: rdi=ptr rsi=len rdx=out4 -> eax 0/1
-      e(buf, T0319); // src 29189..29233
+      e_t(buf, T0319); // src 29189..29233
       // .Lh_hosts_lookup: rdi=host rsi=hlen rdx=out4 -> eax 0/1
-      e(buf, T0320); // src 29235..29531
+      e_t(buf, T0320); // src 29235..29531
       // .Lh_dns_lookup: rdi=host rsi=hlen rdx=qtype rcx=out -> eax 0/1
-      e(buf, T0321_1);
-      e(buf, T0321_2); // src 29533..30987
+      e_t(buf, T0321_1);
+      e_t(buf, T0321_2); // src 29533..30987
   }
-  if (declared(env, sa_base::__INTERN_83) || declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1319) || declared(env, sa_base::__INTERN_1890) || declared(env, sa_base::__INTERN_135) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49)) {
-      e(buf, T0322); // src 30990..31013
+  if (declared(env, sa_base::__INTERN_85) || declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1326) || declared(env, sa_base::__INTERN_1909) || declared(env, sa_base::__INTERN_135) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49)) {
+      e_t(buf, T0322); // src 30990..31013
   }
-  if (declared(env, sa_base::__INTERN_246) || declared(env, sa_base::__INTERN_300) || declared(env, sa_base::__INTERN_444)) {
-      e(buf, T0323); // src 31016..31286
+  if (declared(env, sa_base::__INTERN_246) || declared(env, sa_base::__INTERN_300) || declared(env, sa_base::__INTERN_445)) {
+      e_t(buf, T0323); // src 31016..31286
   }
-  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_557) || declared(env, sa_base::__INTERN_135) || declared(env, sa_base::__INTERN_301) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49)) && !(defined(env, sa_base::__INTERN_557)) {
-      e(buf, T0324); // src 31289..31360
+  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_559) || declared(env, sa_base::__INTERN_135) || declared(env, sa_base::__INTERN_301) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49)) && !(defined(env, sa_base::__INTERN_559)) {
+      e_t(buf, T0324); // src 31289..31360
   }
-  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1555) || declared(env, sa_base::__INTERN_1623) || declared(env, sa_base::__INTERN_1026) || declared(env, sa_base::__INTERN_187) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49)) {
-      e(buf, T0325); // src 31363..31485
+  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1563) || declared(env, sa_base::__INTERN_1631) || declared(env, sa_base::__INTERN_1030) || declared(env, sa_base::__INTERN_187) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49)) {
+      e_t(buf, T0325); // src 31363..31485
   }
-  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1027) || declared(env, sa_base::__INTERN_135) || declared(env, sa_base::__INTERN_302) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49)) && !(defined(env, sa_base::__INTERN_1027)) {
+  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_1031) || declared(env, sa_base::__INTERN_135) || declared(env, sa_base::__INTERN_302) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49)) && !(defined(env, sa_base::__INTERN_1031)) {
       // retry wrapper mirroring interp http_do_request (sci
       // httpRequestExec): up to 5 retries on 429/5xx and transport
       // failure, backoff 1/2/4/8/16s, Retry-After honoured capped
       // 300s. Deterministic failures (bad handle / non-http URL)
       // bypass retry. v2 and sse_post call .Lh_req_send_once.
-      e(buf, T0326); // src 31493..31623
+      e_t(buf, T0326); // src 31493..31623
       // .Lh_retry_after(rsi=raw headers, rcx=len) -> rax seconds
       // from Retry-After header, case-insensitive, capped 300
-      e(buf, T0327_1);
-      e(buf, T0327_2); // src 31626..32722
+      e_t(buf, T0327_1);
+      e_t(buf, T0327_2); // src 31626..32722
   }
-  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_374) || declared(env, sa_base::__INTERN_315) || declared(env, sa_base::__INTERN_314) || declared(env, sa_base::__INTERN_969) || declared(env, sa_base::__INTERN_1523) || declared(env, sa_base::__INTERN_596) || declared(env, sa_base::__INTERN_733) || declared(env, sa_base::__INTERN_694) || declared(env, sa_base::__INTERN_1486) || declared(env, sa_base::__INTERN_1524) || declared(env, sa_base::__INTERN_654)) {
-      e(buf, T0328); // src 32725..33201
+  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_375) || declared(env, sa_base::__INTERN_315) || declared(env, sa_base::__INTERN_314) || declared(env, sa_base::__INTERN_973) || declared(env, sa_base::__INTERN_1532) || declared(env, sa_base::__INTERN_599) || declared(env, sa_base::__INTERN_736) || declared(env, sa_base::__INTERN_697) || declared(env, sa_base::__INTERN_1495) || declared(env, sa_base::__INTERN_1533) || declared(env, sa_base::__INTERN_657)) {
+      e_t(buf, T0328); // src 32725..33201
   }
-  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_510) || declared(env, sa_base::__INTERN_509) || declared(env, sa_base::__INTERN_433) || declared(env, sa_base::__INTERN_508) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_143) || declared(env, sa_base::__INTERN_109)) && !(defined(env, sa_base::__INTERN_45)) {
-      e(buf, T0329); // src 33204..33454
+  if (declared(env, sa_base::__INTERN_45) || declared(env, sa_base::__INTERN_511) || declared(env, sa_base::__INTERN_510) || declared(env, sa_base::__INTERN_434) || declared(env, sa_base::__INTERN_509) || declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_143) || declared(env, sa_base::__INTERN_109)) && !(defined(env, sa_base::__INTERN_45)) {
+      e_t(buf, T0329); // src 33204..33454
   }
   if (declared(env, sa_base::__INTERN_18) || declared(env, sa_base::__INTERN_13) || declared(env, sa_base::__INTERN_143) || declared(env, sa_base::__INTERN_109)) && !(defined(env, sa_base::__INTERN_18)) {
-      e(buf, T0330_1);
-      e(buf, T0330_2); // src 33457..34703
+      e_t(buf, T0330_1);
+      e_t(buf, T0330_2); // src 33457..34703
   }
-  if (declared(env, sa_base::__INTERN_302) || declared(env, sa_base::__INTERN_915) || declared(env, sa_base::__INTERN_525) || declared(env, sa_base::__INTERN_914) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43)) {
-      e(buf, T0331); // src 34706..34827
+  if (declared(env, sa_base::__INTERN_302) || declared(env, sa_base::__INTERN_918) || declared(env, sa_base::__INTERN_526) || declared(env, sa_base::__INTERN_917) || declared(env, sa_base::__INTERN_35) || declared(env, sa_base::__INTERN_40) || declared(env, sa_base::__INTERN_27) || declared(env, sa_base::__INTERN_42) || declared(env, sa_base::__INTERN_49) || declared(env, sa_base::__INTERN_51) || declared(env, sa_base::__INTERN_39) || declared(env, sa_base::__INTERN_34) || declared(env, sa_base::__INTERN_37) || declared(env, sa_base::__INTERN_33) || declared(env, sa_base::__INTERN_19) || declared(env, sa_base::__INTERN_43)) {
+      e_t(buf, T0331); // src 34706..34827
   }
   if (declared(env, sa_base::__INTERN_301) || declared(env, sa_base::__INTERN_187)) {
-      e(buf, T0332); // src 34830..35104
+      e_t(buf, T0332); // src 34830..35104
   }
-  if (declared(env, sa_base::__INTERN_83) || declared(env, sa_base::__INTERN_183) || declared(env, sa_base::__INTERN_150) || declared(env, sa_base::__INTERN_327) || declared(env, sa_base::__INTERN_646) || declared(env, sa_base::__INTERN_580) || declared(env, sa_base::__INTERN_218) || declared(env, sa_base::__INTERN_1106) || declared(env, sa_base::__INTERN_1029) || declared(env, sa_base::__INTERN_1105) || declared(env, sa_base::__INTERN_58) || declared(env, sa_base::__INTERN_68) || declared(env, sa_base::__INTERN_70) || declared(env, sa_base::__INTERN_96) || declared(env, sa_base::__INTERN_435) || declared(env, sa_base::__INTERN_436) || declared(env, sa_base::__INTERN_377) || declared(env, sa_base::__INTERN_376) || declared(env, sa_base::__INTERN_434) || declared(env, sa_base::__INTERN_601) || declared(env, sa_base::__INTERN_736) || declared(env, sa_base::__INTERN_695) || declared(env, sa_base::__INTERN_735) || declared(env, sa_base::__INTERN_495) || declared(env, sa_base::__INTERN_600) || declared(env, sa_base::__INTERN_562) || declared(env, sa_base::__INTERN_599) || declared(env, sa_base::__INTERN_561) || declared(env, sa_base::__INTERN_598) || env.gate_http_server_v2 || declared(env, sa_base::__INTERN_97) || declared(env, sa_base::__INTERN_158) || declared(env, sa_base::__INTERN_28)) {
-      e(buf, T0333_1);
-      e(buf, T0333_2); // src 35107..36153
+  if (declared(env, sa_base::__INTERN_85) || declared(env, sa_base::__INTERN_183) || declared(env, sa_base::__INTERN_150) || declared(env, sa_base::__INTERN_327) || declared(env, sa_base::__INTERN_649) || declared(env, sa_base::__INTERN_582) || declared(env, sa_base::__INTERN_218) || declared(env, sa_base::__INTERN_1110) || declared(env, sa_base::__INTERN_1033) || declared(env, sa_base::__INTERN_1109) || declared(env, sa_base::__INTERN_58) || declared(env, sa_base::__INTERN_68) || declared(env, sa_base::__INTERN_70) || declared(env, sa_base::__INTERN_96) || declared(env, sa_base::__INTERN_436) || declared(env, sa_base::__INTERN_437) || declared(env, sa_base::__INTERN_378) || declared(env, sa_base::__INTERN_377) || declared(env, sa_base::__INTERN_435) || declared(env, sa_base::__INTERN_604) || declared(env, sa_base::__INTERN_739) || declared(env, sa_base::__INTERN_698) || declared(env, sa_base::__INTERN_738) || declared(env, sa_base::__INTERN_496) || declared(env, sa_base::__INTERN_603) || declared(env, sa_base::__INTERN_564) || declared(env, sa_base::__INTERN_602) || declared(env, sa_base::__INTERN_563) || declared(env, sa_base::__INTERN_601) || env.gate_http_server_v2 || declared(env, sa_base::__INTERN_97) || declared(env, sa_base::__INTERN_158) || declared(env, sa_base::__INTERN_28)) {
+      e_t(buf, T0333_1);
+      e_t(buf, T0333_2); // src 35107..36153
   }
     }
 
     // ---- batch3 templates (verbatim, sha in src/manifest.json) ----
     pub const T3_0001: &str = r#"sa_http_client_new_v2:
-    test rcx, rcx
-    jz .Lh_v2_invalid
-    mov qword ptr [rcx], 0
-    test rdx, rdx
-    jz .Lh_v2_new_go
-    test rsi, rsi
-    jz .Lh_v2_invalid
+	test rcx, rcx
+	jz .Lh_v2_invalid
+	mov qword ptr [rcx], 0
+	test rdx, rdx
+	jz .Lh_v2_new_go
+	test rsi, rsi
+	jz .Lh_v2_invalid
 .Lh_v2_new_go:
-    test rdx, rdx
-    jz .Lh_v2_new_call
-    mov rax, qword ptr [rip + .Lt_global_ca_count]
-    cmp rax, 16
-    jae .Lh_v2_new_call
-    lea r8, [rip + .Lt_global_ca]
-    mov r9, rax
-    shl r9, 4
-    mov qword ptr [r8+r9], rsi
-    mov qword ptr [r8+r9+8], rdx
-    inc rax
-    mov qword ptr [rip + .Lt_global_ca_count], rax
+	test rdx, rdx
+	jz .Lh_v2_new_call
+	mov rax, qword ptr [rip + .Lt_global_ca_count]
+	cmp rax, 16
+	jae .Lh_v2_new_call
+	lea r8, [rip + .Lt_global_ca]
+	mov r9, rax
+	shl r9, 4
+	mov qword ptr [r8+r9], rsi
+	mov qword ptr [r8+r9+8], rdx
+	inc rax
+	mov qword ptr [rip + .Lt_global_ca_count], rax
 .Lh_v2_new_call:
-    mov rsi, rcx
-    call sa_http_client_new
-    test eax, eax
-    jnz .Lh_v2_io
-    xor eax, eax
-    ret
+	mov rsi, rcx
+	call sa_http_client_new
+	test eax, eax
+	jnz .Lh_v2_io
+	xor eax, eax
+	ret
 .Lh_v2_invalid:
-    mov eax, 5
-    ret
+	mov eax, 5
+	ret
 .Lh_v2_io:
-    mov eax, 6
-    ret
+	mov eax, 6
+	ret
 sa_http_client_req_new_v2:
-    test r8, r8
-    jz .Lh_v2_invalid
-    mov qword ptr [r8], 0
-    test rcx, rcx
-    jz .Lh_v2_invalid
-    test rdx, rdx
-    jz .Lh_v2_invalid
-    call sa_http_client_req_new
-    test eax, eax
-    jnz .Lh_v2_invalid
-    xor eax, eax
-    ret
+	test r8, r8
+	jz .Lh_v2_invalid
+	mov qword ptr [r8], 0
+	test rcx, rcx
+	jz .Lh_v2_invalid
+	test rdx, rdx
+	jz .Lh_v2_invalid
+	call sa_http_client_req_new
+	test eax, eax
+	jnz .Lh_v2_invalid
+	xor eax, eax
+	ret
 sa_http_client_req_add_header_v2:
-    call sa_http_client_req_add_header
-    test eax, eax
-    jnz .Lh_v2_invalid
-    xor eax, eax
-    ret
+	call sa_http_client_req_add_header
+	test eax, eax
+	jnz .Lh_v2_invalid
+	xor eax, eax
+	ret
 sa_http_client_req_set_body_v2:
-    call sa_http_client_req_set_body
-    test eax, eax
-    jnz .Lh_v2_invalid
-    xor eax, eax
-    ret
+	call sa_http_client_req_set_body
+	test eax, eax
+	jnz .Lh_v2_invalid
+	xor eax, eax
+	ret
 sa_http_client_req_set_timeout_v2:
-    mov rcx, rdi
-    dec rcx
-    and ecx, 31
-    mov rdx, rcx
-    shl rcx, 6
-    lea rax, [rip + sa_http_reqs]
-    add rax, rcx
-    cmp qword ptr [rax+56], 0
-    je .Lh_v2_invalid
-    lea rax, [rip + sa_hrq_timeout]
-    mov qword ptr [rax+rdx*8], rsi
-    xor eax, eax
-    ret
+	mov rcx, rdi
+	dec rcx
+	and ecx, 31
+	mov rdx, rcx
+	shl rcx, 6
+	lea rax, [rip + sa_http_reqs]
+	add rax, rcx
+	cmp qword ptr [rax+56], 0
+	je .Lh_v2_invalid
+	lea rax, [rip + sa_hrq_timeout]
+	mov qword ptr [rax+rdx*8], rsi
+	xor eax, eax
+	ret
 sa_http_client_req_set_max_response_bytes_v2:
-    test rsi, rsi
-    jz .Lh_v2_invalid
-    mov rcx, rdi
-    dec rcx
-    and ecx, 31
-    shl rcx, 6
-    lea rax, [rip + sa_http_reqs]
-    add rax, rcx
-    cmp qword ptr [rax+56], 0
-    je .Lh_v2_invalid
-    mov rcx, rdi
-    dec rcx
-    and ecx, 31
-    lea rax, [rip + sa_hrq_max]
-    mov qword ptr [rax+rcx*8], rsi
-    xor eax, eax
-    ret
+	test rsi, rsi
+	jz .Lh_v2_invalid
+	mov rcx, rdi
+	dec rcx
+	and ecx, 31
+	shl rcx, 6
+	lea rax, [rip + sa_http_reqs]
+	add rax, rcx
+	cmp qword ptr [rax+56], 0
+	je .Lh_v2_invalid
+	mov rcx, rdi
+	dec rcx
+	and ecx, 31
+	lea rax, [rip + sa_hrq_max]
+	mov qword ptr [rax+rcx*8], rsi
+	xor eax, eax
+	ret
 sa_http_client_req_send_v2:
-    push rbx
-    push r12
-    test rsi, rsi
-    jz .Lh_v2s_invalid
-    mov qword ptr [rsi], 0
-    mov rbx, rdi
-    mov r12, rsi
-    call .Lh_req_send_once
-    cmp eax, 3
-    je .Lh_v2s_timeout
-    test eax, eax
-    jnz .Lh_v2s_io
-    mov rcx, rbx
-    dec rcx
-    and ecx, 31
-    lea rax, [rip + sa_hrq_max]
-    mov rax, qword ptr [rax+rcx*8]
-    test rax, rax
-    jz .Lh_v2s_ok
-    mov rcx, qword ptr [r12]
-    dec rcx
-    and ecx, 31
-    shl rcx, 6
-    lea rdx, [rip + sa_http_resps]
-    add rdx, rcx
-    cmp qword ptr [rdx+16], rax
-    ja .Lh_v2s_toolarge
+	push rbx
+	push r12
+	test rsi, rsi
+	jz .Lh_v2s_invalid
+	mov qword ptr [rsi], 0
+	mov rbx, rdi
+	mov r12, rsi
+	call .Lh_req_send_once
+	cmp eax, 3
+	je .Lh_v2s_timeout
+	test eax, eax
+	jnz .Lh_v2s_io
+	mov rcx, rbx
+	dec rcx
+	and ecx, 31
+	lea rax, [rip + sa_hrq_max]
+	mov rax, qword ptr [rax+rcx*8]
+	test rax, rax
+	jz .Lh_v2s_ok
+	mov rcx, qword ptr [r12]
+	dec rcx
+	and ecx, 31
+	shl rcx, 6
+	lea rdx, [rip + sa_http_resps]
+	add rdx, rcx
+	cmp qword ptr [rdx+16], rax
+	ja .Lh_v2s_toolarge
 .Lh_v2s_ok:
-    xor eax, eax
-    jmp .Lh_v2s_out
+	xor eax, eax
+	jmp .Lh_v2s_out
 .Lh_v2s_toolarge:
-    mov eax, 4
-    jmp .Lh_v2s_out
+	mov eax, 4
+	jmp .Lh_v2s_out
 .Lh_v2s_timeout:
-    mov eax, 3
-    jmp .Lh_v2s_out
+	mov eax, 3
+	jmp .Lh_v2s_out
 .Lh_v2s_io:
-    mov eax, 6
-    jmp .Lh_v2s_out
+	mov eax, 6
+	jmp .Lh_v2s_out
 .Lh_v2s_invalid:
-    mov eax, 5
+	mov eax, 5
 .Lh_v2s_out:
-    pop r12
-    pop rbx
-    ret
+	pop r12
+	pop rbx
+	ret
 sa_http_client_req_send_async_v2:
-    push rbx
-    push r12
-    test rsi, rsi
-    jz .Lh_v2a_invalid
-    mov qword ptr [rsi], 0
-    mov rbx, rdi
-    mov r12, rsi
-    call .Lh_async_once
-    test eax, eax
-    jnz .Lh_v2a_invalid
-    mov rcx, rbx
-    dec rcx
-    and ecx, 31
-    lea rax, [rip + sa_hrq_max]
-    mov rax, qword ptr [rax+rcx*8]
-    test rax, rax
-    jz .Lh_v2a_ok
-    mov rcx, qword ptr [r12]
-    dec rcx
-    and ecx, 31
-    shl rcx, 4
-    lea rdx, [rip + sa_http_async_ops]
-    add rdx, rcx
-    cmp qword ptr [rdx+8], 2
-    jne .Lh_v2a_ok
-    mov rcx, qword ptr [rdx]
-    dec rcx
-    and ecx, 31
-    shl rcx, 6
-    lea r8, [rip + sa_http_resps]
-    add r8, rcx
-    cmp qword ptr [r8+16], rax
-    jbe .Lh_v2a_ok
-    mov qword ptr [rdx+8], 1
-    mov qword ptr [rdx], 0
+	push rbx
+	push r12
+	test rsi, rsi
+	jz .Lh_v2a_invalid
+	mov qword ptr [rsi], 0
+	mov rbx, rdi
+	mov r12, rsi
+	call .Lh_async_once
+	test eax, eax
+	jnz .Lh_v2a_invalid
+	mov rcx, rbx
+	dec rcx
+	and ecx, 31
+	lea rax, [rip + sa_hrq_max]
+	mov rax, qword ptr [rax+rcx*8]
+	test rax, rax
+	jz .Lh_v2a_ok
+	mov rcx, qword ptr [r12]
+	dec rcx
+	and ecx, 31
+	shl rcx, 4
+	lea rdx, [rip + sa_http_async_ops]
+	add rdx, rcx
+	cmp qword ptr [rdx+8], 2
+	jne .Lh_v2a_ok
+	mov rcx, qword ptr [rdx]
+	dec rcx
+	and ecx, 31
+	shl rcx, 6
+	lea r8, [rip + sa_http_resps]
+	add r8, rcx
+	cmp qword ptr [r8+16], rax
+	jbe .Lh_v2a_ok
+	mov qword ptr [rdx+8], 1
+	mov qword ptr [rdx], 0
 .Lh_v2a_ok:
-    xor eax, eax
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	pop r12
+	pop rbx
+	ret
 .Lh_v2a_invalid:
-    mov eax, 5
-    pop r12
-    pop rbx
-    ret
+	mov eax, 5
+	pop r12
+	pop rbx
+	ret
 sa_http_client_async_poll_v2:
-    test rdx, rdx
-    jz .Lh_v2_invalid
-    mov byte ptr [rdx], 0
-    mov rsi, rdx
-    call sa_http_client_async_poll
-    test eax, eax
-    jnz .Lh_v2_invalid
-    xor eax, eax
-    ret
+	test rdx, rdx
+	jz .Lh_v2_invalid
+	mov byte ptr [rdx], 0
+	mov rsi, rdx
+	call sa_http_client_async_poll
+	test eax, eax
+	jnz .Lh_v2_invalid
+	xor eax, eax
+	ret
 sa_http_client_async_take_response_v2:
-    test rsi, rsi
-    jz .Lh_v2_invalid
-    mov qword ptr [rsi], 0
-    push rbx
-    mov rbx, rdi
-    call sa_http_client_async_take_response
-    test eax, eax
-    jz .Lh_v2t_ok
-    mov rcx, rbx
-    dec rcx
-    and ecx, 31
-    shl rcx, 4
-    lea rax, [rip + sa_http_async_ops]
-    add rax, rcx
-    cmp qword ptr [rax+8], 0
-    je .Lh_v2t_invalid
-    cmp qword ptr [rax+8], 4
-    je .Lh_v2t_timeout
-    mov eax, 6
-    pop rbx
-    ret
+	test rsi, rsi
+	jz .Lh_v2_invalid
+	mov qword ptr [rsi], 0
+	push rbx
+	mov rbx, rdi
+	call sa_http_client_async_take_response
+	test eax, eax
+	jz .Lh_v2t_ok
+	mov rcx, rbx
+	dec rcx
+	and ecx, 31
+	shl rcx, 4
+	lea rax, [rip + sa_http_async_ops]
+	add rax, rcx
+	cmp qword ptr [rax+8], 0
+	je .Lh_v2t_invalid
+	cmp qword ptr [rax+8], 4
+	je .Lh_v2t_timeout
+	mov eax, 6
+	pop rbx
+	ret
 .Lh_v2t_timeout:
-    mov eax, 3
-    pop rbx
-    ret
+	mov eax, 3
+	pop rbx
+	ret
 .Lh_v2t_invalid:
-    mov eax, 5
-    pop rbx
-    ret
+	mov eax, 5
+	pop rbx
+	ret
 .Lh_v2t_ok:
-    xor eax, eax
-    pop rbx
-    ret
+	xor eax, eax
+	pop rbx
+	ret
 sa_http_client_async_cancel_v2:
-    mov rcx, rdi
-    dec rcx
-    and ecx, 31
-    shl rcx, 4
-    lea rax, [rip + sa_http_async_ops]
-    add rax, rcx
-    cmp qword ptr [rax+8], 0
-    je .Lh_v2_invalid
-    xor eax, eax
-    ret
+	mov rcx, rdi
+	dec rcx
+	and ecx, 31
+	shl rcx, 4
+	lea rax, [rip + sa_http_async_ops]
+	add rax, rcx
+	cmp qword ptr [rax+8], 0
+	je .Lh_v2_invalid
+	xor eax, eax
+	ret
 sa_http_client_async_free_v2:
-    call sa_http_client_async_free
-    test eax, eax
-    jnz .Lh_v2_invalid
-    xor eax, eax
-    ret"#;
+	call sa_http_client_async_free
+	test eax, eax
+	jnz .Lh_v2_invalid
+	xor eax, eax
+	ret"#;

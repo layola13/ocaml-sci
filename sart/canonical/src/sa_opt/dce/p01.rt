@@ -8,14 +8,14 @@ use sa_base::util;
     pub enum Mode { Off, Std, Full }
 
     pub fn mode_name(m: Mode) -> &'static str {
-        match m { Mode::Off => sa_base::__INTERN_2064, Mode::Std => "std", Mode::Full => sa_base::__INTERN_2354 }
+        match m { Mode::Off => sa_base::__INTERN_2084, Mode::Std => "std", Mode::Full => sa_base::__INTERN_2377 }
     }
 
     pub fn mode_of_string(s: &str) -> Option<Mode> {
         match s {
-            sa_base::__INTERN_2064 | "no" | "0" | sa_base::__INTERN_1863 => Some(Mode::Off),
+            sa_base::__INTERN_2084 | "no" | "0" | sa_base::__INTERN_1878 => Some(Mode::Off),
             "std" => Some(Mode::Std),
-            sa_base::__INTERN_2354 | "1" | "all" => Some(Mode::Full),
+            sa_base::__INTERN_2377 | "1" | "all" => Some(Mode::Full),
             _ => None,
         }
     }
@@ -39,23 +39,39 @@ use sa_base::util;
     pub fn is_std_origin(m: &Module, s: &FuncSig) -> bool {
         if !has_body(s) { return false; }
         if s.entry < 0 || s.entry >= m.insts.len() as i64 { return false; }
-        let f = &m.insts[s.entry as usize].origin_file;
-        util::contains(f, "/sa_std/") || util::starts_with(f, "sa_std/")
+        let f = sa_base::syntax::mem_file_of(m.insts[s.entry as usize].origin_file);
+        util::contains(&f, "/sa_std/") || util::starts_with(&f, "sa_std/")
     }
 
     pub fn is_root(s: &FuncSig) -> bool {
-        s.fname == sa_base::__INTERN_1446
+        s.fname == sa_base::__INTERN_1455
             || s.fkind == FuncKind::Exported
             || s.fkind == FuncKind::Ffi_wrapper
             || s.fkind == FuncKind::Test_func
             || s.fkind == FuncKind::Gpu
-            || s.fname == sa_base::__INTERN_1367
+            || s.fname == sa_base::__INTERN_1374
     }
 
-    // Slice name set (see OCaml header): hash/compare token slices
-    // in place; canonical name only touched on a hit.
+    // round18l6: index-space name index. Names are deduped by
+    // the caller (first-seen order); buckets hold name indices,
+    // lookup compares the slice against names[idx] in place.
+    // Filter: (len, first-byte) necessary condition as i64
+    // bitmask words (was Vec<bool> 64*256); a name in the set
+    // always passes its own filter.
     #[derive(Clone, PartialEq, Eq, Drop)]
-    pub struct NameSet { pub buckets: Vec<Vec<String>>, pub mask: i64 }
+    pub struct NameFilter {
+        pub bits: Vec<i64>,
+        pub has_long: bool,
+        pub has_empty: bool,
+    }
+
+    #[derive(Clone, PartialEq, Eq, Drop)]
+    pub struct NameIndex {
+        pub names: Vec<String>,
+        pub buckets: Vec<Vec<usize>>,
+        pub mask: i64,
+        pub filter: NameFilter,
+    }
 
     pub fn hash_slice(text: &str, lo: usize, hi: usize) -> i64 {
         let bytes = text.as_bytes();
@@ -68,82 +84,48 @@ use sa_base::util;
         acc
     }
 
-    pub fn name_set_of(names: &Vec<String>) -> NameSet {
+    pub fn name_index_of(names: Vec<String>) -> NameIndex {
         let n = names.len() as i64;
         let mut size: i64 = 16;
         while size < n * 2 { size *= 2; }
-        let mut buckets: Vec<Vec<String>> = Vec::new();
+        let mut buckets: Vec<Vec<usize>> = Vec::new();
         let mut i: i64 = 0;
         while i < size { buckets.push(Vec::new()); i += 1; }
-        let mut j: usize = 0;
-        while j < names.len() {
-            let name = &names[j];
-            let h = (hash_slice(name, 0, name.len()) & (size - 1)) as usize;
-            if !buckets[h].contains(name) {
-                buckets[h].push(name.clone());
-            }
-            j += 1;
-        }
-        NameSet { buckets, mask: size - 1 }
-    }
-
-    pub fn slice_eq_name(text: &str, lo: usize, hi: usize, name: &str) -> bool {
-        hi - lo == name.len() && &text[lo..hi] == name
-    }
-
-    pub fn name_set_find_slice(set: &NameSet, text: &str, lo: usize,
-                               hi: usize) -> Option<String> {
-        let h = (hash_slice(text, lo, hi) & set.mask) as usize;
-        let bucket = &set.buckets[h];
-        let mut i: usize = 0;
-        while i < bucket.len() {
-            if slice_eq_name(text, lo, hi, &bucket[i]) {
-                return Some(bucket[i].clone());
-            }
-            i += 1;
-        }
-        None
-    }
-
-    pub fn name_set_find(set: &NameSet, name: &str) -> Option<String> {
-        name_set_find_slice(set, name, 0, name.len())
-    }
-
-    // round13t6: (len, first-byte) necessary-condition filter.
-    // mark_value regs and raw_text tokens almost never name a
-    // defined fn/const; rejecting them here skips the hash +
-    // bucket scan (and, on hits, the canonical clone) entirely.
-    // Exact: a name in the set always passes its own filter.
-    #[derive(Clone, PartialEq, Eq, Drop)]
-    pub struct NameFilter {
-        pub bits: Vec<bool>,
-        pub has_long: bool,
-        pub has_empty: bool,
-    }
-
-    pub fn name_filter_of(names: &Vec<String>) -> NameFilter {
-        let mut bits: Vec<bool> = Vec::new();
-        let mut i: usize = 0;
-        while i < 64 * 256 {
-            bits.push(false);
-            i += 1;
-        }
+        let mut bits: Vec<i64> = vec![0; 64 * 4];
         let mut has_long = false;
         let mut has_empty = false;
         let mut j: usize = 0;
         while j < names.len() {
             let name = &names[j];
+            let h = (hash_slice(name, 0, name.len())
+                     & (size - 1)) as usize;
+            buckets[h].push(j);
             if name.len() == 0 {
                 has_empty = true;
             } else if name.len() < 64 {
-                bits[name.len() * 256
-                     + name.as_bytes()[0] as usize] = true;
+                let first = name.as_bytes()[0] as usize;
+                bits[name.len() * 4 + (first >> 6)] |=
+                    1i64 << ((first & 63) as i64);
             } else {
                 has_long = true;
             }
             j += 1;
         }
-        NameFilter { bits, has_long, has_empty }
+        NameIndex { names, buckets, mask: size - 1,
+                    filter: NameFilter { bits, has_long,
+                                         has_empty } }
+    }
+
+    pub fn filter_union(a: &NameFilter, b: &NameFilter) -> NameFilter {
+        let mut bits: Vec<i64> = Vec::new();
+        let mut i: usize = 0;
+        while i < a.bits.len() {
+            bits.push(a.bits[i] | b.bits[i]);
+            i += 1;
+        }
+        NameFilter { bits,
+                     has_long: a.has_long || b.has_long,
+                     has_empty: a.has_empty || b.has_empty }
     }
 
     pub fn filter_pass(f: &NameFilter, text: &str, lo: usize,
@@ -155,101 +137,91 @@ use sa_base::util;
         if len >= 64 {
             return f.has_long;
         }
-        f.bits[len * 256 + text.as_bytes()[lo] as usize]
+        let first = text.as_bytes()[lo] as usize;
+        (f.bits[len * 4 + (first >> 6)]
+         >> ((first & 63) as i64)) & 1 == 1
     }
 
-    pub fn name_set_contains_slice(set: &NameSet, text: &str,
-                               lo: usize, hi: usize) -> bool {
-        let h = (hash_slice(text, lo, hi) & set.mask) as usize;
-        let bucket = &set.buckets[h];
+    pub fn name_index_find_slice(ix: &NameIndex, text: &str,
+                             lo: usize, hi: usize)
+        -> Option<usize> {
+        let h = (hash_slice(text, lo, hi) & ix.mask) as usize;
+        let bucket = &ix.buckets[h];
         let mut i: usize = 0;
         while i < bucket.len() {
-            if slice_eq_name(text, lo, hi, &bucket[i]) {
-                return true;
+            let name = &ix.names[bucket[i]];
+            if hi - lo == name.len() && &text[lo..hi] == name {
+                return Some(bucket[i]);
             }
             i += 1;
         }
-        false
+        None
     }
 
-    // Worklist item: (is_const, name). OCaml `Fn/`Const variants.
-    // round13t6: live-check first, no canonical clone; the slice
-    // text equals the canonical name when the set contains it,
-    // so live set and queue order are unchanged.
-    pub fn mark_fn_slice(defined_set: &NameSet,
-                     defined_filter: &NameFilter,
-                     live_fn: &mut std::collections::HashMap<String, bool>,
-                     queue: &mut Vec<(bool, String)>,
+    // Worklist item: (is_const, name index). Queue order is
+    // unchanged: a name is queued exactly at its first mark.
+    pub fn mark_fn_slice(ix: &NameIndex, live: &mut Vec<bool>,
+                     queue: &mut Vec<(bool, usize)>,
                      text: &str, lo: usize, hi: usize) {
-        if !filter_pass(defined_filter, text, lo, hi) {
+        if !filter_pass(&ix.filter, text, lo, hi) {
             return;
         }
-        let name = &text[lo..hi];
-        if live_fn.contains_key(name) {
-            return;
-        }
-        if name_set_contains_slice(defined_set, text, lo, hi) {
-            live_fn.insert(String::from(name), true);
-            queue.push((false, String::from(name)));
-        }
-    }
-
-    pub fn mark_const_slice(const_set: &NameSet,
-                        const_filter: &NameFilter,
-                        live_const: &mut std::collections::HashMap<String, bool>,
-                        queue: &mut Vec<(bool, String)>,
-                        text: &str, lo: usize, hi: usize) {
-        if !filter_pass(const_filter, text, lo, hi) {
-            return;
-        }
-        let name = &text[lo..hi];
-        if live_const.contains_key(name) {
-            return;
-        }
-        if name_set_contains_slice(const_set, text, lo, hi) {
-            live_const.insert(String::from(name), true);
-            queue.push((true, String::from(name)));
-        }
-    }
-
-    pub fn mark_fn(defined_set: &NameSet, defined_filter: &NameFilter,
-               live_fn: &mut std::collections::HashMap<String, bool>,
-               queue: &mut Vec<(bool, String)>, name: &str) {
-        mark_fn_slice(defined_set, defined_filter, live_fn, queue,
-                      name, 0, name.len());
-    }
-
-    pub fn mark_const(const_set: &NameSet, const_filter: &NameFilter,
-                  live_const: &mut std::collections::HashMap<String, bool>,
-                  queue: &mut Vec<(bool, String)>, name: &str) {
-        mark_const_slice(const_set, const_filter, live_const, queue,
-                         name, 0, name.len());
-    }
-
-    pub fn mark_value(defined_set: &NameSet, defined_filter: &NameFilter,
-                  const_set: &NameSet, const_filter: &NameFilter,
-                  live_fn: &mut std::collections::HashMap<String, bool>, live_const: &mut std::collections::HashMap<String, bool>,
-                  queue: &mut Vec<(bool, String)>, v: &Value) {
-        match v {
-            Value::Reg(r) => mark_fn(defined_set, defined_filter,
-                                     live_fn, queue, r),
-            Value::Const_ref(c) => {
-                mark_const(const_set, const_filter, live_const,
-                           queue, c);
-                mark_fn(defined_set, defined_filter, live_fn,
-                        queue, c);
+        match name_index_find_slice(ix, text, lo, hi) {
+            Some(idx) => {
+                if !live[idx] {
+                    live[idx] = true;
+                    queue.push((false, idx));
+                }
             }
-            Value::Text_lit(t) => mark_fn(defined_set,
-                                          defined_filter, live_fn,
+            None => {}
+        }
+    }
+
+    pub fn mark_const_slice(ix: &NameIndex, live: &mut Vec<bool>,
+                        queue: &mut Vec<(bool, usize)>,
+                        text: &str, lo: usize, hi: usize) {
+        if !filter_pass(&ix.filter, text, lo, hi) {
+            return;
+        }
+        match name_index_find_slice(ix, text, lo, hi) {
+            Some(idx) => {
+                if !live[idx] {
+                    live[idx] = true;
+                    queue.push((true, idx));
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub fn mark_fn(ix: &NameIndex, live: &mut Vec<bool>,
+               queue: &mut Vec<(bool, usize)>, name: &str) {
+        mark_fn_slice(ix, live, queue, name, 0, name.len());
+    }
+
+    pub fn mark_value(defined_ix: &NameIndex, const_ix: &NameIndex,
+                  live_fn: &mut Vec<bool>,
+                  live_const: &mut Vec<bool>,
+                  queue: &mut Vec<(bool, usize)>, v: &Value) {
+        match v {
+            Value::Reg(r) => mark_fn(defined_ix, live_fn,
+                                     queue, r),
+            Value::Const_ref(c) => {
+                mark_const_slice(const_ix, live_const, queue,
+                                 c, 0, c.len());
+                mark_fn(defined_ix, live_fn, queue, c);
+            }
+            Value::Text_lit(t) => mark_fn(defined_ix, live_fn,
                                           queue, t),
             Value::Imm(_) | Value::Imm_u(_) | Value::Float_lit(_) => {}
         }
     }
 
-    pub fn mark_tokens(defined_set: &NameSet, defined_filter: &NameFilter,
-                   const_set: &NameSet, const_filter: &NameFilter,
-                   live_fn: &mut std::collections::HashMap<String, bool>, live_const: &mut std::collections::HashMap<String, bool>,
-                   queue: &mut Vec<(bool, String)>, text: &str) {
+    pub fn mark_tokens(defined_ix: &NameIndex, const_ix: &NameIndex,
+                   union_filter: &NameFilter,
+                   live_fn: &mut Vec<bool>,
+                   live_const: &mut Vec<bool>,
+                   queue: &mut Vec<(bool, usize)>, text: &str) {
         let bytes = text.as_bytes();
         let n = bytes.len();
         let mut i: usize = 0;
@@ -269,18 +241,28 @@ use sa_base::util;
                     j += 1;
                 }
                 let hi = j;
-                mark_fn_slice(defined_set, defined_filter, live_fn,
-                              queue, text, lo, hi);
+                // round18l6: one union filter check rejects
+                // almost every token; mark order on a pass is
+                // fn(full) -> fn(sa_f_ suffix) -> const(full),
+                // exactly as before.
+                let union_pass =
+                    filter_pass(union_filter, text, lo, hi);
+                if union_pass {
+                    mark_fn_slice(defined_ix, live_fn, queue,
+                                  text, lo, hi);
+                }
                 // Native/raw text may spell the emitted label sa_f_<name>
                 if hi - lo > 5 && bytes[lo] == b's' && bytes[lo + 1] == b'a'
                     && bytes[lo + 2] == b'_' && bytes[lo + 3] == b'f'
                     && bytes[lo + 4] == b'_'
                 {
-                    mark_fn_slice(defined_set, defined_filter,
-                                  live_fn, queue, text, lo + 5, hi);
+                    mark_fn_slice(defined_ix, live_fn, queue,
+                                  text, lo + 5, hi);
                 }
-                mark_const_slice(const_set, const_filter,
-                                 live_const, queue, text, lo, hi);
+                if union_pass {
+                    mark_const_slice(const_ix, live_const, queue,
+                                     text, lo, hi);
+                }
                 i = hi;
             } else {
                 i += 1;
@@ -329,104 +311,119 @@ use sa_base::util;
             }
             if !any_root { return empty_result(); }
         }
-        // round13t6: one sig scan builds defined names (dupes
-        // deduped by name_set_of), sig_by_name (sig order), root
-        // names (sig order) and sorted entries for range_of.
+        // round18l6: one sig scan dedups defined names
+        // (first-seen order), builds sig_by_idx (sig order),
+        // sig_def_idx (per-sig defined index, -1 = no body),
+        // root indices (sig order) and sorted entries.
         let mut defined_names: Vec<String> = Vec::new();
-        let mut sig_by_name: std::collections::HashMap<String, Vec<usize>> =
+        let mut defined_pos: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
-        let mut root_names: Vec<String> = Vec::new();
+        let mut sig_by_idx: Vec<Vec<usize>> = Vec::new();
+        let mut sig_def_idx: Vec<i64> = Vec::new();
+        let mut root_idx: Vec<usize> = Vec::new();
         let mut entries: Vec<i64> = Vec::new();
         let mut i: usize = 0;
         while i < m.sigs.len() {
             let s = &m.sigs[i];
             entries.push(s.entry);
             if has_body(s) {
-                defined_names.push(s.fname.clone());
-                match sig_by_name.get_mut(&s.fname) {
-                    Some(v) => v.push(i),
+                let didx = match defined_pos.get(&s.fname) {
+                    Some(p) => *p,
                     None => {
-                        sig_by_name.insert(s.fname.clone(), vec![i]);
+                        let p = defined_names.len();
+                        defined_pos.insert(s.fname.clone(), p);
+                        defined_names.push(s.fname.clone());
+                        sig_by_idx.push(Vec::new());
+                        p
                     }
-                }
+                };
+                sig_by_idx[didx].push(i);
+                sig_def_idx.push(didx as i64);
                 if is_root(s)
                     || (mode == Mode::Std && !is_std_origin(m, s))
                 {
-                    root_names.push(s.fname.clone());
+                    root_idx.push(didx);
                 }
+            } else {
+                sig_def_idx.push(-1);
             }
             i += 1;
         }
         entries.sort();
-        // const_by_name: first const per name wins (index into m.consts)
+        // round18l6: const names deduped (first-seen order);
+        // const_first[uidx] = first const with that name (the
+        // one whose vtable/cbytes are scanned), const_name_idx
+        // maps every const entry to its unique-name index.
         let mut const_names: Vec<String> = Vec::new();
         let mut const_pos: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
+        let mut const_first: Vec<usize> = Vec::new();
+        let mut const_name_idx: Vec<usize> = Vec::new();
         i = 0;
         while i < m.consts.len() {
             let c = &m.consts[i];
-            if !const_pos.contains_key(&c.cname) {
-                const_pos.insert(c.cname.clone(), i);
-                const_names.push(c.cname.clone());
-            }
+            let uidx = match const_pos.get(&c.cname) {
+                Some(p) => *p,
+                None => {
+                    let p = const_names.len();
+                    const_pos.insert(c.cname.clone(), p);
+                    const_names.push(c.cname.clone());
+                    const_first.push(i);
+                    p
+                }
+            };
+            const_name_idx.push(uidx);
             i += 1;
         }
-        let defined_set = name_set_of(&defined_names);
-        let const_set = name_set_of(&const_names);
-        let defined_filter = name_filter_of(&defined_names);
-        let const_filter = name_filter_of(&const_names);
-        // round10t5: HashMap membership (was Vec::contains
-        // per mark; live order itself was never observed)
-        let mut live_fn: std::collections::HashMap<String, bool> =
-            std::collections::HashMap::new();
-        let mut live_const: std::collections::HashMap<String, bool> =
-            std::collections::HashMap::new();
-        let mut queue: Vec<(bool, String)> = Vec::new();
+        let defined_ix = name_index_of(defined_names);
+        let const_ix = name_index_of(const_names);
+        let union_filter =
+            filter_union(&defined_ix.filter, &const_ix.filter);
+        // round18l6: live flags + index queue (was HashMap
+        // membership + String queue items)
+        let mut live_fn: Vec<bool> =
+            vec![false; defined_ix.names.len()];
+        let mut live_const: Vec<bool> =
+            vec![false; const_ix.names.len()];
+        let mut queue: Vec<(bool, usize)> = Vec::new();
         i = 0;
-        while i < root_names.len() {
-            mark_fn(&defined_set, &defined_filter, &mut live_fn,
-                    &mut queue, &root_names[i]);
+        while i < root_idx.len() {
+            let didx = root_idx[i];
+            if !live_fn[didx] {
+                live_fn[didx] = true;
+                queue.push((false, didx));
+            }
             i += 1;
         }
         // OCaml queue is a stack (cons/head): LIFO. Vec pop == same.
         while !queue.is_empty() {
-            let (is_const, name) = queue.pop().unwrap();
+            let (is_const, name_idx) = queue.pop().unwrap();
             if is_const {
-                // first const with this name (const_pos is
-                // first-wins, same as const_names/const_idx)
-                let ci: Option<usize> = match const_pos.get(&name) {
-                    Some(v) => Some(*v),
-                    None => None,
-                };
-                match ci {
-                    Some(idx) => {
-                        let c = &m.consts[idx];
-                        if c.ckind == ConstKind::VTable {
-                            let mut j: usize = 0;
-                            while j < c.vtable_slots.len() {
-                                let fname = &c.vtable_slots[j].1;
-                                mark_fn(&defined_set, &defined_filter, &mut live_fn,
-                                        &mut queue, &fname);
-                                j += 1;
-                            }
-                        } else {
-                            mark_tokens(&defined_set, &defined_filter, &const_set, &const_filter,
-                                        &mut live_fn, &mut live_const,
-                                        &mut queue, &c.cbytes);
+                // first const with this name (const_first is
+                // first-wins, same scan target as before)
+                {
+                    let c = &m.consts[const_first[name_idx]];
+                    if c.ckind == ConstKind::VTable {
+                        let mut j: usize = 0;
+                        while j < c.vtable_slots.len() {
+                            let fname = &c.vtable_slots[j].1;
+                            mark_fn(&defined_ix, &mut live_fn,
+                                    &mut queue, &fname);
+                            j += 1;
                         }
+                    } else {
+                        mark_tokens(&defined_ix, &const_ix, &union_filter,
+                                    &mut live_fn, &mut live_const,
+                                    &mut queue, &c.cbytes);
                     }
-                    None => {}
                 }
             } else {
                 // all sigs with this name (duplicates live/die
-                // together, sig order via sig_by_name)
-                let n_sig = match sig_by_name.get(&name) {
-                    Some(v) => v.len(),
-                    None => 0,
-                };
+                // together, sig order via sig_by_idx)
+                let n_sig = sig_by_idx[name_idx].len();
                 let mut si: usize = 0;
                 while si < n_sig {
-                    let sig_i = sig_by_name.get(&name).unwrap()[si];
+                    let sig_i = sig_by_idx[name_idx][si];
                     let s = &m.sigs[sig_i];
                     if true {
                         let (lo, hi) = range_of(&entries, m, s);
@@ -435,11 +432,11 @@ use sa_base::util;
                             let inst = &m.insts[ii as usize];
                             match &inst.body {
                                 Body::Call { func, args, .. } => {
-                                    mark_fn(&defined_set, &defined_filter, &mut live_fn,
+                                    mark_fn(&defined_ix, &mut live_fn,
                                             &mut queue, func);
                                     let mut a: usize = 0;
                                     while a < args.len() {
-                                        mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                        mark_value(&defined_ix, &const_ix,
                                                    &mut live_fn,
                                                    &mut live_const,
                                                    &mut queue,
@@ -448,12 +445,12 @@ use sa_base::util;
                                     }
                                 }
                                 Body::Call_indirect { fn_, args, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, fn_);
                                     let mut a: usize = 0;
                                     while a < args.len() {
-                                        mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                        mark_value(&defined_ix, &const_ix,
                                                    &mut live_fn,
                                                    &mut live_const,
                                                    &mut queue,
@@ -462,86 +459,86 @@ use sa_base::util;
                                     }
                                 }
                                 Body::Assign { src, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, src);
                                 }
                                 Body::Store { value, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, value);
                                 }
                                 Body::Atomic_store { value, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, value);
                                 }
                                 Body::Cmpxchg { expected, new_value, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, expected);
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, new_value);
                                 }
                                 Body::Atomic_rmw { value, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, value);
                                 }
                                 Body::Op { a, b, c, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, a);
                                     match b {
                                         Some(v) => mark_value(
-                                            &defined_set, &defined_filter, &const_set, &const_filter,
+                                            &defined_ix, &const_ix,
                                             &mut live_fn, &mut live_const,
                                             &mut queue, v),
                                         None => {}
                                     }
                                     match c {
                                         Some(v) => mark_value(
-                                            &defined_set, &defined_filter, &const_set, &const_filter,
+                                            &defined_ix, &const_ix,
                                             &mut live_fn, &mut live_const,
                                             &mut queue, v),
                                         None => {}
                                     }
                                 }
                                 Body::Ptr_add { off, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, off);
                                 }
                                 Body::Alloc { size, .. } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, size);
                                 }
                                 Body::Return(Some(v)) => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, v);
                                 }
                                 Body::Panic(v) => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, v);
                                 }
                                 Body::Panic_msg { code, msg, len } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, code);
                                     match msg {
                                         Some(v) => mark_value(
-                                            &defined_set, &defined_filter, &const_set, &const_filter,
+                                            &defined_ix, &const_ix,
                                             &mut live_fn, &mut live_const,
                                             &mut queue, v),
                                         None => {}
                                     }
                                     match len {
                                         Some(v) => mark_value(
-                                            &defined_set, &defined_filter, &const_set, &const_filter,
+                                            &defined_ix, &const_ix,
                                             &mut live_fn, &mut live_const,
                                             &mut queue, v),
                                         None => {}
@@ -549,38 +546,38 @@ use sa_base::util;
                                 }
                                 Body::Memcpy { dst, src, n }
                                 | Body::Memmove { dst, src, n } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, dst);
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, src);
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, n);
                                 }
                                 Body::Memset { dst, val_byte, n } => {
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, dst);
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, val_byte);
-                                    mark_value(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_value(&defined_ix, &const_ix,
                                                &mut live_fn, &mut live_const,
                                                &mut queue, n);
                                 }
                                 Body::Native(text) => {
-                                    mark_tokens(&defined_set, &defined_filter, &const_set, &const_filter,
+                                    mark_tokens(&defined_ix, &const_ix, &union_filter,
                                                 &mut live_fn, &mut live_const,
                                                 &mut queue, text);
                                 }
                                 _ => {}
                             }
-                            if !inst.raw_text.is_empty() {
-                                mark_tokens(&defined_set, &defined_filter, &const_set, &const_filter,
+                            if inst.raw_text != 0 {
+                                mark_tokens(&defined_ix, &const_ix, &union_filter,
                                             &mut live_fn, &mut live_const,
-                                            &mut queue, &inst.raw_text);
+                                            &mut queue, &sa_base::syntax::mem_raw_of(inst.raw_text));
                             }
                             ii += 1;
                         }
@@ -597,7 +594,7 @@ use sa_base::util;
         while i < m.sigs.len() {
             let s = &m.sigs[i];
             if has_body(s) {
-                if live_fn.contains_key(&s.fname) {
+                if live_fn[sig_def_idx[i] as usize] {
                     live_funcs += 1;
                 } else {
                     dead_fids.push(s.fid);
@@ -615,7 +612,7 @@ use sa_base::util;
             i = 0;
             while i < m.consts.len() {
                 let c = &m.consts[i];
-                if !live_const.contains_key(&c.cname) {
+                if !live_const[const_name_idx[i]] {
                     dead_consts.push(c.cname.clone());
                     dead_const_count += 1;
                 }

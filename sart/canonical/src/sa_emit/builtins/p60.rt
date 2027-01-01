@@ -2,7 +2,7 @@
 use super::*;
     pub fn emit_batch3_part2(buf: &mut String, env: &Env) {
   { // List.iter src 47949..48089
-      let items_1: &[(&str, i64, i64, i64)] = &[(sa_base::__INTERN_552, 0, 32768, 0), (sa_base::__INTERN_335, 0, 16384, 0), (sa_base::__INTERN_430, 0, 40960, 0), (sa_base::__INTERN_268, 0, 24576, 0), (sa_base::__INTERN_299, 0, 8192, 0), (sa_base::__INTERN_551, 0, 4096, 0), (sa_base::__INTERN_460, 0, 49152, 0), (sa_base::__INTERN_822, 1, 48, 0), (sa_base::__INTERN_555, 1, 48, 0), (sa_base::__INTERN_756, 3, 0, 0), (sa_base::__INTERN_553, 3, 0, 0), (sa_base::__INTERN_823, 2, 28, 0), (sa_base::__INTERN_636, 2, 28, 0), (sa_base::__INTERN_820, 2, 32, 0), (sa_base::__INTERN_634, 2, 32, 0), (sa_base::__INTERN_821, 1, 8, 0), (sa_base::__INTERN_635, 1, 8, 0), (sa_base::__INTERN_819, 1, 0, 0), (sa_base::__INTERN_633, 1, 0, 0), (sa_base::__INTERN_691, 1, 16, 0), (sa_base::__INTERN_507, 1, 16, 0), (sa_base::__INTERN_757, 4, 0, 0), (sa_base::__INTERN_554, 4, 0, 0), (sa_base::__INTERN_550, 1, 56, 0), (sa_base::__INTERN_431, 1, 56, 0), (sa_base::__INTERN_632, 1, 64, 0), (sa_base::__INTERN_461, 1, 64, 0), (sa_base::__INTERN_373, 5, 88, 96), (sa_base::__INTERN_429, 5, 104, 112), (sa_base::__INTERN_372, 5, 72, 80), (sa_base::__INTERN_428, 5, 104, 112), (sa_base::__INTERN_504, 1, 72, 0), (sa_base::__INTERN_311, 1, 80, 0), (sa_base::__INTERN_506, 1, 88, 0), (sa_base::__INTERN_312, 1, 96, 0), (sa_base::__INTERN_505, 1, 104, 0), (sa_base::__INTERN_776, 1, 112, 0)];
+      let items_1: &[(&str, i64, i64, i64)] = &[(sa_base::__INTERN_554, 0, 32768, 0), (sa_base::__INTERN_335, 0, 16384, 0), (sa_base::__INTERN_431, 0, 40960, 0), (sa_base::__INTERN_268, 0, 24576, 0), (sa_base::__INTERN_299, 0, 8192, 0), (sa_base::__INTERN_553, 0, 4096, 0), (sa_base::__INTERN_461, 0, 49152, 0), (sa_base::__INTERN_825, 1, 48, 0), (sa_base::__INTERN_557, 1, 48, 0), (sa_base::__INTERN_759, 3, 0, 0), (sa_base::__INTERN_555, 3, 0, 0), (sa_base::__INTERN_826, 2, 28, 0), (sa_base::__INTERN_639, 2, 28, 0), (sa_base::__INTERN_823, 2, 32, 0), (sa_base::__INTERN_637, 2, 32, 0), (sa_base::__INTERN_824, 1, 8, 0), (sa_base::__INTERN_638, 1, 8, 0), (sa_base::__INTERN_822, 1, 0, 0), (sa_base::__INTERN_636, 1, 0, 0), (sa_base::__INTERN_694, 1, 16, 0), (sa_base::__INTERN_508, 1, 16, 0), (sa_base::__INTERN_760, 4, 0, 0), (sa_base::__INTERN_556, 4, 0, 0), (sa_base::__INTERN_552, 1, 56, 0), (sa_base::__INTERN_432, 1, 56, 0), (sa_base::__INTERN_635, 1, 64, 0), (sa_base::__INTERN_462, 1, 64, 0), (sa_base::__INTERN_374, 5, 88, 96), (sa_base::__INTERN_430, 5, 104, 112), (sa_base::__INTERN_373, 5, 72, 80), (sa_base::__INTERN_429, 5, 104, 112), (sa_base::__INTERN_505, 1, 72, 0), (sa_base::__INTERN_311, 1, 80, 0), (sa_base::__INTERN_507, 1, 88, 0), (sa_base::__INTERN_312, 1, 96, 0), (sa_base::__INTERN_506, 1, 104, 0), (sa_base::__INTERN_780, 1, 112, 0)];
       let mut idx_1: usize = 0;
       while idx_1 < items_1.len() {
           let (nm, kind, a1, a2) = items_1[idx_1];
@@ -20,11 +20,11 @@ use super::*;
               e(buf, &format!("    jne {}zero", &lp));
               e(buf, sa_base::__INTERN_121);
               e(buf, &format!("    jne {}zero", &lp));
-              e(buf, sa_base::__INTERN_1810);
+              e(buf, sa_base::__INTERN_1822);
               e(buf, "    and eax, 61440");
               e(buf, &format!("    cmp eax, {}", a1));
               e(buf, &format!("    jne {}zero", &lp));
-              e(buf, sa_base::__INTERN_86);
+              e(buf, sa_base::__INTERN_87);
               e(buf, sa_base::__INTERN_3);
               e(buf, &format!("{}zero:", &lp));
               e(buf, sa_base::__INTERN_6);
@@ -75,7 +75,7 @@ use super::*;
               e(buf, &format!("    jne {}zero", &lp));
               e(buf, sa_base::__INTERN_121);
               e(buf, &format!("    jne {}zero", &lp));
-              e(buf, sa_base::__INTERN_1810);
+              e(buf, sa_base::__INTERN_1822);
               e(buf, "    and eax, 4095");
               e(buf, sa_base::__INTERN_3);
               e(buf, &format!("{}zero:", &lp));
@@ -101,7 +101,7 @@ use super::*;
               e(buf, &format!("    mov rax, [rdi+{}]", (16 + a1)));
               e(buf, "    imul rax, rax, 1000");
               e(buf, &format!("    mov rcx, [rdi+{}]", (16 + a2)));
-              e(buf, T3_0174); // src 48041..48047
+              e_t(buf, T3_0174); // src 48041..48047
               e(buf, &format!("{}zero:", &lp));
               e(buf, sa_base::__INTERN_6);
               e(buf, sa_base::__INTERN_3);
@@ -115,7 +115,7 @@ use super::*;
   if ((declared(env, sa_base::__INTERN_235) && !defined(env, sa_base::__INTERN_235)) || (declared(env, sa_base::__INTERN_130) && !defined(env, sa_base::__INTERN_130)) || (declared(env, sa_base::__INTERN_236) && !defined(env, sa_base::__INTERN_236)) || (declared(env, sa_base::__INTERN_131) && !defined(env, sa_base::__INTERN_131)) || (declared(env, sa_base::__INTERN_101) && !defined(env, sa_base::__INTERN_101))) {
     // emit_ascii def 48097..48112: prelude manual pattern
     let _l1 = emit_ascii(buf, ".Lfsj_created", "{\"createdAtMs\":");
-    let _l2 = emit_ascii(buf, ".Lfsj_isdir", sa_base::__INTERN_2049);
+    let _l2 = emit_ascii(buf, ".Lfsj_isdir", sa_base::__INTERN_2067);
     let _l3 = emit_ascii(buf, ".Lfsj_isfile", ",\"isFile\":");
     let _l4 = emit_ascii(buf, ".Lfsj_issym", ",\"isSymlink\":");
     let _l5 = emit_ascii(buf, ".Lfsj_mod", ",\"modifiedAtMs\":");
@@ -130,11 +130,11 @@ use super::*;
     let _l14 = emit_ascii(buf, ".Lfsj_nlink", ",\"nlink\":");
     let _l15 = emit_ascii(buf, ".Lfsj_rdev", ",\"rdev\":0,\"blksize\":");
     let _l16 = emit_ascii(buf, ".Lfsj_blocks", ",\"blocks\":");
-    let _l17 = emit_ascii(buf, ".Lfsj_true", sa_base::__INTERN_120);
-    let _l18 = emit_ascii(buf, ".Lfsj_false", sa_base::__INTERN_87);
+    let _l17 = emit_ascii(buf, ".Lfsj_true", sa_base::__INTERN_110);
+    let _l18 = emit_ascii(buf, ".Lfsj_false", sa_base::__INTERN_80);
     let _l19 = emit_ascii(buf, ".Lfsj_open", "{\"entries\":[");
     let _l20 = emit_ascii(buf, ".Lfsj_name", "{\"name\":");
-    let _l21 = emit_ascii(buf, ".Lfsj_dirfile", sa_base::__INTERN_2049);
+    let _l21 = emit_ascii(buf, ".Lfsj_dirfile", sa_base::__INTERN_2067);
     let _l22 = emit_ascii(buf, ".Lfsj_close", "]}");
     let _l23 = emit_ascii(buf, ".Lfsj_comma", ",");
     let _l24 = emit_ascii(buf, ".Lfsj_endbrace", "}");
@@ -142,92 +142,92 @@ use super::*;
     e(buf, ".Lfs_hex_tab:");
     e(buf, "    .ascii \"0123456789abcdef\"");
     // .Lsa_fs_puts: rdi=dst rsi=src rdx=len -> rax=new dst
-    e(buf, T3_0175); // src 48141..48146
+    e_t(buf, T3_0175); // src 48141..48146
     // .Lsa_fs_puti: rdi=dst rsi=i64 rdx=scratch -> rax=new dst (falls into putu)
-    e(buf, T3_0176); // src 48148..48189
+    e_t(buf, T3_0176); // src 48148..48189
     // .Lsa_fs_json_escape: rdi=dst rsi=src rdx=len -> rax=new dst (quoted)
-    e(buf, T3_0177); // src 48191..48269
+    e_t(buf, T3_0177); // src 48191..48269
     // .Lsa_fs_meta_json: rdi=statbuf -> rax=handle
-    e(buf, T3_0178); // src 48271..48277
+    e_t(buf, T3_0178); // src 48271..48277
     e(buf, &format!("    mov edx, {}", _l1));
-    e(buf, T3_0179); // src 48279..48298
+    e_t(buf, T3_0179); // src 48279..48298
     e(buf, &format!("    mov edx, {}", _l2));
-    e(buf, T3_0180); // src 48300..48308
+    e_t(buf, T3_0180); // src 48300..48308
     e(buf, &format!("    mov edx, {}", _l18));
-    e(buf, T3_0181); // src 48310..48315
+    e_t(buf, T3_0181); // src 48310..48315
     e(buf, &format!("    mov edx, {}", _l17));
-    e(buf, T3_0182); // src 48317..48321
+    e_t(buf, T3_0182); // src 48317..48321
     e(buf, &format!("    mov edx, {}", _l3));
-    e(buf, T3_0183); // src 48323..48331
+    e_t(buf, T3_0183); // src 48323..48331
     e(buf, &format!("    mov edx, {}", _l18));
-    e(buf, T3_0184); // src 48333..48338
+    e_t(buf, T3_0184); // src 48333..48338
     e(buf, &format!("    mov edx, {}", _l17));
-    e(buf, T3_0185); // src 48340..48344
+    e_t(buf, T3_0185); // src 48340..48344
     e(buf, &format!("    mov edx, {}", _l4));
-    e(buf, T3_0186); // src 48346..48354
+    e_t(buf, T3_0186); // src 48346..48354
     e(buf, &format!("    mov edx, {}", _l18));
-    e(buf, T3_0187); // src 48356..48361
+    e_t(buf, T3_0187); // src 48356..48361
     e(buf, &format!("    mov edx, {}", _l17));
-    e(buf, T3_0188); // src 48363..48367
+    e_t(buf, T3_0188); // src 48363..48367
     e(buf, &format!("    mov edx, {}", _l5));
-    e(buf, T3_0189); // src 48369..48388
+    e_t(buf, T3_0189); // src 48369..48388
     e(buf, &format!("    mov edx, {}", _l6));
-    e(buf, T3_0190); // src 48390..48409
+    e_t(buf, T3_0190); // src 48390..48409
     e(buf, &format!("    mov edx, {}", _l7));
-    e(buf, T3_0191); // src 48411..48430
+    e_t(buf, T3_0191); // src 48411..48430
     e(buf, &format!("    mov edx, {}", _l8));
-    e(buf, T3_0192); // src 48432..48441
+    e_t(buf, T3_0192); // src 48432..48441
     e(buf, &format!("    mov edx, {}", _l9));
-    e(buf, T3_0193); // src 48443..48454
+    e_t(buf, T3_0193); // src 48443..48454
     e(buf, &format!("    mov edx, {}", _l10));
-    e(buf, T3_0194); // src 48456..48466
+    e_t(buf, T3_0194); // src 48456..48466
     e(buf, &format!("    mov edx, {}", _l11));
-    e(buf, T3_0195); // src 48468..48478
+    e_t(buf, T3_0195); // src 48468..48478
     e(buf, &format!("    mov edx, {}", _l12));
-    e(buf, T3_0196); // src 48480..48489
+    e_t(buf, T3_0196); // src 48480..48489
     e(buf, &format!("    mov edx, {}", _l13));
-    e(buf, T3_0197); // src 48491..48500
+    e_t(buf, T3_0197); // src 48491..48500
     e(buf, &format!("    mov edx, {}", _l14));
-    e(buf, T3_0198); // src 48502..48511
+    e_t(buf, T3_0198); // src 48502..48511
     e(buf, &format!("    mov edx, {}", _l15));
-    e(buf, T3_0199); // src 48513..48522
+    e_t(buf, T3_0199); // src 48513..48522
     e(buf, &format!("    mov edx, {}", _l16));
-    e(buf, T3_0200); // src 48524..48533
+    e_t(buf, T3_0200); // src 48524..48533
     e(buf, &format!("    mov edx, {}", _l24));
-    e(buf, T3_0201); // src 48535..48542
+    e_t(buf, T3_0201); // src 48535..48542
   }
   if declared(env, sa_base::__INTERN_235) && !(defined(env, sa_base::__INTERN_235)) {
-    e(buf, T3_0202); // src 48545..48580
+    e_t(buf, T3_0202); // src 48545..48580
   }
   if declared(env, sa_base::__INTERN_130) && !(defined(env, sa_base::__INTERN_130)) {
-    e(buf, T3_0203); // src 48583..48620
+    e_t(buf, T3_0203); // src 48583..48620
   }
   if exists_undef(env, "sa_fs_read_dir_entries sa_std_fs_read_dir_entries\nsa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json") {
     // .Lsa_fs_read_entries: rdi=pathz rsi=max rdx=errptr -> rax=handle|0
-    e(buf, T3_0204); // src 48626..48881
+    e_t(buf, T3_0204); // src 48626..48881
   }
-  if declared(env, sa_base::__INTERN_556) && !(defined(env, sa_base::__INTERN_556)) {
-    e(buf, T3_0205); // src 48884..48914
+  if declared(env, sa_base::__INTERN_558) && !(defined(env, sa_base::__INTERN_558)) {
+    e_t(buf, T3_0205); // src 48884..48914
   }
-  if declared(env, sa_base::__INTERN_381) && !(defined(env, sa_base::__INTERN_381)) {
-    e(buf, T3_0206); // src 48917..48949
+  if declared(env, sa_base::__INTERN_382) && !(defined(env, sa_base::__INTERN_382)) {
+    e_t(buf, T3_0206); // src 48917..48949
   }
-  if declared(env, sa_base::__INTERN_438) && !(defined(env, sa_base::__INTERN_438)) {
-    e(buf, T3_0207); // src 48952..49013
+  if declared(env, sa_base::__INTERN_439) && !(defined(env, sa_base::__INTERN_439)) {
+    e_t(buf, T3_0207); // src 48952..49013
   }
-  if declared(env, sa_base::__INTERN_630) && !(defined(env, sa_base::__INTERN_630)) {
-    e(buf, T3_0208); // src 49016..49023
+  if declared(env, sa_base::__INTERN_633) && !(defined(env, sa_base::__INTERN_633)) {
+    e_t(buf, T3_0208); // src 49016..49023
   }
-  if declared(env, sa_base::__INTERN_503) && !(defined(env, sa_base::__INTERN_503)) {
-    e(buf, T3_0209); // src 49026..49049
+  if declared(env, sa_base::__INTERN_504) && !(defined(env, sa_base::__INTERN_504)) {
+    e_t(buf, T3_0209); // src 49026..49049
   }
-  if declared(env, sa_base::__INTERN_549) && !(defined(env, sa_base::__INTERN_549)) {
+  if declared(env, sa_base::__INTERN_551) && !(defined(env, sa_base::__INTERN_551)) {
     e(buf, "sa_fs_dir_entries_free:");
     e(buf, sa_base::__INTERN_6);
     e(buf, sa_base::__INTERN_3);
   }
   { // List.iter src 49056..49075
-      let items_2: &[(&str, i64)] = &[(sa_base::__INTERN_961, 0), (sa_base::__INTERN_732, 0), (sa_base::__INTERN_960, 8), (sa_base::__INTERN_731, 8), (sa_base::__INTERN_1204, 16), (sa_base::__INTERN_1264, 24)];
+      let items_2: &[(&str, i64)] = &[(sa_base::__INTERN_965, 0), (sa_base::__INTERN_735, 0), (sa_base::__INTERN_964, 8), (sa_base::__INTERN_734, 8), (sa_base::__INTERN_1210, 16), (sa_base::__INTERN_1270, 24)];
       let mut idx_2: usize = 0;
       while idx_2 < items_2.len() {
           let (nm, off) = items_2[idx_2];
@@ -246,23 +246,23 @@ use super::*;
           idx_2 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_688) && !(defined(env, sa_base::__INTERN_688)) {
+  if declared(env, sa_base::__INTERN_691) && !(defined(env, sa_base::__INTERN_691)) {
     e(buf, "sa_fs_dir_entry_free:");
     e(buf, sa_base::__INTERN_6);
     e(buf, sa_base::__INTERN_3);
   }
   if exists_undef(env, "sa_fs_read_dir_json sa_std_fs_read_dir_json") {
     // .Lsa_fs_dir_json: rdi=pathz rsi=max rdx=errptr -> rax=handle|0
-    e(buf, T3_0210); // src 49084..49194
+    e_t(buf, T3_0210); // src 49084..49194
   }
   if declared(env, sa_base::__INTERN_236) && !(defined(env, sa_base::__INTERN_236)) {
-    e(buf, T3_0211); // src 49197..49227
+    e_t(buf, T3_0211); // src 49197..49227
   }
   if declared(env, sa_base::__INTERN_131) && !(defined(env, sa_base::__INTERN_131)) {
-    e(buf, T3_0212); // src 49230..49262
+    e_t(buf, T3_0212); // src 49230..49262
   }
-  if declared(env, sa_base::__INTERN_764) && !(defined(env, sa_base::__INTERN_764)) {
-    e(buf, T3_0213); // src 49265..49303
+  if declared(env, sa_base::__INTERN_767) && !(defined(env, sa_base::__INTERN_767)) {
+    e_t(buf, T3_0213); // src 49265..49303
   }
   if declared(env, sa_base::__INTERN_101) && !(defined(env, sa_base::__INTERN_101)) {
     // issue7 #7 root check: when SA_FS_ROOT is set (colon-separated
@@ -270,195 +270,195 @@ use super::*;
     // the roots (roots canonicalized the same way); escape -> 4,
     // and the echo-input fallback is disabled (real errno mapped).
     // Unset/empty keeps legacy unrestricted semantics.
-    e(buf, T3_0214); // src 49311..49488
+    e_t(buf, T3_0214); // src 49311..49488
     // .Lsfcan_rootval: -> rax = SA_FS_ROOT value ptr, or 0 if
     // unset/empty.  Clobbers rcx rdx rsi rdi r8 r9.
-    e(buf, T3_0215); // src 49491..49515
+    e_t(buf, T3_0215); // src 49491..49515
   }
   if exists_undef(env, "sa_fs_make_dir sa_fs_make_dir_mode sa_fs_mkdir_p") {
     // .Lsa_fs_mkdir_p: rdi=pathz (mutable) esi=mode -> eax=status
-    e(buf, T3_0216); // src 49520..49573
+    e_t(buf, T3_0216); // src 49520..49573
   }
   if declared(env, sa_base::__INTERN_197) && !(defined(env, sa_base::__INTERN_197)) {
-    e(buf, T3_0217); // src 49576..49593
+    e_t(buf, T3_0217); // src 49576..49593
   }
   if ((declared(env, sa_base::__INTERN_197) && !(defined(env, sa_base::__INTERN_197))) || (declared(env, sa_base::__INTERN_306) && !(defined(env, sa_base::__INTERN_306)))) {
     // .Lsa_fs_rm_all: rdi=pathz -> eax=status (recursive)
-    e(buf, T3_0218); // src 49598..49749
+    e_t(buf, T3_0218); // src 49598..49749
   }
   // ---- ASM net family helpers ----
   if env.gate_net_family_undef || exists_undef(env, "sa_netx_init sa_netx_listen sa_netx_recv_ticket\nsa_std_http2_get_packed_settings sa_std_http2_client_request\nsa_std_http2_client_request_with_settings\nsa_std_http2_perform_server_handshake\nsa_std_http2_get_unpacked_settings_json sa_std_ws_client_connect\nsa_std_ws_client_send_text sa_std_ws_client_send_binary\nsa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close\nsa_std_ws_client_add_ca_file sa_http_client_websocket_connect\nsa_http_websocket_read sa_http_websocket_write sa_http_websocket_free\nsa_http_client_websocket_connect_v2\nsa_http_client_websocket_connect_unix_v2\nsa_http_client_req_websocket_connect_v2\nsa_http_client_req_websocket_connect_unix_v2 sa_http_websocket_poll_v2\nsa_http_websocket_read_v2 sa_http_websocket_write_v2\nsa_http_websocket_close_v2 sa_http_websocket_free_v2\nsa_http_server_websocket_upgrade sa_http_server_websocket_read\nsa_http_server_websocket_write sa_http_server_websocket_free\nsa_http_server_websocket_upgrade_v2 sa_http_server_websocket_read_v2\nsa_http_server_websocket_write_v2 sa_http_server_websocket_poll_v2\nsa_http_server_websocket_close_v2 sa_http_server_websocket_free_v2\nsa_std_http2_client_request sa_std_http2_client_request_with_settings\nsa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound\nsa_netx_broadcast sa_netx_close_slot sa_netx_shutdown\nsa_std_ws_client_recv sa_net_ipv4_parse_ascii sa_net_ipv6_parse_ascii\nsa_net_socket_addr_v4_parse_ascii sa_net_socket_addr_v6_parse_ascii\nsa_net_ipv4_format_ascii sa_net_ipv6_format_ascii\nsa_net_socket_addr_v4_format_ascii sa_net_socket_addr_v6_format_ascii\nsa_std_net_to_socket_addr_first sa_std_net_to_socket_addr_list\nsa_std_net_addr_list_next sa_std_net_addr_list_remaining\nsa_std_net_addr_list_reset sa_std_net_addr_list_free sa_net_addr_host\nsa_net_addr_host_len sa_net_addr_port sa_net_addr_family\nsa_net_addr_scope_id sa_std_net_addr_format sa_net_addr_free\nsa_std_net_hostname sa_std_last_error sa_std_ws_accept_key\nsa_bytes_buffer_new sa_regex_compile sa_json_stream_new\nsa_json_scanner_new sa_std_tls_client_config_new sa_std_quic_supported\nsa_std_quic_endpoint_create sa_std_tls_client_connect\nsa_fs_dir_entries_bulk sa_std_ssh_buffer_data sa_ts_available") || env.gate_http_server_v2 || exists_undef(env, sa_base::__INTERN_8) {
-    e(buf, T3_0219); // src 49792..49809
-    if env.thr_mode && !env.dynamic { e(buf, sa_base::__INTERN_1501); } else { e(buf, sa_base::__INTERN_1189); }
-    e(buf, T3_0220); // src 49812..49842
+    e_t(buf, T3_0219); // src 49792..49809
+    if env.thr_mode && !env.dynamic { e(buf, sa_base::__INTERN_1510); } else { e(buf, sa_base::__INTERN_1195); }
+    e_t(buf, T3_0220); // src 49812..49842
     // .Lsa_net_fd: rdi=block -> rax=fd or -1
-    e(buf, T3_0221); // src 49844..49862
+    e_t(buf, T3_0221); // src 49844..49862
     // .Lsa_net_new_sock: rdi=fd -> rax=block160|0
-    e(buf, T3_0222); // src 49864..49875
+    e_t(buf, T3_0222); // src 49864..49875
     // .Lsa_net_clone_sock: rdi=srcblock -> rax=newblock|0 (opts copied)
-    e(buf, T3_0223); // src 49877..49907
+    e_t(buf, T3_0223); // src 49877..49907
     // .Lsa_net_set_nonblock: rdi=fd esi=enabled -> eax=0|map
-    e(buf, T3_0224); // src 49909..49940
+    e_t(buf, T3_0224); // src 49909..49940
     // .Lsa_net_putu: rdi=dst rsi=u64 rdx=scratch32 -> rax=newdst
-    e(buf, T3_0225); // src 49942..49977
+    e_t(buf, T3_0225); // src 49942..49977
     // .Lsa_net_puthex: rdi=dst rsi=u32val rdx=scratch32 -> rax=newdst
-    e(buf, T3_0226); // src 49979..50018
+    e_t(buf, T3_0226); // src 49979..50018
     // .Lsa_net_parse4: rdi=text rsi=len rdx=out4 -> eax=1/0
-    e(buf, T3_0227); // src 50020..50085
+    e_t(buf, T3_0227); // src 50020..50085
   }
   if env.gate_net_undef || exists_undef(env, "sa_net_ipv6_parse_ascii sa_net_socket_addr_v6_parse_ascii\nsa_net_ipv6_format_ascii sa_net_socket_addr_v6_format_ascii\nsa_std_net_to_socket_addr_first sa_std_net_to_socket_addr_list") {
     // .Lsa_net_parse_region: rdi=text rsi=start rdx=end rcx=array r8=countptr -> eax 1/0
-    e(buf, T3_0228); // src 50093..50248
+    e_t(buf, T3_0228); // src 50093..50248
     // .Lsa_net_parse6: rdi=text rsi=len rdx=out16 -> eax 1/0
-    e(buf, T3_0229); // src 50250..50383
+    e_t(buf, T3_0229); // src 50250..50383
     // .Lsa_net_parse_scope/parse6_scoped: sci zone rules
-    e(buf, T3_0230); // src 50385..50531
+    e_t(buf, T3_0230); // src 50385..50531
   }
   if env.gate_net_undef || exists_undef(env, "sa_net_ipv6_format_ascii sa_net_socket_addr_v6_format_ascii\nsa_net_ipv4_format_ascii sa_net_socket_addr_v4_format_ascii") {
     // .Lsa_net_fmt6_expanded: addressHostText 8 groups
-    e(buf, T3_0231); // src 50538..50569
+    e_t(buf, T3_0231); // src 50538..50569
     // .Lsa_net_fmt6: rdi=src16(LE) rsi=dst -> rax=newdst
-    e(buf, T3_0232); // src 50571..50704
+    e_t(buf, T3_0232); // src 50571..50704
   }
   if exists_undef(env, "sa_net_socket_addr_v4_parse_ascii sa_net_socket_addr_v6_parse_ascii") {
     // .Lsa_net_parse_port: rdi=text rsi=len -> rax=port or -1
-    e(buf, T3_0233); // src 50709..50736
+    e_t(buf, T3_0233); // src 50709..50736
   }
   if declared(env, sa_base::__INTERN_128) && !(defined(env, sa_base::__INTERN_128)) {
-    e(buf, T3_0234); // src 50739..50767
+    e_t(buf, T3_0234); // src 50739..50767
   }
   if declared(env, sa_base::__INTERN_129) && !(defined(env, sa_base::__INTERN_129)) {
-    e(buf, T3_0235); // src 50770..50799
+    e_t(buf, T3_0235); // src 50770..50799
   }
   if declared(env, sa_base::__INTERN_59) && !(defined(env, sa_base::__INTERN_59)) {
-    e(buf, T3_0236); // src 50802..50864
+    e_t(buf, T3_0236); // src 50802..50864
   }
   if declared(env, sa_base::__INTERN_209) && !(defined(env, sa_base::__INTERN_209)) {
-    e(buf, T3_0237); // src 50867..50950
+    e_t(buf, T3_0237); // src 50867..50950
   }
   if declared(env, sa_base::__INTERN_223) && !(defined(env, sa_base::__INTERN_223)) {
-    e(buf, T3_0238); // src 50953..51020
+    e_t(buf, T3_0238); // src 50953..51020
   }
   if declared(env, sa_base::__INTERN_224) && !(defined(env, sa_base::__INTERN_224)) {
-    e(buf, T3_0239); // src 51023..51071
+    e_t(buf, T3_0239); // src 51023..51071
   }
   if declared(env, sa_base::__INTERN_92) && !(defined(env, sa_base::__INTERN_92)) {
-    e(buf, T3_0240); // src 51074..51155
+    e_t(buf, T3_0240); // src 51074..51155
   }
   if declared(env, sa_base::__INTERN_188) && !(defined(env, sa_base::__INTERN_188)) {
-    e(buf, T3_0241); // src 51158..51239
+    e_t(buf, T3_0241); // src 51158..51239
   }
-  if declared(env, sa_base::__INTERN_530) && !(defined(env, sa_base::__INTERN_530)) {
+  if declared(env, sa_base::__INTERN_531) && !(defined(env, sa_base::__INTERN_531)) {
     e(buf, "sa_std_last_error:");
     e(buf, "    mov eax, [rip + sa_std_last_error_state]");
     e(buf, sa_base::__INTERN_3);
   }
   if env.gate_net_undef || exists_undef(env, "sa_std_net_to_socket_addr_first sa_std_net_to_socket_addr_list\nsa_std_net_addr_list_next sa_std_net_addr_list_remaining\nsa_std_net_addr_list_reset sa_std_net_addr_list_free sa_net_addr_host\nsa_net_addr_host_len sa_net_addr_port sa_net_addr_family\nsa_net_addr_scope_id sa_std_net_addr_format sa_net_addr_free\nsa_std_net_hostname sa_std_net_addr_reverse_lookup") {
-    e(buf, T3_0242); // src 51254..51287
+    e_t(buf, T3_0242); // src 51254..51287
     // .Lsa_net_new_addr: rdi=fam rsi=port rdx=ipsrc rcx=scope r8=host r9=hlen -> rax=block|0
-    e(buf, T3_0243); // src 51289..51369
+    e_t(buf, T3_0243); // src 51289..51369
     // .Lsa_net_resolve: rdi=host rsi=hlen rdx=port -> rax=block|0
-    e(buf, T3_0244); // src 51371..51656
+    e_t(buf, T3_0244); // src 51371..51656
   }
     // .Lnd_parse4: rdi=ptr rsi=len rdx=out4 -> eax 0/1
-    e(buf, T3_0245); // src 51659..51703
+    e_t(buf, T3_0245); // src 51659..51703
     // .Lnd_hosts_lookup: rdi=host rsi=hlen rdx=out4 -> eax 0/1
-    e(buf, T3_0246); // src 51705..52001
+    e_t(buf, T3_0246); // src 51705..52001
     // .Lnd_dns_lookup: rdi=host rsi=hlen rdx=qtype rcx=out -> eax 0/1
-    e(buf, T3_0247); // src 52003..52908
+    e_t(buf, T3_0247); // src 52003..52908
   if declared(env, sa_base::__INTERN_354) && !(defined(env, sa_base::__INTERN_354)) {
-    e(buf, T3_0248); // src 52910..52919
+    e_t(buf, T3_0248); // src 52910..52919
   }
   if declared(env, sa_base::__INTERN_355) && !(defined(env, sa_base::__INTERN_355)) {
-    e(buf, T3_0249); // src 52922..52939
+    e_t(buf, T3_0249); // src 52922..52939
   }
-  if declared(env, sa_base::__INTERN_605) && !(defined(env, sa_base::__INTERN_605)) {
-    e(buf, T3_0250); // src 52942..52951
+  if declared(env, sa_base::__INTERN_608) && !(defined(env, sa_base::__INTERN_608)) {
+    e_t(buf, T3_0250); // src 52942..52951
   }
-  if declared(env, sa_base::__INTERN_830) && !(defined(env, sa_base::__INTERN_830)) {
-    e(buf, T3_0251); // src 52954..52963
+  if declared(env, sa_base::__INTERN_833) && !(defined(env, sa_base::__INTERN_833)) {
+    e_t(buf, T3_0251); // src 52954..52963
   }
-  if declared(env, sa_base::__INTERN_700) && !(defined(env, sa_base::__INTERN_700)) {
-    e(buf, T3_0252); // src 52966..52980
+  if declared(env, sa_base::__INTERN_703) && !(defined(env, sa_base::__INTERN_703)) {
+    e_t(buf, T3_0252); // src 52966..52980
   }
-  if declared(env, sa_base::__INTERN_604) && !(defined(env, sa_base::__INTERN_604)) {
-    e(buf, T3_0253); // src 52983..52997
+  if declared(env, sa_base::__INTERN_607) && !(defined(env, sa_base::__INTERN_607)) {
+    e_t(buf, T3_0253); // src 52983..52997
   }
-  if declared(env, sa_base::__INTERN_567) && !(defined(env, sa_base::__INTERN_567)) {
-    e(buf, T3_0254); // src 53000..53114
+  if declared(env, sa_base::__INTERN_569) && !(defined(env, sa_base::__INTERN_569)) {
+    e_t(buf, T3_0254); // src 53000..53114
   }
-  if declared(env, sa_base::__INTERN_119) && !(defined(env, sa_base::__INTERN_119)) {
-    e(buf, T3_0255); // src 53117..53142
+  if declared(env, sa_base::__INTERN_120) && !(defined(env, sa_base::__INTERN_120)) {
+    e_t(buf, T3_0255); // src 53117..53142
   }
   if declared(env, sa_base::__INTERN_273) && !(defined(env, sa_base::__INTERN_273)) {
-    e(buf, T3_0256); // src 53145..53187
+    e_t(buf, T3_0256); // src 53145..53187
   }
-  if declared(env, sa_base::__INTERN_439) && !(defined(env, sa_base::__INTERN_439)) {
-    e(buf, T3_0257); // src 53190..53241
+  if declared(env, sa_base::__INTERN_440) && !(defined(env, sa_base::__INTERN_440)) {
+    e_t(buf, T3_0257); // src 53190..53241
   }
   if declared(env, sa_base::__INTERN_272) && !(defined(env, sa_base::__INTERN_272)) {
-    e(buf, T3_0258); // src 53244..53259
+    e_t(buf, T3_0258); // src 53244..53259
   }
-  if declared(env, sa_base::__INTERN_382) && !(defined(env, sa_base::__INTERN_382)) {
-    e(buf, T3_0259); // src 53262..53273
+  if declared(env, sa_base::__INTERN_383) && !(defined(env, sa_base::__INTERN_383)) {
+    e_t(buf, T3_0259); // src 53262..53273
   }
   if declared(env, sa_base::__INTERN_205) && !(defined(env, sa_base::__INTERN_205)) {
-    e(buf, T3_0260); // src 53276..53295
+    e_t(buf, T3_0260); // src 53276..53295
   }
-  if declared(env, sa_base::__INTERN_708) && !(defined(env, sa_base::__INTERN_708)) {
-    e(buf, T3_0261); // src 53298..53348
+  if declared(env, sa_base::__INTERN_711) && !(defined(env, sa_base::__INTERN_711)) {
+    e_t(buf, T3_0261); // src 53298..53348
   }
-  if declared(env, sa_base::__INTERN_1277) && !(defined(env, sa_base::__INTERN_1277)) {
-    e(buf, T3_0262); // src 53351..53392
+  if declared(env, sa_base::__INTERN_1283) && !(defined(env, sa_base::__INTERN_1283)) {
+    e_t(buf, T3_0262); // src 53351..53392
   }
   // ---- ASM net TCP/UDP helpers ----
   if exists_undef(env, "sa_std_net_tcp_listen sa_std_net_tcp_accept sa_std_net_tcp_accept_addr\nsa_std_net_tcp_listener_local_addr sa_std_net_tcp_connect\nsa_std_net_tcp_connect_timeout sa_std_net_tcp_connect_timeout_addr\nsa_std_net_tcp_connect_timeout_all sa_std_net_tcp_stream_read\nsa_std_net_tcp_stream_peek sa_std_net_tcp_stream_write\nsa_std_net_tcp_stream_read_vectored sa_std_net_tcp_stream_write_vectored\nsa_std_net_tcp_stream_local_addr sa_std_net_tcp_stream_peer_addr\nsa_std_net_tcp_stream_try_clone sa_std_net_tcp_listener_try_clone\nsa_std_net_tcp_stream_from_raw_fd sa_std_net_tcp_listener_from_raw_fd\nsa_std_net_tcp_stream_set_nonblocking\nsa_std_net_tcp_listener_set_nonblocking sa_net_tcp_connect\nsa_net_tcp_stream_read sa_net_tcp_stream_peek sa_net_tcp_stream_write\nsa_net_tcp_stream_write_all sa_net_tcp_stream_read_exact\nsa_net_tcp_stream_flush sa_net_tcp_stream_shutdown\nsa_net_tcp_stream_close sa_net_tcp_listener_bind\nsa_net_tcp_listener_accept sa_net_tcp_listener_local_addr\nsa_net_tcp_listener_close sa_std_net_udp_bind sa_std_net_udp_send_to\nsa_std_net_udp_send_to_addr sa_std_net_udp_recv_from\nsa_std_net_udp_peek_from sa_std_net_udp_recv_msg\nsa_std_net_udp_recv_multi sa_std_net_udp_set_multicast_if_v4\nsa_std_net_udp_multicast_if_v4 sa_std_net_udp_set_multicast_if_v6\nsa_std_net_udp_multicast_if_v6 sa_std_net_poll_wait\nsa_std_net_raw_socket sa_std_net_udp_connect sa_std_net_udp_connect_addr\nsa_std_net_udp_send sa_std_net_udp_recv sa_std_net_udp_peek\nsa_std_net_udp_local_addr sa_std_net_udp_peer_addr\nsa_std_net_udp_try_clone sa_std_net_udp_from_raw_fd\nsa_std_net_udp_set_nonblocking sa_std_net_udp_send_vectored\nsa_std_net_udp_send_to_vectored sa_std_net_udp_recv_from_vectored\nsa_net_udp_bind sa_net_udp_connect sa_net_udp_send sa_net_udp_recv\nsa_net_udp_peek sa_net_udp_send_to sa_net_udp_recv_from\nsa_net_udp_peek_from sa_net_udp_close\nsa_std_net_tcp_stream_set_read_timeout\nsa_std_net_tcp_stream_set_write_timeout\nsa_std_net_tcp_stream_read_timeout sa_std_net_tcp_stream_write_timeout\nsa_std_net_tcp_stream_set_nodelay sa_std_net_tcp_stream_nodelay\nsa_std_net_tcp_stream_set_ttl sa_std_net_tcp_stream_ttl\nsa_std_net_tcp_stream_set_recv_buffer_size\nsa_std_net_tcp_stream_recv_buffer_size\nsa_std_net_tcp_stream_set_send_buffer_size\nsa_std_net_tcp_stream_send_buffer_size sa_std_net_tcp_stream_set_linger\nsa_std_net_tcp_stream_linger sa_std_net_tcp_stream_take_error\nsa_std_net_tcp_stream_set_quickack sa_std_net_tcp_stream_quickack\nsa_std_net_tcp_stream_set_deferaccept sa_std_net_tcp_stream_deferaccept\nsa_std_net_tcp_stream_set_keepalive sa_std_net_tcp_stream_keepalive\nsa_std_net_tcp_stream_set_keepalive_params\nsa_std_net_tcp_listener_set_ttl sa_std_net_tcp_listener_set_reuseaddr\nsa_std_net_tcp_listener_set_reuseport\nsa_std_net_tcp_listener_set_only_v6 sa_std_net_tcp_listener_only_v6\nsa_std_net_tcp_listener_ttl sa_std_net_tcp_listener_take_error\nsa_std_net_udp_set_read_timeout sa_std_net_udp_set_write_timeout\nsa_std_net_udp_read_timeout sa_std_net_udp_write_timeout\nsa_std_net_udp_set_broadcast sa_std_net_udp_broadcast\nsa_std_net_udp_set_ttl sa_std_net_udp_ttl\nsa_std_net_udp_set_recv_buffer_size sa_std_net_udp_recv_buffer_size\nsa_std_net_udp_set_send_buffer_size sa_std_net_udp_send_buffer_size\nsa_std_net_udp_take_error sa_net_tcp_stream_set_read_timeout\nsa_net_tcp_stream_set_write_timeout sa_net_tcp_stream_set_nonblocking\nsa_net_tcp_stream_set_nodelay sa_net_tcp_stream_set_ttl\nsa_net_udp_set_read_timeout sa_net_udp_set_write_timeout\nsa_net_udp_set_nonblocking sa_net_udp_set_broadcast sa_net_udp_set_ttl\nsa_net_udp_local_addr sa_net_tcp_stream_peer_addr\nsa_net_udp_set_multicast_loop_v4 sa_net_udp_set_multicast_ttl_v4\nsa_std_net_socket_setsockopt sa_std_net_socket_getsockopt\nsa_std_net_socket_setsockopt_int sa_std_net_socket_getsockopt_int\nsa_std_net_tcp_stream_send_file") {
     // .Lsa_net_build_sa: rdi=addrblk rsi=out -> rax=len
-    e(buf, T3_0263); // src 53462..53505
+    e_t(buf, T3_0263); // src 53462..53505
     // .Lsa_net_sa_to_addr: rdi=sabuf rsi=len -> rax=addrblk|0
-    e(buf, T3_0264); // src 53507..53575
+    e_t(buf, T3_0264); // src 53507..53575
     // .Lsa_net_sockopt_int: rdi=fd esi=level edx=optname rcx=val -> rax=raw
-    e(buf, T3_0265); // src 53577..53590
+    e_t(buf, T3_0265); // src 53577..53590
     // .Lsa_net_connect_timeout: rdi=addrblk rsi=timeout_ns -> rax=blk|0 rdx=errcode
-    e(buf, T3_0266); // src 53592..53714
+    e_t(buf, T3_0266); // src 53592..53714
   }
-  if declared(env, sa_base::__INTERN_645) && !(defined(env, sa_base::__INTERN_645)) {
-    e(buf, T3_0267); // src 53717..53846
+  if declared(env, sa_base::__INTERN_648) && !(defined(env, sa_base::__INTERN_648)) {
+    e_t(buf, T3_0267); // src 53717..53846
   }
-  if declared(env, sa_base::__INTERN_644) && !(defined(env, sa_base::__INTERN_644)) {
-    e(buf, T3_0268); // src 53849..53885
+  if declared(env, sa_base::__INTERN_647) && !(defined(env, sa_base::__INTERN_647)) {
+    e_t(buf, T3_0268); // src 53849..53885
   }
   if declared(env, sa_base::__INTERN_182) && !(defined(env, sa_base::__INTERN_182)) {
-    e(buf, T3_0269); // src 53888..53933
+    e_t(buf, T3_0269); // src 53888..53933
   }
   if declared(env, sa_base::__INTERN_190) && !(defined(env, sa_base::__INTERN_190)) {
-    e(buf, T3_0270); // src 53936..53968
+    e_t(buf, T3_0270); // src 53936..53968
   }
-  if declared(env, sa_base::__INTERN_569) && !(defined(env, sa_base::__INTERN_569)) {
-    e(buf, T3_0271); // src 53971..54043
+  if declared(env, sa_base::__INTERN_571) && !(defined(env, sa_base::__INTERN_571)) {
+    e_t(buf, T3_0271); // src 53971..54043
   }
   { // List.iter src 54045..54087
-      let items_3: &[&str] = &[sa_base::__INTERN_709, sa_base::__INTERN_1377];
+      let items_3: &[&str] = &[sa_base::__INTERN_712, sa_base::__INTERN_1384];
       let mut idx_3: usize = 0;
       while idx_3 < items_3.len() {
           let nm = items_3[idx_3];
        if declared(env, nm) && !(defined(env, nm)) {
          let lp = format!(".Lct_{}_", nm);
          e(buf, &format!("{}:", nm));
-         e(buf, T3_0272); // src 54050..54058
+         e_t(buf, T3_0272); // src 54050..54058
          e(buf, &format!("    ja {}port1", &lp));
          e(buf, "    call .Lsa_net_resolve");
          e(buf, sa_base::__INTERN_12);
          e(buf, &format!("    jz {}err6", &lp));
-         e(buf, T3_0273); // src 54063..54066
+         e_t(buf, T3_0273); // src 54063..54066
          e(buf, &format!("    jz {}err", &lp));
-         e(buf, T3_0274); // src 54068..54072
+         e_t(buf, T3_0274); // src 54068..54072
          e(buf, &format!("{}err:", &lp));
-         e(buf, sa_base::__INTERN_79);
+         e(buf, sa_base::__INTERN_81);
          e(buf, sa_base::__INTERN_55);
          e(buf, sa_base::__INTERN_3);
          e(buf, &format!("{}port1:", &lp));
-         e(buf, sa_base::__INTERN_86);
+         e(buf, sa_base::__INTERN_87);
          e(buf, sa_base::__INTERN_55);
          e(buf, sa_base::__INTERN_3);
          e(buf, &format!("{}err6:", &lp));
@@ -469,54 +469,54 @@ use super::*;
           idx_3 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_496) && !(defined(env, sa_base::__INTERN_496)) {
-    e(buf, T3_0275); // src 54089..54114
+  if declared(env, sa_base::__INTERN_497) && !(defined(env, sa_base::__INTERN_497)) {
+    e_t(buf, T3_0275); // src 54089..54114
   }
-  if declared(env, sa_base::__INTERN_1324) && !(defined(env, sa_base::__INTERN_1324)) {
-    e(buf, T3_0276); // src 54117..54189
+  if declared(env, sa_base::__INTERN_1331) && !(defined(env, sa_base::__INTERN_1331)) {
+    e_t(buf, T3_0276); // src 54117..54189
   }
-  if declared(env, sa_base::__INTERN_879) && !(defined(env, sa_base::__INTERN_879)) {
-    e(buf, T3_0277); // src 54192..54218
+  if declared(env, sa_base::__INTERN_883) && !(defined(env, sa_base::__INTERN_883)) {
+    e_t(buf, T3_0277); // src 54192..54218
   }
-  if declared(env, sa_base::__INTERN_384) && !(defined(env, sa_base::__INTERN_384)) {
-    e(buf, T3_0278); // src 54221..54247
+  if declared(env, sa_base::__INTERN_385) && !(defined(env, sa_base::__INTERN_385)) {
+    e_t(buf, T3_0278); // src 54221..54247
   }
-  if declared(env, sa_base::__INTERN_841) && !(defined(env, sa_base::__INTERN_841)) {
-    e(buf, T3_0279); // src 54250..54276
+  if declared(env, sa_base::__INTERN_844) && !(defined(env, sa_base::__INTERN_844)) {
+    e_t(buf, T3_0279); // src 54250..54276
   }
-  if declared(env, sa_base::__INTERN_1113) && !(defined(env, sa_base::__INTERN_1113)) {
-    e(buf, T3_0280); // src 54279..54304
+  if declared(env, sa_base::__INTERN_1117) && !(defined(env, sa_base::__INTERN_1117)) {
+    e_t(buf, T3_0280); // src 54279..54304
   }
   if declared(env, sa_base::__INTERN_289) && !(defined(env, sa_base::__INTERN_289)) {
-    e(buf, T3_0281); // src 54307..54331
+    e_t(buf, T3_0281); // src 54307..54331
   }
-  if declared(env, sa_base::__INTERN_511) && !(defined(env, sa_base::__INTERN_511)) {
-    e(buf, T3_0282); // src 54334..54358
+  if declared(env, sa_base::__INTERN_512) && !(defined(env, sa_base::__INTERN_512)) {
+    e_t(buf, T3_0282); // src 54334..54358
   }
   if declared(env, sa_base::__INTERN_339) && !(defined(env, sa_base::__INTERN_339)) {
-    e(buf, T3_0283); // src 54361..54403
+    e_t(buf, T3_0283); // src 54361..54403
   }
-  if declared(env, sa_base::__INTERN_784) && !(defined(env, sa_base::__INTERN_784)) {
-    e(buf, T3_0284); // src 54406..54448
+  if declared(env, sa_base::__INTERN_788) && !(defined(env, sa_base::__INTERN_788)) {
+    e_t(buf, T3_0284); // src 54406..54448
   }
-  if declared(env, sa_base::__INTERN_1033) && !(defined(env, sa_base::__INTERN_1033)) {
+  if declared(env, sa_base::__INTERN_1037) && !(defined(env, sa_base::__INTERN_1037)) {
     e(buf, "sa_net_tcp_stream_flush:");
     e(buf, sa_base::__INTERN_6);
     e(buf, sa_base::__INTERN_3);
   }
-  if declared(env, sa_base::__INTERN_876) && !(defined(env, sa_base::__INTERN_876)) {
-    e(buf, T3_0285); // src 54456..54476
+  if declared(env, sa_base::__INTERN_880) && !(defined(env, sa_base::__INTERN_880)) {
+    e_t(buf, T3_0285); // src 54456..54476
   }
   { // List.iter src 54478..54499
-      let items_4: &[&str] = &[sa_base::__INTERN_1032, sa_base::__INTERN_1668];
+      let items_4: &[&str] = &[sa_base::__INTERN_1036, sa_base::__INTERN_1677];
       let mut idx_4: usize = 0;
       while idx_4 < items_4.len() {
           let nm = items_4[idx_4];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T3_0286); // src 54482..54487
+         e_t(buf, T3_0286); // src 54482..54487
          e(buf, &format!("    jl {}", format!(".Lclose_{}", nm)));
-         e(buf, T3_0287); // src 54489..54492
+         e_t(buf, T3_0287); // src 54489..54492
          e(buf, &format!(".Lclose_{}:", nm));
          e(buf, sa_base::__INTERN_36);
          e(buf, sa_base::__INTERN_106);
@@ -526,23 +526,23 @@ use super::*;
           idx_4 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_982) && !(defined(env, sa_base::__INTERN_982)) {
-    e(buf, T3_0288); // src 54501..54613
+  if declared(env, sa_base::__INTERN_986) && !(defined(env, sa_base::__INTERN_986)) {
+    e_t(buf, T3_0288); // src 54501..54613
   }
-  if declared(env, sa_base::__INTERN_875) && !(defined(env, sa_base::__INTERN_875)) {
-    e(buf, T3_0289); // src 54616..54650
+  if declared(env, sa_base::__INTERN_879) && !(defined(env, sa_base::__INTERN_879)) {
+    e_t(buf, T3_0289); // src 54616..54650
   }
-  if declared(env, sa_base::__INTERN_701) && !(defined(env, sa_base::__INTERN_701)) {
-    e(buf, T3_0290); // src 54653..54683
+  if declared(env, sa_base::__INTERN_704) && !(defined(env, sa_base::__INTERN_704)) {
+    e_t(buf, T3_0290); // src 54653..54683
   }
   if declared(env, sa_base::__INTERN_175) && !(defined(env, sa_base::__INTERN_175)) {
-    e(buf, T3_0291); // src 54686..54740
+    e_t(buf, T3_0291); // src 54686..54740
   }
-  if declared(env, sa_base::__INTERN_472) && !(defined(env, sa_base::__INTERN_472)) {
-    e(buf, T3_0292); // src 54743..54811
+  if declared(env, sa_base::__INTERN_473) && !(defined(env, sa_base::__INTERN_473)) {
+    e_t(buf, T3_0292); // src 54743..54811
   }
   { // List.iter src 54813..54851
-      let items_5: &[(&str, i64)] = &[(sa_base::__INTERN_609, 51), (sa_base::__INTERN_657, 52)];
+      let items_5: &[(&str, i64)] = &[(sa_base::__INTERN_612, 51), (sa_base::__INTERN_660, 52)];
       let mut idx_5: usize = 0;
       while idx_5 < items_5.len() {
           let (nm, sys) = items_5[idx_5];
@@ -553,7 +553,7 @@ use super::*;
          e(buf, sa_base::__INTERN_26);
          e(buf, sa_base::__INTERN_53);
          e(buf, &format!("    jl {}", format!(".Laddr_{}", nm)));
-         e(buf, T3_0294); // src 54831..54834
+         e_t(buf, T3_0294); // src 54831..54834
          e(buf, &format!("    jz {}6", format!(".Laddr_{}", nm)));
          e(buf, T3_0295); // src 54836..54840
          e(buf, &format!(".Laddr_{}:", nm));
@@ -571,10 +571,10 @@ use super::*;
   // legacy sa_net_tcp_stream_peer_addr: returns the addr handle
   // truncated to i32, or the positive error status (sci net.zig)
   if declared(env, sa_base::__INTERN_338) && !(defined(env, sa_base::__INTERN_338)) {
-    e(buf, T3_0296); // src 54855..54881
+    e_t(buf, T3_0296); // src 54855..54881
   }
   { // List.iter src 54883..54912
-      let items_6: &[&str] = &[sa_base::__INTERN_659, sa_base::__INTERN_570];
+      let items_6: &[&str] = &[sa_base::__INTERN_662, sa_base::__INTERN_572];
       let mut idx_6: usize = 0;
       while idx_6 < items_6.len() {
           let nm = items_6[idx_6];
@@ -582,7 +582,7 @@ use super::*;
          e(buf, &format!("{}:", nm));
          e(buf, T3_0297); // src 54887..54892
          e(buf, &format!("    jz {}", format!(".Lclone_{}", nm)));
-         e(buf, sa_base::__INTERN_1569);
+         e(buf, sa_base::__INTERN_1577);
          e(buf, sa_base::__INTERN_12);
          e(buf, &format!("    jz {}6", format!(".Lclone_{}", nm)));
          e(buf, T3_0298); // src 54897..54901
@@ -599,18 +599,18 @@ use super::*;
       }
   }
   { // List.iter src 54913..54937
-      let items_7: &[&str] = &[sa_base::__INTERN_571, sa_base::__INTERN_497];
+      let items_7: &[&str] = &[sa_base::__INTERN_573, sa_base::__INTERN_498];
       let mut idx_7: usize = 0;
       while idx_7 < items_7.len() {
           let nm = items_7[idx_7];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, sa_base::__INTERN_590);
+         e(buf, sa_base::__INTERN_592);
          e(buf, sa_base::__INTERN_22);
-         e(buf, sa_base::__INTERN_2079);
+         e(buf, sa_base::__INTERN_2100);
          e(buf, &format!("    jl {}", format!(".Lrawfd_{}", nm)));
-         e(buf, sa_base::__INTERN_1982);
-         e(buf, sa_base::__INTERN_1639);
+         e(buf, sa_base::__INTERN_2000);
+         e(buf, sa_base::__INTERN_1647);
          e(buf, sa_base::__INTERN_12);
          e(buf, &format!("    jz {}6", format!(".Lrawfd_{}", nm)));
          e(buf, T3_0299); // src 54925..54928
@@ -625,7 +625,7 @@ use super::*;
       }
   }
   { // List.iter src 54938..54953
-      let items_8: &[&str] = &[sa_base::__INTERN_1289, sa_base::__INTERN_1250, sa_base::__INTERN_563];
+      let items_8: &[&str] = &[sa_base::__INTERN_1295, sa_base::__INTERN_1256, sa_base::__INTERN_565];
       let mut idx_8: usize = 0;
       while idx_8 < items_8.len() {
           let nm = items_8[idx_8];
@@ -637,24 +637,24 @@ use super::*;
       }
   }
   { // List.iter src 54954..55008
-      let items_9: &[(&str, i64, i64, i64)] = &[(sa_base::__INTERN_572, 8, 6, 1), (sa_base::__INTERN_303, 8, 6, 1), (sa_base::__INTERN_1560, 16, 0, 2), (sa_base::__INTERN_918, 16, 0, 2), (sa_base::__INTERN_1171, 24, 1, 8), (sa_base::__INTERN_1172, 32, 1, 7), (sa_base::__INTERN_1380, 56, 6, 12), (sa_base::__INTERN_1288, 64, 6, 26), (sa_base::__INTERN_1358, 72, 1, 9), (sa_base::__INTERN_1491, 16, 0, 2), (sa_base::__INTERN_1286, 120, 1, 2), (sa_base::__INTERN_1287, 128, 1, 15), (sa_base::__INTERN_1357, 136, 41, 26), (sa_base::__INTERN_790, 8, 1, 6), (sa_base::__INTERN_467, 8, 1, 6), (sa_base::__INTERN_1790, 16, 0, 2), (sa_base::__INTERN_1325, 16, 0, 2), (sa_base::__INTERN_1361, 24, 1, 8), (sa_base::__INTERN_1362, 32, 1, 7), (sa_base::__INTERN_1334, 120, 0, 34), (sa_base::__INTERN_606, 120, 0, 34), (sa_base::__INTERN_1360, 128, 0, 33), (sa_base::__INTERN_656, 128, 0, 33), (sa_base::__INTERN_1335, 136, 41, 35), (sa_base::__INTERN_1333, 144, 41, 36), (sa_base::__INTERN_1655, 152, 41, 26)];
+      let items_9: &[(&str, i64, i64, i64)] = &[(sa_base::__INTERN_574, 8, 6, 1), (sa_base::__INTERN_303, 8, 6, 1), (sa_base::__INTERN_1568, 16, 0, 2), (sa_base::__INTERN_921, 16, 0, 2), (sa_base::__INTERN_1177, 24, 1, 8), (sa_base::__INTERN_1178, 32, 1, 7), (sa_base::__INTERN_1387, 56, 6, 12), (sa_base::__INTERN_1294, 64, 6, 26), (sa_base::__INTERN_1365, 72, 1, 9), (sa_base::__INTERN_1500, 16, 0, 2), (sa_base::__INTERN_1292, 120, 1, 2), (sa_base::__INTERN_1293, 128, 1, 15), (sa_base::__INTERN_1364, 136, 41, 26), (sa_base::__INTERN_794, 8, 1, 6), (sa_base::__INTERN_468, 8, 1, 6), (sa_base::__INTERN_1802, 16, 0, 2), (sa_base::__INTERN_1332, 16, 0, 2), (sa_base::__INTERN_1368, 24, 1, 8), (sa_base::__INTERN_1369, 32, 1, 7), (sa_base::__INTERN_1341, 120, 0, 34), (sa_base::__INTERN_609, 120, 0, 34), (sa_base::__INTERN_1367, 128, 0, 33), (sa_base::__INTERN_659, 128, 0, 33), (sa_base::__INTERN_1342, 136, 41, 35), (sa_base::__INTERN_1340, 144, 41, 36), (sa_base::__INTERN_1664, 152, 41, 26)];
       let mut idx_9: usize = 0;
       while idx_9 < items_9.len() {
           let (nm, off, lvl, opt) = items_9[idx_9];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T3_0301); // src 54958..54962
+         e_t(buf, T3_0301); // src 54958..54962
          e(buf, &format!("    jb {}", format!(".Loptset_bad_{}", nm)));
          e(buf, sa_base::__INTERN_310);
          e(buf, &format!("    jae {}", format!(".Loptset_bad_{}", nm)));
          e(buf, &format!("    mov qword ptr [rdi+{}], rax", off));
-         e(buf, sa_base::__INTERN_1292);
-         e(buf, sa_base::__INTERN_1841);
+         e(buf, sa_base::__INTERN_1298);
+         e(buf, sa_base::__INTERN_1853);
          e(buf, sa_base::__INTERN_140);
          e(buf, &format!("    mov esi, {}", lvl));
          e(buf, &format!("    mov edx, {}", opt));
-         e(buf, sa_base::__INTERN_1816);
-         e(buf, sa_base::__INTERN_1551);
+         e(buf, sa_base::__INTERN_1828);
+         e(buf, sa_base::__INTERN_1559);
          e(buf, &format!(".Loptset_{}:", nm));
          e(buf, sa_base::__INTERN_6);
          e(buf, sa_base::__INTERN_29);
@@ -668,48 +668,48 @@ use super::*;
       }
   }
   { // List.iter src 55009..55054
-      let items_10: &[(&str, i64)] = &[(sa_base::__INTERN_1379, 104), (sa_base::__INTERN_1529, 104), (sa_base::__INTERN_1359, 112), (sa_base::__INTERN_1489, 112), (sa_base::__INTERN_1559, 8), (sa_base::__INTERN_1670, 16), (sa_base::__INTERN_1278, 24), (sa_base::__INTERN_1279, 32), (sa_base::__INTERN_1536, 56), (sa_base::__INTERN_1421, 64), (sa_base::__INTERN_1492, 72), (sa_base::__INTERN_1629, 16), (sa_base::__INTERN_1490, 136), (sa_base::__INTERN_1630, 104), (sa_base::__INTERN_1603, 112), (sa_base::__INTERN_1726, 8), (sa_base::__INTERN_1945, 16), (sa_base::__INTERN_1493, 24), (sa_base::__INTERN_1494, 32), (sa_base::__INTERN_612, 120), (sa_base::__INTERN_660, 128), (sa_base::__INTERN_1469, 136), (sa_base::__INTERN_1468, 144), (sa_base::__INTERN_1789, 152)];
+      let items_10: &[(&str, i64)] = &[(sa_base::__INTERN_1386, 104), (sa_base::__INTERN_1538, 104), (sa_base::__INTERN_1366, 112), (sa_base::__INTERN_1498, 112), (sa_base::__INTERN_1567, 8), (sa_base::__INTERN_1679, 16), (sa_base::__INTERN_1284, 24), (sa_base::__INTERN_1285, 32), (sa_base::__INTERN_1545, 56), (sa_base::__INTERN_1430, 64), (sa_base::__INTERN_1501, 72), (sa_base::__INTERN_1637, 16), (sa_base::__INTERN_1499, 136), (sa_base::__INTERN_1638, 104), (sa_base::__INTERN_1612, 112), (sa_base::__INTERN_1737, 8), (sa_base::__INTERN_1962, 16), (sa_base::__INTERN_1502, 24), (sa_base::__INTERN_1503, 32), (sa_base::__INTERN_615, 120), (sa_base::__INTERN_663, 128), (sa_base::__INTERN_1478, 136), (sa_base::__INTERN_1477, 144), (sa_base::__INTERN_1801, 152)];
       let mut idx_10: usize = 0;
       while idx_10 < items_10.len() {
           let (nm, off) = items_10[idx_10];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T3_0302); // src 55013..55016
+         e_t(buf, T3_0302); // src 55013..55016
          e(buf, &format!("    jz {}", format!(".Loptget_{}", nm)));
          e(buf, &format!("    mov rax, [rdi+{}]", off));
-         e(buf, T3_0303); // src 55019..55023
+         e_t(buf, T3_0303); // src 55019..55023
          e(buf, &format!(".Loptget_{}:", nm));
-         e(buf, T3_0304); // src 55025..55028
+         e_t(buf, T3_0304); // src 55025..55028
          e(buf, sa_base::__INTERN_3);
           }
           idx_10 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_531) && !(defined(env, sa_base::__INTERN_531)) {
-    e(buf, T3_0305); // src 55056..55077
-  }
-  if declared(env, sa_base::__INTERN_710) && !(defined(env, sa_base::__INTERN_710)) {
-    e(buf, T3_0306); // src 55080..55097
-  }
   if declared(env, sa_base::__INTERN_532) && !(defined(env, sa_base::__INTERN_532)) {
-    e(buf, T3_0307); // src 55100..55119
+    e_t(buf, T3_0305); // src 55056..55077
+  }
+  if declared(env, sa_base::__INTERN_713) && !(defined(env, sa_base::__INTERN_713)) {
+    e_t(buf, T3_0306); // src 55080..55097
+  }
+  if declared(env, sa_base::__INTERN_533) && !(defined(env, sa_base::__INTERN_533)) {
+    e_t(buf, T3_0307); // src 55100..55119
   }
   if declared(env, sa_base::__INTERN_124) && !(defined(env, sa_base::__INTERN_124)) {
-    e(buf, T3_0308); // src 55122..55139
+    e_t(buf, T3_0308); // src 55122..55139
   }
   { // List.iter src 55141..55170
-      let items_11: &[&str] = &[sa_base::__INTERN_411, sa_base::__INTERN_93, sa_base::__INTERN_1251, sa_base::__INTERN_173, sa_base::__INTERN_662, sa_base::__INTERN_162, sa_base::__INTERN_1470, sa_base::__INTERN_320];
+      let items_11: &[&str] = &[sa_base::__INTERN_412, sa_base::__INTERN_93, sa_base::__INTERN_1257, sa_base::__INTERN_173, sa_base::__INTERN_665, sa_base::__INTERN_162, sa_base::__INTERN_1479, sa_base::__INTERN_320];
       let mut idx_11: usize = 0;
       while idx_11 < items_11.len() {
           let nm = items_11[idx_11];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T3_0309); // src 55145..55148
+         e_t(buf, T3_0309); // src 55145..55148
          e(buf, &format!("    jb {}", format!(".Loptstore_bad_{}", nm)));
          e(buf, sa_base::__INTERN_310);
          e(buf, &format!("    jae {}", format!(".Loptstore_bad_{}", nm)));
          e(buf, "    mov rax, [rsp+8]");
-         e(buf, &format!("    mov [rdi+{}], rax", (if nm == sa_base::__INTERN_411 || nm == sa_base::__INTERN_93 || nm == sa_base::__INTERN_662 || nm == sa_base::__INTERN_162 { 104 } else { 112 })));
+         e(buf, &format!("    mov [rdi+{}], rax", (if nm == sa_base::__INTERN_412 || nm == sa_base::__INTERN_93 || nm == sa_base::__INTERN_665 || nm == sa_base::__INTERN_162 { 104 } else { 112 })));
          e(buf, &format!(".Loptstore_{}:", nm));
          e(buf, sa_base::__INTERN_6);
          e(buf, sa_base::__INTERN_29);
@@ -722,72 +722,72 @@ use super::*;
           idx_11 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_610) && !(defined(env, sa_base::__INTERN_610)) {
-    e(buf, T3_0310); // src 55172..55207
+  if declared(env, sa_base::__INTERN_613) && !(defined(env, sa_base::__INTERN_613)) {
+    e_t(buf, T3_0310); // src 55172..55207
   }
-  if declared(env, sa_base::__INTERN_788) && !(defined(env, sa_base::__INTERN_788)) {
-    e(buf, T3_0311); // src 55210..55223
+  if declared(env, sa_base::__INTERN_792) && !(defined(env, sa_base::__INTERN_792)) {
+    e_t(buf, T3_0311); // src 55210..55223
   }
   if declared(env, sa_base::__INTERN_326) && !(defined(env, sa_base::__INTERN_326)) {
-    e(buf, T3_0312); // src 55226..55262
+    e_t(buf, T3_0312); // src 55226..55262
   }
   { // List.iter src 55264..55277
-      let items_12: &[&str] = &[sa_base::__INTERN_611, sa_base::__INTERN_1378, sa_base::__INTERN_1671];
+      let items_12: &[&str] = &[sa_base::__INTERN_614, sa_base::__INTERN_1385, sa_base::__INTERN_1680];
       let mut idx_12: usize = 0;
       while idx_12 < items_12.len() {
           let nm = items_12[idx_12];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T3_0313); // src 55268..55272
+         e_t(buf, T3_0313); // src 55268..55272
          e(buf, sa_base::__INTERN_3);
           }
           idx_12 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_787) && !(defined(env, sa_base::__INTERN_787)) {
-    e(buf, T3_0314); // src 55279..55303
+  if declared(env, sa_base::__INTERN_791) && !(defined(env, sa_base::__INTERN_791)) {
+    e_t(buf, T3_0314); // src 55279..55303
   }
-  if declared(env, sa_base::__INTERN_786) && !(defined(env, sa_base::__INTERN_786)) {
-    e(buf, T3_0315); // src 55306..55337
+  if declared(env, sa_base::__INTERN_790) && !(defined(env, sa_base::__INTERN_790)) {
+    e_t(buf, T3_0315); // src 55306..55337
   }
-  if declared(env, sa_base::__INTERN_608) && !(defined(env, sa_base::__INTERN_608)) {
-    e(buf, T3_0316); // src 55340..55364
+  if declared(env, sa_base::__INTERN_611) && !(defined(env, sa_base::__INTERN_611)) {
+    e_t(buf, T3_0316); // src 55340..55364
   }
-  if declared(env, sa_base::__INTERN_607) && !(defined(env, sa_base::__INTERN_607)) {
-    e(buf, T3_0317); // src 55367..55396
+  if declared(env, sa_base::__INTERN_610) && !(defined(env, sa_base::__INTERN_610)) {
+    e_t(buf, T3_0317); // src 55367..55396
   }
-  if declared(env, sa_base::__INTERN_658) && !(defined(env, sa_base::__INTERN_658)) {
-    e(buf, T3_0318); // src 55399..55492
+  if declared(env, sa_base::__INTERN_661) && !(defined(env, sa_base::__INTERN_661)) {
+    e_t(buf, T3_0318); // src 55399..55492
   }
   // ---- ASM net UDP ----
   if exists_undef(env, "sa_std_net_udp_bind sa_net_udp_bind sa_std_net_udp_send_to\nsa_std_net_udp_send_to_addr sa_std_net_udp_recv_from\nsa_std_net_udp_peek_from sa_std_net_udp_recv_msg\nsa_std_net_udp_recv_multi sa_std_net_udp_set_multicast_if_v4\nsa_std_net_udp_multicast_if_v4 sa_std_net_udp_set_multicast_if_v6\nsa_std_net_udp_multicast_if_v6 sa_std_net_poll_wait\nsa_std_net_raw_socket sa_std_net_udp_connect sa_std_net_udp_connect_addr\nsa_std_net_udp_send sa_std_net_udp_recv sa_std_net_udp_peek\nsa_std_net_udp_local_addr sa_std_net_udp_peer_addr\nsa_std_net_udp_try_clone sa_std_net_udp_from_raw_fd\nsa_std_net_udp_set_nonblocking sa_net_udp_set_nonblocking\nsa_std_net_udp_send_vectored sa_std_net_udp_send_to_vectored\nsa_std_net_udp_recv_from_vectored sa_net_udp_connect sa_net_udp_send\nsa_net_udp_recv sa_net_udp_peek sa_net_udp_send_to sa_net_udp_recv_from\nsa_net_udp_peek_from sa_net_udp_close sa_net_udp_local_addr") {
     // .Lsa_net_udp_bind_impl: rdi=host rsi=hlen rdx=port -> rax=blk|0 rdx=err
-    e(buf, T3_0319); // src 55512..55607
+    e_t(buf, T3_0319); // src 55512..55607
   }
-  if declared(env, sa_base::__INTERN_765) && !(defined(env, sa_base::__INTERN_765)) {
-    e(buf, T3_0320); // src 55610..55635
+  if declared(env, sa_base::__INTERN_768) && !(defined(env, sa_base::__INTERN_768)) {
+    e_t(buf, T3_0320); // src 55610..55635
   }
-  if declared(env, sa_base::__INTERN_1076) && !(defined(env, sa_base::__INTERN_1076)) {
-    e(buf, T3_0321); // src 55638..55656
+  if declared(env, sa_base::__INTERN_1080) && !(defined(env, sa_base::__INTERN_1080)) {
+    e_t(buf, T3_0321); // src 55638..55656
   }
-  if declared(env, sa_base::__INTERN_1116) && !(defined(env, sa_base::__INTERN_1116)) {
-    e(buf, T3_0322); // src 55659..55708
+  if declared(env, sa_base::__INTERN_1120) && !(defined(env, sa_base::__INTERN_1120)) {
+    e_t(buf, T3_0322); // src 55659..55708
   }
   if declared(env, sa_base::__INTERN_345) && !(defined(env, sa_base::__INTERN_345)) {
-    e(buf, T3_0323); // src 55711..55751
+    e_t(buf, T3_0323); // src 55711..55751
   }
   { // List.iter src 55753..55798
-      let items_13: &[(&str, i64)] = &[(sa_base::__INTERN_1728, 0), (sa_base::__INTERN_993, 2)];
+      let items_13: &[(&str, i64)] = &[(sa_base::__INTERN_1739, 0), (sa_base::__INTERN_997, 2)];
       let mut idx_13: usize = 0;
       while idx_13 < items_13.len() {
           let (nm, flags) = items_13[idx_13];
        if declared(env, nm) && !(defined(env, nm)) {
          e(buf, &format!("{}:", nm));
-         e(buf, T3_0324); // src 55757..55770
+         e_t(buf, T3_0324); // src 55757..55770
          e(buf, &format!("    mov ecx, {}", flags));
          e(buf, T3_0325); // src 55772..55778
          e(buf, &format!("    jl {}", format!(".Lurx_{}", nm)));
-         e(buf, T3_0326); // src 55780..55791
+         e_t(buf, T3_0326); // src 55780..55791
          e(buf, &format!(".Lurx_{}:", nm));
          e(buf, sa_base::__INTERN_36);
          e(buf, sa_base::__INTERN_23);
@@ -796,16 +796,16 @@ use super::*;
           idx_13 += 1;
       }
   }
-  if declared(env, sa_base::__INTERN_568) && !(defined(env, sa_base::__INTERN_568)) {
-    e(buf, T3_0327); // src 55800..55852
+  if declared(env, sa_base::__INTERN_570) && !(defined(env, sa_base::__INTERN_570)) {
+    e_t(buf, T3_0327); // src 55800..55852
   }
         emit_batch3_part3(buf, env);
     }
     pub fn emit_batch3_part3(buf: &mut String, env: &Env) {
-  if declared(env, sa_base::__INTERN_409) && !(defined(env, sa_base::__INTERN_409)) {
-    e(buf, T3_0328); // src 55855..56017
+  if declared(env, sa_base::__INTERN_410) && !(defined(env, sa_base::__INTERN_410)) {
+    e_t(buf, T3_0328); // src 55855..56017
   }
-  if declared(env, sa_base::__INTERN_471) && !(defined(env, sa_base::__INTERN_471)) {
-    e(buf, T3_0329); // src 56020..56197
+  if declared(env, sa_base::__INTERN_472) && !(defined(env, sa_base::__INTERN_472)) {
+    e_t(buf, T3_0329); // src 56020..56197
   }
     }

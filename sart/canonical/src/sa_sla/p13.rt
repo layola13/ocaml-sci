@@ -1,0 +1,513 @@
+// sart round17 line5 regen: app::sla_front piece 13/17
+use super::*;
+use std::collections::HashMap;
+
+    impl Parser {
+        pub fn parse_derive(&mut self) -> i64 {
+            // current token after '@derive'
+            self.expect("(");
+            let mut mask: i64 = 0;
+            if self.at(")") {
+                self.fail(String::from(
+                    "@derive() with no derive name is not in \
+                     the sla unit 21 S4d subset"));
+                self.bump();
+                return 0;
+            }
+            loop {
+                let name = self.ident("a derive name");
+                let bit = match name.as_str() {
+                    "Clone" => DER_CLONE,
+                    "Debug" => DER_DEBUG,
+                    "PartialEq" => DER_PARTIALEQ,
+                    "Eq" => DER_EQ,
+                    "Hash" => DER_HASH,
+                    "Default" => DER_DEFAULT,
+                    "Copy" => DER_COPY,
+                    _ => 0,
+                };
+                if bit == 0 {
+                    self.fail(format!(
+                        "@derive({}) is not in the sla unit 21 \
+                         S4d subset (only @derive(Clone), \
+                         @derive(Debug), @derive(PartialEq), \
+                         @derive(Eq), @derive(Hash), \
+                         @derive(Default) and @derive(Copy) \
+                         are modelled)", name));
+                } else if mask & bit != 0 {
+                    self.fail(format!(
+                        "Redeclaration: duplicate @derive({}) \
+                         in sla unit 21 S4d", name));
+                }
+                mask |= bit;
+                if self.eat(",") {
+                    if self.at(")") { break; }
+                    continue;
+                }
+                break;
+            }
+            self.expect(")");
+            mask
+        }
+        // method params: self receiver or name: type list
+        pub fn parse_method_params(&mut self) -> Vec<i64> {
+            let mut out: Vec<i64> = Vec::new();
+            self.expect("(");
+            if self.eat(")") { return out; }
+            loop {
+                let t = self.peek().clone();
+                if self.at("&") || self.at("^") {
+                    let is_ref = self.at("&");
+                    self.bump();
+                    let is_mut = self.eat(sa_base::__INTERN_2320);
+                    if self.at(sa_base::__INTERN_1356) {
+                        if is_ref && is_mut {
+                            self.fail(String::from(
+                                sa_base::__INTERN_522));
+                        } else {
+                            self.fail(String::from(
+                                "borrow/move self receivers \
+                                 (&self/^self) is not in the \
+                                 sla unit 7 subset"));
+                        }
+                        self.bump();
+                    } else {
+                        self.fail(String::from(
+                            sa_base::__INTERN_522));
+                        let _ = self.ident(sa_base::__INTERN_1451);
+                    }
+                    let mut nd = node(K_PARAM, t.line, t.col);
+                    nd.s = String::from(sa_base::__INTERN_1356);
+                    nd.ty = TY_STRUCT;
+                    out.push(self.add(nd));
+                } else if self.at(sa_base::__INTERN_1356)
+                    && (self.peek2().s == ","
+                        || self.peek2().s == ")") {
+                    self.bump();
+                    let mut nd = node(K_PARAM, t.line, t.col);
+                    nd.s = String::from(sa_base::__INTERN_1356);
+                    nd.ty = TY_STRUCT;
+                    out.push(self.add(nd));
+                } else {
+                    let name = self.ident(sa_base::__INTERN_1451);
+                    if name == sa_base::__INTERN_1356 {
+                        self.fail(String::from(
+                            "expected a parameter name,                              found ':'"));
+                    }
+                    self.expect(":");
+                    let (ty, sname, elem, len) =
+                        self.parse_type();
+                    let mut nd = node(K_PARAM, t.line, t.col);
+                    nd.s = name;
+                    nd.ty = ty;
+                    nd.a = elem;
+                    nd.b = len;
+                    if sname != "" {
+                        let mut sn = node(K_STR, t.line, t.col);
+                        sn.s = sname;
+                        nd.c = self.add(sn);
+                    }
+                    out.push(self.add(nd));
+                }
+                if self.eat(",") {
+                    if self.at(")") { break; }
+                    continue;
+                }
+                break;
+            }
+            self.expect(")");
+            out
+        }
+        // one impl/trait method; is_trait allows ';' (no body)
+        // and default bodies (parsed, not inherited)
+        pub fn parse_method(&mut self, is_trait: bool) -> i64 {
+            let t = self.peek().clone();
+            let _ = self.eat("pub");
+            let is_async = self.eat(sa_base::__INTERN_2275);
+            if !self.eat(sa_base::__INTERN_2376) {
+                self.fail(format!(
+                    "expected 'fn', found '{}'",
+                    self.peek().s));
+                return self.add(node(K_FN, t.line, t.col));
+            }
+            let name = self.ident(sa_base::__INTERN_2074);
+            if self.at("<") {
+                self.fail(String::from(
+                    "generic methods is not in the sla \
+                     unit 7 subset"));
+                let _ = self.parse_tparams();
+            }
+            let params = self.parse_method_params();
+            let mut ret = TY_VOID;
+            let mut ret_name = String::new();
+            let mut ret_elem = TY_UNKNOWN;
+            let mut ret_len: i64 = 0;
+            if self.eat(sa_base::__INTERN_2350) {
+                let (ty, sn, el, ln) = self.parse_type();
+                ret = ty; ret_name = sn;
+                ret_elem = el; ret_len = ln;
+            }
+            let mut nd = node(K_FN, t.line, t.col);
+            nd.s = name;
+            nd.n = if is_async { 1 } else { 0 };
+            nd.ty = ret;
+            nd.a = ret_elem;
+            nd.b = ret_len;
+            if ret_name != "" {
+                let mut sn = node(K_STR, t.line, t.col);
+                sn.s = ret_name;
+                nd.c = self.add(sn);
+            }
+            nd.kids = params;
+            let id = self.add(nd);
+            if self.at(";") {
+                if is_trait {
+                    self.bump();
+                } else {
+                    self.fail(String::from(
+                        "expected '{', found ';'"));
+                    self.bump();
+                }
+            } else {
+                let body = self.parse_block();
+                self.nodes[id as usize].kids.push(body);
+            }
+            id
+        }
+        pub fn parse_impl(&mut self) -> i64 {
+            let t = self.bump(); // impl
+            if self.at("<") {
+                self.fail(String::from(
+                    "expected an impl target type name, \
+                     found '<'"));
+                let _ = self.parse_tparams();
+            }
+            let first = self.ident(sa_base::__INTERN_945);
+            let mut trait_name = String::new();
+            let target = if self.eat(sa_base::__INTERN_2204) {
+                trait_name = first;
+                self.ident(sa_base::__INTERN_945)
+            } else { first };
+            if self.at("<") {
+                self.fail(String::from(
+                    "generic impls is not in the sla unit 7 \
+                     subset"));
+                let _ = self.parse_tparams();
+                // impl Trait<T> for Type tail
+                if self.eat(sa_base::__INTERN_2204) {
+                    let _ = self.ident(sa_base::__INTERN_945);
+                }
+            }
+            self.expect("{");
+            let mut kids: Vec<i64> = Vec::new();
+            while !self.at("}") && self.peek().kind != 0
+                && self.err.is_empty() {
+                kids.push(self.parse_method(false));
+            }
+            self.expect("}");
+            let mut nd = node(K_IMPL, t.line, t.col);
+            nd.s = target;
+            nd.kids = kids;
+            if !trait_name.is_empty() {
+                let mut tn = node(K_STR, t.line, t.col);
+                tn.s = trait_name;
+                nd.c = self.add(tn);
+            }
+            self.add(nd)
+        }
+        pub fn parse_trait(&mut self) -> i64 {
+            let t = self.bump(); // trait
+            let name = self.ident("a trait name");
+            if self.at("<") {
+                self.fail(String::from(
+                    "generic traits is not in the sla unit 7 \
+                     subset"));
+                let _ = self.parse_tparams();
+            }
+            self.expect("{");
+            let mut kids: Vec<i64> = Vec::new();
+            while !self.at("}") && self.peek().kind != 0
+                && self.err.is_empty() {
+                kids.push(self.parse_method(true));
+            }
+            self.expect("}");
+            let mut nd = node(K_TRAIT, t.line, t.col);
+            nd.s = name;
+            nd.kids = kids;
+            self.add(nd)
+        }
+        // switch scrut { pat => { .. } default => { .. } }
+        // arm: s=pattern text, n=kind (0 default, 1 string,
+        // 2 int, 3 bool, 4 const name, 5 Enum::Variant),
+        // b=int/bool value, a=body block
+        pub fn parse_switch(&mut self) -> i64 {
+            let t = self.bump(); // switch
+            let scrut = self.parse_expr_no_structlit();
+            self.expect("{");
+            let mut arms: Vec<i64> = Vec::new();
+            while !self.at("}") && self.peek().kind != 0
+                && self.err.is_empty() {
+                let at = self.peek().clone();
+                let mut nd = node(K_SWARM, at.line, at.col);
+                if self.eat(sa_base::__INTERN_1834) {
+                    nd.s = String::from(sa_base::__INTERN_1834);
+                    nd.n = 0;
+                } else if at.kind == 4 {
+                    self.bump();
+                    nd.s = at.s.clone();
+                    nd.n = 1;
+                } else if at.kind == 2 {
+                    self.bump();
+                    nd.n = 2;
+                    nd.b = parse_int_lit(&at.s).unwrap_or(0);
+                    nd.s = format!("{}", nd.b);
+                } else if self.at("-")
+                    && self.peek2().kind == 2 {
+                    self.bump();
+                    let v = self.bump();
+                    nd.n = 2;
+                    nd.b = -parse_int_lit(&v.s).unwrap_or(0);
+                    nd.s = format!("{}", nd.b);
+                } else if at.kind == 1
+                    && (at.s == sa_base::__INTERN_110 || at.s == sa_base::__INTERN_80) {
+                    self.bump();
+                    nd.n = 3;
+                    nd.b = if at.s == sa_base::__INTERN_110 { 1 } else { 0 };
+                    nd.s = at.s.clone();
+                } else if at.kind == 1 {
+                    self.bump();
+                    if self.eat(sa_base::__INTERN_1655) {
+                        let v = self.ident(sa_base::__INTERN_1145);
+                        nd.s = format!("{}::{}", at.s, v);
+                        nd.n = 5;
+                        if self.at("(") {
+                            self.fail(String::from(
+                                "switch patterns must be \
+                                 integer literals, string \
+                                 literals, const names, \
+                                 Enum::Variant, or default \
+                                 in sla unit 15"));
+                        }
+                    } else {
+                        nd.s = at.s.clone();
+                        nd.n = 4;
+                    }
+                } else {
+                    self.fail(format!(
+                        "switch patterns must be integer \
+                         literals, string literals, const \
+                         names, Enum::Variant, or default \
+                         in sla unit 15 (found '{}')", at.s));
+                    break;
+                }
+                if !self.eat("=>") {
+                    self.fail(format!(
+                        "expected '=>' after switch pattern, \
+                         found '{}'", self.peek().s));
+                    break;
+                }
+                if !self.at("{") {
+                    self.fail(String::from(
+                        "switch case bodies must be blocks \
+                         in sla unit 7"));
+                    break;
+                }
+                nd.a = self.parse_block();
+                arms.push(self.add(nd));
+                let _ = self.eat(",");
+            }
+            self.expect("}");
+            let mut nd = node(K_SWITCH, t.line, t.col);
+            nd.a = scrut;
+            nd.kids = arms;
+            self.add(nd)
+        }
+    }
+
+    impl Lower {
+        pub fn derive_mask(&self, sname: &str) -> i64 {
+            match self.derives.get(&tstr_head(sname)) {
+                Some(m) => *m,
+                None => 0,
+            }
+        }
+        // register impl methods after all declarations are
+        // known; methods become ordinary Sigs (self = first
+        // param) appended to sigs so gen_fn/gen_async_fn and
+        // the pending queue handle them unchanged
+        pub fn collect_impls(&mut self, p: &Parser)
+            -> Result<(), String> {
+            // oracle quirk: >2 textual .hash() call sites on
+            // derived types make every hash() return 0
+            let mut ni: usize = 0;
+            while ni < self.nodes.len() {
+                let n = &self.nodes[ni];
+                if n.kind == K_METHOD && n.s == "hash" {
+                    self.hash_sites += 1;
+                }
+                ni += 1;
+            }
+            // @derive(Copy) field restriction
+            let mut si: usize = 0;
+            while si < self.structs.len() {
+                let st = self.structs[si].clone();
+                if self.derive_mask(&st.name) & DER_COPY != 0 {
+                    let mut fi: usize = 0;
+                    while fi < st.fields.len() {
+                        let f = &st.fields[fi];
+                        let ft = self.resolve_ty(f.ty, &f.sname);
+                        if ft == TY_STR || ft == TY_VEC
+                            || ft == TY_OPTION
+                            || ft == TY_RESULT || ft == TY_REF {
+                            return Err(format!(
+                                "1:1: @derive(Copy) on struct \
+                                 '{}': field '{}' has a type \
+                                 outside the sla unit 21 S4d \
+                                 derive subset (primitive, \
+                                 string, raw ptr, struct, \
+                                 enum, Vec, array, Box, \
+                                 RefCell, Rc, Arc, Weak, \
+                                 Option and Result fields \
+                                 are not Copy)",
+                                st.name, f.name));
+                        }
+                        fi += 1;
+                    }
+                }
+                si += 1;
+            }
+            let mut seen_trait_impls: Vec<String> = Vec::new();
+            let impl_nodes = self.impl_nodes.clone();
+            let mut ii: usize = 0;
+            while ii < impl_nodes.len() {
+                let node = self.nodes[impl_nodes[ii] as usize]
+                    .clone();
+                let target = node.s.clone();
+                let trait_name = if node.c >= 0 {
+                    self.nodes[node.c as usize].s.clone()
+                } else { String::new() };
+                let is_struct = self.struct_idx
+                    .contains_key(&target);
+                let is_enum = self.enum_idx
+                    .contains_key(&target);
+                if !is_struct && !is_enum {
+                    return Err(format!(
+                        "{}:{}: impl target '{}' is not a \
+                         struct/enum declared in this program",
+                        node.line, node.col, target));
+                }
+                if is_struct {
+                    let ti = self.struct_idx[&target];
+                    if !self.structs[ti as usize]
+                        .tparams.is_empty() {
+                        return Err(format!(
+                            "{}:{}: impl for generic struct \
+                             '{}' is not in the sla unit 13 \
+                             subset (generic impls are a \
+                             later unit)",
+                            node.line, node.col, target));
+                    }
+                }
+                if !trait_name.is_empty() {
+                    if !self.traits.contains_key(&trait_name) {
+                        return Err(format!(
+                            "{}:{}: async: trait impls (impl \
+                             Trait for T) need a declared \
+                             trait in the async subset",
+                            node.line, node.col));
+                    }
+                    let key = format!("{} for {}",
+                                      trait_name, target);
+                    if seen_trait_impls.contains(&key) {
+                        return Err(format!(
+                            "{}:{}: duplicate method \
+                             '{}::__bt_dyn_{}___marker'",
+                            node.line, node.col, target,
+                            trait_name));
+                    }
+                    seen_trait_impls.push(key);
+                }
+                let mut mi: usize = 0;
+                while mi < node.kids.len() {
+                    let mkid = node.kids[mi];
+                    let mnode = self.nodes[mkid as usize]
+                        .clone();
+                    // kids = params + body
+                    let nparams = mnode.kids.len() - 1;
+                    let mut params: Vec<ParamInfo> = Vec::new();
+                    let mut j: usize = 0;
+                    while j < nparams {
+                        let pk = mnode.kids[j];
+                        let pn = self.nodes[pk as usize]
+                            .clone();
+                        if pn.s == sa_base::__INTERN_1356 && j == 0 {
+                            params.push(ParamInfo {
+                                name: String::from(sa_base::__INTERN_1356),
+                                ty: if is_enum { TY_ENUM }
+                                    else { TY_STRUCT },
+                                sname: target.clone(),
+                                elem: TY_UNKNOWN, len: 0 });
+                        } else {
+                            params.push(param_info(p, pk));
+                        }
+                        j += 1;
+                    }
+                    let mname = mnode.s.clone();
+                    let key = format!("{}::{}", target, mname);
+                    let sa_name = if trait_name.is_empty() {
+                        format!("sla_m_{}_{}", target, mname)
+                    } else {
+                        format!("sla_tm_{}_{}_{}", trait_name,
+                                target, mname)
+                    };
+                    if trait_name.is_empty()
+                        && self.methods.contains_key(&key) {
+                        return Err(format!(
+                            "{}:{}: duplicate method '{}'",
+                            mnode.line, mnode.col, key));
+                    }
+                    let sig = Sig {
+                        name: sa_name.clone(), params: params,
+                        ret: mnode.ty,
+                        ret_name: if mnode.c >= 0 {
+                            self.nodes[mnode.c as usize]
+                                .s.clone()
+                        } else { String::new() },
+                        ret_elem: mnode.a, ret_len: mnode.b,
+                        is_extern: false, node: mkid,
+                        is_async: mnode.n == 1
+                            && trait_name.is_empty(),
+                        tparams: Vec::new(),
+                    };
+                    if trait_name.is_empty() {
+                        self.methods.insert(key, sig.clone());
+                    } else if is_struct
+                        && !self.trait_methods
+                            .contains_key(&key) {
+                        // first trait impl wins; trait impl
+                        // on an enum does not register
+                        // (oracle: method not found)
+                        self.trait_methods
+                            .insert(key, sig.clone());
+                    }
+                    self.sig_idx.insert(sa_name,
+                                        self.sigs.len() as i64);
+                    self.sigs.push(sig);
+                    mi += 1;
+                }
+                ii += 1;
+            }
+            Ok(())
+        }
+        pub fn lookup_method(&self, sname: &str, name: &str)
+            -> Option<Sig> {
+            let key = format!("{}::{}", tstr_head(sname), name);
+            if let Some(s) = self.methods.get(&key) {
+                return Some(s.clone());
+            }
+            match self.trait_methods.get(&key) {
+                Some(s) => Some(s.clone()),
+                None => None,
+            }
+        }
+    }

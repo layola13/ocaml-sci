@@ -1,577 +1,577 @@
 // sart round17 line5 regen: sa_emit::builtins piece 62/197
 use super::*;
     pub const T4_0006: &str = r#"sa_std_ws_frame_parse:
-    sub rsp, 160
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rcx
-    mov [rsp+24], rdx
-    mov [rsp+32], r8
-    mov [rsp+40], r9
-    mov rax, [rsp+168]
-    mov [rsp+48], rax
-    mov rax, [rsp+176]
-    mov [rsp+56], rax
-    mov rax, [rsp+184]
-    mov [rsp+64], rax
-    test rdi, rdi
-    jz .Lwsp_bad1
-    cmp rsi, 2
-    jb .Lwsp_trunc
-    movzx eax, byte ptr [rdi]
-    mov [rsp+72], rax
-    movzx eax, byte ptr [rdi+1]
-    mov [rsp+80], rax
-    mov rcx, [rsp+72]
-    shr rcx, 7
-    and rcx, 1
-    mov [rsp+120], rcx
-    mov rax, [rsp+72]
-    and rax, 15
-    mov [rsp+128], rax
-    mov rcx, [rsp+80]
-    shr rcx, 7
-    and rcx, 1
-    mov [rsp+136], rcx
-    mov rax, [rsp+80]
-    and rax, 127
-    mov [rsp+96], rax
-    mov qword ptr [rsp+104], 2
-    cmp rax, 126
-    je .Lwsp_len126
-    cmp rax, 127
-    je .Lwsp_len127
-    jmp .Lwsp_afterlen
+	sub rsp, 160
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rcx
+	mov [rsp+24], rdx
+	mov [rsp+32], r8
+	mov [rsp+40], r9
+	mov rax, [rsp+168]
+	mov [rsp+48], rax
+	mov rax, [rsp+176]
+	mov [rsp+56], rax
+	mov rax, [rsp+184]
+	mov [rsp+64], rax
+	test rdi, rdi
+	jz .Lwsp_bad1
+	cmp rsi, 2
+	jb .Lwsp_trunc
+	movzx eax, byte ptr [rdi]
+	mov [rsp+72], rax
+	movzx eax, byte ptr [rdi+1]
+	mov [rsp+80], rax
+	mov rcx, [rsp+72]
+	shr rcx, 7
+	and rcx, 1
+	mov [rsp+120], rcx
+	mov rax, [rsp+72]
+	and rax, 15
+	mov [rsp+128], rax
+	mov rcx, [rsp+80]
+	shr rcx, 7
+	and rcx, 1
+	mov [rsp+136], rcx
+	mov rax, [rsp+80]
+	and rax, 127
+	mov [rsp+96], rax
+	mov qword ptr [rsp+104], 2
+	cmp rax, 126
+	je .Lwsp_len126
+	cmp rax, 127
+	je .Lwsp_len127
+	jmp .Lwsp_afterlen
 .Lwsp_len126:
-    cmp qword ptr [rsp+8], 4
-    jb .Lwsp_trunc
-    movzx eax, byte ptr [rdi+2]
-    shl eax, 8
-    movzx ecx, byte ptr [rdi+3]
-    or eax, ecx
-    mov [rsp+96], rax
-    mov qword ptr [rsp+104], 4
-    jmp .Lwsp_afterlen
+	cmp qword ptr [rsp+8], 4
+	jb .Lwsp_trunc
+	movzx eax, byte ptr [rdi+2]
+	shl eax, 8
+	movzx ecx, byte ptr [rdi+3]
+	or eax, ecx
+	mov [rsp+96], rax
+	mov qword ptr [rsp+104], 4
+	jmp .Lwsp_afterlen
 .Lwsp_len127:
-    cmp qword ptr [rsp+8], 10
-    jb .Lwsp_trunc
-    xor eax, eax
-    xor r8d, r8d
+	cmp qword ptr [rsp+8], 10
+	jb .Lwsp_trunc
+	xor eax, eax
+	xor r8d, r8d
 .Lwsp_l127loop:
-    cmp r8, 8
-    jae .Lwsp_l127done
-    movzx ecx, byte ptr [rdi+r8+2]
-    shl rax, 8
-    or rax, rcx
-    inc r8
-    jmp .Lwsp_l127loop
+	cmp r8, 8
+	jae .Lwsp_l127done
+	movzx ecx, byte ptr [rdi+r8+2]
+	shl rax, 8
+	or rax, rcx
+	inc r8
+	jmp .Lwsp_l127loop
 .Lwsp_l127done:
-    mov [rsp+96], rax
-    mov qword ptr [rsp+104], 10
+	mov [rsp+96], rax
+	mov qword ptr [rsp+104], 10
 .Lwsp_afterlen:
-    mov qword ptr [rsp+112], 0
-    cmp qword ptr [rsp+136], 0
-    je .Lwsp_nomask
-    mov rax, [rsp+104]
-    add rax, 4
-    cmp rax, [rsp+8]
-    ja .Lwsp_trunc
-    mov rcx, [rsp]
-    mov rax, [rsp+104]
-    mov eax, [rcx+rax]
-    mov [rsp+112], rax
-    add qword ptr [rsp+104], 4
+	mov qword ptr [rsp+112], 0
+	cmp qword ptr [rsp+136], 0
+	je .Lwsp_nomask
+	mov rax, [rsp+104]
+	add rax, 4
+	cmp rax, [rsp+8]
+	ja .Lwsp_trunc
+	mov rcx, [rsp]
+	mov rax, [rsp+104]
+	mov eax, [rcx+rax]
+	mov [rsp+112], rax
+	add qword ptr [rsp+104], 4
 .Lwsp_nomask:
-    mov rax, [rsp+96]
-    cmp rax, [rsp+8]
-    ja .Lwsp_trunc
-    mov rax, [rsp+104]
-    add rax, [rsp+96]
-    cmp rax, [rsp+8]
-    ja .Lwsp_trunc
-    mov rcx, [rsp+16]
-    test rcx, rcx
-    jz .Lwsp_s1
-    mov rax, [rsp+120]
-    mov [rcx], al
+	mov rax, [rsp+96]
+	cmp rax, [rsp+8]
+	ja .Lwsp_trunc
+	mov rax, [rsp+104]
+	add rax, [rsp+96]
+	cmp rax, [rsp+8]
+	ja .Lwsp_trunc
+	mov rcx, [rsp+16]
+	test rcx, rcx
+	jz .Lwsp_s1
+	mov rax, [rsp+120]
+	mov [rcx], al
 .Lwsp_s1:
-    mov rcx, [rsp+24]
-    test rcx, rcx
-    jz .Lwsp_s2
-    mov rax, [rsp+128]
-    mov [rcx], al
+	mov rcx, [rsp+24]
+	test rcx, rcx
+	jz .Lwsp_s2
+	mov rax, [rsp+128]
+	mov [rcx], al
 .Lwsp_s2:
-    mov rcx, [rsp+32]
-    test rcx, rcx
-    jz .Lwsp_s3
-    mov rax, [rsp+136]
-    mov [rcx], al
+	mov rcx, [rsp+32]
+	test rcx, rcx
+	jz .Lwsp_s3
+	mov rax, [rsp+136]
+	mov [rcx], al
 .Lwsp_s3:
-    mov rcx, [rsp+40]
-    test rcx, rcx
-    jz .Lwsp_s4
-    mov rax, [rsp+104]
-    mov [rcx], rax
+	mov rcx, [rsp+40]
+	test rcx, rcx
+	jz .Lwsp_s4
+	mov rax, [rsp+104]
+	mov [rcx], rax
 .Lwsp_s4:
-    mov rcx, [rsp+48]
-    test rcx, rcx
-    jz .Lwsp_s5
-    mov rax, [rsp+96]
-    mov [rcx], rax
+	mov rcx, [rsp+48]
+	test rcx, rcx
+	jz .Lwsp_s5
+	mov rax, [rsp+96]
+	mov [rcx], rax
 .Lwsp_s5:
-    mov rcx, [rsp+56]
-    test rcx, rcx
-    jz .Lwsp_s6
-    mov rax, [rsp+104]
-    add rax, [rsp+96]
-    mov [rcx], rax
+	mov rcx, [rsp+56]
+	test rcx, rcx
+	jz .Lwsp_s6
+	mov rax, [rsp+104]
+	add rax, [rsp+96]
+	mov [rcx], rax
 .Lwsp_s6:
-    mov rcx, [rsp+64]
-    test rcx, rcx
-    jz .Lwsp_s7
-    mov eax, [rsp+112]
-    mov [rcx], eax
+	mov rcx, [rsp+64]
+	test rcx, rcx
+	jz .Lwsp_s7
+	mov eax, [rsp+112]
+	mov [rcx], eax
 .Lwsp_s7:
-    xor eax, eax
-    add rsp, 160
-    ret
+	xor eax, eax
+	add rsp, 160
+	ret
 .Lwsp_trunc:
-    mov eax, 9
-    add rsp, 160
-    ret
+	mov eax, 9
+	add rsp, 160
+	ret
 .Lwsp_bad1:
-    mov eax, 1
-    add rsp, 160
-    ret"#;
+	mov eax, 1
+	add rsp, 160
+	ret"#;
     pub const T4_0007: &str = r#"sa_std_ws_unmask:
-    sub rsp, 32
-    test rdi, rdi
-    jz .Lwu_bad1
-    test rdx, rdx
-    jz .Lwu_bad1
-    xor r8d, r8d
+	sub rsp, 32
+	test rdi, rdi
+	jz .Lwu_bad1
+	test rdx, rdx
+	jz .Lwu_bad1
+	xor r8d, r8d
 .Lwu_loop:
-    cmp r8, rsi
-    jae .Lwu_done
-    mov rcx, r8
-    and rcx, 3
-    movzx eax, byte ptr [rdi+r8]
-    movzx ecx, byte ptr [rdx+rcx]
-    xor eax, ecx
-    mov [rdi+r8], al
-    inc r8
-    jmp .Lwu_loop
+	cmp r8, rsi
+	jae .Lwu_done
+	mov rcx, r8
+	and rcx, 3
+	movzx eax, byte ptr [rdi+r8]
+	movzx ecx, byte ptr [rdx+rcx]
+	xor eax, ecx
+	mov [rdi+r8], al
+	inc r8
+	jmp .Lwu_loop
 .Lwu_done:
-    xor eax, eax
-    add rsp, 32
-    ret
+	xor eax, eax
+	add rsp, 32
+	ret
 .Lwu_bad1:
-    mov eax, 1
-    add rsp, 32
-    ret"#;
-    pub const T4_0008: &str = r#"    sub rsp, 112
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx"#;
-    pub const T4_0009: &str = r#"    mov [rsp+32], r8
-    mov [rsp+40], r9
-    mov rax, [rsp+120]
-    mov [rsp+48], rax
-    mov rax, [rsp+128]"#;
-    pub const T4_0010: &str = r#"    mov qword ptr [rsp+32], 0
-    mov [rsp+40], r8
-    mov [rsp+48], r9
-    mov rax, [rsp+120]"#;
-    pub const T4_0011: &str = r#"    mov rax, [rsp]
-    and rax, 15
-    mov [rsp], rax
-    mov rax, [rsp+8]
-    test rax, rax
-    setne al
-    movzx rax, al
-    mov [rsp+8], rax
-    mov rax, [rsp+32]
-    test rax, rax
-    setne al
-    movzx rax, al
-    mov [rsp+80], rax
-    cmp qword ptr [rsp+24], 126"#;
-    pub const T4_0012: &str = r#"    mov rax, [rsp+64]
-    add rax, [rsp+24]
-    mov [rsp+72], rax
-    cmp rax, [rsp+48]"#;
-    pub const T4_0013: &str = r#"    mov rdi, [rsp+40]
-    mov rax, [rsp]
-    mov rcx, [rsp+8]
-    shl rcx, 7
-    or rax, rcx
-    mov [rdi], al
-    inc rdi
-    mov rcx, [rsp+80]
-    shl rcx, 7
-    cmp qword ptr [rsp+24], 126"#;
-    pub const T4_0014: &str = r#"    mov rax, rcx
-    or rax, 127
-    mov [rdi], al
-    inc rdi
-    mov qword ptr [rsp+88], 7"#;
-    pub const T4_0015: &str = r#"    mov rax, [rsp+24]
-    mov rcx, [rsp+88]
-    shl rcx, 3
-    shr rax, cl
-    mov [rdi], al
-    inc rdi
-    dec qword ptr [rsp+88]
-    cmp qword ptr [rsp+88], -1"#;
-    pub const T4_0016: &str = r#"    mov rax, rcx
-    or rax, 126
-    mov [rdi], al
-    inc rdi
-    mov rax, [rsp+24]
-    shr rax, 8
-    mov [rdi], al
-    inc rdi
-    mov rax, [rsp+24]
-    mov [rdi], al
-    inc rdi"#;
-    pub const T4_0017: &str = r#"    mov rax, [rsp+24]
-    or rax, rcx
-    mov [rdi], al
-    inc rdi"#;
-    pub const T4_0018: &str = r#"    mov rax, [rsp+32]
-    mov eax, [rax]
-    mov [rdi], eax
-    add rdi, 4
-    mov qword ptr [rsp+88], 0"#;
-    pub const T4_0019: &str = r#"    mov rcx, [rsp+16]
-    movzx eax, byte ptr [rcx+rax]
-    mov rcx, [rsp+88]
-    and rcx, 3
-    mov rdx, [rsp+32]
-    movzx ecx, byte ptr [rdx+rcx]
-    xor eax, ecx
-    mov [rdi], al
-    inc rdi
-    inc qword ptr [rsp+88]"#;
-    pub const T4_0020: &str = r#"    mov rsi, [rsp+16]
-    mov rcx, [rsp+24]
-    cld
-    rep movsb"#;
-    pub const T4_0021: &str = r#"    mov rcx, [rsp+56]
-    mov rax, [rsp+72]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 112
-    ret"#;
+	mov eax, 1
+	add rsp, 32
+	ret"#;
+    pub const T4_0008: &str = r#"	sub rsp, 112
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx"#;
+    pub const T4_0009: &str = r#"	mov [rsp+32], r8
+	mov [rsp+40], r9
+	mov rax, [rsp+120]
+	mov [rsp+48], rax
+	mov rax, [rsp+128]"#;
+    pub const T4_0010: &str = r#"	mov qword ptr [rsp+32], 0
+	mov [rsp+40], r8
+	mov [rsp+48], r9
+	mov rax, [rsp+120]"#;
+    pub const T4_0011: &str = r#"	mov rax, [rsp]
+	and rax, 15
+	mov [rsp], rax
+	mov rax, [rsp+8]
+	test rax, rax
+	setne al
+	movzx rax, al
+	mov [rsp+8], rax
+	mov rax, [rsp+32]
+	test rax, rax
+	setne al
+	movzx rax, al
+	mov [rsp+80], rax
+	cmp qword ptr [rsp+24], 126"#;
+    pub const T4_0012: &str = r#"	mov rax, [rsp+64]
+	add rax, [rsp+24]
+	mov [rsp+72], rax
+	cmp rax, [rsp+48]"#;
+    pub const T4_0013: &str = r#"	mov rdi, [rsp+40]
+	mov rax, [rsp]
+	mov rcx, [rsp+8]
+	shl rcx, 7
+	or rax, rcx
+	mov [rdi], al
+	inc rdi
+	mov rcx, [rsp+80]
+	shl rcx, 7
+	cmp qword ptr [rsp+24], 126"#;
+    pub const T4_0014: &str = r#"	mov rax, rcx
+	or rax, 127
+	mov [rdi], al
+	inc rdi
+	mov qword ptr [rsp+88], 7"#;
+    pub const T4_0015: &str = r#"	mov rax, [rsp+24]
+	mov rcx, [rsp+88]
+	shl rcx, 3
+	shr rax, cl
+	mov [rdi], al
+	inc rdi
+	dec qword ptr [rsp+88]
+	cmp qword ptr [rsp+88], -1"#;
+    pub const T4_0016: &str = r#"	mov rax, rcx
+	or rax, 126
+	mov [rdi], al
+	inc rdi
+	mov rax, [rsp+24]
+	shr rax, 8
+	mov [rdi], al
+	inc rdi
+	mov rax, [rsp+24]
+	mov [rdi], al
+	inc rdi"#;
+    pub const T4_0017: &str = r#"	mov rax, [rsp+24]
+	or rax, rcx
+	mov [rdi], al
+	inc rdi"#;
+    pub const T4_0018: &str = r#"	mov rax, [rsp+32]
+	mov eax, [rax]
+	mov [rdi], eax
+	add rdi, 4
+	mov qword ptr [rsp+88], 0"#;
+    pub const T4_0019: &str = r#"	mov rcx, [rsp+16]
+	movzx eax, byte ptr [rcx+rax]
+	mov rcx, [rsp+88]
+	and rcx, 3
+	mov rdx, [rsp+32]
+	movzx ecx, byte ptr [rdx+rcx]
+	xor eax, ecx
+	mov [rdi], al
+	inc rdi
+	inc qword ptr [rsp+88]"#;
+    pub const T4_0020: &str = r#"	mov rsi, [rsp+16]
+	mov rcx, [rsp+24]
+	cld
+	rep movsb"#;
+    pub const T4_0021: &str = r#"	mov rcx, [rsp+56]
+	mov rax, [rsp+72]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 112
+	ret"#;
     pub const T4_0022: &str = r#".Lsa_url_parse_port:
-    test rsi, rsi
-    jz .Lup_invalid
-    xor eax, eax
-    xor r8d, r8d
-    xor r9d, r9d
-    cmp byte ptr [rdi], 43
-    jne .Lup_loop
-    inc r8
+	test rsi, rsi
+	jz .Lup_invalid
+	xor eax, eax
+	xor r8d, r8d
+	xor r9d, r9d
+	cmp byte ptr [rdi], 43
+	jne .Lup_loop
+	inc r8
 .Lup_loop:
-    cmp r8, rsi
-    jae .Lup_done
-    movzx edx, byte ptr [rdi+r8]
-    cmp edx, 95
-    je .Lup_next
-    cmp edx, 48
-    jb .Lup_invalid
-    cmp edx, 57
-    ja .Lup_invalid
-    inc r9
-    imul rax, rax, 10
-    sub edx, 48
-    add rax, rdx
-    cmp rax, 65535
-    ja .Lup_invalid
+	cmp r8, rsi
+	jae .Lup_done
+	movzx edx, byte ptr [rdi+r8]
+	cmp edx, 95
+	je .Lup_next
+	cmp edx, 48
+	jb .Lup_invalid
+	cmp edx, 57
+	ja .Lup_invalid
+	inc r9
+	imul rax, rax, 10
+	sub edx, 48
+	add rax, rdx
+	cmp rax, 65535
+	ja .Lup_invalid
 .Lup_next:
-    inc r8
-    jmp .Lup_loop
+	inc r8
+	jmp .Lup_loop
 .Lup_done:
-    test r9, r9
-    jz .Lup_invalid
-    ret
+	test r9, r9
+	jz .Lup_invalid
+	ret
 .Lup_invalid:
-    mov rax, -1
-    ret
+	mov rax, -1
+	ret
 .Lsa_url_copyout:
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    test r8, r8
-    jz .Luc_nolen0
-    mov qword ptr [r8], 0
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	test r8, r8
+	jz .Luc_nolen0
+	mov qword ptr [r8], 0
 .Luc_nolen0:
-    test rdx, rdx
-    jz .Luc_skipcopy
-    cmp rsi, rcx
-    ja .Luc_trunc
-    mov rdi, rdx
-    mov rsi, [rsp]
-    mov rcx, [rsp+8]
-    cld
-    rep movsb
+	test rdx, rdx
+	jz .Luc_skipcopy
+	cmp rsi, rcx
+	ja .Luc_trunc
+	mov rdi, rdx
+	mov rsi, [rsp]
+	mov rcx, [rsp+8]
+	cld
+	rep movsb
 .Luc_skipcopy:
-    mov rax, [rsp+32]
-    test rax, rax
-    jz .Luc_done
-    mov rcx, [rsp+8]
-    mov [rax], rcx
+	mov rax, [rsp+32]
+	test rax, rax
+	jz .Luc_done
+	mov rcx, [rsp+8]
+	mov [rax], rcx
 .Luc_done:
-    xor eax, eax
-    add rsp, 40
-    ret
+	xor eax, eax
+	add rsp, 40
+	ret
 .Luc_trunc:
-    mov eax, 9
-    add rsp, 40
-    ret
+	mov eax, 9
+	add rsp, 40
+	ret
 sa_std_url_parse:
-    sub rsp, 256
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov [rsp+40], r9
-    mov rax, [rsp+264]
-    mov [rsp+48], rax
-    mov rax, [rsp+272]
-    mov [rsp+56], rax
-    mov rax, [rsp+280]
-    mov [rsp+64], rax
-    mov rax, [rsp+288]
-    mov [rsp+72], rax
-    mov rax, [rsp+296]
-    mov [rsp+80], rax
-    mov rax, [rsp+304]
-    mov [rsp+88], rax
-    test rdi, rdi
-    jz .Lurl_bad1
-    mov qword ptr [rsp+96], -1
-    mov qword ptr [rsp+160], 0
+	sub rsp, 256
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov [rsp+40], r9
+	mov rax, [rsp+264]
+	mov [rsp+48], rax
+	mov rax, [rsp+272]
+	mov [rsp+56], rax
+	mov rax, [rsp+280]
+	mov [rsp+64], rax
+	mov rax, [rsp+288]
+	mov [rsp+72], rax
+	mov rax, [rsp+296]
+	mov [rsp+80], rax
+	mov rax, [rsp+304]
+	mov [rsp+88], rax
+	test rdi, rdi
+	jz .Lurl_bad1
+	mov qword ptr [rsp+96], -1
+	mov qword ptr [rsp+160], 0
 .Lurl_findsep:
-    mov rax, [rsp+160]
-    add rax, 3
-    cmp rax, [rsp+8]
-    ja .Lurl_bad1
-    mov rcx, [rsp]
-    mov rax, [rsp+160]
-    cmp byte ptr [rcx+rax], 58
-    jne .Lurl_sepnext
-    cmp byte ptr [rcx+rax+1], 47
-    jne .Lurl_sepnext
-    cmp byte ptr [rcx+rax+2], 47
-    jne .Lurl_sepnext
-    mov rax, [rsp+160]
-    mov [rsp+96], rax
-    jmp .Lurl_gotsep
+	mov rax, [rsp+160]
+	add rax, 3
+	cmp rax, [rsp+8]
+	ja .Lurl_bad1
+	mov rcx, [rsp]
+	mov rax, [rsp+160]
+	cmp byte ptr [rcx+rax], 58
+	jne .Lurl_sepnext
+	cmp byte ptr [rcx+rax+1], 47
+	jne .Lurl_sepnext
+	cmp byte ptr [rcx+rax+2], 47
+	jne .Lurl_sepnext
+	mov rax, [rsp+160]
+	mov [rsp+96], rax
+	jmp .Lurl_gotsep
 .Lurl_sepnext:
-    inc qword ptr [rsp+160]
-    jmp .Lurl_findsep
+	inc qword ptr [rsp+160]
+	jmp .Lurl_findsep
 .Lurl_gotsep:
-    cmp qword ptr [rsp+96], 0
-    je .Lurl_bad1
-    mov rax, [rsp+96]
-    add rax, 3
-    mov rcx, [rsp]
-    add rcx, rax
-    mov [rsp+104], rcx
-    mov rax, [rsp+8]
-    sub rax, [rsp+96]
-    sub rax, 3
-    mov [rsp+112], rax
-    mov qword ptr [rsp+160], 0
+	cmp qword ptr [rsp+96], 0
+	je .Lurl_bad1
+	mov rax, [rsp+96]
+	add rax, 3
+	mov rcx, [rsp]
+	add rcx, rax
+	mov [rsp+104], rcx
+	mov rax, [rsp+8]
+	sub rax, [rsp+96]
+	sub rax, 3
+	mov [rsp+112], rax
+	mov qword ptr [rsp+160], 0
 .Lurl_findslash:
-    mov rax, [rsp+160]
-    cmp rax, [rsp+112]
-    jae .Lurl_noslash
-    mov rcx, [rsp+104]
-    cmp byte ptr [rcx+rax], 47
-    je .Lurl_gotslash
-    inc qword ptr [rsp+160]
-    jmp .Lurl_findslash
+	mov rax, [rsp+160]
+	cmp rax, [rsp+112]
+	jae .Lurl_noslash
+	mov rcx, [rsp+104]
+	cmp byte ptr [rcx+rax], 47
+	je .Lurl_gotslash
+	inc qword ptr [rsp+160]
+	jmp .Lurl_findslash
 .Lurl_gotslash:
-    mov rcx, [rsp+104]
-    mov rax, [rsp+160]
-    add rcx, rax
-    mov [rsp+120], rcx
-    mov rax, [rsp+112]
-    sub rax, [rsp+160]
-    mov [rsp+128], rax
-    mov rax, [rsp+160]
-    mov [rsp+112], rax
-    jmp .Lurl_atsearch
+	mov rcx, [rsp+104]
+	mov rax, [rsp+160]
+	add rcx, rax
+	mov [rsp+120], rcx
+	mov rax, [rsp+112]
+	sub rax, [rsp+160]
+	mov [rsp+128], rax
+	mov rax, [rsp+160]
+	mov [rsp+112], rax
+	jmp .Lurl_atsearch
 .Lurl_noslash:
-    lea rax, [rip + .Lurl_slash]
-    mov [rsp+120], rax
-    mov qword ptr [rsp+128], 1
+	lea rax, [rip + .Lurl_slash]
+	mov [rsp+120], rax
+	mov qword ptr [rsp+128], 1
 .Lurl_atsearch:
-    mov qword ptr [rsp+160], 0
+	mov qword ptr [rsp+160], 0
 .Lurl_findat:
-    mov rax, [rsp+160]
-    cmp rax, [rsp+112]
-    jae .Lurl_noat
-    mov rcx, [rsp+104]
-    cmp byte ptr [rcx+rax], 64
-    je .Lurl_gotat
-    inc qword ptr [rsp+160]
-    jmp .Lurl_findat
+	mov rax, [rsp+160]
+	cmp rax, [rsp+112]
+	jae .Lurl_noat
+	mov rcx, [rsp+104]
+	cmp byte ptr [rcx+rax], 64
+	je .Lurl_gotat
+	inc qword ptr [rsp+160]
+	jmp .Lurl_findat
 .Lurl_gotat:
-    mov rax, [rsp+160]
-    inc rax
-    mov rcx, [rsp+104]
-    add rcx, rax
-    mov [rsp+104], rcx
-    mov rax, [rsp+112]
-    sub rax, [rsp+160]
-    dec rax
-    mov [rsp+112], rax
+	mov rax, [rsp+160]
+	inc rax
+	mov rcx, [rsp+104]
+	add rcx, rax
+	mov [rsp+104], rcx
+	mov rax, [rsp+112]
+	sub rax, [rsp+160]
+	dec rax
+	mov [rsp+112], rax
 .Lurl_noat:
-    mov qword ptr [rsp+152], 80
-    cmp qword ptr [rsp+96], 5
-    jne .Lurl_nothttps
-    mov rax, [rsp]
-    cmp dword ptr [rax], 1886680168
-    jne .Lurl_nothttps
-    cmp byte ptr [rax+4], 115
-    jne .Lurl_nothttps
-    mov qword ptr [rsp+152], 443
-    jmp .Lurl_portdone
+	mov qword ptr [rsp+152], 80
+	cmp qword ptr [rsp+96], 5
+	jne .Lurl_nothttps
+	mov rax, [rsp]
+	cmp dword ptr [rax], 1886680168
+	jne .Lurl_nothttps
+	cmp byte ptr [rax+4], 115
+	jne .Lurl_nothttps
+	mov qword ptr [rsp+152], 443
+	jmp .Lurl_portdone
 .Lurl_nothttps:
-    cmp qword ptr [rsp+96], 3
-    jne .Lurl_portdone
-    mov rax, [rsp]
-    cmp word ptr [rax], 29559
-    jne .Lurl_portdone
-    cmp byte ptr [rax+2], 115
-    jne .Lurl_portdone
-    mov qword ptr [rsp+152], 443
+	cmp qword ptr [rsp+96], 3
+	jne .Lurl_portdone
+	mov rax, [rsp]
+	cmp word ptr [rax], 29559
+	jne .Lurl_portdone
+	cmp byte ptr [rax+2], 115
+	jne .Lurl_portdone
+	mov qword ptr [rsp+152], 443
 .Lurl_portdone:
-    mov rax, [rsp+104]
-    mov [rsp+136], rax
-    mov rax, [rsp+112]
-    mov [rsp+144], rax
-    cmp qword ptr [rsp+112], 0
-    je .Lurl_hostcheck
-    mov rcx, [rsp+104]
-    cmp byte ptr [rcx], 91
-    jne .Lurl_nobracket
-    mov qword ptr [rsp+160], 0
+	mov rax, [rsp+104]
+	mov [rsp+136], rax
+	mov rax, [rsp+112]
+	mov [rsp+144], rax
+	cmp qword ptr [rsp+112], 0
+	je .Lurl_hostcheck
+	mov rcx, [rsp+104]
+	cmp byte ptr [rcx], 91
+	jne .Lurl_nobracket
+	mov qword ptr [rsp+160], 0
 .Lurl_findclose:
-    mov rax, [rsp+160]
-    cmp rax, [rsp+112]
-    jae .Lurl_bad1
-    mov rcx, [rsp+104]
-    cmp byte ptr [rcx+rax], 93
-    je .Lurl_gotclose
-    inc qword ptr [rsp+160]
-    jmp .Lurl_findclose
+	mov rax, [rsp+160]
+	cmp rax, [rsp+112]
+	jae .Lurl_bad1
+	mov rcx, [rsp+104]
+	cmp byte ptr [rcx+rax], 93
+	je .Lurl_gotclose
+	inc qword ptr [rsp+160]
+	jmp .Lurl_findclose
 .Lurl_gotclose:
-    mov rcx, [rsp+104]
-    lea rax, [rcx+1]
-    mov [rsp+136], rax
-    mov rax, [rsp+160]
-    dec rax
-    mov [rsp+144], rax
-    mov rcx, [rsp+104]
-    mov rax, [rsp+160]
-    inc rax
-    add rcx, rax
-    mov [rsp+168], rcx
-    mov rax, [rsp+112]
-    sub rax, [rsp+160]
-    dec rax
-    mov [rsp+176], rax
-    cmp qword ptr [rsp+176], 0
-    je .Lurl_hostcheck
-    mov rcx, [rsp+168]
-    cmp byte ptr [rcx], 58
-    jne .Lurl_hostcheck
-    lea rdi, [rcx+1]
-    mov rsi, [rsp+176]
-    dec rsi
-    call .Lsa_url_parse_port
-    cmp rax, -1
-    je .Lurl_bad1
-    mov [rsp+152], rax
-    jmp .Lurl_hostcheck
+	mov rcx, [rsp+104]
+	lea rax, [rcx+1]
+	mov [rsp+136], rax
+	mov rax, [rsp+160]
+	dec rax
+	mov [rsp+144], rax
+	mov rcx, [rsp+104]
+	mov rax, [rsp+160]
+	inc rax
+	add rcx, rax
+	mov [rsp+168], rcx
+	mov rax, [rsp+112]
+	sub rax, [rsp+160]
+	dec rax
+	mov [rsp+176], rax
+	cmp qword ptr [rsp+176], 0
+	je .Lurl_hostcheck
+	mov rcx, [rsp+168]
+	cmp byte ptr [rcx], 58
+	jne .Lurl_hostcheck
+	lea rdi, [rcx+1]
+	mov rsi, [rsp+176]
+	dec rsi
+	call .Lsa_url_parse_port
+	cmp rax, -1
+	je .Lurl_bad1
+	mov [rsp+152], rax
+	jmp .Lurl_hostcheck
 .Lurl_nobracket:
-    mov qword ptr [rsp+160], -1
-    mov qword ptr [rsp+168], 0
+	mov qword ptr [rsp+160], -1
+	mov qword ptr [rsp+168], 0
 .Lurl_findcolon:
-    mov rax, [rsp+168]
-    cmp rax, [rsp+112]
-    jae .Lurl_colondone
-    mov rcx, [rsp+104]
-    cmp byte ptr [rcx+rax], 58
-    jne .Lurl_colonnext
-    mov rax, [rsp+168]
-    mov [rsp+160], rax
+	mov rax, [rsp+168]
+	cmp rax, [rsp+112]
+	jae .Lurl_colondone
+	mov rcx, [rsp+104]
+	cmp byte ptr [rcx+rax], 58
+	jne .Lurl_colonnext
+	mov rax, [rsp+168]
+	mov [rsp+160], rax
 .Lurl_colonnext:
-    inc qword ptr [rsp+168]
-    jmp .Lurl_findcolon
+	inc qword ptr [rsp+168]
+	jmp .Lurl_findcolon
 .Lurl_colondone:
-    cmp qword ptr [rsp+160], 0
-    jl .Lurl_hostcheck
-    mov rcx, [rsp+104]
-    mov rax, [rsp+160]
-    lea rdi, [rcx+rax+1]
-    mov rsi, [rsp+112]
-    sub rsi, rax
-    dec rsi
-    call .Lsa_url_parse_port
-    cmp rax, -1
-    je .Lurl_bad1
-    mov [rsp+152], rax
-    mov rax, [rsp+160]
-    mov [rsp+144], rax
+	cmp qword ptr [rsp+160], 0
+	jl .Lurl_hostcheck
+	mov rcx, [rsp+104]
+	mov rax, [rsp+160]
+	lea rdi, [rcx+rax+1]
+	mov rsi, [rsp+112]
+	sub rsi, rax
+	dec rsi
+	call .Lsa_url_parse_port
+	cmp rax, -1
+	je .Lurl_bad1
+	mov [rsp+152], rax
+	mov rax, [rsp+160]
+	mov [rsp+144], rax
 .Lurl_hostcheck:
-    cmp qword ptr [rsp+144], 0
-    je .Lurl_bad1
-    mov rdi, [rsp]
-    mov rsi, [rsp+96]
-    mov rdx, [rsp+16]
-    mov rcx, [rsp+24]
-    mov r8, [rsp+32]
-    call .Lsa_url_copyout
-    test eax, eax
-    jnz .Lurl_ret
-    mov rdi, [rsp+136]
-    mov rsi, [rsp+144]
-    mov rdx, [rsp+40]
-    mov rcx, [rsp+48]
-    mov r8, [rsp+56]
-    call .Lsa_url_copyout
-    test eax, eax
-    jnz .Lurl_ret
-    mov rdi, [rsp+120]
-    mov rsi, [rsp+128]
-    mov rdx, [rsp+64]
-    mov rcx, [rsp+72]
-    mov r8, [rsp+80]
-    call .Lsa_url_copyout
-    test eax, eax
-    jnz .Lurl_ret
-    mov rcx, [rsp+88]
-    test rcx, rcx
-    jz .Lurl_ok
-    mov eax, [rsp+152]
-    mov [rcx], eax
+	cmp qword ptr [rsp+144], 0
+	je .Lurl_bad1
+	mov rdi, [rsp]
+	mov rsi, [rsp+96]
+	mov rdx, [rsp+16]
+	mov rcx, [rsp+24]
+	mov r8, [rsp+32]
+	call .Lsa_url_copyout
+	test eax, eax
+	jnz .Lurl_ret
+	mov rdi, [rsp+136]
+	mov rsi, [rsp+144]
+	mov rdx, [rsp+40]
+	mov rcx, [rsp+48]
+	mov r8, [rsp+56]
+	call .Lsa_url_copyout
+	test eax, eax
+	jnz .Lurl_ret
+	mov rdi, [rsp+120]
+	mov rsi, [rsp+128]
+	mov rdx, [rsp+64]
+	mov rcx, [rsp+72]
+	mov r8, [rsp+80]
+	call .Lsa_url_copyout
+	test eax, eax
+	jnz .Lurl_ret
+	mov rcx, [rsp+88]
+	test rcx, rcx
+	jz .Lurl_ok
+	mov eax, [rsp+152]
+	mov [rcx], eax
 .Lurl_ok:
-    xor eax, eax
+	xor eax, eax
 .Lurl_ret:
-    add rsp, 256
-    ret
+	add rsp, 256
+	ret
 .Lurl_bad1:
-    mov eax, 1
-    add rsp, 256
-    ret
+	mov eax, 1
+	add rsp, 256
+	ret
 .Lurl_slash: .ascii "/""#;

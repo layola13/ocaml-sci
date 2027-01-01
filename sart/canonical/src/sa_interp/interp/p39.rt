@@ -178,7 +178,7 @@ impl Interp {
         -> Result<TValue, Flow> {
         let iid = self.nhc_id;
         match name {
-            sa_base::__INTERN_83 => {
+            sa_base::__INTERN_85 => {
                 if self.nhc_null(name, args, 2)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -205,7 +205,7 @@ impl Interp {
                     Err(code) => Ok(TValue::VInt(code)),
                 }
             }
-            sa_base::__INTERN_797 => {
+            sa_base::__INTERN_801 => {
                 let plen = self.nhc_ai(name, args, 1)?;
                 if plen <= 0 || self.nhc_null(name, args, 0)? {
                     return Ok(TValue::VInt(-22));
@@ -271,7 +271,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(if ok { 0 } else { -5 }))
             }
-            sa_base::__INTERN_646 => {
+            sa_base::__INTERN_649 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if self.nhc_null(name, args, 1)?
                     || self.nhc_null(name, args, 2)?
@@ -298,14 +298,14 @@ impl Interp {
                         self.nhc_store(name, args, 1,
                                        PrimType::U32, opcode)?;
                         let bh = self.r8_probe_register(
-                            sa_base::__INTERN_1950, payload);
+                            sa_base::__INTERN_1968, payload);
                         self.nhc_store(
                             name, args, 2, PrimType::U64, bh)?;
                         Ok(TValue::VInt(0))
                     }
                 }
             }
-            sa_base::__INTERN_580 => {
+            sa_base::__INTERN_582 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 let mut ws = {
                     let mut g = R8.lock();

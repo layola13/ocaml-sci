@@ -16,7 +16,7 @@ impl Interp {
     pub fn nhc_http_server_new_arm(&mut self, name: &str,
                                args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        if name == sa_base::__INTERN_639
+        if name == sa_base::__INTERN_642
             && self.nhc_null(name, args, 0)?
         {
             return Ok(TValue::VInt(5));
@@ -38,7 +38,7 @@ impl Interp {
     pub fn nhc_http_server_start_arm(&mut self, name: &str,
                                  args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         let h = self.nhc_ai(name, args, 0)?;
         let hlen = self.nhc_ai(name, args, 2)?;
         if v2 && (hlen == 0 || self.nhc_null(name, args, 1)?) {
@@ -89,7 +89,7 @@ impl Interp {
     pub fn nhc_http_server_accept_arm(&mut self, name: &str,
                                   args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name != sa_base::__INTERN_638;
+        let v2 = name != sa_base::__INTERN_641;
         let h = self.nhc_ai(name, args, 0)?;
         let timeout_ms = if v2 {
             self.nhc_ai(name, args, 1)?
@@ -505,8 +505,8 @@ impl Interp {
             None => Ok(TValue::VInt(2)),
             Some(r) => {
                 let v = match name {
-                    sa_base::__INTERN_734 => r.method,
-                    sa_base::__INTERN_827 => r.path,
+                    sa_base::__INTERN_737 => r.method,
+                    sa_base::__INTERN_830 => r.path,
                     _ => r.body,
                 };
                 let ptr = self.intern_text(&v)?;
@@ -590,7 +590,7 @@ impl Interp {
         };
         match req {
             None => Ok(TValue::VInt(
-                if name.ends_with(sa_base::__INTERN_457) { 5 } else { 2 })),
+                if name.ends_with(sa_base::__INTERN_458) { 5 } else { 2 })),
             Some(q) => {
                 if q.done && q.keep {
                     let mut g = NHC.lock();
@@ -619,7 +619,7 @@ impl Interp {
     pub fn nhc_http_sresp_new_arm(&mut self, name: &str,
                               args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         let chunked = name.contains("stream");
         let h = self.nhc_ai(name, args, 0)?;
         let status = self.nhc_ai(name, args, 1)?;
@@ -894,7 +894,7 @@ impl Interp {
     pub fn nhc_http_sresp_write_arm(&mut self, name: &str,
                                 args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         let h = self.nhc_ai(name, args, 0)?;
         let blen = self.nhc_ai(name, args, 2)?;
         if v2 && blen > 16777216 {

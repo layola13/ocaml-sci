@@ -1,4 +1,4 @@
-// sart round17 line5 regen: sa_opt::dataflow piece 1/1
+// sart round17 line5 regen: sa_opt::dataflow piece 1/2
 use super::*;
 use sa_base::sa_types::*;
 use sa_base::syntax::*;
@@ -96,7 +96,7 @@ pub fn str_mem(xs: &Vec<String>, x: &str) -> bool {
 // var = value, load -> dst = var. Eligibility conservative (see
 // source comment 2454-2474). Default on; SA_MEM2REG=0 disables.
 pub static MEM2REG_ON: LazyLock<bool> = LazyLock::new(|| {
-    match std::env::var(sa_base::__INTERN_1853) {
+    match std::env::var(sa_base::__INTERN_1865) {
         Ok(v) => v != "0",
         Err(_) => true,
     }
@@ -118,6 +118,22 @@ pub fn is_stack_alloc8(b: &Body) -> bool {
     }
 }
 
+#[derive(Default, Drop)]
+pub struct FxHasher23 { pub hash: u64 }
+impl std::hash::Hasher for FxHasher23 {
+    fn finish(&self) -> u64 { self.hash }
+    fn write(&mut self, bytes: &[u8]) {
+        let mut i: usize = 0;
+        while i < bytes.len() {
+            self.hash = (self.hash.rotate_left(5)
+                ^ (bytes[i] as u64))
+                .wrapping_mul(0x517cc1b727220a95);
+            i += 1;
+        }
+    }
+}
+pub type FxMap23<V> = std::collections::HashMap<String, V,
+    std::hash::BuildHasherDefault<FxHasher23>>;
 pub fn mem2reg(fsig: &FuncSig, insts: &Vec<Instruction>, lo: i64, hi: i64)
     -> Option<(Vec<Instruction>, i64, i64)> {
     if !mem2reg_on() {
@@ -140,10 +156,10 @@ pub fn mem2reg(fsig: &FuncSig, insts: &Vec<Instruction>, lo: i64, hi: i64)
     let n = hi - lo;
     // presize note (source): probe-only tables, bucket count cannot
     // change output order; HashMap capacity is not observable here.
-    let mut cands: HashMap<String, bool> = HashMap::new();
-    let mut defs: HashMap<String, i64> = HashMap::new();
-    let mut defbody: HashMap<String, Body> = HashMap::new();
-    let mut names: HashMap<String, bool> = HashMap::new();
+    let mut cands: FxMap23<bool> = FxMap23::default();
+    let mut defs: FxMap23<i64> = FxMap23::default();
+    let mut defbody: FxMap23<Body> = FxMap23::default();
+    let mut names: FxMap23<bool> = FxMap23::default();
     let mut bail = false;
     let mut i = lo;
     while i < hi {
@@ -192,7 +208,7 @@ pub fn mem2reg(fsig: &FuncSig, insts: &Vec<Instruction>, lo: i64, hi: i64)
     }
     // loaded values that are dereferenced: pointer home. Release
     // alone does not count (source comment).
-    let mut ptr_used: HashMap<String, bool> = HashMap::new();
+    let mut ptr_used: FxMap23<bool> = FxMap23::default();
     let mut i = lo;
     while i < hi {
         match &insts[i as usize].body {
@@ -275,7 +291,7 @@ pub fn mem2reg(fsig: &FuncSig, insts: &Vec<Instruction>, lo: i64, hi: i64)
     // OCaml iterates cands (Hashtbl order); promoted var names depend
     // only on dst and the fixed names set, never on iteration order,
     // so the resulting table is identical.
-    let mut promoted: HashMap<String, String> = HashMap::new();
+    let mut promoted: FxMap23<String> = FxMap23::default();
     let cand_keys: Vec<String> = cands.keys().cloned().collect();
     let mut j: usize = 0;
     while j < cand_keys.len() {
@@ -283,7 +299,7 @@ pub fn mem2reg(fsig: &FuncSig, insts: &Vec<Instruction>, lo: i64, hi: i64)
         let ok = match cands.get(&dst) { Some(v) => *v, None => false };
         let dcnt = match defs.get(&dst) { Some(v) => *v, None => 0 };
         if ok && dcnt == 1 {
-            let mut var = dst.clone() + sa_base::__INTERN_2320;
+            let mut var = dst.clone() + sa_base::__INTERN_2346;
             while names.contains_key(&var) {
                 var.push('#');
             }
@@ -346,7 +362,7 @@ pub fn mem2reg(fsig: &FuncSig, insts: &Vec<Instruction>, lo: i64, hi: i64)
     Some((out, 0, n))
 }
 
-pub fn bad(cands: &mut HashMap<String, bool>, dst: &str) {
+pub fn bad(cands: &mut FxMap23<bool>, dst: &str) {
     if cands.contains_key(dst) {
         cands.insert(String::from(dst), false);
     }
@@ -361,7 +377,7 @@ pub fn ptrish_body(b: &Body) -> bool {
         _ => false,
     }
 }
-pub fn ptrish(defbody: &HashMap<String, Body>, r: &str) -> bool {
+pub fn ptrish(defbody: &FxMap23<Body>, r: &str) -> bool {
     match defbody.get(r) {
         Some(b) => {
             if ptrish_body(b) {
@@ -484,7 +500,9 @@ pub fn coalesce(insts: &Vec<Instruction>, lo: i64, hi: i64)
                     match defidx.get(&src) {
                         Some(d) => {
                             let d = *d;
-                            done1 = try_rename(&mut out, lo, i, d, &dst,
+                            done1 = try_rename(&mut out, lo, hi, i, d,
+                                               &dst, &src, true,
+                                               &mut coal_label_idx,
                                                &mut changed);
                         }
                         None => {}
@@ -518,76 +536,80 @@ pub fn coalesce(insts: &Vec<Instruction>, lo: i64, hi: i64)
                     if d >= 0 {
                         let (drs, _dws) = inst_reads_writes(
                             &out[(d - lo) as usize]);
-                        let mut reads_ok = true;
-                        let mut k = d + 1;
-                        while k < i {
-                            let (rs, _ws) = inst_reads_writes(
-                                &out[(k - lo) as usize]);
-                            if str_mem(&rs, &src) {
-                                // round13t8: renaming src's def to
-                                // dst leaves intervening value
-                                // reads of src reading a slot
-                                // that is never written (sdiv/
-                                // srem divisor SIGFPE). Only
-                                // Release/Move bookkeeping may
-                                // intervene.
-                                match &out[(k - lo) as usize].body {
-                                    Body::Release(_)
-                                    | Body::Move_inst(_) => {}
-                                    _ => reads_ok = false,
-                                }
-                            }
-                            k += 1;
-                        }
-                        // OCaml && short-circuit order preserved:
-                        // dead_after only runs if reads_ok and src
-                        // not read by its own definition.
-                        if reads_ok && !str_mem(&drs, &src)
+                        // r22: no src read between def and copy
+                        // (try_rename straight_between rejects
+                        // them; renamed def no longer defines
+                        // src for those reads, r13t8/r21 line2).
+                        if !str_mem(&drs, &src)
                             && dead_after(&out, lo, hi, i, &src,
                                           &mut coal_label_idx) {
-                            done1 = try_rename(&mut out, lo, i, d, &dst,
+                            done1 = try_rename(&mut out, lo, hi, i, d,
+                                               &dst, &src, false,
+                                               &mut coal_label_idx,
                                                &mut changed);
                         }
                     }
                 }
                 if !done1 {
-                    // form (2): this assign reaches exactly one use
+                    // form (2): this assign reaches exactly one
+                    // use. r22 (r21 line2): linear scan only
+                    // locates the use; crossing a label/branch
+                    // needs CFG conditions below, otherwise a
+                    // back edge re-reaches the use after dst
+                    // was redefined and src freezes dst at its
+                    // entry value (mc2 skip_body hang).
                     let mut u: i64 = -1;
                     let mut ok = true;
+                    let mut crossed = false;
                     let mut k = i + 1;
                     while ok && u < 0 && k < hi && k - i <= 32 {
-                        let (rs, ws) = inst_reads_writes(
-                            &out[(k - lo) as usize]);
-                        if str_mem(&ws, &src) || str_mem(&ws, &dst) {
-                            ok = false;
-                        } else if str_mem(&rs, &dst) {
-                            match &out[(k - lo) as usize].body {
-                                Body::Release(_) | Body::Move_inst(_) => {}
-                                _ => u = k,
+                        match &out[(k - lo) as usize].body {
+                            Body::Label(_) | Body::Jmp(_)
+                            | Body::Br { .. } | Body::Br_null { .. } => {
+                                crossed = true;
+                            }
+                            Body::Return(_) | Body::Early_return
+                            | Body::Try_op { .. } | Body::Try_bare(_)
+                            | Body::Panic(_) | Body::Panic_msg { .. }
+                            | Body::Native(_) | Body::Va_op { .. } => {
+                                ok = false;
+                            }
+                            _ => {
+                                let (rs, ws) = inst_reads_writes(
+                                    &out[(k - lo) as usize]);
+                                if str_mem(&ws, &src)
+                                    || str_mem(&ws, &dst) {
+                                    ok = false;
+                                } else if str_mem(&rs, &dst) {
+                                    match &out[(k - lo) as usize].body {
+                                        Body::Release(_)
+                                        | Body::Move_inst(_) => {}
+                                        _ => u = k,
+                                    }
+                                }
                             }
                         }
                         k += 1;
                     }
-                    if ok && u > 0 && cnt(&uses, &dst) > 1 {
-                        let mut k = u + 1;
-                        while ok && k < hi && k - i <= 512 {
-                            let (rs, ws) = inst_reads_writes(
-                                &out[(k - lo) as usize]);
-                            if str_mem(&ws, &dst) {
-                                k = hi;
-                            } else {
-                                match &out[(k - lo) as usize].body {
-                                    Body::Release(_) | Body::Move_inst(_) => {}
-                                    _ => {
-                                        if str_mem(&rs, &dst) {
-                                            ok = false;
-                                        }
-                                    }
-                                }
-                                k += 1;
-                            }
-                        }
-                        if k - i > 512 {
+                    if ok && u > 0 && crossed {
+                        ensure_label_idx(&out, lo, hi,
+                                         &mut coal_label_idx);
+                        let label_idx = match &coal_label_idx {
+                            Some(t) => t.clone(),
+                            None => HashMap::new(),
+                        };
+                        if reachable_avoiding(
+                                &out, lo, hi, lo, i, u, "", 0,
+                                &label_idx)
+                            || reachable_avoiding(
+                                &out, lo, hi, u + 1, i, u, "", 0,
+                                &label_idx)
+                            || reachable_avoiding(
+                                &out, lo, hi, i + 1, u, -1, &src, 2,
+                                &label_idx)
+                            || reachable_avoiding(
+                                &out, lo, hi, i + 1, u, -1, &dst, 2,
+                                &label_idx) {
                             ok = false;
                         }
                     }
@@ -632,10 +654,23 @@ pub fn coalesce(insts: &Vec<Instruction>, lo: i64, hi: i64)
                                 // nb is Some only for Op/Br-cond/
                                 // Return-Some shapes, all rebuilt.
                                 out[(u - lo) as usize].body = nb;
-                                out[(i - lo) as usize].body = Body::Assign {
-                                    dst: dst.clone(),
-                                    src: Value::Reg(dst.clone()),
-                                };
+                                // r22: delete copy only when no
+                                // other dst value read is
+                                // reachable from it without a
+                                // dst redefinition (loop-head
+                                // read next iteration counts);
+                                // keeping it is always sound.
+                                if copy_deletable(
+                                    &out, lo, hi, i, u, &dst,
+                                    cnt(&uses, &dst),
+                                    &mut coal_label_idx) {
+                                    out[(i - lo) as usize].body =
+                                        Body::Assign {
+                                            dst: dst.clone(),
+                                            src: Value::Reg(
+                                                dst.clone()),
+                                        };
+                                }
                                 changed = true;
                             }
                             None => {}
@@ -715,33 +750,8 @@ pub fn rename_def(body: &Body, dst: &str) -> Option<Body> {
     }
 }
 
-pub fn try_rename(out: &mut Vec<Instruction>, lo: i64, i: i64, d: i64,
-              dst: &str, changed: &mut bool) -> bool {
-    if d < i && i - d <= 32 && !touched_between(out, lo, d, i, dst) {
-        match rename_def(&out[(d - lo) as usize].body.clone(), dst) {
-            Some(nb) => {
-                out[(d - lo) as usize].body = nb;
-                out[(i - lo) as usize].body = Body::Assign {
-                    dst: String::from(dst),
-                    src: Value::Reg(String::from(dst)),
-                };
-                *changed = true;
-                true
-            }
-            None => false,
-        }
-    } else {
-        false
-    }
-}
-
-// Bounded CFG reachability from idx's successors: name value-dead
-// after idx (read before rewrite on some path => not dead;
-// Release/Move reads do not count; Native blocks; >2048 visited
-// gives up as not dead). Stack order = OCaml succs @ stack.
-pub fn dead_after(out: &Vec<Instruction>, lo: i64, hi: i64, idx: i64,
-              name: &str,
-              coal_label_idx: &mut Option<HashMap<String, i64>>) -> bool {
+pub fn ensure_label_idx(out: &Vec<Instruction>, lo: i64, hi: i64,
+                    coal_label_idx: &mut Option<HashMap<String, i64>>) {
     if coal_label_idx.is_none() {
         let mut t: HashMap<String, i64> = HashMap::new();
         let mut k = lo;
@@ -756,78 +766,120 @@ pub fn dead_after(out: &Vec<Instruction>, lo: i64, hi: i64, idx: i64,
         }
         *coal_label_idx = Some(t);
     }
-    let label_idx = match coal_label_idx {
-        Some(t) => t.clone(),
-        None => HashMap::new(),
-    };
-    let mut stack: Vec<i64> = succs(out, lo, hi, idx, &label_idx);
+}
+
+// r22 (r21 line2): is target reachable from start without
+// passing stop, or does a value read (mode 1) / write
+// (mode 2) of name occur on such a path? Bounded; overflow
+// answers true (conservative).
+pub fn reachable_avoiding(out: &Vec<Instruction>, lo: i64, hi: i64,
+                      start: i64, stop: i64, target: i64,
+                      name: &str, mode: i64,
+                      label_idx: &HashMap<String, i64>) -> bool {
     let mut seen: HashMap<i64, bool> = HashMap::new();
+    let mut stack: Vec<i64> = vec![start];
     let mut visited: i64 = 0;
-    let mut dead = true;
-    while !stack.is_empty() && dead {
-        let i = stack.remove(0);
-        if !seen.contains_key(&i) {
-            seen.insert(i, true);
+    let mut found = false;
+    while !stack.is_empty() && !found {
+        let j = stack.remove(0);
+        if j != stop && j >= lo && j < hi
+            && !seen.contains_key(&j) {
+            seen.insert(j, true);
             visited += 1;
-            if visited > 2048 {
-                dead = false;
+            if visited > 2048 || j == target {
+                found = true;
             } else {
-                match &out[(i - lo) as usize].body {
-                    Body::Native(_) => dead = false,
-                    Body::Release(_) | Body::Move_inst(_) => {
-                        let mut s = succs(out, lo, hi, i, &label_idx);
-                        s.append(&mut stack);
-                        stack = s;
+                let (rs, ws) = inst_reads_writes(
+                    &out[(j - lo) as usize]);
+                let hit = if mode == 2 {
+                    str_mem(&ws, name)
+                } else if mode == 1 {
+                    str_mem(&rs, name) && match &out[(j - lo) as usize].body {
+                        Body::Release(_) | Body::Move_inst(_) => false,
+                        _ => true,
                     }
-                    _ => {
-                        let (rs, ws) = inst_reads_writes(
-                            &out[(i - lo) as usize]);
-                        if str_mem(&rs, name) {
-                            dead = false;
-                        } else if !str_mem(&ws, name) {
-                            let mut s = succs(out, lo, hi, i, &label_idx);
-                            s.append(&mut stack);
-                            stack = s;
-                        }
-                    }
+                } else {
+                    false
+                };
+                if hit {
+                    found = true;
+                } else {
+                    let mut s = succs(out, lo, hi, j, label_idx);
+                    s.append(&mut stack);
+                    stack = s;
                 }
             }
         }
     }
-    dead
+    found
 }
 
-pub fn succs(out: &Vec<Instruction>, lo: i64, hi: i64, i: i64,
-         label_idx: &HashMap<String, i64>) -> Vec<i64> {
-    match &out[(i - lo) as usize].body {
-        Body::Jmp(l) => lab(label_idx, l),
-        Body::Br { then_label, else_label, .. } => {
-            let mut v = lab(label_idx, then_label);
-            let mut w = lab(label_idx, else_label);
-            v.append(&mut w);
-            v
-        }
-        Body::Br_null { null_label, notnull_label, .. } => {
-            let mut v = lab(label_idx, null_label);
-            let mut w = lab(label_idx, notnull_label);
-            v.append(&mut w);
-            v
-        }
-        Body::Return(_) | Body::Early_return | Body::Panic(_)
-        | Body::Panic_msg { .. } => Vec::new(),
-        _ => {
-            if i + 1 < hi {
-                vec![i + 1]
+pub fn copy_deletable(out: &Vec<Instruction>, lo: i64, hi: i64,
+                  i: i64, u: i64, dst: &str, uses_dst: i64,
+                  coal_label_idx: &mut Option<HashMap<String, i64>>)
+    -> bool {
+    if uses_dst <= 1 {
+        return true;
+    }
+    ensure_label_idx(out, lo, hi, coal_label_idx);
+    let label_idx = match coal_label_idx {
+        Some(t) => t.clone(),
+        None => HashMap::new(),
+    };
+    let mut seen: HashMap<i64, bool> = HashMap::new();
+    let mut stack: Vec<i64> = succs(out, lo, hi, i, &label_idx);
+    let mut visited: i64 = 0;
+    let mut blocked = false;
+    while !stack.is_empty() && !blocked {
+        let j = stack.remove(0);
+        if !seen.contains_key(&j) {
+            seen.insert(j, true);
+            visited += 1;
+            if visited > 2048 {
+                blocked = true;
             } else {
-                Vec::new()
+                let (rs, ws) = inst_reads_writes(
+                    &out[(j - lo) as usize]);
+                let value_read = j != u && str_mem(&rs, dst)
+                    && match &out[(j - lo) as usize].body {
+                        Body::Release(_) | Body::Move_inst(_) => false,
+                        _ => true,
+                    };
+                if value_read {
+                    blocked = true;
+                } else if !str_mem(&ws, dst) {
+                    let mut s = succs(out, lo, hi, j, &label_idx);
+                    s.append(&mut stack);
+                    stack = s;
+                }
             }
         }
     }
-}
-pub fn lab(label_idx: &HashMap<String, i64>, l: &str) -> Vec<i64> {
-    match label_idx.get(l) {
-        Some(j) => vec![*j],
-        None => Vec::new(),
-    }
+    !blocked
 }
 
+pub fn straight_between(out: &Vec<Instruction>, lo: i64, d: i64,
+                    i: i64, src: &str) -> bool {
+    let mut k = d + 1;
+    while k < i {
+        match &out[(k - lo) as usize].body {
+            Body::Label(_) | Body::Jmp(_) | Body::Br { .. }
+            | Body::Br_null { .. } | Body::Return(_)
+            | Body::Early_return | Body::Try_op { .. }
+            | Body::Try_bare(_) | Body::Panic(_)
+            | Body::Panic_msg { .. } | Body::Native(_)
+            | Body::Va_op { .. } => {
+                return false;
+            }
+            _ => {
+                let (rs, _ws) = inst_reads_writes(
+                    &out[(k - lo) as usize]);
+                if str_mem(&rs, src) {
+                    return false;
+                }
+            }
+        }
+        k += 1;
+    }
+    true
+}

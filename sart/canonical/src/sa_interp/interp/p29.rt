@@ -14,11 +14,36 @@ use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
 
 impl Interp {
 
+    pub fn nhc_udp_bind_legacy_arm(&mut self, name: &str,
+                               args: &Vec<TValue>)
+        -> Result<TValue, Flow> {
+        let na = match self.nhc_bind_addr(name, args) {
+            Ok(Some(a)) => a,
+            _ => return Ok(TValue::VInt(6)),
+        };
+        let sa = match nhc_sockaddr(&na) {
+            Some(s) => s,
+            None => return Ok(TValue::VInt(6)),
+        };
+        match UdpSocket::bind(sa) {
+            Ok(u) => {
+                let h = self.fs_next;
+                self.fs_next += 1;
+                {
+                    let mut g = NHC.lock();
+                    g.udps.insert((self.nhc_id, h), u);
+                }
+                Ok(TValue::VInt(h))
+            }
+            Err(e) => Ok(TValue::VInt(nhc_fs_err(&e))),
+        }
+    }
+
     pub fn nhc_udp_connect_legacy_arm(&mut self, name: &str,
                                   args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         // same shape as std connect (host at 1,2 port 3)
-        self.nhc_udp_connect_arm(sa_base::__INTERN_573, args)
+        self.nhc_udp_connect_arm(sa_base::__INTERN_575, args)
     }
 
     pub fn nhc_udp_local_legacy_arm(&mut self, name: &str,
@@ -71,7 +96,7 @@ impl Interp {
             return Ok(TValue::VInt(-6));
         }
         let mut buf: Vec<u8> = vec![0u8; cap as usize];
-        let got = if name == sa_base::__INTERN_1077 {
+        let got = if name == sa_base::__INTERN_1081 {
             udp.peek(&mut buf)
         } else {
             udp.recv(&mut buf)
@@ -132,7 +157,7 @@ impl Interp {
             return Ok(TValue::VInt(-6));
         }
         let mut buf: Vec<u8> = vec![0u8; cap as usize];
-        let got = if name == sa_base::__INTERN_702 {
+        let got = if name == sa_base::__INTERN_705 {
             udp.peek_from(&mut buf)
         } else {
             udp.recv_from(&mut buf)
@@ -307,9 +332,9 @@ pub fn nhc_http_reason(status: i64) -> &'static str {
 
 pub fn nhc_http_method_name(m: i64) -> &'static str {
     match m {
-        1 => sa_base::__INTERN_2276, 2 => sa_base::__INTERN_2335, 3 => "PUT", 4 => "DELETE",
+        1 => sa_base::__INTERN_2301, 2 => sa_base::__INTERN_2360, 3 => "PUT", 4 => "DELETE",
         5 => "HEAD", 6 => "PATCH", 7 => "OPTIONS", 8 => "TRACE",
-        9 => "CONNECT", _ => sa_base::__INTERN_2276,
+        9 => "CONNECT", _ => sa_base::__INTERN_2301,
     }
 }
 

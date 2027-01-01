@@ -8,795 +8,795 @@ use super::*;
 # [408]alpn_set [416]suites_set [424]groups_set [432]sigalgs_set
 # [440]grease [448]replace_trust [456]ciphers_set [472]timeout_ms
 .Ltsh_skip_ws:
-    mov rax, [rbp+16]
+	mov rax, [rbp+16]
 .Ltsh_sw_loop:
-    cmp rax, [rbp+8]
-    jae .Ltsh_sw_done
-    mov rcx, [rbp]
-    movzx ecx, byte ptr [rcx+rax]
-    cmp ecx, 32
-    je .Ltsh_sw_inc
-    cmp ecx, 9
-    je .Ltsh_sw_inc
-    cmp ecx, 10
-    je .Ltsh_sw_inc
-    cmp ecx, 13
-    je .Ltsh_sw_inc
-    jmp .Ltsh_sw_done
+	cmp rax, [rbp+8]
+	jae .Ltsh_sw_done
+	mov rcx, [rbp]
+	movzx ecx, byte ptr [rcx+rax]
+	cmp ecx, 32
+	je .Ltsh_sw_inc
+	cmp ecx, 9
+	je .Ltsh_sw_inc
+	cmp ecx, 10
+	je .Ltsh_sw_inc
+	cmp ecx, 13
+	je .Ltsh_sw_inc
+	jmp .Ltsh_sw_done
 .Ltsh_sw_inc:
-    inc rax
-    jmp .Ltsh_sw_loop
+	inc rax
+	jmp .Ltsh_sw_loop
 .Ltsh_sw_done:
-    mov [rbp+16], rax
-    ret
+	mov [rbp+16], rax
+	ret
 .Ltsh_peek:
-    mov rax, [rbp+16]
-    cmp rax, [rbp+8]
-    jae .Ltsh_pk_none
-    mov rcx, [rbp]
-    movzx eax, byte ptr [rcx+rax]
-    ret
+	mov rax, [rbp+16]
+	cmp rax, [rbp+8]
+	jae .Ltsh_pk_none
+	mov rcx, [rbp]
+	movzx eax, byte ptr [rcx+rax]
+	ret
 .Ltsh_pk_none:
-    mov eax, -1
-    ret
+	mov eax, -1
+	ret
 # .Ltsh_str_eq: rdi=p rsi=l rdx=q rcx=l2 -> eax 1/0 (preserves rdi,rsi,rdx,rcx)
 .Ltsh_str_eq:
-    cmp rsi, rcx
-    jne .Ltsh_seq_no
-    xor r8d, r8d
+	cmp rsi, rcx
+	jne .Ltsh_seq_no
+	xor r8d, r8d
 .Ltsh_seq_loop:
-    cmp r8, rsi
-    jae .Ltsh_seq_yes
-    movzx eax, byte ptr [rdi+r8]
-    cmp al, byte ptr [rdx+r8]
-    jne .Ltsh_seq_no
-    inc r8
-    jmp .Ltsh_seq_loop
+	cmp r8, rsi
+	jae .Ltsh_seq_yes
+	movzx eax, byte ptr [rdi+r8]
+	cmp al, byte ptr [rdx+r8]
+	jne .Ltsh_seq_no
+	inc r8
+	jmp .Ltsh_seq_loop
 .Ltsh_seq_yes:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Ltsh_seq_no:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 # .Ltsh_match_lit: rsi=lit rdx=len -> eax 1 matched+advanced / 0
 .Ltsh_match_lit:
-    mov rax, [rbp+16]
-    add rax, rdx
-    cmp rax, [rbp+8]
-    ja .Ltsh_ml_no
-    push rdx
-    mov r8, rsi
-    mov rdi, [rbp]
-    add rdi, [rbp+16]
-    mov rsi, rdx
-    mov rdx, r8
-    mov rcx, rsi
-    call .Ltsh_str_eq
-    pop rdx
-    test eax, eax
-    jz .Ltsh_ml_no
-    add [rbp+16], rdx
-    mov eax, 1
-    ret
+	mov rax, [rbp+16]
+	add rax, rdx
+	cmp rax, [rbp+8]
+	ja .Ltsh_ml_no
+	push rdx
+	mov r8, rsi
+	mov rdi, [rbp]
+	add rdi, [rbp+16]
+	mov rsi, rdx
+	mov rdx, r8
+	mov rcx, rsi
+	call .Ltsh_str_eq
+	pop rdx
+	test eax, eax
+	jz .Ltsh_ml_no
+	add [rbp+16], rdx
+	mov eax, 1
+	ret
 .Ltsh_ml_no:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 
 
 # .Ltsh_parse_string: at quote -> rax ptr rdx len, or rax=0
 .Ltsh_parse_string:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 40
-    mov rax, [rbp+8]
-    sub rax, [rbp+16]
-    add rax, 8
-    mov r8, rax
-    call .Lh_alloc_raw
-    test rax, rax
-    jz .Ltsh_ps_fail
-    mov r12, rax
-    xor r13d, r13d
-    inc qword ptr [rbp+16]
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 40
+	mov rax, [rbp+8]
+	sub rax, [rbp+16]
+	add rax, 8
+	mov r8, rax
+	call .Lh_alloc_raw
+	test rax, rax
+	jz .Ltsh_ps_fail
+	mov r12, rax
+	xor r13d, r13d
+	inc qword ptr [rbp+16]
 .Ltsh_ps_loop:
-    mov rax, [rbp+16]
-    cmp rax, [rbp+8]
-    jae .Ltsh_ps_fail
-    mov rcx, [rbp]
-    movzx eax, byte ptr [rcx+rax]
-    cmp eax, 34
-    je .Ltsh_ps_done
-    cmp eax, 92
-    je .Ltsh_ps_esc
-    cmp eax, 32
-    jb .Ltsh_ps_fail
-    mov byte ptr [r12+r13], al
-    inc r13
-    inc qword ptr [rbp+16]
-    jmp .Ltsh_ps_loop
+	mov rax, [rbp+16]
+	cmp rax, [rbp+8]
+	jae .Ltsh_ps_fail
+	mov rcx, [rbp]
+	movzx eax, byte ptr [rcx+rax]
+	cmp eax, 34
+	je .Ltsh_ps_done
+	cmp eax, 92
+	je .Ltsh_ps_esc
+	cmp eax, 32
+	jb .Ltsh_ps_fail
+	mov byte ptr [r12+r13], al
+	inc r13
+	inc qword ptr [rbp+16]
+	jmp .Ltsh_ps_loop
 .Ltsh_ps_esc:
-    add qword ptr [rbp+16], 2
-    mov rax, [rbp+16]
-    dec rax
-    cmp rax, [rbp+8]
-    jae .Ltsh_ps_fail
-    mov rcx, [rbp]
-    movzx eax, byte ptr [rcx+rax]
-    cmp eax, 34
-    je .Ltsh_ps_esc_put
-    cmp eax, 92
-    je .Ltsh_ps_esc_put
-    cmp eax, 47
-    je .Ltsh_ps_esc_put
-    cmp eax, 98
-    je .Ltsh_ps_esc_b
-    cmp eax, 102
-    je .Ltsh_ps_esc_f
-    cmp eax, 110
-    je .Ltsh_ps_esc_n
-    cmp eax, 114
-    je .Ltsh_ps_esc_r
-    cmp eax, 116
-    je .Ltsh_ps_esc_t
-    cmp eax, 117
-    je .Ltsh_ps_esc_u
-    jmp .Ltsh_ps_fail
+	add qword ptr [rbp+16], 2
+	mov rax, [rbp+16]
+	dec rax
+	cmp rax, [rbp+8]
+	jae .Ltsh_ps_fail
+	mov rcx, [rbp]
+	movzx eax, byte ptr [rcx+rax]
+	cmp eax, 34
+	je .Ltsh_ps_esc_put
+	cmp eax, 92
+	je .Ltsh_ps_esc_put
+	cmp eax, 47
+	je .Ltsh_ps_esc_put
+	cmp eax, 98
+	je .Ltsh_ps_esc_b
+	cmp eax, 102
+	je .Ltsh_ps_esc_f
+	cmp eax, 110
+	je .Ltsh_ps_esc_n
+	cmp eax, 114
+	je .Ltsh_ps_esc_r
+	cmp eax, 116
+	je .Ltsh_ps_esc_t
+	cmp eax, 117
+	je .Ltsh_ps_esc_u
+	jmp .Ltsh_ps_fail
 .Ltsh_ps_esc_b:
-    mov eax, 8
-    jmp .Ltsh_ps_esc_put
+	mov eax, 8
+	jmp .Ltsh_ps_esc_put
 .Ltsh_ps_esc_f:
-    mov eax, 12
-    jmp .Ltsh_ps_esc_put
+	mov eax, 12
+	jmp .Ltsh_ps_esc_put
 .Ltsh_ps_esc_n:
-    mov eax, 10
-    jmp .Ltsh_ps_esc_put
+	mov eax, 10
+	jmp .Ltsh_ps_esc_put
 .Ltsh_ps_esc_r:
-    mov eax, 13
-    jmp .Ltsh_ps_esc_put
+	mov eax, 13
+	jmp .Ltsh_ps_esc_put
 .Ltsh_ps_esc_t:
-    mov eax, 9
+	mov eax, 9
 .Ltsh_ps_esc_put:
-    mov byte ptr [r12+r13], al
-    inc r13
-    jmp .Ltsh_ps_loop
+	mov byte ptr [r12+r13], al
+	inc r13
+	jmp .Ltsh_ps_loop
 .Ltsh_ps_esc_u:
-    call .Ltsh_hex4
-    cmp eax, 0
-    jl .Ltsh_ps_fail
-    mov [rsp], rax
-    cmp eax, 55296
-    jb .Ltsh_ps_uni_encode
-    cmp eax, 56319
-    ja .Ltsh_ps_uni_check_low
-    # high surrogate: need \u low
-    mov rax, [rbp+16]
-    add rax, 6
-    cmp rax, [rbp+8]
-    ja .Ltsh_ps_fail
-    mov rcx, [rbp]
-    mov rax, [rbp+16]
-    cmp byte ptr [rcx+rax], 92
-    jne .Ltsh_ps_fail
-    cmp byte ptr [rcx+rax+1], 117
-    jne .Ltsh_ps_fail
-    add qword ptr [rbp+16], 2
-    call .Ltsh_hex4
-    cmp eax, 56320
-    jb .Ltsh_ps_fail
-    cmp eax, 57343
-    ja .Ltsh_ps_fail
-    sub eax, 56320
-    mov rcx, [rsp]
-    sub rcx, 55296
-    shl rcx, 10
-    add rax, rcx
-    add rax, 65536
-    mov [rsp], rax
-    jmp .Ltsh_ps_uni_encode
+	call .Ltsh_hex4
+	cmp eax, 0
+	jl .Ltsh_ps_fail
+	mov [rsp], rax
+	cmp eax, 55296
+	jb .Ltsh_ps_uni_encode
+	cmp eax, 56319
+	ja .Ltsh_ps_uni_check_low
+	# high surrogate: need \u low
+	mov rax, [rbp+16]
+	add rax, 6
+	cmp rax, [rbp+8]
+	ja .Ltsh_ps_fail
+	mov rcx, [rbp]
+	mov rax, [rbp+16]
+	cmp byte ptr [rcx+rax], 92
+	jne .Ltsh_ps_fail
+	cmp byte ptr [rcx+rax+1], 117
+	jne .Ltsh_ps_fail
+	add qword ptr [rbp+16], 2
+	call .Ltsh_hex4
+	cmp eax, 56320
+	jb .Ltsh_ps_fail
+	cmp eax, 57343
+	ja .Ltsh_ps_fail
+	sub eax, 56320
+	mov rcx, [rsp]
+	sub rcx, 55296
+	shl rcx, 10
+	add rax, rcx
+	add rax, 65536
+	mov [rsp], rax
+	jmp .Ltsh_ps_uni_encode
 .Ltsh_ps_uni_check_low:
-    cmp eax, 57343
-    jbe .Ltsh_ps_fail
+	cmp eax, 57343
+	jbe .Ltsh_ps_fail
 .Ltsh_ps_uni_encode:
-    mov rax, [rsp]
-    cmp rax, 128
-    jb .Ltsh_ps_uni1
-    cmp rax, 2048
-    jb .Ltsh_ps_uni2
-    cmp rax, 65536
-    jb .Ltsh_ps_uni3
-    mov rcx, rax
-    shr rcx, 18
-    or ecx, 240
-    mov byte ptr [r12+r13], cl
-    inc r13
-    mov rcx, rax
-    shr rcx, 12
-    and ecx, 63
-    or ecx, 128
-    mov byte ptr [r12+r13], cl
-    inc r13
-    jmp .Ltsh_ps_uni_tail2
+	mov rax, [rsp]
+	cmp rax, 128
+	jb .Ltsh_ps_uni1
+	cmp rax, 2048
+	jb .Ltsh_ps_uni2
+	cmp rax, 65536
+	jb .Ltsh_ps_uni3
+	mov rcx, rax
+	shr rcx, 18
+	or ecx, 240
+	mov byte ptr [r12+r13], cl
+	inc r13
+	mov rcx, rax
+	shr rcx, 12
+	and ecx, 63
+	or ecx, 128
+	mov byte ptr [r12+r13], cl
+	inc r13
+	jmp .Ltsh_ps_uni_tail2
 .Ltsh_ps_uni3:
-    mov rcx, rax
-    shr rcx, 12
-    or ecx, 224
-    mov byte ptr [r12+r13], cl
-    inc r13
+	mov rcx, rax
+	shr rcx, 12
+	or ecx, 224
+	mov byte ptr [r12+r13], cl
+	inc r13
 .Ltsh_ps_uni_tail2:
-    mov rcx, rax
-    shr rcx, 6
-    and ecx, 63
-    or ecx, 128
-    mov byte ptr [r12+r13], cl
-    inc r13
-    mov rcx, rax
-    and ecx, 63
-    or ecx, 128
-    mov byte ptr [r12+r13], cl
-    inc r13
-    jmp .Ltsh_ps_loop
+	mov rcx, rax
+	shr rcx, 6
+	and ecx, 63
+	or ecx, 128
+	mov byte ptr [r12+r13], cl
+	inc r13
+	mov rcx, rax
+	and ecx, 63
+	or ecx, 128
+	mov byte ptr [r12+r13], cl
+	inc r13
+	jmp .Ltsh_ps_loop
 .Ltsh_ps_uni2:
-    mov rcx, rax
-    shr rcx, 6
-    or ecx, 192
-    mov byte ptr [r12+r13], cl
-    inc r13
-    mov rcx, rax
-    and ecx, 63
-    or ecx, 128
-    mov byte ptr [r12+r13], cl
-    inc r13
-    jmp .Ltsh_ps_loop
+	mov rcx, rax
+	shr rcx, 6
+	or ecx, 192
+	mov byte ptr [r12+r13], cl
+	inc r13
+	mov rcx, rax
+	and ecx, 63
+	or ecx, 128
+	mov byte ptr [r12+r13], cl
+	inc r13
+	jmp .Ltsh_ps_loop
 .Ltsh_ps_uni1:
-    mov byte ptr [r12+r13], al
-    inc r13
-    jmp .Ltsh_ps_loop
+	mov byte ptr [r12+r13], al
+	inc r13
+	jmp .Ltsh_ps_loop
 .Ltsh_ps_done:
-    inc qword ptr [rbp+16]
-    mov byte ptr [r12+r13], 0
-    mov rax, r12
-    mov rdx, r13
-    jmp .Ltsh_ps_out
+	inc qword ptr [rbp+16]
+	mov byte ptr [r12+r13], 0
+	mov rax, r12
+	mov rdx, r13
+	jmp .Ltsh_ps_out
 .Ltsh_ps_fail:
-    xor eax, eax
-    xor edx, edx
+	xor eax, eax
+	xor edx, edx
 .Ltsh_ps_out:
-    add rsp, 40
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	add rsp, 40
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 # .Ltsh_hex4: read 4 hex at pos, advance -> eax value or -1
 .Ltsh_hex4:
-    xor r8d, r8d
-    xor r9d, r9d
+	xor r8d, r8d
+	xor r9d, r9d
 .Ltsh_h4_loop:
-    cmp r9, 4
-    jae .Ltsh_h4_done
-    mov rax, [rbp+16]
-    cmp rax, [rbp+8]
-    jae .Ltsh_h4_fail
-    mov rcx, [rbp]
-    movzx eax, byte ptr [rcx+rax]
-    cmp eax, 48
-    jb .Ltsh_h4_fail
-    cmp eax, 57
-    jbe .Ltsh_h4_digit
-    cmp eax, 97
-    jb .Ltsh_h4_upper
-    cmp eax, 102
-    ja .Ltsh_h4_fail
-    sub eax, 87
-    jmp .Ltsh_h4_acc
+	cmp r9, 4
+	jae .Ltsh_h4_done
+	mov rax, [rbp+16]
+	cmp rax, [rbp+8]
+	jae .Ltsh_h4_fail
+	mov rcx, [rbp]
+	movzx eax, byte ptr [rcx+rax]
+	cmp eax, 48
+	jb .Ltsh_h4_fail
+	cmp eax, 57
+	jbe .Ltsh_h4_digit
+	cmp eax, 97
+	jb .Ltsh_h4_upper
+	cmp eax, 102
+	ja .Ltsh_h4_fail
+	sub eax, 87
+	jmp .Ltsh_h4_acc
 .Ltsh_h4_upper:
-    cmp eax, 65
-    jb .Ltsh_h4_fail
-    cmp eax, 70
-    ja .Ltsh_h4_fail
-    sub eax, 55
-    jmp .Ltsh_h4_acc
+	cmp eax, 65
+	jb .Ltsh_h4_fail
+	cmp eax, 70
+	ja .Ltsh_h4_fail
+	sub eax, 55
+	jmp .Ltsh_h4_acc
 .Ltsh_h4_digit:
-    sub eax, 48
+	sub eax, 48
 .Ltsh_h4_acc:
-    shl r8, 4
-    or r8, rax
-    inc qword ptr [rbp+16]
-    inc r9
-    jmp .Ltsh_h4_loop
+	shl r8, 4
+	or r8, rax
+	inc qword ptr [rbp+16]
+	inc r9
+	jmp .Ltsh_h4_loop
 .Ltsh_h4_done:
-    mov eax, r8d
-    ret
+	mov eax, r8d
+	ret
 .Ltsh_h4_fail:
-    mov eax, -1
-    ret
+	mov eax, -1
+	ret
 
 # .Ltsh_key_id: rdi=p rsi=l -> eax id or -1
 .Ltsh_key_id:
-    lea rdx, [rip + .Ltsh_k0]
-    mov ecx, 6
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_0
-    lea rdx, [rip + .Ltsh_k1]
-    mov ecx, 4
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_1
-    lea rdx, [rip + .Ltsh_k2]
-    mov ecx, 12
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_2
-    lea rdx, [rip + .Ltsh_k3]
-    mov ecx, 7
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_3
-    lea rdx, [rip + .Ltsh_k4]
-    mov ecx, 6
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_4
-    lea rdx, [rip + .Ltsh_k5]
-    mov ecx, 7
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_5
-    lea rdx, [rip + .Ltsh_k6]
-    mov ecx, 11
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_6
-    lea rdx, [rip + .Ltsh_k7]
-    mov ecx, 11
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_7
-    lea rdx, [rip + .Ltsh_k8]
-    mov ecx, 7
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_8
-    lea rdx, [rip + .Ltsh_k9]
-    mov ecx, 6
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_9
-    lea rdx, [rip + .Ltsh_k10]
-    mov ecx, 3
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_10
-    lea rdx, [rip + .Ltsh_k11]
-    mov ecx, 11
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_11
-    lea rdx, [rip + .Ltsh_k12]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_12
-    lea rdx, [rip + .Ltsh_k13]
-    mov ecx, 8
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_13
-    lea rdx, [rip + .Ltsh_k14]
-    mov ecx, 20
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_14
-    lea rdx, [rip + .Ltsh_k15]
-    mov ecx, 7
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_15
-    lea rdx, [rip + .Ltsh_k16]
-    mov ecx, 6
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_16
-    lea rdx, [rip + .Ltsh_k17]
-    mov ecx, 10
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_kid_17
-    mov eax, -1
-    ret
+	lea rdx, [rip + .Ltsh_k0]
+	mov ecx, 6
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_0
+	lea rdx, [rip + .Ltsh_k1]
+	mov ecx, 4
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_1
+	lea rdx, [rip + .Ltsh_k2]
+	mov ecx, 12
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_2
+	lea rdx, [rip + .Ltsh_k3]
+	mov ecx, 7
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_3
+	lea rdx, [rip + .Ltsh_k4]
+	mov ecx, 6
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_4
+	lea rdx, [rip + .Ltsh_k5]
+	mov ecx, 7
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_5
+	lea rdx, [rip + .Ltsh_k6]
+	mov ecx, 11
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_6
+	lea rdx, [rip + .Ltsh_k7]
+	mov ecx, 11
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_7
+	lea rdx, [rip + .Ltsh_k8]
+	mov ecx, 7
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_8
+	lea rdx, [rip + .Ltsh_k9]
+	mov ecx, 6
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_9
+	lea rdx, [rip + .Ltsh_k10]
+	mov ecx, 3
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_10
+	lea rdx, [rip + .Ltsh_k11]
+	mov ecx, 11
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_11
+	lea rdx, [rip + .Ltsh_k12]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_12
+	lea rdx, [rip + .Ltsh_k13]
+	mov ecx, 8
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_13
+	lea rdx, [rip + .Ltsh_k14]
+	mov ecx, 20
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_14
+	lea rdx, [rip + .Ltsh_k15]
+	mov ecx, 7
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_15
+	lea rdx, [rip + .Ltsh_k16]
+	mov ecx, 6
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_16
+	lea rdx, [rip + .Ltsh_k17]
+	mov ecx, 10
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_kid_17
+	mov eax, -1
+	ret
 .Ltsh_kid_0:
-    mov eax, 0
-    ret
+	mov eax, 0
+	ret
 .Ltsh_kid_1:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Ltsh_kid_2:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 .Ltsh_kid_3:
-    mov eax, 3
-    ret
+	mov eax, 3
+	ret
 .Ltsh_kid_4:
-    mov eax, 4
-    ret
+	mov eax, 4
+	ret
 .Ltsh_kid_5:
-    mov eax, 5
-    ret
+	mov eax, 5
+	ret
 .Ltsh_kid_6:
-    mov eax, 6
-    ret
+	mov eax, 6
+	ret
 .Ltsh_kid_7:
-    mov eax, 7
-    ret
+	mov eax, 7
+	ret
 .Ltsh_kid_8:
-    mov eax, 8
-    ret
+	mov eax, 8
+	ret
 .Ltsh_kid_9:
-    mov eax, 9
-    ret
+	mov eax, 9
+	ret
 .Ltsh_kid_10:
-    mov eax, 10
-    ret
+	mov eax, 10
+	ret
 .Ltsh_kid_11:
-    mov eax, 11
-    ret
+	mov eax, 11
+	ret
 .Ltsh_kid_12:
-    mov eax, 12
-    ret
+	mov eax, 12
+	ret
 .Ltsh_kid_13:
-    mov eax, 13
-    ret
+	mov eax, 13
+	ret
 .Ltsh_kid_14:
-    mov eax, 14
-    ret
+	mov eax, 14
+	ret
 .Ltsh_kid_15:
-    mov eax, 15
-    ret
+	mov eax, 15
+	ret
 .Ltsh_kid_16:
-    mov eax, 16
-    ret
+	mov eax, 16
+	ret
 .Ltsh_kid_17:
-    mov eax, 17
-    ret
+	mov eax, 17
+	ret
 
 # .Ltsh_map_name: rdi=p rsi=l rdx=table -> rax value edx kind(0 keep 1 drop 2 unknown)
 .Ltsh_map_name:
-    cmp rdx, 0
-    je .Ltsh_mn_suites
-    cmp rdx, 1
-    je .Ltsh_mn_groups
-    jmp .Ltsh_mn_sigalgs
+	cmp rdx, 0
+	je .Ltsh_mn_suites
+	cmp rdx, 1
+	je .Ltsh_mn_groups
+	jmp .Ltsh_mn_sigalgs
 
 .Ltsh_mn_suites:
-    lea rdx, [rip + .Ltsh_m_suites_0]
-    mov ecx, 22
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_suites_0_hit
-    lea rdx, [rip + .Ltsh_m_suites_1]
-    mov ecx, 22
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_suites_1_hit
-    lea rdx, [rip + .Ltsh_m_suites_2]
-    mov ecx, 28
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_suites_2_hit
-    xor eax, eax
-    mov edx, 2
-    ret
+	lea rdx, [rip + .Ltsh_m_suites_0]
+	mov ecx, 22
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_suites_0_hit
+	lea rdx, [rip + .Ltsh_m_suites_1]
+	mov ecx, 22
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_suites_1_hit
+	lea rdx, [rip + .Ltsh_m_suites_2]
+	mov ecx, 28
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_suites_2_hit
+	xor eax, eax
+	mov edx, 2
+	ret
 .Ltsh_m_suites_0_hit:
-    mov eax, 4865
-    mov edx, 0
-    ret
+	mov eax, 4865
+	mov edx, 0
+	ret
 .Ltsh_m_suites_1_hit:
-    mov eax, 4866
-    mov edx, 0
-    ret
+	mov eax, 4866
+	mov edx, 0
+	ret
 .Ltsh_m_suites_2_hit:
-    mov eax, 4867
-    mov edx, 0
-    ret
+	mov eax, 4867
+	mov edx, 0
+	ret
 .Ltsh_mn_groups:
-    lea rdx, [rip + .Ltsh_m_groups_0]
-    mov ecx, 6
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_0_hit
-    lea rdx, [rip + .Ltsh_m_groups_1]
-    mov ecx, 6
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_1_hit
-    lea rdx, [rip + .Ltsh_m_groups_2]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_2_hit
-    lea rdx, [rip + .Ltsh_m_groups_3]
-    mov ecx, 5
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_3_hit
-    lea rdx, [rip + .Ltsh_m_groups_4]
-    mov ecx, 10
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_4_hit
-    lea rdx, [rip + .Ltsh_m_groups_5]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_5_hit
-    lea rdx, [rip + .Ltsh_m_groups_6]
-    mov ecx, 5
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_6_hit
-    lea rdx, [rip + .Ltsh_m_groups_7]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_7_hit
-    lea rdx, [rip + .Ltsh_m_groups_8]
-    mov ecx, 5
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_8_hit
-    lea rdx, [rip + .Ltsh_m_groups_9]
-    mov ecx, 4
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_9_hit
-    lea rdx, [rip + .Ltsh_m_groups_10]
-    mov ecx, 4
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_10_hit
-    lea rdx, [rip + .Ltsh_m_groups_11]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_11_hit
-    lea rdx, [rip + .Ltsh_m_groups_12]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_12_hit
-    lea rdx, [rip + .Ltsh_m_groups_13]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_13_hit
-    lea rdx, [rip + .Ltsh_m_groups_14]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_14_hit
-    lea rdx, [rip + .Ltsh_m_groups_15]
-    mov ecx, 9
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_15_hit
-    lea rdx, [rip + .Ltsh_m_groups_16]
-    mov ecx, 14
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_groups_16_hit
-    xor eax, eax
-    mov edx, 2
-    ret
+	lea rdx, [rip + .Ltsh_m_groups_0]
+	mov ecx, 6
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_0_hit
+	lea rdx, [rip + .Ltsh_m_groups_1]
+	mov ecx, 6
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_1_hit
+	lea rdx, [rip + .Ltsh_m_groups_2]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_2_hit
+	lea rdx, [rip + .Ltsh_m_groups_3]
+	mov ecx, 5
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_3_hit
+	lea rdx, [rip + .Ltsh_m_groups_4]
+	mov ecx, 10
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_4_hit
+	lea rdx, [rip + .Ltsh_m_groups_5]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_5_hit
+	lea rdx, [rip + .Ltsh_m_groups_6]
+	mov ecx, 5
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_6_hit
+	lea rdx, [rip + .Ltsh_m_groups_7]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_7_hit
+	lea rdx, [rip + .Ltsh_m_groups_8]
+	mov ecx, 5
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_8_hit
+	lea rdx, [rip + .Ltsh_m_groups_9]
+	mov ecx, 4
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_9_hit
+	lea rdx, [rip + .Ltsh_m_groups_10]
+	mov ecx, 4
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_10_hit
+	lea rdx, [rip + .Ltsh_m_groups_11]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_11_hit
+	lea rdx, [rip + .Ltsh_m_groups_12]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_12_hit
+	lea rdx, [rip + .Ltsh_m_groups_13]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_13_hit
+	lea rdx, [rip + .Ltsh_m_groups_14]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_14_hit
+	lea rdx, [rip + .Ltsh_m_groups_15]
+	mov ecx, 9
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_15_hit
+	lea rdx, [rip + .Ltsh_m_groups_16]
+	mov ecx, 14
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_groups_16_hit
+	xor eax, eax
+	mov edx, 2
+	ret
 .Ltsh_m_groups_0_hit:
-    mov eax, 29
-    mov edx, 0
-    ret
+	mov eax, 29
+	mov edx, 0
+	ret
 .Ltsh_m_groups_1_hit:
-    mov eax, 29
-    mov edx, 0
-    ret
+	mov eax, 29
+	mov edx, 0
+	ret
 .Ltsh_m_groups_2_hit:
-    mov eax, 23
-    mov edx, 0
-    ret
+	mov eax, 23
+	mov edx, 0
+	ret
 .Ltsh_m_groups_3_hit:
-    mov eax, 23
-    mov edx, 0
-    ret
+	mov eax, 23
+	mov edx, 0
+	ret
 .Ltsh_m_groups_4_hit:
-    mov eax, 23
-    mov edx, 0
-    ret
+	mov eax, 23
+	mov edx, 0
+	ret
 .Ltsh_m_groups_5_hit:
-    mov eax, 24
-    mov edx, 0
-    ret
+	mov eax, 24
+	mov edx, 0
+	ret
 .Ltsh_m_groups_6_hit:
-    mov eax, 24
-    mov edx, 0
-    ret
+	mov eax, 24
+	mov edx, 0
+	ret
 .Ltsh_m_groups_7_hit:
-    mov eax, 25
-    mov edx, 0
-    ret
+	mov eax, 25
+	mov edx, 0
+	ret
 .Ltsh_m_groups_8_hit:
-    mov eax, 25
-    mov edx, 0
-    ret
+	mov eax, 25
+	mov edx, 0
+	ret
 .Ltsh_m_groups_9_hit:
-    mov eax, 30
-    mov edx, 0
-    ret
+	mov eax, 30
+	mov edx, 0
+	ret
 .Ltsh_m_groups_10_hit:
-    mov eax, 30
-    mov edx, 0
-    ret
+	mov eax, 30
+	mov edx, 0
+	ret
 .Ltsh_m_groups_11_hit:
-    mov eax, 256
-    mov edx, 0
-    ret
+	mov eax, 256
+	mov edx, 0
+	ret
 .Ltsh_m_groups_12_hit:
-    mov eax, 257
-    mov edx, 0
-    ret
+	mov eax, 257
+	mov edx, 0
+	ret
 .Ltsh_m_groups_13_hit:
-    mov eax, 258
-    mov edx, 0
-    ret
+	mov eax, 258
+	mov edx, 0
+	ret
 .Ltsh_m_groups_14_hit:
-    mov eax, 259
-    mov edx, 0
-    ret
+	mov eax, 259
+	mov edx, 0
+	ret
 .Ltsh_m_groups_15_hit:
-    mov eax, 260
-    mov edx, 0
-    ret
+	mov eax, 260
+	mov edx, 0
+	ret
 .Ltsh_m_groups_16_hit:
-    mov eax, 4588
-    mov edx, 0
-    ret
+	mov eax, 4588
+	mov edx, 0
+	ret
 .Ltsh_mn_sigalgs:
-    lea rdx, [rip + .Ltsh_m_sigalgs_0]
-    mov ecx, 22
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_0_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_1]
-    mov ecx, 22
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_1_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_2]
-    mov ecx, 22
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_2_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_3]
-    mov ecx, 19
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_3_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_4]
-    mov ecx, 19
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_4_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_5]
-    mov ecx, 19
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_5_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_6]
-    mov ecx, 7
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_6_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_7]
-    mov ecx, 5
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_7_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_8]
-    mov ecx, 18
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_8_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_9]
-    mov ecx, 18
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_9_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_10]
-    mov ecx, 18
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_10_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_11]
-    mov ecx, 16
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_11_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_12]
-    mov ecx, 16
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_12_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_13]
-    mov ecx, 16
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_13_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_14]
-    mov ecx, 10
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_14_hit
-    lea rdx, [rip + .Ltsh_m_sigalgs_15]
-    mov ecx, 14
-    call .Ltsh_str_eq
-    test eax, eax
-    jnz .Ltsh_m_sigalgs_15_hit
-    xor eax, eax
-    mov edx, 2
-    ret
+	lea rdx, [rip + .Ltsh_m_sigalgs_0]
+	mov ecx, 22
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_0_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_1]
+	mov ecx, 22
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_1_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_2]
+	mov ecx, 22
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_2_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_3]
+	mov ecx, 19
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_3_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_4]
+	mov ecx, 19
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_4_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_5]
+	mov ecx, 19
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_5_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_6]
+	mov ecx, 7
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_6_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_7]
+	mov ecx, 5
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_7_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_8]
+	mov ecx, 18
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_8_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_9]
+	mov ecx, 18
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_9_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_10]
+	mov ecx, 18
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_10_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_11]
+	mov ecx, 16
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_11_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_12]
+	mov ecx, 16
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_12_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_13]
+	mov ecx, 16
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_13_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_14]
+	mov ecx, 10
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_14_hit
+	lea rdx, [rip + .Ltsh_m_sigalgs_15]
+	mov ecx, 14
+	call .Ltsh_str_eq
+	test eax, eax
+	jnz .Ltsh_m_sigalgs_15_hit
+	xor eax, eax
+	mov edx, 2
+	ret
 .Ltsh_m_sigalgs_0_hit:
-    mov eax, 1027
-    mov edx, 0
-    ret
+	mov eax, 1027
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_1_hit:
-    mov eax, 1283
-    mov edx, 0
-    ret
+	mov eax, 1283
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_2_hit:
-    mov eax, 1539
-    mov edx, 0
-    ret
+	mov eax, 1539
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_3_hit:
-    mov eax, 2052
-    mov edx, 0
-    ret
+	mov eax, 2052
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_4_hit:
-    mov eax, 2053
-    mov edx, 0
-    ret
+	mov eax, 2053
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_5_hit:
-    mov eax, 2054
-    mov edx, 0
-    ret
+	mov eax, 2054
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_6_hit:
-    mov eax, 2055
-    mov edx, 0
-    ret
+	mov eax, 2055
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_7_hit:
-    mov eax, 2056
-    mov edx, 0
-    ret
+	mov eax, 2056
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_8_hit:
-    mov eax, 2057
-    mov edx, 0
-    ret
+	mov eax, 2057
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_9_hit:
-    mov eax, 2058
-    mov edx, 0
-    ret
+	mov eax, 2058
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_10_hit:
-    mov eax, 2059
-    mov edx, 0
-    ret
+	mov eax, 2059
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_11_hit:
-    mov eax, 1025
-    mov edx, 0
-    ret
+	mov eax, 1025
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_12_hit:
-    mov eax, 1281
-    mov edx, 0
-    ret
+	mov eax, 1281
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_13_hit:
-    mov eax, 1537
-    mov edx, 0
-    ret
+	mov eax, 1537
+	mov edx, 0
+	ret
 .Ltsh_m_sigalgs_14_hit:
-    mov eax, 515"#;
+	mov eax, 515"#;

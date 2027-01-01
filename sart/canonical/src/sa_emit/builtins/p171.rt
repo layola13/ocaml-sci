@@ -1,905 +1,905 @@
 // sart round17 line5 regen: sa_emit::builtins piece 171/197
 use super::*;
-    pub const T7_0006_2: &str = r#"    jz .Lx_ed_bad
-    lea rsi, [rdi+rsi]
-    mov qword ptr [rsp+24], rsi
-    call .Lx_read
-    cmp rax, 0x30
-    jne .Lx_ed_bad
-    cmp r11, qword ptr [rsp+24]
-    jne .Lx_ed_bad
-    mov qword ptr [rsp+32], rcx
-    lea rax, [rcx+r8]
-    mov qword ptr [rsp+40], rax
-    lea rdi, [rsp+32]
-    call .Lx_child
-    cmp rax, 0x30
-    jne .Lx_ed_bad
-    mov qword ptr [rsp+48], rcx
-    lea rax, [rcx+r8]
-    mov qword ptr [rsp+56], rax
-    lea rdi, [rsp+48]
-    call .Lx_child
-    cmp rax, 6
-    jne .Lx_ed_bad
-    mov qword ptr [rsp+64], rax
-    mov qword ptr [rsp+72], rcx
-    mov qword ptr [rsp+80], r8
-    lea rdi, [rsp+32]
-    call .Lx_child
-    cmp rax, 3
-    jne .Lx_ed_bad
-    cmp r8, 33
-    jne .Lx_ed_bad
-    cmp byte ptr [rcx], 0
-    jne .Lx_ed_bad
-    inc rcx
-    mov qword ptr [rsp+88], rcx
-    mov rdi, qword ptr [rsp+64]
-    mov rsi, qword ptr [rsp+72]
-    mov rdx, qword ptr [rsp+80]
-    lea rcx, [rip+.Lx_oid_ed]
-    mov r8d, 3
-    call .Lx_oid_eq
-    test eax, eax
-    jz .Lx_ed_bad
-    mov rdi, qword ptr [rsp+16]
-    mov rsi, qword ptr [rsp+88]
-    mov ecx, 32
-    rep movsb
-    xor eax, eax
-    add rsp, 160
-    ret
+    pub const T7_0006_2: &str = r#"	jz .Lx_ed_bad
+	lea rsi, [rdi+rsi]
+	mov qword ptr [rsp+24], rsi
+	call .Lx_read
+	cmp rax, 0x30
+	jne .Lx_ed_bad
+	cmp r11, qword ptr [rsp+24]
+	jne .Lx_ed_bad
+	mov qword ptr [rsp+32], rcx
+	lea rax, [rcx+r8]
+	mov qword ptr [rsp+40], rax
+	lea rdi, [rsp+32]
+	call .Lx_child
+	cmp rax, 0x30
+	jne .Lx_ed_bad
+	mov qword ptr [rsp+48], rcx
+	lea rax, [rcx+r8]
+	mov qword ptr [rsp+56], rax
+	lea rdi, [rsp+48]
+	call .Lx_child
+	cmp rax, 6
+	jne .Lx_ed_bad
+	mov qword ptr [rsp+64], rax
+	mov qword ptr [rsp+72], rcx
+	mov qword ptr [rsp+80], r8
+	lea rdi, [rsp+32]
+	call .Lx_child
+	cmp rax, 3
+	jne .Lx_ed_bad
+	cmp r8, 33
+	jne .Lx_ed_bad
+	cmp byte ptr [rcx], 0
+	jne .Lx_ed_bad
+	inc rcx
+	mov qword ptr [rsp+88], rcx
+	mov rdi, qword ptr [rsp+64]
+	mov rsi, qword ptr [rsp+72]
+	mov rdx, qword ptr [rsp+80]
+	lea rcx, [rip+.Lx_oid_ed]
+	mov r8d, 3
+	call .Lx_oid_eq
+	test eax, eax
+	jz .Lx_ed_bad
+	mov rdi, qword ptr [rsp+16]
+	mov rsi, qword ptr [rsp+88]
+	mov ecx, 32
+	rep movsb
+	xor eax, eax
+	add rsp, 160
+	ret
 .Lx_ed_bad:
-    mov eax, 1
-    add rsp, 160
-    ret
+	mov eax, 1
+	add rsp, 160
+	ret
 sa_ed25519_seed_from_pkcs8:
-    sub rsp, 160
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov qword ptr [rsp+16], rdx
-    test rsi, rsi
-    jz .Lx_pk8_out
-    test rdi, rdi
-    jz .Lx_pk8_bad
+	sub rsp, 160
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov qword ptr [rsp+16], rdx
+	test rsi, rsi
+	jz .Lx_pk8_out
+	test rdi, rdi
+	jz .Lx_pk8_bad
 .Lx_pk8_out:
-    test rdx, rdx
-    jz .Lx_pk8_bad
-    lea rsi, [rdi+rsi]
-    mov qword ptr [rsp+24], rsi
-    call .Lx_read
-    cmp rax, 0x30
-    jne .Lx_pk8_bad
-    cmp r11, qword ptr [rsp+24]
-    jne .Lx_pk8_bad
-    mov qword ptr [rsp+32], rcx
-    lea rax, [rcx+r8]
-    mov qword ptr [rsp+40], rax
-    lea rdi, [rsp+32]
-    call .Lx_child
-    cmp rax, -1
-    je .Lx_pk8_bad
-    lea rdi, [rsp+32]
-    call .Lx_child
-    cmp rax, 0x30
-    jne .Lx_pk8_bad
-    mov qword ptr [rsp+48], rcx
-    lea rax, [rcx+r8]
-    mov qword ptr [rsp+56], rax
-    lea rdi, [rsp+48]
-    call .Lx_child
-    cmp rax, 6
-    jne .Lx_pk8_bad
-    mov qword ptr [rsp+64], rax
-    mov qword ptr [rsp+72], rcx
-    mov qword ptr [rsp+80], r8
-    lea rdi, [rsp+32]
-    call .Lx_child
-    cmp rax, 4
-    jne .Lx_pk8_bad
-    mov qword ptr [rsp+88], rcx
-    mov qword ptr [rsp+96], r8
-    mov rdi, qword ptr [rsp+64]
-    mov rsi, qword ptr [rsp+72]
-    mov rdx, qword ptr [rsp+80]
-    lea rcx, [rip+.Lx_oid_ed]
-    mov r8d, 3
-    call .Lx_oid_eq
-    test eax, eax
-    jz .Lx_pk8_bad
-    mov rdi, qword ptr [rsp+88]
-    mov rsi, rdi
-    add rsi, qword ptr [rsp+96]
-    mov qword ptr [rsp+104], rsi
-    call .Lx_read
-    cmp rax, 4
-    jne .Lx_pk8_bad
-    cmp r8, 32
-    jne .Lx_pk8_bad
-    cmp r11, qword ptr [rsp+104]
-    jne .Lx_pk8_bad
-    mov rdi, qword ptr [rsp+16]
-    mov rsi, rcx
-    mov ecx, 32
-    rep movsb
-    xor eax, eax
-    add rsp, 160
-    ret
+	test rdx, rdx
+	jz .Lx_pk8_bad
+	lea rsi, [rdi+rsi]
+	mov qword ptr [rsp+24], rsi
+	call .Lx_read
+	cmp rax, 0x30
+	jne .Lx_pk8_bad
+	cmp r11, qword ptr [rsp+24]
+	jne .Lx_pk8_bad
+	mov qword ptr [rsp+32], rcx
+	lea rax, [rcx+r8]
+	mov qword ptr [rsp+40], rax
+	lea rdi, [rsp+32]
+	call .Lx_child
+	cmp rax, -1
+	je .Lx_pk8_bad
+	lea rdi, [rsp+32]
+	call .Lx_child
+	cmp rax, 0x30
+	jne .Lx_pk8_bad
+	mov qword ptr [rsp+48], rcx
+	lea rax, [rcx+r8]
+	mov qword ptr [rsp+56], rax
+	lea rdi, [rsp+48]
+	call .Lx_child
+	cmp rax, 6
+	jne .Lx_pk8_bad
+	mov qword ptr [rsp+64], rax
+	mov qword ptr [rsp+72], rcx
+	mov qword ptr [rsp+80], r8
+	lea rdi, [rsp+32]
+	call .Lx_child
+	cmp rax, 4
+	jne .Lx_pk8_bad
+	mov qword ptr [rsp+88], rcx
+	mov qword ptr [rsp+96], r8
+	mov rdi, qword ptr [rsp+64]
+	mov rsi, qword ptr [rsp+72]
+	mov rdx, qword ptr [rsp+80]
+	lea rcx, [rip+.Lx_oid_ed]
+	mov r8d, 3
+	call .Lx_oid_eq
+	test eax, eax
+	jz .Lx_pk8_bad
+	mov rdi, qword ptr [rsp+88]
+	mov rsi, rdi
+	add rsi, qword ptr [rsp+96]
+	mov qword ptr [rsp+104], rsi
+	call .Lx_read
+	cmp rax, 4
+	jne .Lx_pk8_bad
+	cmp r8, 32
+	jne .Lx_pk8_bad
+	cmp r11, qword ptr [rsp+104]
+	jne .Lx_pk8_bad
+	mov rdi, qword ptr [rsp+16]
+	mov rsi, rcx
+	mov ecx, 32
+	rep movsb
+	xor eax, eax
+	add rsp, 160
+	ret
 .Lx_pk8_bad:
-    mov eax, 1
-    add rsp, 160
-    ret
+	mov eax, 1
+	add rsp, 160
+	ret
 .Lp_cmp:
-    mov rax, qword ptr [rdi+24]
-    cmp rax, qword ptr [rsi+24]
-    ja .Lp_cmp_gt
-    jb .Lp_cmp_lt
-    mov rax, qword ptr [rdi+16]
-    cmp rax, qword ptr [rsi+16]
-    ja .Lp_cmp_gt
-    jb .Lp_cmp_lt
-    mov rax, qword ptr [rdi+8]
-    cmp rax, qword ptr [rsi+8]
-    ja .Lp_cmp_gt
-    jb .Lp_cmp_lt
-    mov rax, qword ptr [rdi]
-    cmp rax, qword ptr [rsi]
-    ja .Lp_cmp_gt
-    jb .Lp_cmp_lt
-    xor eax, eax
-    ret
+	mov rax, qword ptr [rdi+24]
+	cmp rax, qword ptr [rsi+24]
+	ja .Lp_cmp_gt
+	jb .Lp_cmp_lt
+	mov rax, qword ptr [rdi+16]
+	cmp rax, qword ptr [rsi+16]
+	ja .Lp_cmp_gt
+	jb .Lp_cmp_lt
+	mov rax, qword ptr [rdi+8]
+	cmp rax, qword ptr [rsi+8]
+	ja .Lp_cmp_gt
+	jb .Lp_cmp_lt
+	mov rax, qword ptr [rdi]
+	cmp rax, qword ptr [rsi]
+	ja .Lp_cmp_gt
+	jb .Lp_cmp_lt
+	xor eax, eax
+	ret
 .Lp_cmp_gt:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Lp_cmp_lt:
-    mov rax, -1
-    ret
+	mov rax, -1
+	ret
 .Lp_addmod:
-    sub rsp, 64
-    mov qword ptr [rsp+32], rdi
-    mov rax, qword ptr [rsi]
-    add rax, qword ptr [rdx]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsi+8]
-    adc rax, qword ptr [rdx+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsi+16]
-    adc rax, qword ptr [rdx+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsi+24]
-    adc rax, qword ptr [rdx+24]
-    mov qword ptr [rsp+24], rax
-    jc .Lp_add_sub
-    lea rdi, [rsp]
-    lea rsi, [rip+.Lp_p]
-    call .Lp_cmp
-    test rax, rax
-    js .Lp_add_copy
+	sub rsp, 64
+	mov qword ptr [rsp+32], rdi
+	mov rax, qword ptr [rsi]
+	add rax, qword ptr [rdx]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsi+8]
+	adc rax, qword ptr [rdx+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsi+16]
+	adc rax, qword ptr [rdx+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsi+24]
+	adc rax, qword ptr [rdx+24]
+	mov qword ptr [rsp+24], rax
+	jc .Lp_add_sub
+	lea rdi, [rsp]
+	lea rsi, [rip+.Lp_p]
+	call .Lp_cmp
+	test rax, rax
+	js .Lp_add_copy
 .Lp_add_sub:
-    mov rax, qword ptr [rsp]
-    sub rax, qword ptr [rip+.Lp_p]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsp+8]
-    sbb rax, qword ptr [rip+.Lp_p+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsp+16]
-    sbb rax, qword ptr [rip+.Lp_p+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsp+24]
-    sbb rax, qword ptr [rip+.Lp_p+24]
-    mov qword ptr [rsp+24], rax
+	mov rax, qword ptr [rsp]
+	sub rax, qword ptr [rip+.Lp_p]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsp+8]
+	sbb rax, qword ptr [rip+.Lp_p+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsp+16]
+	sbb rax, qword ptr [rip+.Lp_p+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsp+24]
+	sbb rax, qword ptr [rip+.Lp_p+24]
+	mov qword ptr [rsp+24], rax
 .Lp_add_copy:
-    mov rdi, qword ptr [rsp+32]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 64
-    ret
+	mov rdi, qword ptr [rsp+32]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 64
+	ret
 .Lp_submod:
-    sub rsp, 64
-    mov qword ptr [rsp+32], rdi
-    mov rax, qword ptr [rsi]
-    sub rax, qword ptr [rdx]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsi+8]
-    sbb rax, qword ptr [rdx+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsi+16]
-    sbb rax, qword ptr [rdx+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsi+24]
-    sbb rax, qword ptr [rdx+24]
-    mov qword ptr [rsp+24], rax
-    jnc .Lp_sub_copy
-    mov rax, qword ptr [rsp]
-    add rax, qword ptr [rip+.Lp_p]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsp+8]
-    adc rax, qword ptr [rip+.Lp_p+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsp+16]
-    adc rax, qword ptr [rip+.Lp_p+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsp+24]
-    adc rax, qword ptr [rip+.Lp_p+24]
-    mov qword ptr [rsp+24], rax
+	sub rsp, 64
+	mov qword ptr [rsp+32], rdi
+	mov rax, qword ptr [rsi]
+	sub rax, qword ptr [rdx]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsi+8]
+	sbb rax, qword ptr [rdx+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsi+16]
+	sbb rax, qword ptr [rdx+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsi+24]
+	sbb rax, qword ptr [rdx+24]
+	mov qword ptr [rsp+24], rax
+	jnc .Lp_sub_copy
+	mov rax, qword ptr [rsp]
+	add rax, qword ptr [rip+.Lp_p]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsp+8]
+	adc rax, qword ptr [rip+.Lp_p+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsp+16]
+	adc rax, qword ptr [rip+.Lp_p+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsp+24]
+	adc rax, qword ptr [rip+.Lp_p+24]
+	mov qword ptr [rsp+24], rax
 .Lp_sub_copy:
-    mov rdi, qword ptr [rsp+32]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 64
-    ret
+	mov rdi, qword ptr [rsp+32]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 64
+	ret
 .Lp_mulmod:
-    sub rsp, 160
-    mov qword ptr [rsp+96], rdi
-    mov qword ptr [rsp+104], rdx
-    mov rax, qword ptr [rsi]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rsi+8]
-    mov qword ptr [rsp+40], rax
-    mov rax, qword ptr [rsi+16]
-    mov qword ptr [rsp+48], rax
-    mov rax, qword ptr [rsi+24]
-    mov qword ptr [rsp+56], rax
-    xor eax, eax
-    mov qword ptr [rsp], rax
-    mov qword ptr [rsp+8], rax
-    mov qword ptr [rsp+16], rax
-    mov qword ptr [rsp+24], rax
-    mov qword ptr [rsp+112], 255
+	sub rsp, 160
+	mov qword ptr [rsp+96], rdi
+	mov qword ptr [rsp+104], rdx
+	mov rax, qword ptr [rsi]
+	mov qword ptr [rsp+32], rax
+	mov rax, qword ptr [rsi+8]
+	mov qword ptr [rsp+40], rax
+	mov rax, qword ptr [rsi+16]
+	mov qword ptr [rsp+48], rax
+	mov rax, qword ptr [rsi+24]
+	mov qword ptr [rsp+56], rax
+	xor eax, eax
+	mov qword ptr [rsp], rax
+	mov qword ptr [rsp+8], rax
+	mov qword ptr [rsp+16], rax
+	mov qword ptr [rsp+24], rax
+	mov qword ptr [rsp+112], 255
 .Lp_mul_loop:
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp]
-    call .Lp_addmod
-    mov rax, qword ptr [rsp+112]
-    mov rcx, rax
-    shr rax, 6
-    mov rdx, qword ptr [rsp+104]
-    mov rdx, qword ptr [rdx+rax*8]
-    and ecx, 63
-    bt rdx, rcx
-    jnc .Lp_mul_next
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp+32]
-    call .Lp_addmod
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp]
+	call .Lp_addmod
+	mov rax, qword ptr [rsp+112]
+	mov rcx, rax
+	shr rax, 6
+	mov rdx, qword ptr [rsp+104]
+	mov rdx, qword ptr [rdx+rax*8]
+	and ecx, 63
+	bt rdx, rcx
+	jnc .Lp_mul_next
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp+32]
+	call .Lp_addmod
 .Lp_mul_next:
-    dec qword ptr [rsp+112]
-    jns .Lp_mul_loop
-    mov rdi, qword ptr [rsp+96]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 160
-    ret
+	dec qword ptr [rsp+112]
+	jns .Lp_mul_loop
+	mov rdi, qword ptr [rsp+96]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 160
+	ret
 .Lp_powmod:
-    sub rsp, 160
-    mov qword ptr [rsp+96], rdi
-    mov qword ptr [rsp+104], rdx
-    mov rax, qword ptr [rsi]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rsi+8]
-    mov qword ptr [rsp+40], rax
-    mov rax, qword ptr [rsi+16]
-    mov qword ptr [rsp+48], rax
-    mov rax, qword ptr [rsi+24]
-    mov qword ptr [rsp+56], rax
-    xor eax, eax
-    mov qword ptr [rsp], 1
-    mov qword ptr [rsp+8], rax
-    mov qword ptr [rsp+16], rax
-    mov qword ptr [rsp+24], rax
-    mov qword ptr [rsp+112], 255
+	sub rsp, 160
+	mov qword ptr [rsp+96], rdi
+	mov qword ptr [rsp+104], rdx
+	mov rax, qword ptr [rsi]
+	mov qword ptr [rsp+32], rax
+	mov rax, qword ptr [rsi+8]
+	mov qword ptr [rsp+40], rax
+	mov rax, qword ptr [rsi+16]
+	mov qword ptr [rsp+48], rax
+	mov rax, qword ptr [rsi+24]
+	mov qword ptr [rsp+56], rax
+	xor eax, eax
+	mov qword ptr [rsp], 1
+	mov qword ptr [rsp+8], rax
+	mov qword ptr [rsp+16], rax
+	mov qword ptr [rsp+24], rax
+	mov qword ptr [rsp+112], 255
 .Lp_pow_loop:
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp]
-    call .Lp_mulmod
-    mov rax, qword ptr [rsp+112]
-    mov rcx, rax
-    shr rax, 6
-    mov rdx, qword ptr [rsp+104]
-    mov rdx, qword ptr [rdx+rax*8]
-    and ecx, 63
-    bt rdx, rcx
-    jnc .Lp_pow_next
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp+32]
-    call .Lp_mulmod
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp]
+	call .Lp_mulmod
+	mov rax, qword ptr [rsp+112]
+	mov rcx, rax
+	shr rax, 6
+	mov rdx, qword ptr [rsp+104]
+	mov rdx, qword ptr [rdx+rax*8]
+	and ecx, 63
+	bt rdx, rcx
+	jnc .Lp_pow_next
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp+32]
+	call .Lp_mulmod
 .Lp_pow_next:
-    dec qword ptr [rsp+112]
-    jns .Lp_pow_loop
-    mov rdi, qword ptr [rsp+96]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 160
-    ret
+	dec qword ptr [rsp+112]
+	jns .Lp_pow_loop
+	mov rdi, qword ptr [rsp+96]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 160
+	ret
 .Lp_from_be:
-    mov rax, qword ptr [rsi+24]
-    bswap rax
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsi+16]
-    bswap rax
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsi+8]
-    bswap rax
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsi]
-    bswap rax
-    mov qword ptr [rdi+24], rax
-    ret
+	mov rax, qword ptr [rsi+24]
+	bswap rax
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsi+16]
+	bswap rax
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsi+8]
+	bswap rax
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsi]
+	bswap rax
+	mov qword ptr [rdi+24], rax
+	ret
 .Lp_to_be:
-    mov rax, qword ptr [rsi+24]
-    bswap rax
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsi+16]
-    bswap rax
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsi+8]
-    bswap rax
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsi]
-    bswap rax
-    mov qword ptr [rdi+24], rax
-    ret
+	mov rax, qword ptr [rsi+24]
+	bswap rax
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsi+16]
+	bswap rax
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsi+8]
+	bswap rax
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsi]
+	bswap rax
+	mov qword ptr [rdi+24], rax
+	ret
 .Lp_rhs:
-    sub rsp, 128
-    mov qword ptr [rsp+96], rdi
-    mov qword ptr [rsp+104], rsi
-    lea rdi, [rsp]
-    mov rdx, rsi
-    call .Lp_mulmod
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    mov rdx, qword ptr [rsp+104]
-    call .Lp_mulmod
-    mov rsi, qword ptr [rsp+104]
-    lea rdi, [rsp+32]
-    mov rdx, rsi
-    call .Lp_addmod
-    lea rdi, [rsp+32]
-    lea rsi, [rsp+32]
-    mov rdx, qword ptr [rsp+104]
-    call .Lp_addmod
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp+32]
-    call .Lp_submod
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rip+.Lp_b]
-    call .Lp_addmod
-    mov rdi, qword ptr [rsp+96]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 128
-    ret
+	sub rsp, 128
+	mov qword ptr [rsp+96], rdi
+	mov qword ptr [rsp+104], rsi
+	lea rdi, [rsp]
+	mov rdx, rsi
+	call .Lp_mulmod
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	mov rdx, qword ptr [rsp+104]
+	call .Lp_mulmod
+	mov rsi, qword ptr [rsp+104]
+	lea rdi, [rsp+32]
+	mov rdx, rsi
+	call .Lp_addmod
+	lea rdi, [rsp+32]
+	lea rsi, [rsp+32]
+	mov rdx, qword ptr [rsp+104]
+	call .Lp_addmod
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp+32]
+	call .Lp_submod
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rip+.Lp_b]
+	call .Lp_addmod
+	mov rdi, qword ptr [rsp+96]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 128
+	ret
 sa_ecdsa_p256_public_key_from_spki:
-    sub rsp, 384
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov qword ptr [rsp+16], rdx
-    test rsi, rsi
-    jz .Lp_spki_out
-    test rdi, rdi
-    jz .Lp_spki_bad
+	sub rsp, 384
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov qword ptr [rsp+16], rdx
+	test rsi, rsi
+	jz .Lp_spki_out
+	test rdi, rdi
+	jz .Lp_spki_bad
 .Lp_spki_out:
-    test rdx, rdx
-    jz .Lp_spki_bad
-    lea rsi, [rdi+rsi]
-    mov qword ptr [rsp+24], rsi
-    call .Lx_read
-    cmp rax, 0x30
-    jne .Lp_spki_bad
-    cmp r11, qword ptr [rsp+24]
-    jne .Lp_spki_bad
-    mov qword ptr [rsp+32], rcx
-    lea rax, [rcx+r8]
-    mov qword ptr [rsp+40], rax
-    lea rdi, [rsp+32]
-    call .Lx_child
-    cmp rax, 0x30
-    jne .Lp_spki_bad
-    mov qword ptr [rsp+48], rcx
-    lea rax, [rcx+r8]
-    mov qword ptr [rsp+56], rax
-    lea rdi, [rsp+48]
-    call .Lx_child
-    cmp rax, 6
-    jne .Lp_spki_bad
-    mov qword ptr [rsp+64], rax
-    mov qword ptr [rsp+72], rcx
-    mov qword ptr [rsp+80], r8
-    lea rdi, [rsp+48]
-    call .Lx_child
-    cmp rax, 6
-    jne .Lp_spki_bad
-    mov qword ptr [rsp+88], rax
-    mov qword ptr [rsp+96], rcx
-    mov qword ptr [rsp+104], r8
-    lea rdi, [rsp+32]
-    call .Lx_child
-    cmp rax, 3
-    jne .Lp_spki_bad
-    test r8, r8
-    jz .Lp_spki_bad
-    cmp byte ptr [rcx], 0
-    jne .Lp_spki_bad
-    inc rcx
-    dec r8
-    mov qword ptr [rsp+112], rcx
-    mov qword ptr [rsp+120], r8
-    mov rdi, qword ptr [rsp+64]
-    mov rsi, qword ptr [rsp+72]
-    mov rdx, qword ptr [rsp+80]
-    lea rcx, [rip+.Lx_oid_ec]
-    mov r8d, 7
-    call .Lx_oid_eq
-    test eax, eax
-    jz .Lp_spki_bad
-    mov rdi, qword ptr [rsp+88]
-    mov rsi, qword ptr [rsp+96]
-    mov rdx, qword ptr [rsp+104]
-    lea rcx, [rip+.Lp_oid_p256]
-    mov r8d, 8
-    call .Lx_oid_eq
-    test eax, eax
-    jz .Lp_spki_bad
-    cmp qword ptr [rsp+120], 65
-    je .Lp_spki_uncomp
-    cmp qword ptr [rsp+120], 33
-    je .Lp_spki_comp
-    jmp .Lp_spki_bad
+	test rdx, rdx
+	jz .Lp_spki_bad
+	lea rsi, [rdi+rsi]
+	mov qword ptr [rsp+24], rsi
+	call .Lx_read
+	cmp rax, 0x30
+	jne .Lp_spki_bad
+	cmp r11, qword ptr [rsp+24]
+	jne .Lp_spki_bad
+	mov qword ptr [rsp+32], rcx
+	lea rax, [rcx+r8]
+	mov qword ptr [rsp+40], rax
+	lea rdi, [rsp+32]
+	call .Lx_child
+	cmp rax, 0x30
+	jne .Lp_spki_bad
+	mov qword ptr [rsp+48], rcx
+	lea rax, [rcx+r8]
+	mov qword ptr [rsp+56], rax
+	lea rdi, [rsp+48]
+	call .Lx_child
+	cmp rax, 6
+	jne .Lp_spki_bad
+	mov qword ptr [rsp+64], rax
+	mov qword ptr [rsp+72], rcx
+	mov qword ptr [rsp+80], r8
+	lea rdi, [rsp+48]
+	call .Lx_child
+	cmp rax, 6
+	jne .Lp_spki_bad
+	mov qword ptr [rsp+88], rax
+	mov qword ptr [rsp+96], rcx
+	mov qword ptr [rsp+104], r8
+	lea rdi, [rsp+32]
+	call .Lx_child
+	cmp rax, 3
+	jne .Lp_spki_bad
+	test r8, r8
+	jz .Lp_spki_bad
+	cmp byte ptr [rcx], 0
+	jne .Lp_spki_bad
+	inc rcx
+	dec r8
+	mov qword ptr [rsp+112], rcx
+	mov qword ptr [rsp+120], r8
+	mov rdi, qword ptr [rsp+64]
+	mov rsi, qword ptr [rsp+72]
+	mov rdx, qword ptr [rsp+80]
+	lea rcx, [rip+.Lx_oid_ec]
+	mov r8d, 7
+	call .Lx_oid_eq
+	test eax, eax
+	jz .Lp_spki_bad
+	mov rdi, qword ptr [rsp+88]
+	mov rsi, qword ptr [rsp+96]
+	mov rdx, qword ptr [rsp+104]
+	lea rcx, [rip+.Lp_oid_p256]
+	mov r8d, 8
+	call .Lx_oid_eq
+	test eax, eax
+	jz .Lp_spki_bad
+	cmp qword ptr [rsp+120], 65
+	je .Lp_spki_uncomp
+	cmp qword ptr [rsp+120], 33
+	je .Lp_spki_comp
+	jmp .Lp_spki_bad
 .Lp_spki_uncomp:
-    mov rax, qword ptr [rsp+112]
-    cmp byte ptr [rax], 4
-    jne .Lp_spki_bad
-    lea rdi, [rsp+128]
-    lea rsi, [rax+1]
-    call .Lp_from_be
-    mov rax, qword ptr [rsp+112]
-    lea rdi, [rsp+160]
-    lea rsi, [rax+33]
-    call .Lp_from_be
-    lea rdi, [rsp+128]
-    lea rsi, [rip+.Lp_p]
-    call .Lp_cmp
-    test rax, rax
-    jns .Lp_spki_bad
-    lea rdi, [rsp+160]
-    lea rsi, [rip+.Lp_p]
-    call .Lp_cmp
-    test rax, rax
-    jns .Lp_spki_bad
-    lea rdi, [rsp+192]
-    lea rsi, [rsp+160]
-    lea rdx, [rsp+160]
-    call .Lp_mulmod
-    lea rdi, [rsp+224]
-    lea rsi, [rsp+128]
-    call .Lp_rhs
-    lea rdi, [rsp+192]
-    lea rsi, [rsp+224]
-    call .Lp_cmp
-    test rax, rax
-    jnz .Lp_spki_bad
-    mov rdi, qword ptr [rsp+16]
-    mov rsi, qword ptr [rsp+112]
-    inc rsi
-    mov ecx, 64
-    rep movsb
-    xor eax, eax
-    add rsp, 384
-    ret
+	mov rax, qword ptr [rsp+112]
+	cmp byte ptr [rax], 4
+	jne .Lp_spki_bad
+	lea rdi, [rsp+128]
+	lea rsi, [rax+1]
+	call .Lp_from_be
+	mov rax, qword ptr [rsp+112]
+	lea rdi, [rsp+160]
+	lea rsi, [rax+33]
+	call .Lp_from_be
+	lea rdi, [rsp+128]
+	lea rsi, [rip+.Lp_p]
+	call .Lp_cmp
+	test rax, rax
+	jns .Lp_spki_bad
+	lea rdi, [rsp+160]
+	lea rsi, [rip+.Lp_p]
+	call .Lp_cmp
+	test rax, rax
+	jns .Lp_spki_bad
+	lea rdi, [rsp+192]
+	lea rsi, [rsp+160]
+	lea rdx, [rsp+160]
+	call .Lp_mulmod
+	lea rdi, [rsp+224]
+	lea rsi, [rsp+128]
+	call .Lp_rhs
+	lea rdi, [rsp+192]
+	lea rsi, [rsp+224]
+	call .Lp_cmp
+	test rax, rax
+	jnz .Lp_spki_bad
+	mov rdi, qword ptr [rsp+16]
+	mov rsi, qword ptr [rsp+112]
+	inc rsi
+	mov ecx, 64
+	rep movsb
+	xor eax, eax
+	add rsp, 384
+	ret
 .Lp_spki_comp:
-    mov rax, qword ptr [rsp+112]
-    movzx eax, byte ptr [rax]
-    cmp eax, 2
-    je .Lp_spki_comp_ok
-    cmp eax, 3
-    jne .Lp_spki_bad
+	mov rax, qword ptr [rsp+112]
+	movzx eax, byte ptr [rax]
+	cmp eax, 2
+	je .Lp_spki_comp_ok
+	cmp eax, 3
+	jne .Lp_spki_bad
 .Lp_spki_comp_ok:
-    mov qword ptr [rsp+256], rax
-    mov rax, qword ptr [rsp+112]
-    lea rdi, [rsp+128]
-    lea rsi, [rax+1]
-    call .Lp_from_be
-    lea rdi, [rsp+128]
-    lea rsi, [rip+.Lp_p]
-    call .Lp_cmp
-    test rax, rax
-    jns .Lp_spki_bad
-    lea rdi, [rsp+224]
-    lea rsi, [rsp+128]
-    call .Lp_rhs
-    lea rdi, [rsp+160]
-    lea rsi, [rsp+224]
-    lea rdx, [rip+.Lp_sqrt_exp]
-    call .Lp_powmod
-    lea rdi, [rsp+192]
-    lea rsi, [rsp+160]
-    lea rdx, [rsp+160]
-    call .Lp_mulmod
-    lea rdi, [rsp+192]
-    lea rsi, [rsp+224]
-    call .Lp_cmp
-    test rax, rax
-    jnz .Lp_spki_bad
-    mov rax, qword ptr [rsp+160]
-    and eax, 1
-    mov rcx, qword ptr [rsp+256]
-    and ecx, 1
-    cmp rax, rcx
-    je .Lp_spki_write
-    mov rax, qword ptr [rsp+160]
-    or rax, qword ptr [rsp+168]
-    or rax, qword ptr [rsp+176]
-    or rax, qword ptr [rsp+184]
-    test rax, rax
-    jz .Lp_spki_bad
-    xor eax, eax
-    mov qword ptr [rsp+264], rax
-    mov qword ptr [rsp+272], rax
-    mov qword ptr [rsp+280], rax
-    mov qword ptr [rsp+288], rax
-    lea rdi, [rsp+160]
-    lea rsi, [rsp+264]
-    lea rdx, [rsp+160]
-    call .Lp_submod
+	mov qword ptr [rsp+256], rax
+	mov rax, qword ptr [rsp+112]
+	lea rdi, [rsp+128]
+	lea rsi, [rax+1]
+	call .Lp_from_be
+	lea rdi, [rsp+128]
+	lea rsi, [rip+.Lp_p]
+	call .Lp_cmp
+	test rax, rax
+	jns .Lp_spki_bad
+	lea rdi, [rsp+224]
+	lea rsi, [rsp+128]
+	call .Lp_rhs
+	lea rdi, [rsp+160]
+	lea rsi, [rsp+224]
+	lea rdx, [rip+.Lp_sqrt_exp]
+	call .Lp_powmod
+	lea rdi, [rsp+192]
+	lea rsi, [rsp+160]
+	lea rdx, [rsp+160]
+	call .Lp_mulmod
+	lea rdi, [rsp+192]
+	lea rsi, [rsp+224]
+	call .Lp_cmp
+	test rax, rax
+	jnz .Lp_spki_bad
+	mov rax, qword ptr [rsp+160]
+	and eax, 1
+	mov rcx, qword ptr [rsp+256]
+	and ecx, 1
+	cmp rax, rcx
+	je .Lp_spki_write
+	mov rax, qword ptr [rsp+160]
+	or rax, qword ptr [rsp+168]
+	or rax, qword ptr [rsp+176]
+	or rax, qword ptr [rsp+184]
+	test rax, rax
+	jz .Lp_spki_bad
+	xor eax, eax
+	mov qword ptr [rsp+264], rax
+	mov qword ptr [rsp+272], rax
+	mov qword ptr [rsp+280], rax
+	mov qword ptr [rsp+288], rax
+	lea rdi, [rsp+160]
+	lea rsi, [rsp+264]
+	lea rdx, [rsp+160]
+	call .Lp_submod
 .Lp_spki_write:
-    mov rdi, qword ptr [rsp+16]
-    mov rsi, qword ptr [rsp+112]
-    inc rsi
-    mov ecx, 32
-    rep movsb
-    mov rdi, qword ptr [rsp+16]
-    add rdi, 32
-    lea rsi, [rsp+160]
-    call .Lp_to_be
-    xor eax, eax
-    add rsp, 384
-    ret
+	mov rdi, qword ptr [rsp+16]
+	mov rsi, qword ptr [rsp+112]
+	inc rsi
+	mov ecx, 32
+	rep movsb
+	mov rdi, qword ptr [rsp+16]
+	add rdi, 32
+	lea rsi, [rsp+160]
+	call .Lp_to_be
+	xor eax, eax
+	add rsp, 384
+	ret
 .Lp_spki_bad:
-    mov eax, 1
-    add rsp, 384
-    ret"#;
+	mov eax, 1
+	add rsp, 384
+	ret"#;
     pub const T7_0007: &str = r#".Lp_iszero:
-    mov rax, qword ptr [rdi]
-    or rax, qword ptr [rdi+8]
-    or rax, qword ptr [rdi+16]
-    or rax, qword ptr [rdi+24]
-    test rax, rax
-    sete al
-    movzx eax, al
-    ret
+	mov rax, qword ptr [rdi]
+	or rax, qword ptr [rdi+8]
+	or rax, qword ptr [rdi+16]
+	or rax, qword ptr [rdi+24]
+	test rax, rax
+	sete al
+	movzx eax, al
+	ret
 .Ln_addmod:
-    sub rsp, 64
-    mov qword ptr [rsp+32], rdi
-    mov rax, qword ptr [rsi]
-    add rax, qword ptr [rdx]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsi+8]
-    adc rax, qword ptr [rdx+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsi+16]
-    adc rax, qword ptr [rdx+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsi+24]
-    adc rax, qword ptr [rdx+24]
-    mov qword ptr [rsp+24], rax
-    jc .Ln_add_sub
-    lea rdi, [rsp]
-    lea rsi, [rip+.Lp_n]
-    call .Lp_cmp
-    test rax, rax
-    js .Ln_add_copy
+	sub rsp, 64
+	mov qword ptr [rsp+32], rdi
+	mov rax, qword ptr [rsi]
+	add rax, qword ptr [rdx]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsi+8]
+	adc rax, qword ptr [rdx+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsi+16]
+	adc rax, qword ptr [rdx+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsi+24]
+	adc rax, qword ptr [rdx+24]
+	mov qword ptr [rsp+24], rax
+	jc .Ln_add_sub
+	lea rdi, [rsp]
+	lea rsi, [rip+.Lp_n]
+	call .Lp_cmp
+	test rax, rax
+	js .Ln_add_copy
 .Ln_add_sub:
-    mov rax, qword ptr [rsp]
-    sub rax, qword ptr [rip+.Lp_n]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsp+8]
-    sbb rax, qword ptr [rip+.Lp_n+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsp+16]
-    sbb rax, qword ptr [rip+.Lp_n+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsp+24]
-    sbb rax, qword ptr [rip+.Lp_n+24]
-    mov qword ptr [rsp+24], rax
+	mov rax, qword ptr [rsp]
+	sub rax, qword ptr [rip+.Lp_n]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsp+8]
+	sbb rax, qword ptr [rip+.Lp_n+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsp+16]
+	sbb rax, qword ptr [rip+.Lp_n+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsp+24]
+	sbb rax, qword ptr [rip+.Lp_n+24]
+	mov qword ptr [rsp+24], rax
 .Ln_add_copy:
-    mov rdi, qword ptr [rsp+32]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 64
-    ret
+	mov rdi, qword ptr [rsp+32]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 64
+	ret
 .Ln_submod:
-    sub rsp, 64
-    mov qword ptr [rsp+32], rdi
-    mov rax, qword ptr [rsi]
-    sub rax, qword ptr [rdx]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsi+8]
-    sbb rax, qword ptr [rdx+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsi+16]
-    sbb rax, qword ptr [rdx+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsi+24]
-    sbb rax, qword ptr [rdx+24]
-    mov qword ptr [rsp+24], rax
-    jnc .Ln_sub_copy
-    mov rax, qword ptr [rsp]
-    add rax, qword ptr [rip+.Lp_n]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsp+8]
-    adc rax, qword ptr [rip+.Lp_n+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsp+16]
-    adc rax, qword ptr [rip+.Lp_n+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsp+24]
-    adc rax, qword ptr [rip+.Lp_n+24]
-    mov qword ptr [rsp+24], rax
+	sub rsp, 64
+	mov qword ptr [rsp+32], rdi
+	mov rax, qword ptr [rsi]
+	sub rax, qword ptr [rdx]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsi+8]
+	sbb rax, qword ptr [rdx+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsi+16]
+	sbb rax, qword ptr [rdx+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsi+24]
+	sbb rax, qword ptr [rdx+24]
+	mov qword ptr [rsp+24], rax
+	jnc .Ln_sub_copy
+	mov rax, qword ptr [rsp]
+	add rax, qword ptr [rip+.Lp_n]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsp+8]
+	adc rax, qword ptr [rip+.Lp_n+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsp+16]
+	adc rax, qword ptr [rip+.Lp_n+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsp+24]
+	adc rax, qword ptr [rip+.Lp_n+24]
+	mov qword ptr [rsp+24], rax
 .Ln_sub_copy:
-    mov rdi, qword ptr [rsp+32]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 64
-    ret
+	mov rdi, qword ptr [rsp+32]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 64
+	ret
 .Ln_mulmod:
-    sub rsp, 160
-    mov qword ptr [rsp+96], rdi
-    mov qword ptr [rsp+104], rdx
-    mov rax, qword ptr [rsi]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rsi+8]
-    mov qword ptr [rsp+40], rax
-    mov rax, qword ptr [rsi+16]
-    mov qword ptr [rsp+48], rax
-    mov rax, qword ptr [rsi+24]
-    mov qword ptr [rsp+56], rax
-    xor eax, eax
-    mov qword ptr [rsp], rax
-    mov qword ptr [rsp+8], rax
-    mov qword ptr [rsp+16], rax
-    mov qword ptr [rsp+24], rax
-    mov qword ptr [rsp+112], 255
+	sub rsp, 160
+	mov qword ptr [rsp+96], rdi
+	mov qword ptr [rsp+104], rdx
+	mov rax, qword ptr [rsi]
+	mov qword ptr [rsp+32], rax
+	mov rax, qword ptr [rsi+8]
+	mov qword ptr [rsp+40], rax
+	mov rax, qword ptr [rsi+16]
+	mov qword ptr [rsp+48], rax
+	mov rax, qword ptr [rsi+24]
+	mov qword ptr [rsp+56], rax
+	xor eax, eax
+	mov qword ptr [rsp], rax
+	mov qword ptr [rsp+8], rax
+	mov qword ptr [rsp+16], rax
+	mov qword ptr [rsp+24], rax
+	mov qword ptr [rsp+112], 255
 .Ln_mul_loop:
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp]
-    call .Ln_addmod
-    mov rax, qword ptr [rsp+112]
-    mov rcx, rax
-    shr rax, 6
-    mov rdx, qword ptr [rsp+104]
-    mov rdx, qword ptr [rdx+rax*8]
-    and ecx, 63
-    bt rdx, rcx
-    jnc .Ln_mul_next
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp+32]
-    call .Ln_addmod
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp]
+	call .Ln_addmod
+	mov rax, qword ptr [rsp+112]
+	mov rcx, rax
+	shr rax, 6
+	mov rdx, qword ptr [rsp+104]
+	mov rdx, qword ptr [rdx+rax*8]
+	and ecx, 63
+	bt rdx, rcx
+	jnc .Ln_mul_next
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp+32]
+	call .Ln_addmod
 .Ln_mul_next:
-    dec qword ptr [rsp+112]
-    jns .Ln_mul_loop
-    mov rdi, qword ptr [rsp+96]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 160
-    ret
+	dec qword ptr [rsp+112]
+	jns .Ln_mul_loop
+	mov rdi, qword ptr [rsp+96]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 160
+	ret
 .Ln_powmod:
-    sub rsp, 160
-    mov qword ptr [rsp+96], rdi
-    mov qword ptr [rsp+104], rdx
-    mov rax, qword ptr [rsi]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rsi+8]
-    mov qword ptr [rsp+40], rax
-    mov rax, qword ptr [rsi+16]
-    mov qword ptr [rsp+48], rax
-    mov rax, qword ptr [rsi+24]
-    mov qword ptr [rsp+56], rax
-    xor eax, eax
-    mov qword ptr [rsp], 1
-    mov qword ptr [rsp+8], rax
-    mov qword ptr [rsp+16], rax
-    mov qword ptr [rsp+24], rax
-    mov qword ptr [rsp+112], 255
+	sub rsp, 160
+	mov qword ptr [rsp+96], rdi
+	mov qword ptr [rsp+104], rdx
+	mov rax, qword ptr [rsi]
+	mov qword ptr [rsp+32], rax
+	mov rax, qword ptr [rsi+8]
+	mov qword ptr [rsp+40], rax
+	mov rax, qword ptr [rsi+16]
+	mov qword ptr [rsp+48], rax
+	mov rax, qword ptr [rsi+24]
+	mov qword ptr [rsp+56], rax
+	xor eax, eax
+	mov qword ptr [rsp], 1
+	mov qword ptr [rsp+8], rax
+	mov qword ptr [rsp+16], rax
+	mov qword ptr [rsp+24], rax
+	mov qword ptr [rsp+112], 255
 .Ln_pow_loop:
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp]
-    call .Ln_mulmod
-    mov rax, qword ptr [rsp+112]
-    mov rcx, rax
-    shr rax, 6
-    mov rdx, qword ptr [rsp+104]
-    mov rdx, qword ptr [rdx+rax*8]
-    and ecx, 63
-    bt rdx, rcx
-    jnc .Ln_pow_next
-    lea rdi, [rsp]
-    lea rsi, [rsp]
-    lea rdx, [rsp+32]
-    call .Ln_mulmod
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp]
+	call .Ln_mulmod
+	mov rax, qword ptr [rsp+112]
+	mov rcx, rax
+	shr rax, 6
+	mov rdx, qword ptr [rsp+104]
+	mov rdx, qword ptr [rdx+rax*8]
+	and ecx, 63
+	bt rdx, rcx
+	jnc .Ln_pow_next
+	lea rdi, [rsp]
+	lea rsi, [rsp]
+	lea rdx, [rsp+32]
+	call .Ln_mulmod
 .Ln_pow_next:
-    dec qword ptr [rsp+112]
-    jns .Ln_pow_loop
-    mov rdi, qword ptr [rsp+96]
-    mov rax, qword ptr [rsp]
-    mov qword ptr [rdi], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    add rsp, 160
-    ret"#;
+	dec qword ptr [rsp+112]
+	jns .Ln_pow_loop
+	mov rdi, qword ptr [rsp+96]
+	mov rax, qword ptr [rsp]
+	mov qword ptr [rdi], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	add rsp, 160
+	ret"#;
     pub const T7_0008: &str = r#".Lp_double:
-    sub rsp, 1024
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov rsi, qword ptr [rsp+8]
-    lea rdi, [rsp+32]
-    mov ecx, 96
-    cld
-    rep movsb"#;
-    pub const T7_0009: &str = r#"    mov rdi, qword ptr [rsp]
-    lea rsi, [rsp+288]
-    mov ecx, 32
-    cld
-    rep movsb
-    mov rdi, qword ptr [rsp]
-    add rdi, 32
-    lea rsi, [rsp+448]
-    mov ecx, 32
-    cld
-    rep movsb
-    mov rdi, qword ptr [rsp]
-    add rdi, 64
-    lea rsi, [rsp+320]
-    mov ecx, 32
-    cld
-    rep movsb
-    add rsp, 1024
-    ret
+	sub rsp, 1024
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov rsi, qword ptr [rsp+8]
+	lea rdi, [rsp+32]
+	mov ecx, 96
+	cld
+	rep movsb"#;
+    pub const T7_0009: &str = r#"	mov rdi, qword ptr [rsp]
+	lea rsi, [rsp+288]
+	mov ecx, 32
+	cld
+	rep movsb
+	mov rdi, qword ptr [rsp]
+	add rdi, 32
+	lea rsi, [rsp+448]
+	mov ecx, 32
+	cld
+	rep movsb
+	mov rdi, qword ptr [rsp]
+	add rdi, 64
+	lea rsi, [rsp+320]
+	mov ecx, 32
+	cld
+	rep movsb
+	add rsp, 1024
+	ret
 .Lp_dbl_inf:
-    mov rdi, qword ptr [rsp]
-    xor eax, eax
-    mov ecx, 96
-    cld
-    rep stosb
-    mov rdi, qword ptr [rsp]
-    mov qword ptr [rdi], 1
-    mov qword ptr [rdi+32], 1
-    add rsp, 1024
-    ret"#;
+	mov rdi, qword ptr [rsp]
+	xor eax, eax
+	mov ecx, 96
+	cld
+	rep stosb
+	mov rdi, qword ptr [rsp]
+	mov qword ptr [rdi], 1
+	mov qword ptr [rdi+32], 1
+	add rsp, 1024
+	ret"#;
     pub const T7_0010: &str = r#".Lp_addpt:
-    sub rsp, 1536
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov qword ptr [rsp+16], rdx
-    mov rsi, qword ptr [rsp+8]
-    lea rdi, [rsp+32]
-    mov ecx, 96
-    cld
-    rep movsb
-    mov rsi, qword ptr [rsp+16]
-    lea rdi, [rsp+128]
-    mov ecx, 96
-    cld
-    rep movsb"#;
-    pub const T7_0011: &str = r#"    mov rdi, qword ptr [rsp]
-    lea rsi, [rsp+576]
-    mov ecx, 32
-    cld
-    rep movsb
-    mov rdi, qword ptr [rsp]
-    add rdi, 32
-    lea rsi, [rsp+608]
-    mov ecx, 32
-    cld
-    rep movsb
-    mov rdi, qword ptr [rsp]
-    add rdi, 64
-    lea rsi, [rsp+640]
-    mov ecx, 32
-    cld
-    rep movsb
-    add rsp, 1536
-    ret
+	sub rsp, 1536
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov qword ptr [rsp+16], rdx
+	mov rsi, qword ptr [rsp+8]
+	lea rdi, [rsp+32]
+	mov ecx, 96
+	cld
+	rep movsb
+	mov rsi, qword ptr [rsp+16]
+	lea rdi, [rsp+128]
+	mov ecx, 96
+	cld
+	rep movsb"#;
+    pub const T7_0011: &str = r#"	mov rdi, qword ptr [rsp]
+	lea rsi, [rsp+576]
+	mov ecx, 32
+	cld
+	rep movsb
+	mov rdi, qword ptr [rsp]
+	add rdi, 32
+	lea rsi, [rsp+608]
+	mov ecx, 32
+	cld
+	rep movsb
+	mov rdi, qword ptr [rsp]
+	add rdi, 64
+	lea rsi, [rsp+640]
+	mov ecx, 32
+	cld
+	rep movsb
+	add rsp, 1536
+	ret
 .Lp_add_copy2:
-    mov rdi, qword ptr [rsp]
-    lea rsi, [rsp+128]
-    mov ecx, 96
-    cld
-    rep movsb
-    add rsp, 1536
-    ret
+	mov rdi, qword ptr [rsp]
+	lea rsi, [rsp+128]
+	mov ecx, 96
+	cld
+	rep movsb
+	add rsp, 1536
+	ret
 .Lp_add_copy1:
-    mov rdi, qword ptr [rsp]
-    lea rsi, [rsp+32]
-    mov ecx, 96
-    cld
-    rep movsb
-    add rsp, 1536
-    ret
+	mov rdi, qword ptr [rsp]
+	lea rsi, [rsp+32]
+	mov ecx, 96
+	cld
+	rep movsb
+	add rsp, 1536
+	ret
 .Lp_add_hzero:
-    lea rdi, [rsp+352]
-    lea rsi, [rsp+384]
-    call .Lp_cmp
-    test rax, rax
-    jnz .Lp_add_inf
-    mov rdi, qword ptr [rsp]
-    lea rsi, [rsp+32]
-    call .Lp_double
-    add rsp, 1536
-    ret
+	lea rdi, [rsp+352]
+	lea rsi, [rsp+384]
+	call .Lp_cmp
+	test rax, rax
+	jnz .Lp_add_inf
+	mov rdi, qword ptr [rsp]
+	lea rsi, [rsp+32]
+	call .Lp_double
+	add rsp, 1536
+	ret
 .Lp_add_inf:
-    mov rdi, qword ptr [rsp]
-    xor eax, eax
-    mov ecx, 96
-    cld
-    rep stosb
-    mov rdi, qword ptr [rsp]
-    mov qword ptr [rdi], 1
-    mov qword ptr [rdi+32], 1
-    add rsp, 1536
-    ret"#;
+	mov rdi, qword ptr [rsp]
+	xor eax, eax
+	mov ecx, 96
+	cld
+	rep stosb
+	mov rdi, qword ptr [rsp]
+	mov qword ptr [rdi], 1
+	mov qword ptr [rdi+32], 1
+	add rsp, 1536
+	ret"#;
     pub const T7_0012: &str = r#".Lp_mulpt:
-    sub rsp, 1024
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov qword ptr [rsp+16], rdx"#;
+	sub rsp, 1024
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov qword ptr [rsp+16], rdx"#;

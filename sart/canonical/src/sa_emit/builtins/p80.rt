@@ -1,802 +1,802 @@
 // sart round17 line5 regen: sa_emit::builtins piece 80/197
 use super::*;
-    pub const T4_0050_5: &str = r##"    mov dword ptr [rsi], 0
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_pol_bad
-    mov rax, [rax+8]
-    mov [r12], eax
-    xor eax, eax
-    jmp .Lckj_pol_ret
+    pub const T4_0050_5: &str = r##"	mov dword ptr [rsi], 0
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_pol_bad
+	mov rax, [rax+8]
+	mov [r12], eax
+	xor eax, eax
+	jmp .Lckj_pol_ret
 .Lckj_pol_bad:
-    mov eax, 2
-    jmp .Lckj_pol_ret
+	mov eax, 2
+	jmp .Lckj_pol_ret
 .Lckj_pol_badarg:
-    mov eax, 1
+	mov eax, 1
 .Lckj_pol_ret:
-    pop r12
-    ret
+	pop r12
+	ret
 sa_cookie_jar_count:
-    push r12
-    mov r12, rsi
-    test rsi, rsi
-    jz .Lckj_cnt_badarg
-    mov qword ptr [rsi], 0
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_cnt_bad
-    mov rax, [rax+16]
-    mov [r12], rax
-    xor eax, eax
-    jmp .Lckj_cnt_ret
+	push r12
+	mov r12, rsi
+	test rsi, rsi
+	jz .Lckj_cnt_badarg
+	mov qword ptr [rsi], 0
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_cnt_bad
+	mov rax, [rax+16]
+	mov [r12], rax
+	xor eax, eax
+	jmp .Lckj_cnt_ret
 .Lckj_cnt_bad:
-    mov eax, 2
-    jmp .Lckj_cnt_ret
+	mov eax, 2
+	jmp .Lckj_cnt_ret
 .Lckj_cnt_badarg:
-    mov eax, 1
+	mov eax, 1
 .Lckj_cnt_ret:
-    pop r12
-    ret
+	pop r12
+	ret
 sa_cookie_jar_clear:
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_clr_bad
-    mov qword ptr [rax+16], 0
-    xor eax, eax
-    ret
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_clr_bad
+	mov qword ptr [rax+16], 0
+	xor eax, eax
+	ret
 .Lckj_clr_bad:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 sa_cookie_jar_evict_expired:
-    push r12
-    push r13
-    mov r12, rsi
-    mov r13, rdx
-    test rdx, rdx
-    jz .Lckj_evx_badarg
-    mov qword ptr [rdx], 0
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_evx_bad
-    mov rdi, rax
-    mov rsi, r12
-    call .Lckj_evict
-    mov [r13], rax
-    xor eax, eax
-    jmp .Lckj_evx_ret
+	push r12
+	push r13
+	mov r12, rsi
+	mov r13, rdx
+	test rdx, rdx
+	jz .Lckj_evx_badarg
+	mov qword ptr [rdx], 0
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_evx_bad
+	mov rdi, rax
+	mov rsi, r12
+	call .Lckj_evict
+	mov [r13], rax
+	xor eax, eax
+	jmp .Lckj_evx_ret
 .Lckj_evx_bad:
-    mov eax, 2
-    jmp .Lckj_evx_ret
+	mov eax, 2
+	jmp .Lckj_evx_ret
 .Lckj_evx_badarg:
-    mov eax, 1
+	mov eax, 1
 .Lckj_evx_ret:
-    pop r13
-    pop r12
-    ret
+	pop r13
+	pop r12
+	ret
 sa_cookie_jar_at:
-    push r12
-    push r13
-    push r14
-    mov r12, rsi
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_at_none
-    cmp r12, [rax+16]
-    jae .Lckj_at_none
-    mov r13, rax
-    call .Lck_slot_new
-    test rax, rax
-    jz .Lckj_at_none
-    mov r14, rax
-    mov rdi, r13
-    mov rsi, r12
-    call .Lckj_entry_at
-    mov rcx, [r14]
-    push rcx
-    mov rdi, r14
-    mov rsi, rax
-    mov ecx, 24
-    cld
-    rep movsq
-    pop rcx
-    mov [r14], rcx
-    mov qword ptr [r14+112], 0
-    mov qword ptr [r14+128], 0
-    mov qword ptr [r14+136], 0
-    mov qword ptr [r14+144], 0
-    mov qword ptr [r14+152], 0
-    mov rax, [r14]
-    jmp .Lckj_at_ret
+	push r12
+	push r13
+	push r14
+	mov r12, rsi
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_at_none
+	cmp r12, [rax+16]
+	jae .Lckj_at_none
+	mov r13, rax
+	call .Lck_slot_new
+	test rax, rax
+	jz .Lckj_at_none
+	mov r14, rax
+	mov rdi, r13
+	mov rsi, r12
+	call .Lckj_entry_at
+	mov rcx, [r14]
+	push rcx
+	mov rdi, r14
+	mov rsi, rax
+	mov ecx, 24
+	cld
+	rep movsq
+	pop rcx
+	mov [r14], rcx
+	mov qword ptr [r14+112], 0
+	mov qword ptr [r14+128], 0
+	mov qword ptr [r14+136], 0
+	mov qword ptr [r14+144], 0
+	mov qword ptr [r14+152], 0
+	mov rax, [r14]
+	jmp .Lckj_at_ret
 .Lckj_at_none:
-    xor eax, eax
+	xor eax, eax
 .Lckj_at_ret:
-    pop r14
-    pop r13
-    pop r12
-    ret
+	pop r14
+	pop r13
+	pop r12
+	ret
 # store: jar, url, ulen, sc, sclen, now, [stack] out_result
 sa_cookie_jar_store:
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbx
-    sub rsp, 208
-    mov rax, [rsp+256]
-    test rax, rax
-    jz .Lckj_st_bad1
-    mov [rsp], rax
-    mov [rsp+16], rsi
-    mov [rsp+24], rdx
-    mov [rsp+32], rcx
-    mov [rsp+40], r8
-    mov [rsp+48], r9
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_st_bad2
-    mov [rsp+8], rax
-    cmp qword ptr [rsp+24], 1048576
-    ja .Lckj_st_bad1
-    cmp qword ptr [rsp+40], 1048576
-    ja .Lckj_st_bad1
-    cmp qword ptr [rsp+24], 0
-    je .Lckj_st_sc_check
-    cmp qword ptr [rsp+16], 0
-    je .Lckj_st_bad1
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbx
+	sub rsp, 208
+	mov rax, [rsp+256]
+	test rax, rax
+	jz .Lckj_st_bad1
+	mov [rsp], rax
+	mov [rsp+16], rsi
+	mov [rsp+24], rdx
+	mov [rsp+32], rcx
+	mov [rsp+40], r8
+	mov [rsp+48], r9
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_st_bad2
+	mov [rsp+8], rax
+	cmp qword ptr [rsp+24], 1048576
+	ja .Lckj_st_bad1
+	cmp qword ptr [rsp+40], 1048576
+	ja .Lckj_st_bad1
+	cmp qword ptr [rsp+24], 0
+	je .Lckj_st_sc_check
+	cmp qword ptr [rsp+16], 0
+	je .Lckj_st_bad1
 .Lckj_st_sc_check:
-    cmp qword ptr [rsp+40], 0
-    je .Lckj_st_split
-    cmp qword ptr [rsp+32], 0
-    je .Lckj_st_bad1
+	cmp qword ptr [rsp+40], 0
+	je .Lckj_st_split
+	cmp qword ptr [rsp+32], 0
+	je .Lckj_st_bad1
 .Lckj_st_split:
-    mov rdi, [rsp+16]
-    mov rsi, [rsp+24]
-    lea rdx, [rsp+144]
-    call .Lckj_split_url
-    test eax, eax
-    jz .Lckj_st_bad1
-    mov rax, [rip + sa_cookie_err_ptr]
-    mov [rsp+192], rax
-    mov rax, [rip + sa_cookie_err_len]
-    mov [rsp+200], rax
-    mov rdi, [rsp+32]
-    mov rsi, [rsp+40]
-    call sa_cookie_parse_set_cookie
-    mov rcx, [rsp+192]
-    mov [rip + sa_cookie_err_ptr], rcx
-    mov rcx, [rsp+200]
-    mov [rip + sa_cookie_err_len], rcx
-    test rax, rax
-    jz .Lckj_st_bad1
-    mov [rsp+64], rax
-    mov rdi, rax
-    call .Lck_find
-    mov [rsp+56], rax
-    mov rax, [rsp+8]
-    cmp qword ptr [rax+8], 1
-    je .Lckj_st_rejected
-    mov rdi, [rsp+160]
-    mov rsi, [rsp+168]
-    call .Lck_dup_lower
-    test rax, rax
-    jz .Lckj_st_nomem
-    mov [rsp+72], rax
-    mov rax, [rsp+168]
-    mov [rsp+80], rax
-    mov rax, [rsp+56]
-    cmp qword ptr [rax+56], 0
-    je .Lckj_st_host_domain
-    mov rax, [rsp+8]
-    cmp qword ptr [rax+8], 2
-    je .Lckj_st_host_domain
-    mov rax, [rsp+56]
-    mov rdi, [rax+40]
-    mov rsi, [rax+48]
-    mov rdx, [rsp+72]
-    mov rcx, [rsp+80]
-    call .Lck_domain_match
-    test eax, eax
-    jz .Lckj_st_rejected
-    mov rax, [rsp+56]
-    mov rdi, [rax+40]
-    mov rsi, [rax+48]
-    mov [rsp+96], rsi
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_st_nomem
-    mov [rsp+88], rax
-    mov qword ptr [rsp+104], 0
-    jmp .Lckj_st_secure
+	mov rdi, [rsp+16]
+	mov rsi, [rsp+24]
+	lea rdx, [rsp+144]
+	call .Lckj_split_url
+	test eax, eax
+	jz .Lckj_st_bad1
+	mov rax, [rip + sa_cookie_err_ptr]
+	mov [rsp+192], rax
+	mov rax, [rip + sa_cookie_err_len]
+	mov [rsp+200], rax
+	mov rdi, [rsp+32]
+	mov rsi, [rsp+40]
+	call sa_cookie_parse_set_cookie
+	mov rcx, [rsp+192]
+	mov [rip + sa_cookie_err_ptr], rcx
+	mov rcx, [rsp+200]
+	mov [rip + sa_cookie_err_len], rcx
+	test rax, rax
+	jz .Lckj_st_bad1
+	mov [rsp+64], rax
+	mov rdi, rax
+	call .Lck_find
+	mov [rsp+56], rax
+	mov rax, [rsp+8]
+	cmp qword ptr [rax+8], 1
+	je .Lckj_st_rejected
+	mov rdi, [rsp+160]
+	mov rsi, [rsp+168]
+	call .Lck_dup_lower
+	test rax, rax
+	jz .Lckj_st_nomem
+	mov [rsp+72], rax
+	mov rax, [rsp+168]
+	mov [rsp+80], rax
+	mov rax, [rsp+56]
+	cmp qword ptr [rax+56], 0
+	je .Lckj_st_host_domain
+	mov rax, [rsp+8]
+	cmp qword ptr [rax+8], 2
+	je .Lckj_st_host_domain
+	mov rax, [rsp+56]
+	mov rdi, [rax+40]
+	mov rsi, [rax+48]
+	mov rdx, [rsp+72]
+	mov rcx, [rsp+80]
+	call .Lck_domain_match
+	test eax, eax
+	jz .Lckj_st_rejected
+	mov rax, [rsp+56]
+	mov rdi, [rax+40]
+	mov rsi, [rax+48]
+	mov [rsp+96], rsi
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_st_nomem
+	mov [rsp+88], rax
+	mov qword ptr [rsp+104], 0
+	jmp .Lckj_st_secure
 .Lckj_st_host_domain:
-    mov rdi, [rsp+72]
-    mov rsi, [rsp+80]
-    mov [rsp+96], rsi
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_st_nomem
-    mov [rsp+88], rax
-    mov qword ptr [rsp+104], 1
+	mov rdi, [rsp+72]
+	mov rsi, [rsp+80]
+	mov [rsp+96], rsi
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_st_nomem
+	mov [rsp+88], rax
+	mov qword ptr [rsp+104], 1
 .Lckj_st_secure:
-    mov rax, [rsp+56]
-    test qword ptr [rax+120], 1
-    jz .Lckj_st_path
-    mov rdi, [rsp+144]
-    mov rsi, [rsp+152]
-    mov rdx, [rsp+72]
-    mov rcx, [rsp+80]
-    call .Lckj_trustworthy
-    test eax, eax
-    jz .Lckj_st_rejected
+	mov rax, [rsp+56]
+	test qword ptr [rax+120], 1
+	jz .Lckj_st_path
+	mov rdi, [rsp+144]
+	mov rsi, [rsp+152]
+	mov rdx, [rsp+72]
+	mov rcx, [rsp+80]
+	call .Lckj_trustworthy
+	test eax, eax
+	jz .Lckj_st_rejected
 .Lckj_st_path:
-    mov rax, [rsp+56]
-    cmp qword ptr [rax+80], 0
-    je .Lckj_st_default_path
-    mov rdi, [rax+64]
-    mov rsi, [rax+72]
-    mov [rsp+120], rsi
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_st_nomem
-    mov [rsp+112], rax
-    jmp .Lckj_st_expiry
+	mov rax, [rsp+56]
+	cmp qword ptr [rax+80], 0
+	je .Lckj_st_default_path
+	mov rdi, [rax+64]
+	mov rsi, [rax+72]
+	mov [rsp+120], rsi
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_st_nomem
+	mov [rsp+112], rax
+	jmp .Lckj_st_expiry
 .Lckj_st_default_path:
-    mov rdi, [rsp+176]
-    mov rsi, [rsp+184]
-    call .Lckj_default_path
-    mov rdi, rax
-    mov rsi, rdx
-    mov [rsp+120], rdx
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_st_nomem
-    mov [rsp+112], rax
+	mov rdi, [rsp+176]
+	mov rsi, [rsp+184]
+	call .Lckj_default_path
+	mov rdi, rax
+	mov rsi, rdx
+	mov [rsp+120], rdx
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_st_nomem
+	mov [rsp+112], rax
 .Lckj_st_expiry:
-    mov rax, [rsp+56]
-    mov rcx, [rax+88]
-    mov [rsp+128], rcx
-    mov rcx, [rax+96]
-    mov [rsp+136], rcx
-    cmp qword ptr [rax+112], 0
-    je .Lckj_st_build
-    mov rcx, [rax+104]
-    cmp rcx, 0
-    jle .Lckj_st_exp_now
-    mov rax, [rsp+48]
-    add rax, rcx
-    jno .Lckj_st_exp_set
-    mov rax, 9223372036854775807
+	mov rax, [rsp+56]
+	mov rcx, [rax+88]
+	mov [rsp+128], rcx
+	mov rcx, [rax+96]
+	mov [rsp+136], rcx
+	cmp qword ptr [rax+112], 0
+	je .Lckj_st_build
+	mov rcx, [rax+104]
+	cmp rcx, 0
+	jle .Lckj_st_exp_now
+	mov rax, [rsp+48]
+	add rax, rcx
+	jno .Lckj_st_exp_set
+	mov rax, 9223372036854775807
 .Lckj_st_exp_set:
-    mov [rsp+128], rax
-    mov qword ptr [rsp+136], 1
-    jmp .Lckj_st_build
+	mov [rsp+128], rax
+	mov qword ptr [rsp+136], 1
+	jmp .Lckj_st_build
 .Lckj_st_exp_now:
-    mov rax, [rsp+48]
-    mov [rsp+128], rax
-    mov qword ptr [rsp+136], 1
+	mov rax, [rsp+48]
+	mov [rsp+128], rax
+	mov qword ptr [rsp+136], 1
 .Lckj_st_build:
-    lea rbx, [rip + sa_cookie_jar_tmp]
-    xor ecx, ecx
+	lea rbx, [rip + sa_cookie_jar_tmp]
+	xor ecx, ecx
 .Lckj_st_zero_tmp:
-    cmp rcx, 192
-    jae .Lckj_st_name
-    mov qword ptr [rbx+rcx], 0
-    add rcx, 8
-    jmp .Lckj_st_zero_tmp
+	cmp rcx, 192
+	jae .Lckj_st_name
+	mov qword ptr [rbx+rcx], 0
+	add rcx, 8
+	jmp .Lckj_st_zero_tmp
 .Lckj_st_name:
-    mov rax, [rsp+56]
-    mov rdi, [rax+8]
-    mov rsi, [rax+16]
-    mov [rbx+16], rsi
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_st_nomem
-    mov [rbx+8], rax
-    mov rax, [rsp+56]
-    mov rdi, [rax+24]
-    mov rsi, [rax+32]
-    mov [rbx+32], rsi
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_st_nomem
-    mov [rbx+24], rax
-    mov rax, [rsp+88]
-    mov [rbx+40], rax
-    mov rax, [rsp+96]
-    mov [rbx+48], rax
-    mov qword ptr [rbx+56], 1
-    mov rax, [rsp+112]
-    mov [rbx+64], rax
-    mov rax, [rsp+120]
-    mov [rbx+72], rax
-    mov qword ptr [rbx+80], 1
-    mov rax, [rsp+128]
-    mov [rbx+88], rax
-    mov rax, [rsp+136]
-    mov [rbx+96], rax
-    mov rax, [rsp+56]
-    mov rax, [rax+120]
-    and rax, -9
-    cmp qword ptr [rsp+104], 0
-    je .Lckj_st_flags
-    or rax, 8
+	mov rax, [rsp+56]
+	mov rdi, [rax+8]
+	mov rsi, [rax+16]
+	mov [rbx+16], rsi
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_st_nomem
+	mov [rbx+8], rax
+	mov rax, [rsp+56]
+	mov rdi, [rax+24]
+	mov rsi, [rax+32]
+	mov [rbx+32], rsi
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_st_nomem
+	mov [rbx+24], rax
+	mov rax, [rsp+88]
+	mov [rbx+40], rax
+	mov rax, [rsp+96]
+	mov [rbx+48], rax
+	mov qword ptr [rbx+56], 1
+	mov rax, [rsp+112]
+	mov [rbx+64], rax
+	mov rax, [rsp+120]
+	mov [rbx+72], rax
+	mov qword ptr [rbx+80], 1
+	mov rax, [rsp+128]
+	mov [rbx+88], rax
+	mov rax, [rsp+136]
+	mov [rbx+96], rax
+	mov rax, [rsp+56]
+	mov rax, [rax+120]
+	and rax, -9
+	cmp qword ptr [rsp+104], 0
+	je .Lckj_st_flags
+	or rax, 8
 .Lckj_st_flags:
-    mov [rbx+120], rax
-    cmp qword ptr [rsp+136], 0
-    je .Lckj_st_insert
-    mov rax, [rsp+128]
-    cmp rax, [rsp+48]
-    jg .Lckj_st_insert
-    mov rdi, [rsp+8]
-    mov rsi, rbx
-    call .Lckj_find_tmp
-    cmp rax, -1
-    je .Lckj_st_ignored
-    mov rdi, [rsp+8]
-    mov rsi, rax
-    call .Lckj_remove_at
-    mov eax, 2
-    jmp .Lckj_st_result
+	mov [rbx+120], rax
+	cmp qword ptr [rsp+136], 0
+	je .Lckj_st_insert
+	mov rax, [rsp+128]
+	cmp rax, [rsp+48]
+	jg .Lckj_st_insert
+	mov rdi, [rsp+8]
+	mov rsi, rbx
+	call .Lckj_find_tmp
+	cmp rax, -1
+	je .Lckj_st_ignored
+	mov rdi, [rsp+8]
+	mov rsi, rax
+	call .Lckj_remove_at
+	mov eax, 2
+	jmp .Lckj_st_result
 .Lckj_st_ignored:
-    mov eax, 3
-    jmp .Lckj_st_result
+	mov eax, 3
+	jmp .Lckj_st_result
 .Lckj_st_insert:
-    mov rdi, [rsp+8]
-    mov rsi, rbx
-    call .Lckj_insert
-    cmp eax, 2
-    je .Lckj_st_nomem
+	mov rdi, [rsp+8]
+	mov rsi, rbx
+	call .Lckj_insert
+	cmp eax, 2
+	je .Lckj_st_nomem
 .Lckj_st_result:
-    mov rcx, [rsp]
-    mov [rcx], eax
-    mov rax, [rsp+56]
-    mov qword ptr [rax], 0
-    xor eax, eax
-    jmp .Lckj_st_ret
+	mov rcx, [rsp]
+	mov [rcx], eax
+	mov rax, [rsp+56]
+	mov qword ptr [rax], 0
+	xor eax, eax
+	jmp .Lckj_st_ret
 .Lckj_st_rejected:
-    mov rcx, [rsp]
-    mov dword ptr [rcx], 4
-    mov rax, [rsp+56]
-    mov qword ptr [rax], 0
-    xor eax, eax
-    jmp .Lckj_st_ret
+	mov rcx, [rsp]
+	mov dword ptr [rcx], 4
+	mov rax, [rsp+56]
+	mov qword ptr [rax], 0
+	xor eax, eax
+	jmp .Lckj_st_ret
 .Lckj_st_nomem:
-    mov rax, [rsp+56]
-    test rax, rax
-    jz .Lckj_st_nomem_ret
-    mov qword ptr [rax], 0
+	mov rax, [rsp+56]
+	test rax, rax
+	jz .Lckj_st_nomem_ret
+	mov qword ptr [rax], 0
 .Lckj_st_nomem_ret:
-    mov eax, 5
-    jmp .Lckj_st_ret
+	mov eax, 5
+	jmp .Lckj_st_ret
 .Lckj_st_bad2:
-    mov eax, 2
-    jmp .Lckj_st_ret
+	mov eax, 2
+	jmp .Lckj_st_ret
 .Lckj_st_bad1:
-    mov eax, 1
+	mov eax, 1
 .Lckj_st_ret:
-    add rsp, 208
-    pop rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	add rsp, 208
+	pop rbx
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 # header: jar, url, ulen, now, out_ptr, out_len
 # frame: 0 jar, 8 url, 16 ulen, 24 now, 32 out_ptr, 40 out_len,
 # 48 url struct (48), 96 match count, 104 total, 112 buf,
 # 120 cursor, 128 match indices (64 qwords) -> sub 640
 sa_cookie_jar_header:
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbx
-    sub rsp, 640
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov [rsp+40], r9
-    test r8, r8
-    jz .Lckj_hd_bad1
-    test r9, r9
-    jz .Lckj_hd_bad1
-    mov qword ptr [r8], 0
-    mov qword ptr [r9], 0
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_hd_bad2
-    mov [rsp], rax
-    cmp qword ptr [rsp+16], 1048576
-    ja .Lckj_hd_bad1
-    cmp qword ptr [rsp+16], 0
-    je .Lckj_hd_split
-    cmp qword ptr [rsp+8], 0
-    je .Lckj_hd_bad1
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbx
+	sub rsp, 640
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov [rsp+40], r9
+	test r8, r8
+	jz .Lckj_hd_bad1
+	test r9, r9
+	jz .Lckj_hd_bad1
+	mov qword ptr [r8], 0
+	mov qword ptr [r9], 0
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_hd_bad2
+	mov [rsp], rax
+	cmp qword ptr [rsp+16], 1048576
+	ja .Lckj_hd_bad1
+	cmp qword ptr [rsp+16], 0
+	je .Lckj_hd_split
+	cmp qword ptr [rsp+8], 0
+	je .Lckj_hd_bad1
 .Lckj_hd_split:
-    mov rdi, [rsp+8]
-    mov rsi, [rsp+16]
-    lea rdx, [rsp+48]
-    call .Lckj_split_url
-    test eax, eax
-    jz .Lckj_hd_bad1
-    mov rdi, [rsp]
-    mov rsi, [rsp+24]
-    call .Lckj_evict
-    mov qword ptr [rsp+96], 0
-    xor r12d, r12d
+	mov rdi, [rsp+8]
+	mov rsi, [rsp+16]
+	lea rdx, [rsp+48]
+	call .Lckj_split_url
+	test eax, eax
+	jz .Lckj_hd_bad1
+	mov rdi, [rsp]
+	mov rsi, [rsp+24]
+	call .Lckj_evict
+	mov qword ptr [rsp+96], 0
+	xor r12d, r12d
 .Lckj_hd_collect:
-    mov rax, [rsp]
-    cmp r12, [rax+16]
-    jae .Lckj_hd_collected
-    mov rdi, rax
-    mov rsi, r12
-    call .Lckj_entry_at
-    mov r13, rax
-    test qword ptr [r13+120], 8
-    jz .Lckj_hd_domain_match
-    mov rdi, [r13+40]
-    mov rsi, [r13+48]
-    mov rdx, [rsp+64]
-    mov rcx, [rsp+72]
-    call .Lck_eqfold
-    jmp .Lckj_hd_domain_done
+	mov rax, [rsp]
+	cmp r12, [rax+16]
+	jae .Lckj_hd_collected
+	mov rdi, rax
+	mov rsi, r12
+	call .Lckj_entry_at
+	mov r13, rax
+	test qword ptr [r13+120], 8
+	jz .Lckj_hd_domain_match
+	mov rdi, [r13+40]
+	mov rsi, [r13+48]
+	mov rdx, [rsp+64]
+	mov rcx, [rsp+72]
+	call .Lck_eqfold
+	jmp .Lckj_hd_domain_done
 .Lckj_hd_domain_match:
-    mov rdi, [r13+40]
-    mov rsi, [r13+48]
-    mov rdx, [rsp+64]
-    mov rcx, [rsp+72]
-    call .Lck_domain_match
+	mov rdi, [r13+40]
+	mov rsi, [r13+48]
+	mov rdx, [rsp+64]
+	mov rcx, [rsp+72]
+	call .Lck_domain_match
 .Lckj_hd_domain_done:
-    test eax, eax
-    jz .Lckj_hd_next
-    mov rdi, [r13+64]
-    mov rsi, [r13+72]
-    mov rdx, [rsp+80]
-    mov rcx, [rsp+88]
-    call .Lck_path_match
-    test eax, eax
-    jz .Lckj_hd_next
-    test qword ptr [r13+120], 1
-    jz .Lckj_hd_match
-    mov rdi, [rsp+48]
-    mov rsi, [rsp+56]
-    mov rdx, [rsp+64]
-    mov rcx, [rsp+72]
-    call .Lckj_trustworthy
-    test eax, eax
-    jz .Lckj_hd_next
+	test eax, eax
+	jz .Lckj_hd_next
+	mov rdi, [r13+64]
+	mov rsi, [r13+72]
+	mov rdx, [rsp+80]
+	mov rcx, [rsp+88]
+	call .Lck_path_match
+	test eax, eax
+	jz .Lckj_hd_next
+	test qword ptr [r13+120], 1
+	jz .Lckj_hd_match
+	mov rdi, [rsp+48]
+	mov rsi, [rsp+56]
+	mov rdx, [rsp+64]
+	mov rcx, [rsp+72]
+	call .Lckj_trustworthy
+	test eax, eax
+	jz .Lckj_hd_next
 .Lckj_hd_match:
-    mov rax, [rsp+96]
-    lea rcx, [rsp+128]
-    mov [rcx+rax*8], r12
-    inc qword ptr [rsp+96]
+	mov rax, [rsp+96]
+	lea rcx, [rsp+128]
+	mov [rcx+rax*8], r12
+	inc qword ptr [rsp+96]
 .Lckj_hd_next:
-    inc r12
-    jmp .Lckj_hd_collect
+	inc r12
+	jmp .Lckj_hd_collect
 .Lckj_hd_collected:
-    cmp qword ptr [rsp+96], 0
-    je .Lckj_hd_notfound
-    # insertion sort: longer path first, earlier seq first
-    mov r12, 1
+	cmp qword ptr [rsp+96], 0
+	je .Lckj_hd_notfound
+	# insertion sort: longer path first, earlier seq first
+	mov r12, 1
 .Lckj_hd_sort_outer:
-    cmp r12, [rsp+96]
-    jae .Lckj_hd_sorted
-    lea rcx, [rsp+128]
-    mov r13, [rcx+r12*8]
-    lea r14, [r12-1]
+	cmp r12, [rsp+96]
+	jae .Lckj_hd_sorted
+	lea rcx, [rsp+128]
+	mov r13, [rcx+r12*8]
+	lea r14, [r12-1]
 .Lckj_hd_sort_inner:
-    cmp r14, 0
-    jl .Lckj_hd_sort_place
-    lea rcx, [rsp+128]
-    mov r15, [rcx+r14*8]
-    mov rdi, [rsp]
-    mov rsi, r13
-    call .Lckj_entry_at
-    mov rbx, rax
-    mov rdi, [rsp]
-    mov rsi, r15
-    call .Lckj_entry_at
-    mov rcx, [rbx+72]
-    cmp rcx, [rax+72]
-    ja .Lckj_hd_sort_shift
-    jb .Lckj_hd_sort_place
-    mov rcx, [rbx]
-    cmp rcx, [rax]
-    jae .Lckj_hd_sort_place
+	cmp r14, 0
+	jl .Lckj_hd_sort_place
+	lea rcx, [rsp+128]
+	mov r15, [rcx+r14*8]
+	mov rdi, [rsp]
+	mov rsi, r13
+	call .Lckj_entry_at
+	mov rbx, rax
+	mov rdi, [rsp]
+	mov rsi, r15
+	call .Lckj_entry_at
+	mov rcx, [rbx+72]
+	cmp rcx, [rax+72]
+	ja .Lckj_hd_sort_shift
+	jb .Lckj_hd_sort_place
+	mov rcx, [rbx]
+	cmp rcx, [rax]
+	jae .Lckj_hd_sort_place
 .Lckj_hd_sort_shift:
-    lea rcx, [rsp+128]
-    mov rax, [rcx+r14*8]
-    mov [rcx+r14*8+8], rax
-    dec r14
-    jmp .Lckj_hd_sort_inner
+	lea rcx, [rsp+128]
+	mov rax, [rcx+r14*8]
+	mov [rcx+r14*8+8], rax
+	dec r14
+	jmp .Lckj_hd_sort_inner
 .Lckj_hd_sort_place:
-    lea rcx, [rsp+128]
-    mov [rcx+r14*8+8], r13
-    inc r12
-    jmp .Lckj_hd_sort_outer
+	lea rcx, [rsp+128]
+	mov [rcx+r14*8+8], r13
+	inc r12
+	jmp .Lckj_hd_sort_outer
 .Lckj_hd_sorted:
-    mov qword ptr [rsp+104], 0
-    xor r12d, r12d
+	mov qword ptr [rsp+104], 0
+	xor r12d, r12d
 .Lckj_hd_measure:
-    cmp r12, [rsp+96]
-    jae .Lckj_hd_alloc
-    lea rcx, [rsp+128]
-    mov rsi, [rcx+r12*8]
-    mov rdi, [rsp]
-    call .Lckj_entry_at
-    mov rcx, [rax+16]
-    add [rsp+104], rcx
-    mov rcx, [rax+32]
-    add [rsp+104], rcx
-    inc qword ptr [rsp+104]
-    test r12, r12
-    jz .Lckj_hd_measure_next
-    add qword ptr [rsp+104], 2
+	cmp r12, [rsp+96]
+	jae .Lckj_hd_alloc
+	lea rcx, [rsp+128]
+	mov rsi, [rcx+r12*8]
+	mov rdi, [rsp]
+	call .Lckj_entry_at
+	mov rcx, [rax+16]
+	add [rsp+104], rcx
+	mov rcx, [rax+32]
+	add [rsp+104], rcx
+	inc qword ptr [rsp+104]
+	test r12, r12
+	jz .Lckj_hd_measure_next
+	add qword ptr [rsp+104], 2
 .Lckj_hd_measure_next:
-    inc r12
-    jmp .Lckj_hd_measure
+	inc r12
+	jmp .Lckj_hd_measure
 .Lckj_hd_alloc:
-    mov rdi, [rsp+104]
-    inc rdi
-    call .Lck_alloc
-    test rax, rax
-    jz .Lckj_hd_nomem
-    mov [rsp+112], rax
-    mov [rsp+120], rax
-    xor r12d, r12d
+	mov rdi, [rsp+104]
+	inc rdi
+	call .Lck_alloc
+	test rax, rax
+	jz .Lckj_hd_nomem
+	mov [rsp+112], rax
+	mov [rsp+120], rax
+	xor r12d, r12d
 .Lckj_hd_build:
-    cmp r12, [rsp+96]
-    jae .Lckj_hd_built
-    test r12, r12
-    jz .Lckj_hd_pair
-    mov rax, [rsp+120]
-    mov byte ptr [rax], 59
-    mov byte ptr [rax+1], 32
-    add qword ptr [rsp+120], 2
+	cmp r12, [rsp+96]
+	jae .Lckj_hd_built
+	test r12, r12
+	jz .Lckj_hd_pair
+	mov rax, [rsp+120]
+	mov byte ptr [rax], 59
+	mov byte ptr [rax+1], 32
+	add qword ptr [rsp+120], 2
 .Lckj_hd_pair:
-    lea rcx, [rsp+128]
-    mov rsi, [rcx+r12*8]
-    mov rdi, [rsp]
-    call .Lckj_entry_at
-    mov r13, rax
-    mov rdi, [rsp+120]
-    mov rsi, [r13+8]
-    mov rdx, [r13+16]
-    call .Lck_append
-    mov byte ptr [rax], 61
-    inc rax
-    mov rdi, rax
-    mov rsi, [r13+24]
-    mov rdx, [r13+32]
-    call .Lck_append
-    mov [rsp+120], rax
-    inc r12
-    jmp .Lckj_hd_build
+	lea rcx, [rsp+128]
+	mov rsi, [rcx+r12*8]
+	mov rdi, [rsp]
+	call .Lckj_entry_at
+	mov r13, rax
+	mov rdi, [rsp+120]
+	mov rsi, [r13+8]
+	mov rdx, [r13+16]
+	call .Lck_append
+	mov byte ptr [rax], 61
+	inc rax
+	mov rdi, rax
+	mov rsi, [r13+24]
+	mov rdx, [r13+32]
+	call .Lck_append
+	mov [rsp+120], rax
+	inc r12
+	jmp .Lckj_hd_build
 .Lckj_hd_built:
-    mov rax, [rsp+120]
-    mov byte ptr [rax], 0
-    mov rax, [rsp]
-    mov rcx, [rsp+112]
-    mov [rax+32], rcx
-    mov rcx, [rsp+104]
-    mov [rax+40], rcx
-    mov rax, [rsp+32]
-    mov rcx, [rsp+112]
-    mov [rax], rcx
-    mov rax, [rsp+40]
-    mov rcx, [rsp+104]
-    mov [rax], rcx
-    xor eax, eax
-    jmp .Lckj_hd_ret
+	mov rax, [rsp+120]
+	mov byte ptr [rax], 0
+	mov rax, [rsp]
+	mov rcx, [rsp+112]
+	mov [rax+32], rcx
+	mov rcx, [rsp+104]
+	mov [rax+40], rcx
+	mov rax, [rsp+32]
+	mov rcx, [rsp+112]
+	mov [rax], rcx
+	mov rax, [rsp+40]
+	mov rcx, [rsp+104]
+	mov [rax], rcx
+	xor eax, eax
+	jmp .Lckj_hd_ret
 .Lckj_hd_notfound:
-    mov eax, 3
-    jmp .Lckj_hd_ret
+	mov eax, 3
+	jmp .Lckj_hd_ret
 .Lckj_hd_nomem:
-    mov eax, 5
-    jmp .Lckj_hd_ret
+	mov eax, 5
+	jmp .Lckj_hd_ret
 .Lckj_hd_bad2:
-    mov eax, 2
-    jmp .Lckj_hd_ret
+	mov eax, 2
+	jmp .Lckj_hd_ret
 .Lckj_hd_bad1:
-    mov eax, 1
+	mov eax, 1
 .Lckj_hd_ret:
-    add rsp, 640
-    pop rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	add rsp, 640
+	pop rbx
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 # save: jar, path, plen. frame: 0 jar, 8 path, 16 plen, 24 cap,
 # 32 buf, 40 cursor, 48 fd, 56 pathz, 64 index, 72 entry,
 # 80 written, 88 total
 sa_cookie_jar_save:
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbx
-    sub rsp, 128
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    call .Lckj_jar_find
-    test rax, rax
-    jz .Lckj_sv_bad2
-    mov [rsp], rax
-    cmp qword ptr [rsp+16], 1048576
-    ja .Lckj_sv_bad1
-    cmp qword ptr [rsp+16], 0
-    je .Lckj_sv_bad1
-    cmp qword ptr [rsp+8], 0
-    je .Lckj_sv_bad1
-    mov qword ptr [rsp+24], 256
-    xor r12d, r12d
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbx
+	sub rsp, 128
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	call .Lckj_jar_find
+	test rax, rax
+	jz .Lckj_sv_bad2
+	mov [rsp], rax
+	cmp qword ptr [rsp+16], 1048576
+	ja .Lckj_sv_bad1
+	cmp qword ptr [rsp+16], 0
+	je .Lckj_sv_bad1
+	cmp qword ptr [rsp+8], 0
+	je .Lckj_sv_bad1
+	mov qword ptr [rsp+24], 256
+	xor r12d, r12d
 .Lckj_sv_measure:
-    mov rax, [rsp]
-    cmp r12, [rax+16]
-    jae .Lckj_sv_alloc
-    mov rdi, rax
-    mov rsi, r12
-    call .Lckj_entry_at
-    mov rcx, [rax+48]
-    add [rsp+24], rcx
-    mov rcx, [rax+72]
-    add [rsp+24], rcx
-    mov rcx, [rax+16]
-    add [rsp+24], rcx
-    mov rcx, [rax+32]
-    add [rsp+24], rcx
-    add qword ptr [rsp+24], 96
-    inc r12
-    jmp .Lckj_sv_measure
+	mov rax, [rsp]
+	cmp r12, [rax+16]
+	jae .Lckj_sv_alloc
+	mov rdi, rax
+	mov rsi, r12
+	call .Lckj_entry_at
+	mov rcx, [rax+48]
+	add [rsp+24], rcx
+	mov rcx, [rax+72]
+	add [rsp+24], rcx
+	mov rcx, [rax+16]
+	add [rsp+24], rcx
+	mov rcx, [rax+32]
+	add [rsp+24], rcx
+	add qword ptr [rsp+24], 96
+	inc r12
+	jmp .Lckj_sv_measure
 .Lckj_sv_alloc:
-    mov rdi, [rsp+24]
-    call .Lck_alloc
-    test rax, rax
-    jz .Lckj_sv_nomem
-    mov [rsp+32], rax
-    mov rdi, rax
-    lea rsi, [rip + .Lckj_ns_header]
-    mov edx, 117
-    call .Lck_append
-    mov [rsp+40], rax
-    xor r12d, r12d
+	mov rdi, [rsp+24]
+	call .Lck_alloc
+	test rax, rax
+	jz .Lckj_sv_nomem
+	mov [rsp+32], rax
+	mov rdi, rax
+	lea rsi, [rip + .Lckj_ns_header]
+	mov edx, 117
+	call .Lck_append
+	mov [rsp+40], rax
+	xor r12d, r12d
 .Lckj_sv_entry:
-    mov rax, [rsp]
-    cmp r12, [rax+16]
-    jae .Lckj_sv_write_file
-    mov rdi, rax
-    mov rsi, r12
-    call .Lckj_entry_at
-    mov [rsp+72], rax
-    mov r13, rax
-    test qword ptr [r13+120], 2
-    jz .Lckj_sv_domain
-    mov rdi, [rsp+40]
-    lea rsi, [rip + .Lckj_str_httponly_prefix]
-    mov edx, 10
-    call .Lck_append
-    mov [rsp+40], rax
+	mov rax, [rsp]
+	cmp r12, [rax+16]
+	jae .Lckj_sv_write_file
+	mov rdi, rax
+	mov rsi, r12
+	call .Lckj_entry_at
+	mov [rsp+72], rax
+	mov r13, rax
+	test qword ptr [r13+120], 2
+	jz .Lckj_sv_domain
+	mov rdi, [rsp+40]
+	lea rsi, [rip + .Lckj_str_httponly_prefix]
+	mov edx, 10
+	call .Lck_append
+	mov [rsp+40], rax
 .Lckj_sv_domain:
-    test qword ptr [r13+120], 8
-    jnz .Lckj_sv_domain_text
-    mov rax, [rsp+40]
-    mov byte ptr [rax], 46
-    inc qword ptr [rsp+40]
+	test qword ptr [r13+120], 8
+	jnz .Lckj_sv_domain_text
+	mov rax, [rsp+40]
+	mov byte ptr [rax], 46
+	inc qword ptr [rsp+40]
 .Lckj_sv_domain_text:
-    mov rdi, [rsp+40]
-    mov rsi, [r13+40]
-    mov rdx, [r13+48]
-    call .Lck_append
-    mov byte ptr [rax], 9
-    inc rax
-    mov [rsp+40], rax
-    test qword ptr [r13+120], 8
-    jnz .Lckj_sv_flag_false
-    lea rsi, [rip + .Lckj_str_true]
-    mov edx, 4
-    jmp .Lckj_sv_flag
+	mov rdi, [rsp+40]
+	mov rsi, [r13+40]
+	mov rdx, [r13+48]
+	call .Lck_append
+	mov byte ptr [rax], 9
+	inc rax
+	mov [rsp+40], rax
+	test qword ptr [r13+120], 8
+	jnz .Lckj_sv_flag_false
+	lea rsi, [rip + .Lckj_str_true]
+	mov edx, 4
+	jmp .Lckj_sv_flag
 .Lckj_sv_flag_false:
-    lea rsi, [rip + .Lckj_str_false]
-    mov edx, 5
+	lea rsi, [rip + .Lckj_str_false]
+	mov edx, 5
 .Lckj_sv_flag:
-    mov rdi, [rsp+40]
-    call .Lck_append
-    mov byte ptr [rax], 9
-    inc rax
-    mov rdi, rax
-    mov rsi, [r13+64]
-    mov rdx, [r13+72]
-    call .Lck_append
-    mov byte ptr [rax], 9
-    inc rax
-    mov [rsp+40], rax
-    test qword ptr [r13+120], 1
-    jz .Lckj_sv_secure_false
-    lea rsi, [rip + .Lckj_str_true]
-    mov edx, 4
-    jmp .Lckj_sv_secure
+	mov rdi, [rsp+40]
+	call .Lck_append
+	mov byte ptr [rax], 9
+	inc rax
+	mov rdi, rax
+	mov rsi, [r13+64]
+	mov rdx, [r13+72]
+	call .Lck_append
+	mov byte ptr [rax], 9
+	inc rax
+	mov [rsp+40], rax
+	test qword ptr [r13+120], 1
+	jz .Lckj_sv_secure_false
+	lea rsi, [rip + .Lckj_str_true]
+	mov edx, 4
+	jmp .Lckj_sv_secure
 .Lckj_sv_secure_false:
-    lea rsi, [rip + .Lckj_str_false]
-    mov edx, 5
+	lea rsi, [rip + .Lckj_str_false]
+	mov edx, 5
 .Lckj_sv_secure:
-    mov rdi, [rsp+40]
-    call .Lck_append
-    mov byte ptr [rax], 9
-    inc rax
-    mov rdi, rax
-    xor esi, esi
-    cmp qword ptr [r13+96], 0
-    je .Lckj_sv_expires
-    mov rsi, [r13+88]
+	mov rdi, [rsp+40]
+	call .Lck_append
+	mov byte ptr [rax], 9
+	inc rax
+	mov rdi, rax
+	xor esi, esi
+	cmp qword ptr [r13+96], 0
+	je .Lckj_sv_expires
+	mov rsi, [r13+88]
 .Lckj_sv_expires:
-    call .Lck_append_i64
-    mov byte ptr [rax], 9
-    inc rax
-    mov rdi, rax
-    mov rsi, [r13+8]
-    mov rdx, [r13+16]
-    call .Lck_append
-    mov byte ptr [rax], 9
-    inc rax
-    mov rdi, rax
-    mov rsi, [r13+24]
-    mov rdx, [r13+32]
-    call .Lck_append
-    mov byte ptr [rax], 10
-    inc rax
-    mov [rsp+40], rax
-    inc r12
-    jmp .Lckj_sv_entry
+	call .Lck_append_i64
+	mov byte ptr [rax], 9
+	inc rax
+	mov rdi, rax
+	mov rsi, [r13+8]
+	mov rdx, [r13+16]
+	call .Lck_append
+	mov byte ptr [rax], 9
+	inc rax
+	mov rdi, rax
+	mov rsi, [r13+24]
+	mov rdx, [r13+32]
+	call .Lck_append
+	mov byte ptr [rax], 10
+	inc rax
+	mov [rsp+40], rax
+	inc r12
+	jmp .Lckj_sv_entry
 .Lckj_sv_write_file:
-    mov rax, [rsp+40]
-    sub rax, [rsp+32]
-    mov [rsp+88], rax
-    mov rdi, [rsp+8]
-    mov rsi, [rsp+16]
-    call .Lck_dup
-    test rax, rax
-    jz .Lckj_sv_nomem
-    mov [rsp+56], rax
-    mov rdi, rax
-    mov esi, 577
-    mov edx, 438
-    mov eax, 2
-    syscall
-    cmp rax, 0
-    jl .Lckj_sv_io
-    mov [rsp+48], rax
-    mov qword ptr [rsp+80], 0
+	mov rax, [rsp+40]
+	sub rax, [rsp+32]
+	mov [rsp+88], rax
+	mov rdi, [rsp+8]
+	mov rsi, [rsp+16]
+	call .Lck_dup
+	test rax, rax
+	jz .Lckj_sv_nomem
+	mov [rsp+56], rax
+	mov rdi, rax
+	mov esi, 577
+	mov edx, 438
+	mov eax, 2
+	syscall
+	cmp rax, 0
+	jl .Lckj_sv_io
+	mov [rsp+48], rax
+	mov qword ptr [rsp+80], 0
 .Lckj_sv_write_loop:
-    mov rax, [rsp+80]
-    cmp rax, [rsp+88]
-    jae .Lckj_sv_close_ok
-    mov rdi, [rsp+48]
-    mov rsi, [rsp+32]
-    add rsi, rax
-    mov rdx, [rsp+88]
-    sub rdx, rax
-    mov eax, 1
-    syscall
-    cmp rax, -4
-    je .Lckj_sv_write_loop
-    cmp rax, 0
-    jle .Lckj_sv_close_io
-    add [rsp+80], rax
-    jmp .Lckj_sv_write_loop
+	mov rax, [rsp+80]
+	cmp rax, [rsp+88]
+	jae .Lckj_sv_close_ok
+	mov rdi, [rsp+48]
+	mov rsi, [rsp+32]
+	add rsi, rax
+	mov rdx, [rsp+88]
+	sub rdx, rax
+	mov eax, 1
+	syscall
+	cmp rax, -4
+	je .Lckj_sv_write_loop
+	cmp rax, 0
+	jle .Lckj_sv_close_io
+	add [rsp+80], rax
+	jmp .Lckj_sv_write_loop
 .Lckj_sv_close_ok:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    xor eax, eax
-    jmp .Lckj_sv_ret
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	xor eax, eax
+	jmp .Lckj_sv_ret
 .Lckj_sv_close_io:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
 .Lckj_sv_io:
-    mov eax, 6
-    jmp .Lckj_sv_ret
+	mov eax, 6
+	jmp .Lckj_sv_ret
 .Lckj_sv_nomem:
-    mov eax, 5
-    jmp .Lckj_sv_ret"##;
+	mov eax, 5
+	jmp .Lckj_sv_ret"##;

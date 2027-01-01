@@ -199,7 +199,7 @@ impl Interp {
                 if content.len() >= 2 && content[0] == 63
                     && content[1] == 32 {
                     return Err(y_fail_unsupported(
-                        v.no, v.col, sa_base::__INTERN_1024));
+                        v.no, v.col, sa_base::__INTERN_1028));
                 }
                 match y_scan_block_key(&content, v.no) {
                     None => {
@@ -213,7 +213,7 @@ impl Interp {
                                         content.len() as i64);
                         let value = self.y_parse_value_after_key(
                             p, &rest, v.no, v.col + colon + 1, indent)?;
-                        if key == bs(sa_base::__INTERN_2092) {
+                        if key == bs(sa_base::__INTERN_2113) {
                             self.y_builder_merge(&mut parts, value,
                                                  v.no, v.col)?;
                         } else {
@@ -378,7 +378,7 @@ impl Interp {
                 Err(YErr::Unterminated) => {
                     if p.pos >= p.end {
                         return Err(y_fail_at(
-                            line_no, col, sa_base::__INTERN_1662));
+                            line_no, col, sa_base::__INTERN_1671));
                     }
                     buf.push(10);
                     let raw = p.lines[p.pos as usize].raw.clone();
@@ -397,12 +397,12 @@ impl Interp {
             && first_text[1] == 32 {
             return Err(y_fail_at(
                 line_no, col,
-                sa_base::__INTERN_810));
+                sa_base::__INTERN_814));
         }
         if first_text.len() > 1 && first_text[0] == 63
             && first_text[1] == 32 {
             return Err(y_fail_unsupported(
-                line_no, col, sa_base::__INTERN_1024));
+                line_no, col, sa_base::__INTERN_1028));
         }
         let mut has_colon_space = false;
         let mut i: usize = 0;
@@ -414,7 +414,7 @@ impl Interp {
         }
         if has_colon_space {
             return Err(y_fail_at(line_no, col,
-                                 sa_base::__INTERN_1353));
+                                 sa_base::__INTERN_1360));
         }
         let mut parts: Vec<(Vec<u8>, i64)> =
             vec![(y_rtrim(first_text), 0)];
@@ -439,11 +439,11 @@ impl Interp {
                 } else if y_is_seq_start(&content) {
                     return Err(y_fail_at(
                         line.no, line.col0 + ind + 1,
-                        sa_base::__INTERN_810));
+                        sa_base::__INTERN_814));
                 } else if y_scan_block_key(&content, line.no).is_some() {
                     return Err(y_fail_at(
                         line.no, line.col0 + ind + 1,
-                        sa_base::__INTERN_1353));
+                        sa_base::__INTERN_1360));
                 } else {
                     parts.push((content, pending_blanks + 1));
                     pending_blanks = 0;
@@ -733,7 +733,7 @@ pub fn y_flow_read_anchor(cur: &mut YCursor) -> Result<Vec<u8>, Vec<u8>> {
         }
     }
     if cur.i == start {
-        return Err(y_fail_at(cur.line, cur.col, sa_base::__INTERN_1959));
+        return Err(y_fail_at(cur.line, cur.col, sa_base::__INTERN_1977));
     }
     Ok(bsub(&cur.buf, start, cur.i))
 }

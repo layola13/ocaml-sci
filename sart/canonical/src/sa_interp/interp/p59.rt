@@ -439,7 +439,7 @@ impl Interp {
         -> Option<Result<TValue, Flow>> {
         let r = (|| -> Result<TValue, Flow> {
             match name {
-                sa_base::__INTERN_853 => {
+                sa_base::__INTERN_856 => {
                     let a = self.r10_bytes_or(name, args, 0, 1);
                     let b = self.r10_bytes_or(name, args, 2, 3);
                     match (a, b) {
@@ -459,7 +459,7 @@ impl Interp {
                         _ => Ok(TValue::VInt(0)),
                     }
                 }
-                sa_base::__INTERN_1126 => {
+                sa_base::__INTERN_1130 => {
                     match self.r10_bytes_or(name, args, 0, 1) {
                         None => Ok(TValue::VInt(0)),
                         Some(s) => {
@@ -480,7 +480,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_1221 => {
+                sa_base::__INTERN_1227 => {
                     match self.r10_bytes_or(name, args, 0, 1) {
                         None => Ok(TValue::VInt(1)),
                         Some(s) => {
@@ -496,7 +496,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_1282 => {
+                sa_base::__INTERN_1288 => {
                     let cidx = self.nhc_ai(name, args, 2)?;
                     self.nhc_store(name, args, 3,
                                    PrimType::U64, 0)?;
@@ -531,7 +531,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_1003 => {
+                sa_base::__INTERN_1007 => {
                     let bidx = self.nhc_ai(name, args, 2)?;
                     self.nhc_store(name, args, 3,
                                    PrimType::U64, 0)?;
@@ -565,7 +565,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_1127 => {
+                sa_base::__INTERN_1131 => {
                     let bidx = self.nhc_ai(name, args, 2)?;
                     self.nhc_store(name, args, 3,
                                    PrimType::U64, 0)?;
@@ -605,7 +605,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_930 => {
+                sa_base::__INTERN_933 => {
                     let cidx = self.nhc_ai(name, args, 2)?;
                     self.nhc_store(name, args, 3,
                                    PrimType::U64, 0)?;
@@ -648,7 +648,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_746 => {
+                sa_base::__INTERN_749 => {
                     match self.r10_bytes_or(name, args, 0, 1) {
                         None => Ok(TValue::VInt(0)),
                         Some(s) => {
@@ -662,7 +662,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_929 => {
+                sa_base::__INTERN_932 => {
                     match self.r10_bytes_or(name, args, 0, 1) {
                         None => Ok(TValue::VInt(0)),
                         Some(s) => {
@@ -676,7 +676,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_1473 => {
+                sa_base::__INTERN_1482 => {
                     let a = self.r10_bytes_or(name, args, 0, 1);
                     let b = self.r10_bytes_or(name, args, 2, 3);
                     match (a, b) {
@@ -687,18 +687,18 @@ impl Interp {
                         _ => Ok(TValue::VInt(0)),
                     }
                 }
-                sa_base::__INTERN_1004 => {
+                sa_base::__INTERN_1008 => {
                     let b = self.nhc_ai(name, args, 0)? & 0xFF;
                     Ok(self.fmt_new(vec![b as u8]))
                 }
-                sa_base::__INTERN_1223 => Ok(TValue::VInt(0)),
-                sa_base::__INTERN_481
-                | sa_base::__INTERN_1005 => {
+                sa_base::__INTERN_1229 => Ok(TValue::VInt(0)),
+                sa_base::__INTERN_482
+                | sa_base::__INTERN_1009 => {
                     match self.r10_bytes_or(name, args, 0, 1) {
                         None => Ok(TValue::VInt(0)),
                         Some(s) => {
                             let lower =
-                                name == sa_base::__INTERN_481;
+                                name == sa_base::__INTERN_482;
                             let mut out: Vec<u8> = Vec::new();
                             let mut i: usize = 0;
                             while i < s.len() {
@@ -720,7 +720,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_1474 => {
+                sa_base::__INTERN_1483 => {
                     let count = self.nhc_ai(name, args, 2)?;
                     let len = self.nhc_ai(name, args, 1)?;
                     match self.r10_bytes_or(name, args, 0, 1) {
@@ -740,7 +740,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_238 | sa_base::__INTERN_537 => {
+                sa_base::__INTERN_238 | sa_base::__INTERN_538 => {
                     let target = self.nhc_ai(name, args, 2)?;
                     let plen = self.nhc_ai(name, args, 4)?;
                     let s = self.r10_bytes_or(name, args, 0, 1);
@@ -784,7 +784,7 @@ impl Interp {
                         _ => Ok(TValue::VInt(0)),
                     }
                 }
-                sa_base::__INTERN_1388 => {
+                sa_base::__INTERN_1395 => {
                     let all = self.nhc_ai(name, args, 6)? != 0;
                     let hay = self.r10_bytes_or(name, args, 0, 1);
                     let ndl = self.r10_bytes_or(name, args, 2, 3);
@@ -836,7 +836,7 @@ impl Interp {
                         _ => Ok(TValue::VInt(0)),
                     }
                 }
-                sa_base::__INTERN_1048 => {
+                sa_base::__INTERN_1052 => {
                     let idx = self.nhc_ai(name, args, 2)?;
                     match self.r10_bytes_or(name, args, 0, 1) {
                         None => Ok(TValue::VInt(-1)),
@@ -850,7 +850,7 @@ impl Interp {
                         }
                     }
                 }
-                sa_base::__INTERN_931 => {
+                sa_base::__INTERN_934 => {
                     let code = self.nhc_ai(name, args, 0)?;
                     let cp = if code < 0 || code > 0x10FFFF
                         || (code >= 0xD800 && code <= 0xDFFF)
@@ -861,7 +861,7 @@ impl Interp {
                     };
                     Ok(self.fmt_new(r10_utf8_encode(cp)))
                 }
-                sa_base::__INTERN_1222 => {
+                sa_base::__INTERN_1228 => {
                     match self.r10_bytes_or(name, args, 0, 1) {
                         None => Ok(TValue::VInt(0)),
                         Some(s) => Ok(self.fmt_new(s)),

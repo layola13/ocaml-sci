@@ -7,7 +7,13 @@ use sa_base::{trap, util};
 use std::collections::HashMap;
 
 #[derive(Clone, PartialEq, Drop)]
-pub struct Line { pub text: String, pub file: String, pub lineno: i64 }
+// parse-mem: file is a file_id into syntax::MEM_FILE_TABLE
+// (same id space as Instruction.origin_file), not a
+// per-line path String.
+pub struct Line { pub text: String, pub file: i64, pub lineno: i64 }
+pub fn empty_line() -> Line {
+    Line { text: String::new(), file: -1, lineno: 0 }
+}
 
 #[derive(Clone, PartialEq, Drop)]
 pub struct MacroDef {
@@ -162,7 +168,7 @@ pub fn read_file_lines(path: &str) -> Vec<Line> {
     let mut acc: Vec<Line> = Vec::new();
     iter_content_lines(&content, &mut |text: &str, lineno: i64| {
         acc.push(Line { text: String::from(text),
-                        file: String::from(path), lineno: lineno });
+                        file: sa_base::syntax::mem_intern_file(path), lineno: lineno });
     });
     acc
 }
@@ -265,14 +271,14 @@ pub fn cons_vec(x: &str, xs: &Vec<String>) -> Vec<String> {
 }
 
 pub fn has_known_ext(p: &str) -> bool {
-    util::ends_with(p, sa_base::__INTERN_1617) || util::ends_with(p, sa_base::__INTERN_1995)
-        || util::ends_with(p, sa_base::__INTERN_1994) || util::ends_with(p, sa_base::__INTERN_1576)
+    util::ends_with(p, sa_base::__INTERN_1626) || util::ends_with(p, sa_base::__INTERN_2013)
+        || util::ends_with(p, sa_base::__INTERN_2012) || util::ends_with(p, sa_base::__INTERN_1584)
 }
 pub fn probe_ext(cand: &str) -> String {
     if has_known_ext(cand) { return String::from(cand); }
-    if file_exists(&concat2(cand, sa_base::__INTERN_1617)) { return concat2(cand, sa_base::__INTERN_1617); }
-    if file_exists(&concat2(cand, sa_base::__INTERN_1995)) { return concat2(cand, sa_base::__INTERN_1995); }
-    if file_exists(&concat2(cand, sa_base::__INTERN_1994)) { return concat2(cand, sa_base::__INTERN_1994); }
+    if file_exists(&concat2(cand, sa_base::__INTERN_1626)) { return concat2(cand, sa_base::__INTERN_1626); }
+    if file_exists(&concat2(cand, sa_base::__INTERN_2013)) { return concat2(cand, sa_base::__INTERN_2013); }
+    if file_exists(&concat2(cand, sa_base::__INTERN_2012)) { return concat2(cand, sa_base::__INTERN_2012); }
     String::from(cand)
 }
 pub fn find_with_stripping(base: &str, initial: &str) -> Option<String> {
@@ -294,8 +300,8 @@ pub fn find_with_stripping(base: &str, initial: &str) -> Option<String> {
 
 pub fn resolve_import_uncached(from_file: &str, extra_paths: &Vec<String>,
                                path: &str) -> String {
-    let sa_path = env_list(sa_base::__INTERN_2097);
-    let sa_std = env_list(sa_base::__INTERN_1770);
+    let sa_path = env_list(sa_base::__INTERN_2119);
+    let sa_std = env_list(sa_base::__INTERN_1781);
     let cwd = getcwd();
     let bases = dedup(&cons_vec(&dirname(from_file),
                         &cons_vec(&cwd, &append_vec(extra_paths,
@@ -386,9 +392,9 @@ pub fn resolve_import(from_file: &str, extra_paths: &Vec<String>,
     key_parts.push(dirname(from_file));
     key_parts.push(String::from(path));
     key_parts.push(getcwd());
-    key_parts.push(match std::env::var(sa_base::__INTERN_2097) {
+    key_parts.push(match std::env::var(sa_base::__INTERN_2119) {
         Ok(v) => v, Err(_) => String::new() });
-    key_parts.push(match std::env::var(sa_base::__INTERN_1770) {
+    key_parts.push(match std::env::var(sa_base::__INTERN_1781) {
         Ok(v) => v, Err(_) => String::new() });
     let key_parts = append_vec(&key_parts, extra_paths);
     let key = join("\u{0}", &key_parts);
@@ -593,7 +599,7 @@ pub fn sidecar_exists(ctx: &mut Ctx, sib: &str) -> bool {
 
 pub fn stem_of(path: &str) -> String {
     let n = slen(path);
-    if n > 3 && sub(path, n - 3, n) == sa_base::__INTERN_1617 {
+    if n > 3 && sub(path, n - 3, n) == sa_base::__INTERN_1626 {
         sub(path, 0, n - 3)
     } else {
         String::from(path)
@@ -628,8 +634,8 @@ pub fn collect_file_into_canon(ctx: &mut Ctx, buf: &mut LineBuf,
         trap::raise_report(&r);
     }
     ctx.visiting.insert(String::from(canon), true);
-    if !sidecar && util::ends_with(orig, sa_base::__INTERN_1617) {
-        let exts = [sa_base::__INTERN_1994, sa_base::__INTERN_1995];
+    if !sidecar && util::ends_with(orig, sa_base::__INTERN_1626) {
+        let exts = [sa_base::__INTERN_2012, sa_base::__INTERN_2013];
         let mut ei: usize = 0;
         while ei < 2 {
             let sib = concat2(&stem_of(canon), exts[ei]);
@@ -664,7 +670,7 @@ pub fn collect_file_into_canon(ctx: &mut Ctx, buf: &mut LineBuf,
                 collect_file_into_canon(ctx, buf, false, &r2, &resolved);
             } else {
                 line_buf_push(buf, Line { text: text,
-                    file: String::from(canon), lineno: lineno });
+                    file: sa_base::syntax::mem_intern_file(canon), lineno: lineno });
             }
             lineno += 1;
             start = i + 1;
@@ -672,7 +678,10 @@ pub fn collect_file_into_canon(ctx: &mut Ctx, buf: &mut LineBuf,
         }
         i += 1;
     }
-    ctx.contents.insert(String::from(canon), content);
+    // parse-mem: do not retain whole source text in
+    // ctx.contents once split into lines (misses in
+    // collect/read_all/dependency_manifest re-read disk)
+    drop(content);
     ctx.visiting.remove(canon);
     ctx.seen.insert(String::from(canon), true);
 }
@@ -742,7 +751,7 @@ pub fn ident_end_from(raw: &str, n: i64, j0: i64) -> i64 {
 }
 
 pub fn forbidden_bad(line: &Line, tok: &str) -> ! {
-    trap_at(Trap::Forbidden_syntax, &line.file, line.lineno,
+    trap_at(Trap::Forbidden_syntax, &sa_base::syntax::mem_file_of(line.file), line.lineno,
             &format!("forbidden syntax '{}' in SA text", tok),
             Some("SA is flat: use labels + jmp/br and #def offsets, no blocks or keywords"),
             None)
@@ -786,17 +795,17 @@ pub fn forbidden_token(line: &Line) -> Option<String> {
             if kw.is_none() {
                 match j - a {
                     2 => if byte_at(raw, a) == b'i' && byte_at(raw, a + 1) == b'f' {
-                        kw = Some(String::from(sa_base::__INTERN_2258)); },
+                        kw = Some(String::from(sa_base::__INTERN_2283)); },
                     3 => if byte_at(raw, a) == b'f' && byte_at(raw, a + 1) == b'o'
                         && byte_at(raw, a + 2) == b'r' {
-                        kw = Some(String::from(sa_base::__INTERN_2182)); },
+                        kw = Some(String::from(sa_base::__INTERN_2204)); },
                     4 => if byte_at(raw, a) == b'e' && byte_at(raw, a + 1) == b'l'
                         && byte_at(raw, a + 2) == b's' && byte_at(raw, a + 3) == b'e' {
-                        kw = Some(String::from(sa_base::__INTERN_2007)); },
+                        kw = Some(String::from(sa_base::__INTERN_2024)); },
                     5 => if byte_at(raw, a) == b'w' && byte_at(raw, a + 1) == b'h'
                         && byte_at(raw, a + 2) == b'i' && byte_at(raw, a + 3) == b'l'
                         && byte_at(raw, a + 4) == b'e' {
-                        kw = Some(String::from(sa_base::__INTERN_2075)); },
+                        kw = Some(String::from(sa_base::__INTERN_2096)); },
                     _ => {}
                 }
                 if !chain && j < n && byte_at(raw, j) == b'.' && j + 1 < n

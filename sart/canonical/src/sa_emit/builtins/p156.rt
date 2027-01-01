@@ -8,121 +8,121 @@ use super::*;
             || env.gate_http_server_v2
             || exists_undef(env, ENCLOSING_UNDEF_2)
             || env.gate_http_server_v2) { return; }
-    e(buf, T6_0001_1);
-    e(buf, T6_0001_2); // src 105328..106535
+    e_t(buf, T6_0001_1);
+    e_t(buf, T6_0001_2); // src 105328..106535
     // EC: derive pub from private scalar (interp ignores embedded pub).
     // cbytes in [rsp+24]: 32 (kind3) / 48 (kind4)
-    e(buf, T6_0002); // src 106538..106550
+    e_t(buf, T6_0002); // src 106538..106550
     // padded scalar BE at rsp+160: last min(len,cbytes) bytes, left pad
-    e(buf, T6_0003); // src 106552..107085
+    e_t(buf, T6_0003); // src 106552..107085
     if exists_undef(env, "sa_std_dtls_server_accept sa_std_dtls_server_read\nsa_std_dtls_server_write sa_std_dtls_server_close\nsa_std_tls_server_accept sa_std_tls_shaped_connect\nsa_std_tls_shaped_start_tls sa_std_tls_shaped_read\nsa_std_tls_shaped_write sa_std_tls_shaped_close\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json\nsa_std_tls_shaped_hello_ja3 sa_std_tls_shaped_hello_ja3_string\nsa_std_tls_shaped_hello_ja4 sa_std_tls_shaped_session_blob\nsa_std_tls_server_read sa_std_tls_server_write sa_std_tls_server_close\nsa_std_tls_server_negotiated_json sa_std_tls_server_peer_cert_chain_json\nsa_std_tls_server_session_verify_result\nsa_std_tls_server_ctx_require_client_cert\nsa_std_tls_shaped_negotiated_json sa_std_tls_shaped_peer_cert_chain_json") {
-    e(buf, T6_0004_1);
-    e(buf, T6_0004_2);
-    e(buf, T6_0004_3);
-    e(buf, T6_0004_4);
-    e(buf, T6_0004_5);
-    e(buf, T6_0004_6); // src 107099..111817
+    e_t(buf, T6_0004_1);
+    e_t(buf, T6_0004_2);
+    e_t(buf, T6_0004_3);
+    e_t(buf, T6_0004_4);
+    e_t(buf, T6_0004_5);
+    e_t(buf, T6_0004_6); // src 107099..111817
     }
     if exists_undef(env, sa_base::__INTERN_25) {
-    e(buf, T6_0005_1);
-    e(buf, T6_0005_2);
-    e(buf, T6_0005_3);
-    e(buf, T6_0005_4); // src 111825..114667
+    e_t(buf, T6_0005_1);
+    e_t(buf, T6_0005_2);
+    e_t(buf, T6_0005_3);
+    e_t(buf, T6_0005_4); // src 111825..114667
     }
-    e(buf, T6_0006); // src 114669..114703
+    e_t(buf, T6_0006); // src 114669..114703
     // F4 unit2 slice: ssh internal buffers go through the
     // size-class core allocator so session close can recycle
     // them (was raw bump, leaked per session).  r8=size.
-    e(buf, T6_0007); // src 114707..114745
+    e_t(buf, T6_0007); // src 114707..114745
     // handshake deadline at sess+1728 (monotonic ms, 0=off);
     // env SA_SSH_HANDSHAKE_MS default 60000, 0 disables.
     // Client clears at NEWKEYS, server at auth success.
-    e(buf, T6_0008_1);
-    e(buf, T6_0008_2);
-    e(buf, T6_0008_3);
-    e(buf, T6_0008_4);
-    e(buf, T6_0008_5); // src 114749..118501
+    e_t(buf, T6_0008_1);
+    e_t(buf, T6_0008_2);
+    e_t(buf, T6_0008_3);
+    e_t(buf, T6_0008_4);
+    e_t(buf, T6_0008_5); // src 114749..118501
     if declared(env, sa_base::__INTERN_260) && !(defined(env, sa_base::__INTERN_260)) {
-    e(buf, T6_0009); // src 118503..119208
+    e_t(buf, T6_0009); // src 118503..119208
 
-    e(buf, T6_0010); // src 119210..119296
+    e_t(buf, T6_0010); // src 119210..119296
     }
-    e(buf, T6_0011_1);
-    e(buf, T6_0011_2); // src 119298..120541
+    e_t(buf, T6_0011_1);
+    e_t(buf, T6_0011_2); // src 119298..120541
     // ssh S3b: sftp read/write (interp ssh_transport semantics)
-    e(buf, T6_0012); // src 120543..120973
+    e_t(buf, T6_0012); // src 120543..120973
     // session_close emitted with fingerprint block above
-    e(buf, T6_0013_1);
-    e(buf, T6_0013_2); // src 120975..122093
+    e_t(buf, T6_0013_1);
+    e_t(buf, T6_0013_2); // src 120975..122093
     if !env.dynamic {
-    e(buf, T6_0014); // src 122095..122329
+    e_t(buf, T6_0014); // src 122095..122329
     }
     e(buf, "    # JSON makers");
     if !env.dynamic {
-    e(buf, T6_0015); // src 122333..122336
+    e_t(buf, T6_0015); // src 122333..122336
     e(buf, "    jmp .Lpf_make_json");
     }
-    e(buf, T6_0016); // src 122339..122391
+    e_t(buf, T6_0016); // src 122339..122391
   if exists_undef(env, "sa_std_http2_client_request sa_std_http2_client_request_with_settings\nsa_std_http2_get_packed_settings sa_std_http2_get_unpacked_settings_json\nsa_std_http2_perform_server_handshake") {
-    e(buf, T6_0017); // src 122395..122965
+    e_t(buf, T6_0017); // src 122395..122965
     // ---- http2 h2c client (RFC 7540/7541), frame slots via rbp ----
-    e(buf, T6_0018); // src 122967..123031
+    e_t(buf, T6_0018); // src 122967..123031
     // sci order: settings validated after url parse + dial
     // parse url: http://authority/path
-    e(buf, T6_0019); // src 123034..123123
+    e_t(buf, T6_0019); // src 123034..123123
     // connect
-    e(buf, T6_0020); // src 123125..123163
+    e_t(buf, T6_0020); // src 123125..123163
     // settings payload, validated last like sci
-    e(buf, T6_0021); // src 123165..123174
+    e_t(buf, T6_0021); // src 123165..123174
     // build request in send pair [rbp+160]
-    e(buf, T6_0022); // src 123176..123192
+    e_t(buf, T6_0022); // src 123176..123192
     // header block into hdrjson pair temporarily [rbp+192]
-    e(buf, T6_0023); // src 123194..123240
+    e_t(buf, T6_0023); // src 123194..123240
     // DATA frames
-    e(buf, T6_0024); // src 123242..123285
+    e_t(buf, T6_0024); // src 123242..123285
     // frame read loop
-    e(buf, T6_0025); // src 123287..123456
+    e_t(buf, T6_0025); // src 123287..123456
     // strip padding/priority in place by adjusting ptr/len
-    e(buf, T6_0026); // src 123458..123484
+    e_t(buf, T6_0026); // src 123458..123484
     // CONTINUATION assembly: copy block to append pair [rbp+160]
-    e(buf, T6_0027); // src 123486..123549
+    e_t(buf, T6_0027); // src 123486..123549
     // finish: build JSON in pair [rbp+160]
-    e(buf, T6_0028); // src 123551..123648
+    e_t(buf, T6_0028); // src 123551..123648
     // ---- helpers ----
-    e(buf, T6_0029); // src 123650..123838
+    e_t(buf, T6_0029); // src 123650..123838
     // json string append incl quotes: rdi pair, rsi src, rdx len
-    e(buf, T6_0030); // src 123840..123866
+    e_t(buf, T6_0030); // src 123840..123866
     // plain run
-    e(buf, T6_0031); // src 123868..123946
+    e_t(buf, T6_0031); // src 123868..123946
     // HPACK read_int: edi prefix bits, esi first byte -> rax or -1
-    e(buf, T6_0032); // src 123948..123988
+    e_t(buf, T6_0032); // src 123948..123988
     // HPACK read_string -> rax ptr, rdx len; rax=0 error
-    e(buf, T6_0033); // src 123990..124030
+    e_t(buf, T6_0033); // src 123990..124030
     // Huffman decode: rdi src, rsi len -> rax ptr, rdx len; rax=0 err
-    e(buf, T6_0034); // src 124032..124115
+    e_t(buf, T6_0034); // src 124032..124115
     // lookup idx edi -> name/val slots, eax 0/-1
-    e(buf, T6_0035); // src 124117..124159
+    e_t(buf, T6_0035); // src 124117..124159
     // dyn insert from name/val slots
-    e(buf, T6_0036); // src 124161..124199
+    e_t(buf, T6_0036); // src 124161..124199
     // recompute size + evict tail
-    e(buf, T6_0037); // src 124201..124226
+    e_t(buf, T6_0037); // src 124201..124226
     // decode block [rbp+272/280], pos 288 -> eax 0/-1
-    e(buf, T6_0038); // src 124228..124249
+    e_t(buf, T6_0038); // src 124228..124249
     // literal without/never indexing, prefix 4
-    e(buf, T6_0039); // src 124251..124351
+    e_t(buf, T6_0039); // src 124251..124351
     // HPACK bomb guard mirror: count<=1024, sum(name+value+32)<=65535
-    e(buf, T6_0040); // src 124353..124367
+    e_t(buf, T6_0040); // src 124353..124367
     // field in name/val slots: status or headers json
-    e(buf, T6_0041); // src 124369..124698
+    e_t(buf, T6_0041); // src 124369..124698
 
-    e(buf, T6_0042); // src 124700..124714
+    e_t(buf, T6_0042); // src 124700..124714
     // HPACK tables generated from lib/hpack.ml data
     // HPACK tables 124716..124739: prelude manual pattern
     emit_hpack_tables(buf);
-    e(buf, T6_0043); // src 124740..124750
+    e_t(buf, T6_0043); // src 124740..124750
   }
   if exists_undef(env, "sa_netx_init sa_netx_listen sa_netx_recv_ticket sa_netx_push_outbound\nsa_netx_broadcast sa_netx_close_slot sa_netx_shutdown") {
-    e(buf, T6_0044); // src 124754..125547
+    e_t(buf, T6_0044); // src 124754..125547
   }
     }
 
@@ -209,7 +209,7 @@ use super::*;
                 e(buf, "    mov edi, 99");
                 e(buf, sa_base::__INTERN_139);
                 e(buf, sa_base::__INTERN_26);
-                e(buf, sa_base::__INTERN_935);
+                e(buf, sa_base::__INTERN_938);
             }
             i += 1;
         }
@@ -250,15 +250,15 @@ use super::*;
         e(buf, &format!("    lea rdi, [rsp+{}]", dst));
         e(buf, &format!("    lea rsi, {}", src));
         e(buf, &format!("    mov ecx, {}", len));
-        e(buf, sa_base::__INTERN_934);
-        e(buf, sa_base::__INTERN_863);
+        e(buf, sa_base::__INTERN_937);
+        e(buf, sa_base::__INTERN_867);
     }
     pub fn zero_bytes(buf: &mut String, dst: i64, len: i64) {
         e(buf, &format!("    lea rdi, [rsp+{}]", dst));
         e(buf, sa_base::__INTERN_6);
         e(buf, &format!("    mov ecx, {}", len));
-        e(buf, sa_base::__INTERN_934);
-        e(buf, sa_base::__INTERN_1231);
+        e(buf, sa_base::__INTERN_937);
+        e(buf, sa_base::__INTERN_1237);
     }
     pub fn is_zero(buf: &mut String, n: i64) {
         e(buf, &format!("    lea rdi, [rsp+{}]", n));
@@ -289,15 +289,15 @@ use super::*;
         e(buf, &format!("    lea rdi, [rsp+{}]", dst));
         e(buf, &format!("    lea rsi, {}", src));
         e(buf, &format!("    mov ecx, {}", len));
-        e(buf, sa_base::__INTERN_934);
-        e(buf, sa_base::__INTERN_863);
+        e(buf, sa_base::__INTERN_937);
+        e(buf, sa_base::__INTERN_867);
     }
     pub fn qzero(buf: &mut String, dst: i64, len: i64) {
         e(buf, &format!("    lea rdi, [rsp+{}]", dst));
         e(buf, sa_base::__INTERN_6);
         e(buf, &format!("    mov ecx, {}", len));
-        e(buf, sa_base::__INTERN_934);
-        e(buf, sa_base::__INTERN_1231);
+        e(buf, sa_base::__INTERN_937);
+        e(buf, sa_base::__INTERN_1237);
     }
     pub fn qiszero(buf: &mut String, n: i64) {
         e(buf, &format!("    lea rdi, [rsp+{}]", n));
@@ -319,12 +319,12 @@ use super::*;
 
     // dyn_loader_asm.ml 4579..4590 node_stack_call.
     pub fn ts_node_stack_call(buf: &mut String, idx: i64) {
-        e(buf, sa_base::__INTERN_2046);
+        e(buf, sa_base::__INTERN_2064);
         e(buf, "    lea rsi, [rbx+8]");
         e(buf, "    mov rdi, rsp");
         e(buf, "    mov ecx, 32");
-        e(buf, sa_base::__INTERN_934);
-        e(buf, sa_base::__INTERN_863);
+        e(buf, sa_base::__INTERN_937);
+        e(buf, sa_base::__INTERN_867);
         e(buf, &format!("    lea rax, [rip + sa_ts_state]\n    call qword ptr [rax+{}]", 88 + idx * 8));
         e(buf, "    add rsp, 32");
     }
@@ -337,11 +337,11 @@ use super::*;
         let mut i: usize = 0;
         while i < bytes.len() {
             let c = bytes[i];
-            if c == 34 { out.push_str(sa_base::__INTERN_1918); }
-            else if c == 92 { out.push_str(sa_base::__INTERN_1919); }
-            else if c == 10 { out.push_str(sa_base::__INTERN_1998); }
-            else if c == 13 { out.push_str(sa_base::__INTERN_1999); }
-            else if c == 9 { out.push_str(sa_base::__INTERN_2000); }
+            if c == 34 { out.push_str(sa_base::__INTERN_1866); }
+            else if c == 92 { out.push_str(sa_base::__INTERN_1867); }
+            else if c == 10 { out.push_str(sa_base::__INTERN_1937); }
+            else if c == 13 { out.push_str(sa_base::__INTERN_1938); }
+            else if c == 9 { out.push_str(sa_base::__INTERN_1939); }
             else if c >= 32 && c <= 126 { out.push(c as char); }
             else {
                 let v = c as i64;
@@ -433,8 +433,8 @@ use super::*;
             }
             li += 1;
         }
-        e(buf, sa_base::__INTERN_422);
-        e(buf, sa_base::__INTERN_2077);
+        e(buf, sa_base::__INTERN_423);
+        e(buf, sa_base::__INTERN_2098);
         e(buf, ".Lqdyn_lib_table:");
         let mut first: i64 = 0;
         li = 0;
@@ -451,7 +451,7 @@ use super::*;
             e(buf, &format!("    .quad .Lqdyn_sym{}", i));
             i += 1;
         }
-        e(buf, sa_base::__INTERN_1899);
+        e(buf, sa_base::__INTERN_1918);
     }
 
     // Ts symbol tables (dyn_loader_asm.ml 5734..5743 manual pattern
@@ -463,84 +463,84 @@ use super::*;
             e(buf, &format!(".Ltsdyn_sym{}: .asciz \"{}\"", i, escaped(word_at(TS_SYMBOLS_RAW, i))));
             i += 1;
         }
-        e(buf, sa_base::__INTERN_422);
-        e(buf, sa_base::__INTERN_2077);
+        e(buf, sa_base::__INTERN_423);
+        e(buf, sa_base::__INTERN_2098);
         e(buf, ".Ltsdyn_sym_table:");
         i = 0;
         while i < n {
             e(buf, &format!("    .quad .Ltsdyn_sym{}", i));
             i += 1;
         }
-        e(buf, sa_base::__INTERN_1899);
+        e(buf, sa_base::__INTERN_1918);
     }
 
     // Ts generated node readers (dyn_loader_asm.ml 4790..4824).
     pub fn ts_gen_count(buf: &mut String, name: &str, idx: i64, normalize: bool) {
         e(buf, &format!("{}:", name));
-        e(buf, sa_base::__INTERN_890);
-        e(buf, sa_base::__INTERN_804);
-        e(buf, sa_base::__INTERN_861);
-        e(buf, sa_base::__INTERN_1683);
-        e(buf, sa_base::__INTERN_1681);
-        e(buf, sa_base::__INTERN_1682);
-        e(buf, sa_base::__INTERN_1436);
-        e(buf, sa_base::__INTERN_2039);
-        e(buf, sa_base::__INTERN_669);
-        e(buf, sa_base::__INTERN_1133);
+        e(buf, sa_base::__INTERN_894);
+        e(buf, sa_base::__INTERN_808);
+        e(buf, sa_base::__INTERN_865);
+        e(buf, sa_base::__INTERN_1692);
+        e(buf, sa_base::__INTERN_1690);
+        e(buf, sa_base::__INTERN_1691);
+        e(buf, sa_base::__INTERN_1446);
+        e(buf, sa_base::__INTERN_2057);
+        e(buf, sa_base::__INTERN_672);
+        e(buf, sa_base::__INTERN_1137);
         e(buf, sa_base::__INTERN_12);
         e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
-        e(buf, sa_base::__INTERN_1984);
+        e(buf, sa_base::__INTERN_2002);
         ts_node_stack_call(buf, idx);
         if normalize {
             e(buf, sa_base::__INTERN_52);
             e(buf, &format!("    jz .Ltsdyn_{}_store", name));
-            e(buf, sa_base::__INTERN_86);
+            e(buf, sa_base::__INTERN_87);
             e(buf, &format!(".Ltsdyn_{}_store:", name));
         }
-        e(buf, sa_base::__INTERN_805);
+        e(buf, sa_base::__INTERN_809);
         e(buf, sa_base::__INTERN_6);
         e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
         e(buf, &format!(".Ltsdyn_{}_handle:", name));
         e(buf, sa_base::__INTERN_31);
         e(buf, &format!(".Ltsdyn_{}_out:", name));
-        e(buf, sa_base::__INTERN_1765);
-        e(buf, sa_base::__INTERN_1764);
-        e(buf, sa_base::__INTERN_1766);
+        e(buf, sa_base::__INTERN_1776);
+        e(buf, sa_base::__INTERN_1775);
+        e(buf, sa_base::__INTERN_1777);
         e(buf, sa_base::__INTERN_3);
     }
 
     // Ts generated range/point readers (dyn_loader_asm.ml 4831..4877).
     pub fn ts_gen_range(buf: &mut String, name: &str, idx_a: i64, idx_b: i64, point: bool) {
         e(buf, &format!("{}:", name));
-        e(buf, sa_base::__INTERN_890);
-        e(buf, sa_base::__INTERN_804);
-        e(buf, sa_base::__INTERN_1366);
-        e(buf, sa_base::__INTERN_804);
-        e(buf, sa_base::__INTERN_861);
+        e(buf, sa_base::__INTERN_894);
+        e(buf, sa_base::__INTERN_808);
+        e(buf, sa_base::__INTERN_1373);
+        e(buf, sa_base::__INTERN_808);
+        e(buf, sa_base::__INTERN_865);
         e(buf, "    mov dword ptr [rdx], 0");
-        e(buf, sa_base::__INTERN_1683);
-        e(buf, sa_base::__INTERN_1681);
-        e(buf, sa_base::__INTERN_1682);
+        e(buf, sa_base::__INTERN_1692);
+        e(buf, sa_base::__INTERN_1690);
+        e(buf, sa_base::__INTERN_1691);
         e(buf, "    push r14");
         e(buf, "    push r15");
-        e(buf, sa_base::__INTERN_1436);
+        e(buf, sa_base::__INTERN_1446);
         e(buf, "    mov r13, rdx");
-        e(buf, sa_base::__INTERN_2039);
-        e(buf, sa_base::__INTERN_669);
-        e(buf, sa_base::__INTERN_1133);
+        e(buf, sa_base::__INTERN_2057);
+        e(buf, sa_base::__INTERN_672);
+        e(buf, sa_base::__INTERN_1137);
         e(buf, sa_base::__INTERN_12);
         e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
-        e(buf, sa_base::__INTERN_1984);
+        e(buf, sa_base::__INTERN_2002);
         if point {
             ts_node_stack_call(buf, idx_a);
-            e(buf, sa_base::__INTERN_805);
+            e(buf, sa_base::__INTERN_809);
             e(buf, "    shr rax, 32");
-            e(buf, sa_base::__INTERN_1905);
+            e(buf, sa_base::__INTERN_1924);
         } else {
             ts_node_stack_call(buf, idx_a);
-            e(buf, sa_base::__INTERN_805);
+            e(buf, sa_base::__INTERN_809);
             ts_node_stack_call(buf, idx_b);
-            e(buf, sa_base::__INTERN_1905);
+            e(buf, sa_base::__INTERN_1924);
         }
         e(buf, sa_base::__INTERN_6);
         e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
@@ -549,39 +549,39 @@ use super::*;
         e(buf, &format!(".Ltsdyn_{}_out:", name));
         e(buf, "    pop r15");
         e(buf, "    pop r14");
-        e(buf, sa_base::__INTERN_1765);
-        e(buf, sa_base::__INTERN_1764);
-        e(buf, sa_base::__INTERN_1766);
+        e(buf, sa_base::__INTERN_1776);
+        e(buf, sa_base::__INTERN_1775);
+        e(buf, sa_base::__INTERN_1777);
         e(buf, sa_base::__INTERN_3);
     }
 
     // Ts generated query count readers (dyn_loader_asm.ml 5314..5344).
     pub fn ts_gen_query(buf: &mut String, name: &str, off: i64) {
         e(buf, &format!("{}:", name));
-        e(buf, sa_base::__INTERN_890);
-        e(buf, sa_base::__INTERN_804);
-        e(buf, sa_base::__INTERN_861);
-        e(buf, sa_base::__INTERN_1683);
-        e(buf, sa_base::__INTERN_1681);
-        e(buf, sa_base::__INTERN_1682);
-        e(buf, sa_base::__INTERN_1436);
+        e(buf, sa_base::__INTERN_894);
+        e(buf, sa_base::__INTERN_808);
+        e(buf, sa_base::__INTERN_865);
+        e(buf, sa_base::__INTERN_1692);
+        e(buf, sa_base::__INTERN_1690);
+        e(buf, sa_base::__INTERN_1691);
+        e(buf, sa_base::__INTERN_1446);
         e(buf, "    mov esi, 64");
-        e(buf, sa_base::__INTERN_1054);
-        e(buf, sa_base::__INTERN_1133);
+        e(buf, sa_base::__INTERN_1058);
+        e(buf, sa_base::__INTERN_1137);
         e(buf, sa_base::__INTERN_12);
         e(buf, &format!("    jz .Ltsdyn_{}_handle", name));
         e(buf, "    mov rdi, [rax+8]");
         e(buf, "    lea rax, [rip + sa_ts_state]");
         e(buf, &format!("    call qword ptr [rax+{}]", off));
-        e(buf, sa_base::__INTERN_805);
+        e(buf, sa_base::__INTERN_809);
         e(buf, sa_base::__INTERN_6);
         e(buf, &format!("    jmp .Ltsdyn_{}_out", name));
         e(buf, &format!(".Ltsdyn_{}_handle:", name));
         e(buf, sa_base::__INTERN_31);
         e(buf, &format!(".Ltsdyn_{}_out:", name));
-        e(buf, sa_base::__INTERN_1765);
-        e(buf, sa_base::__INTERN_1764);
-        e(buf, sa_base::__INTERN_1766);
+        e(buf, sa_base::__INTERN_1776);
+        e(buf, sa_base::__INTERN_1775);
+        e(buf, sa_base::__INTERN_1777);
         e(buf, sa_base::__INTERN_3);
     }
 
@@ -600,282 +600,282 @@ libnghttp3.so.3 libnghttp3-3 nghttp3_conn_add_ack_offset nghttp3_conn_add_write_
     pub const DLCODEC_NAMES: &str = r#"sa_dlcodec_open sa_dlcodec_feed sa_dlcodec_finish sa_dlcodec_error sa_dlcodec_close"#;
     // ---- templates (verbatim, sha in src/manifest.json) ----
     pub const TX0001: &str = r#".Lsa_dl_streq:
-    xor ecx, ecx
+	xor ecx, ecx
 .Lsa_dl_streq_loop:
-    mov al, [rdi+rcx]
-    cmp al, [rsi+rcx]
-    jne .Lsa_dl_streq_no
-    test al, al
-    jz .Lsa_dl_streq_yes
-    inc rcx
-    jmp .Lsa_dl_streq_loop
+	mov al, [rdi+rcx]
+	cmp al, [rsi+rcx]
+	jne .Lsa_dl_streq_no
+	test al, al
+	jz .Lsa_dl_streq_yes
+	inc rcx
+	jmp .Lsa_dl_streq_loop
 .Lsa_dl_streq_yes:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Lsa_dl_streq_no:
-    xor eax, eax
-    ret"#;
+	xor eax, eax
+	ret"#;
     pub const TX0002: &str = r#"# ---- U2 loader core + U3 keyring (dynamic dlopen) ----"#;
     pub const TX0003: &str = r#".Lkr_dup:
-    cmp rsi, 1048576
-    ja .Lkr_dup_fail
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    lea rdi, [rsi+1]
-    call malloc@PLT
-    test rax, rax
-    jz .Lkr_dup_out
-    mov r13, rax
-    mov rdi, rax
-    mov rsi, rbx
-    mov rcx, r12
-    cld
-    rep movsb
-    mov byte ptr [r13+r12], 0
-    mov rax, r13
+	cmp rsi, 1048576
+	ja .Lkr_dup_fail
+	push rbx
+	push r12
+	push r13
+	mov rbx, rdi
+	mov r12, rsi
+	lea rdi, [rsi+1]
+	call malloc@PLT
+	test rax, rax
+	jz .Lkr_dup_out
+	mov r13, rax
+	mov rdi, rax
+	mov rsi, rbx
+	mov rcx, r12
+	cld
+	rep movsb
+	mov byte ptr [r13+r12], 0
+	mov rax, r13
 .Lkr_dup_out:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lkr_dup_fail:
-    xor eax, eax
-    ret"#;
+	xor eax, eax
+	ret"#;
     pub const TX0004: &str = r#".Lkr_ensure:
-    push rbx
-    push r12
-    push r13
-    lea rdi, [rip + .Lkr_env_name]
-    call getenv@PLT
-    test rax, rax
-    jz .Lkr_ensure_default
-    cmp byte ptr [rax], 0
-    jne .Lkr_ensure_have_path
+	push rbx
+	push r12
+	push r13
+	lea rdi, [rip + .Lkr_env_name]
+	call getenv@PLT
+	test rax, rax
+	jz .Lkr_ensure_default
+	cmp byte ptr [rax], 0
+	jne .Lkr_ensure_have_path
 .Lkr_ensure_default:
-    lea rax, [rip + .Lkr_lib_name]
+	lea rax, [rip + .Lkr_lib_name]
 .Lkr_ensure_have_path:
-    mov rbx, rax
-    lea r12, [rip + sa_kr_state]
-    mov rdi, [r12+8]
-    test rdi, rdi
-    jz .Lkr_ensure_load
-    mov rsi, rbx
-    call .Lsa_dl_streq
-    test eax, eax
-    jz .Lkr_ensure_load
-    mov rax, [r12+16]
-    jmp .Lkr_ensure_out
+	mov rbx, rax
+	lea r12, [rip + sa_kr_state]
+	mov rdi, [r12+8]
+	test rdi, rdi
+	jz .Lkr_ensure_load
+	mov rsi, rbx
+	call .Lsa_dl_streq
+	test eax, eax
+	jz .Lkr_ensure_load
+	mov rax, [r12+16]
+	jmp .Lkr_ensure_out
 .Lkr_ensure_load:
-    mov rdi, [r12]
-    test rdi, rdi
-    jz .Lkr_ensure_cleared
-    call dlclose@PLT
+	mov rdi, [r12]
+	test rdi, rdi
+	jz .Lkr_ensure_cleared
+	call dlclose@PLT
 .Lkr_ensure_cleared:
-    xor eax, eax
-    mov [r12], rax
-    mov [r12+16], rax
-    mov [r12+24], rax
-    mov [r12+32], rax
-    mov [r12+40], rax
-    mov [r12+48], rax
-    mov [r12+56], rax
-    mov [r12+8], rbx
-    mov rdi, rbx
-    mov esi, 2
-    call dlopen@PLT
-    test rax, rax
-    jz .Lkr_ensure_fail
-    mov r13, rax
-    mov rdi, rax
-    lea rsi, [rip + .Lkr_sym_store]
-    call dlsym@PLT
-    mov [r12+24], rax
-    mov rdi, r13
-    lea rsi, [rip + .Lkr_sym_lookup]
-    call dlsym@PLT
-    mov [r12+32], rax
-    mov rdi, r13
-    lea rsi, [rip + .Lkr_sym_clear]
-    call dlsym@PLT
-    mov [r12+40], rax
-    mov rdi, r13
-    lea rsi, [rip + .Lkr_sym_errfree]
-    call dlsym@PLT
-    mov [r12+48], rax
-    mov rdi, r13
-    lea rsi, [rip + .Lkr_sym_gfree]
-    call dlsym@PLT
-    mov [r12+56], rax
-    cmp qword ptr [r12+48], 0
-    je .Lkr_ensure_glib
-    cmp qword ptr [r12+56], 0
-    jne .Lkr_ensure_check
+	xor eax, eax
+	mov [r12], rax
+	mov [r12+16], rax
+	mov [r12+24], rax
+	mov [r12+32], rax
+	mov [r12+40], rax
+	mov [r12+48], rax
+	mov [r12+56], rax
+	mov [r12+8], rbx
+	mov rdi, rbx
+	mov esi, 2
+	call dlopen@PLT
+	test rax, rax
+	jz .Lkr_ensure_fail
+	mov r13, rax
+	mov rdi, rax
+	lea rsi, [rip + .Lkr_sym_store]
+	call dlsym@PLT
+	mov [r12+24], rax
+	mov rdi, r13
+	lea rsi, [rip + .Lkr_sym_lookup]
+	call dlsym@PLT
+	mov [r12+32], rax
+	mov rdi, r13
+	lea rsi, [rip + .Lkr_sym_clear]
+	call dlsym@PLT
+	mov [r12+40], rax
+	mov rdi, r13
+	lea rsi, [rip + .Lkr_sym_errfree]
+	call dlsym@PLT
+	mov [r12+48], rax
+	mov rdi, r13
+	lea rsi, [rip + .Lkr_sym_gfree]
+	call dlsym@PLT
+	mov [r12+56], rax
+	cmp qword ptr [r12+48], 0
+	je .Lkr_ensure_glib
+	cmp qword ptr [r12+56], 0
+	jne .Lkr_ensure_check
 .Lkr_ensure_glib:
-    lea rdi, [rip + .Lkr_glib_name]
-    mov esi, 2
-    call dlopen@PLT
-    test rax, rax
-    jz .Lkr_ensure_check
-    mov rbx, rax
-    cmp qword ptr [r12+48], 0
-    jne .Lkr_ensure_glib_gfree
-    mov rdi, rbx
-    lea rsi, [rip + .Lkr_sym_errfree]
-    call dlsym@PLT
-    mov [r12+48], rax
+	lea rdi, [rip + .Lkr_glib_name]
+	mov esi, 2
+	call dlopen@PLT
+	test rax, rax
+	jz .Lkr_ensure_check
+	mov rbx, rax
+	cmp qword ptr [r12+48], 0
+	jne .Lkr_ensure_glib_gfree
+	mov rdi, rbx
+	lea rsi, [rip + .Lkr_sym_errfree]
+	call dlsym@PLT
+	mov [r12+48], rax
 .Lkr_ensure_glib_gfree:
-    cmp qword ptr [r12+56], 0
-    jne .Lkr_ensure_check
-    mov rdi, rbx
-    lea rsi, [rip + .Lkr_sym_gfree]
-    call dlsym@PLT
-    mov [r12+56], rax
+	cmp qword ptr [r12+56], 0
+	jne .Lkr_ensure_check
+	mov rdi, rbx
+	lea rsi, [rip + .Lkr_sym_gfree]
+	call dlsym@PLT
+	mov [r12+56], rax
 .Lkr_ensure_check:
-    cmp qword ptr [r12+24], 0
-    je .Lkr_ensure_bad
-    cmp qword ptr [r12+32], 0
-    je .Lkr_ensure_bad
-    cmp qword ptr [r12+40], 0
-    je .Lkr_ensure_bad
-    cmp qword ptr [r12+48], 0
-    je .Lkr_ensure_bad
-    cmp qword ptr [r12+56], 0
-    je .Lkr_ensure_bad
-    mov [r12], r13
-    mov qword ptr [r12+16], 1
-    mov eax, 1
-    jmp .Lkr_ensure_out
+	cmp qword ptr [r12+24], 0
+	je .Lkr_ensure_bad
+	cmp qword ptr [r12+32], 0
+	je .Lkr_ensure_bad
+	cmp qword ptr [r12+40], 0
+	je .Lkr_ensure_bad
+	cmp qword ptr [r12+48], 0
+	je .Lkr_ensure_bad
+	cmp qword ptr [r12+56], 0
+	je .Lkr_ensure_bad
+	mov [r12], r13
+	mov qword ptr [r12+16], 1
+	mov eax, 1
+	jmp .Lkr_ensure_out
 .Lkr_ensure_bad:
-    mov rdi, r13
-    call dlclose@PLT
+	mov rdi, r13
+	call dlclose@PLT
 .Lkr_ensure_fail:
-    xor eax, eax
+	xor eax, eax
 .Lkr_ensure_out:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_keyring_available:
-    sub rsp, 8
-    call .Lkr_ensure
-    add rsp, 8
-    ret"#;
+	sub rsp, 8
+	call .Lkr_ensure
+	add rsp, 8
+	ret"#;
     pub const TX0005: &str = r#"sa_keyring_set:
-    test rdx, rdx
-    jz .Lkr_set_invalid
-    test r8, r8
-    jz .Lkr_set_invalid
-    test rcx, rcx
-    jz .Lkr_set_invalid
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 80
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov r15, r8
-    mov [rsp+64], r9
-    call .Lkr_ensure
-    test eax, eax
-    jz .Lkr_set_unsupported
-    test r12, r12
-    jz .Lkr_set_col_default
-    test rbx, rbx
-    jz .Lkr_set_nomem
-    mov rdi, rbx
-    mov rsi, r12
-    call .Lkr_dup
-    test rax, rax
-    jz .Lkr_set_nomem
-    mov [rsp+40], rax
-    jmp .Lkr_set_key
+	test rdx, rdx
+	jz .Lkr_set_invalid
+	test r8, r8
+	jz .Lkr_set_invalid
+	test rcx, rcx
+	jz .Lkr_set_invalid
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 80
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov r15, r8
+	mov [rsp+64], r9
+	call .Lkr_ensure
+	test eax, eax
+	jz .Lkr_set_unsupported
+	test r12, r12
+	jz .Lkr_set_col_default
+	test rbx, rbx
+	jz .Lkr_set_nomem
+	mov rdi, rbx
+	mov rsi, r12
+	call .Lkr_dup
+	test rax, rax
+	jz .Lkr_set_nomem
+	mov [rsp+40], rax
+	jmp .Lkr_set_key
 .Lkr_set_col_default:
-    lea rax, [rip + .Lkr_default_col]
-    mov [rsp+40], rax
+	lea rax, [rip + .Lkr_default_col]
+	mov [rsp+40], rax
 .Lkr_set_key:
-    mov rdi, r13
-    mov rsi, r14
-    call .Lkr_dup
-    test rax, rax
-    jz .Lkr_set_nomem_free_col
-    mov [rsp+48], rax
-    mov rdi, r15
-    mov rsi, [rsp+64]
-    call .Lkr_dup
-    test rax, rax
-    jz .Lkr_set_nomem_free_key
-    mov [rsp+56], rax
-    mov qword ptr [rsp+32], 0
-    lea rax, [rip + .Lkr_attr_key]
-    mov [rsp], rax
-    mov rax, [rsp+48]
-    mov [rsp+8], rax
-    mov qword ptr [rsp+16], 0
-    lea rdi, [rip + .Lkr_schema]
-    mov rsi, [rsp+40]
-    mov rdx, [rsp+48]
-    mov rcx, [rsp+56]
-    xor r8d, r8d
-    lea r9, [rsp+32]
-    xor eax, eax
-    lea rax, [rip + sa_kr_state]
-    call qword ptr [rax+24]
-    mov ebx, eax
-    mov rdi, [rsp+32]
-    test rdi, rdi
-    jz .Lkr_set_noerr
-    lea rax, [rip + sa_kr_state]
-    call qword ptr [rax+48]
-    mov ebx, -1
+	mov rdi, r13
+	mov rsi, r14
+	call .Lkr_dup
+	test rax, rax
+	jz .Lkr_set_nomem_free_col
+	mov [rsp+48], rax
+	mov rdi, r15
+	mov rsi, [rsp+64]
+	call .Lkr_dup
+	test rax, rax
+	jz .Lkr_set_nomem_free_key
+	mov [rsp+56], rax
+	mov qword ptr [rsp+32], 0
+	lea rax, [rip + .Lkr_attr_key]
+	mov [rsp], rax
+	mov rax, [rsp+48]
+	mov [rsp+8], rax
+	mov qword ptr [rsp+16], 0
+	lea rdi, [rip + .Lkr_schema]
+	mov rsi, [rsp+40]
+	mov rdx, [rsp+48]
+	mov rcx, [rsp+56]
+	xor r8d, r8d
+	lea r9, [rsp+32]
+	xor eax, eax
+	lea rax, [rip + sa_kr_state]
+	call qword ptr [rax+24]
+	mov ebx, eax
+	mov rdi, [rsp+32]
+	test rdi, rdi
+	jz .Lkr_set_noerr
+	lea rax, [rip + sa_kr_state]
+	call qword ptr [rax+48]
+	mov ebx, -1
 .Lkr_set_noerr:
-    mov rdi, [rsp+56]
-    call free@PLT
-    mov rdi, [rsp+48]
-    call free@PLT
-    lea rax, [rip + .Lkr_default_col]
-    cmp [rsp+40], rax
-    je .Lkr_set_done
-    mov rdi, [rsp+40]
-    call free@PLT
+	mov rdi, [rsp+56]
+	call free@PLT
+	mov rdi, [rsp+48]
+	call free@PLT
+	lea rax, [rip + .Lkr_default_col]
+	cmp [rsp+40], rax
+	je .Lkr_set_done
+	mov rdi, [rsp+40]
+	call free@PLT
 .Lkr_set_done:
-    test ebx, ebx
-    jz .Lkr_set_io
-    cmp ebx, -1
-    je .Lkr_set_io
-    xor eax, eax
-    jmp .Lkr_set_out
+	test ebx, ebx
+	jz .Lkr_set_io
+	cmp ebx, -1
+	je .Lkr_set_io
+	xor eax, eax
+	jmp .Lkr_set_out
 .Lkr_set_io:
-    mov eax, 6
-    jmp .Lkr_set_out
+	mov eax, 6
+	jmp .Lkr_set_out
 .Lkr_set_unsupported:
-    mov eax, 8
-    jmp .Lkr_set_out
+	mov eax, 8
+	jmp .Lkr_set_out
 .Lkr_set_nomem_free_key:
-    mov rdi, [rsp+48]
-    call free@PLT
+	mov rdi, [rsp+48]
+	call free@PLT
 .Lkr_set_nomem_free_col:
-    lea rax, [rip + .Lkr_default_col]
-    cmp [rsp+40], rax
-    je .Lkr_set_nomem
-    mov rdi, [rsp+40]
-    call free@PLT
+	lea rax, [rip + .Lkr_default_col]
+	cmp [rsp+40], rax
+	je .Lkr_set_nomem
+	mov rdi, [rsp+40]
+	call free@PLT
 .Lkr_set_nomem:
-    mov eax, 5
+	mov eax, 5
 .Lkr_set_out:
-    add rsp, 80
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 80
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lkr_set_invalid:
-    mov eax, 1
-    ret"#;
+	mov eax, 1
+	ret"#;

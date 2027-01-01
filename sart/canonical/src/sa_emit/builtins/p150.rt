@@ -1,28 +1,28 @@
 // sart round17 line5 regen: sa_emit::builtins piece 150/197
 use super::*;
     pub const T6_0013_1: &str = r#"sa_std_ssh_server_bind_close:
-    test rdi, rdi
-    jz .Lssh_handle
-    mov rax, rdi
-    lea rcx, [rip + sa_heap]
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-8192
-    ja .Lssh_handle
-    cmp qword ptr [rdi], 1397969748
-    jne .Lssh_handle
-    mov qword ptr [rdi], 0
-    cmp qword ptr [rdi+8], 0
-    jl .Lssh_bc_done
-    push rdi
-    mov rdi, qword ptr [rdi+8]
-    mov eax, 3
-    syscall
-    pop rdi
-    mov qword ptr [rdi+8], -1
+	test rdi, rdi
+	jz .Lssh_handle
+	mov rax, rdi
+	lea rcx, [rip + sa_heap]
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-8192
+	ja .Lssh_handle
+	cmp qword ptr [rdi], 1397969748
+	jne .Lssh_handle
+	mov qword ptr [rdi], 0
+	cmp qword ptr [rdi+8], 0
+	jl .Lssh_bc_done
+	push rdi
+	mov rdi, qword ptr [rdi+8]
+	mov eax, 3
+	syscall
+	pop rdi
+	mov qword ptr [rdi+8], -1
 .Lssh_bc_done:
-    call .Lsa_heap_free
-    xor eax, eax
-    ret
+	call .Lsa_heap_free
+	xor eax, eax
+	ret
 # ---- ssh S4b: ASM server auth pending (flags stay 1) ----
 # slot: 1512 service_started 1520 authed 1528 pending_kind
 # 1536 pending_state 1544/1552 user 1560/1568 secret

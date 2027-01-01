@@ -47,16 +47,16 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
         Body::Cmpxchg { dst, ok, base, offset, expected, new_value, ty, .. } => {
             let cty = match ty { Some(t) => *t, None => PrimType::U64 };
             let v = Value::Reg(base.clone());
-            load_op(ctx, sa_base::__INTERN_891, &v, imm32);
+            load_op(ctx, sa_base::__INTERN_895, &v, imm32);
             load_op(ctx, sa_base::__INTERN_17, expected, imm32);
             load_op(ctx, sa_base::__INTERN_69, new_value, imm32);
             emit(ctx, &format!("    lock cmpxchg {} {}, {}", width_suffix(cty),
-                mem_ref(sa_base::__INTERN_891, *offset), reg_low(sa_base::__INTERN_69, cty)));
+                mem_ref(sa_base::__INTERN_895, *offset), reg_low(sa_base::__INTERN_69, cty)));
             match ok {
                 Some(o) => {
                     emit(ctx, "    sete dl");
-                    emit(ctx, sa_base::__INTERN_1957);
-                    store_op(ctx, sa_base::__INTERN_680, o);
+                    emit(ctx, sa_base::__INTERN_1975);
+                    store_op(ctx, sa_base::__INTERN_683, o);
                 }
                 None => {}
             }
@@ -65,9 +65,9 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
         }
         Body::Atomic_rmw { dst, base, offset, value, rmw_op, ty, .. } => {
             let cty = match ty { Some(t) => *t, None => PrimType::U64 };
-            let addr = mem_ref(sa_base::__INTERN_891, *offset);
+            let addr = mem_ref(sa_base::__INTERN_895, *offset);
             let v = Value::Reg(base.clone());
-            load_op(ctx, sa_base::__INTERN_891, &v, imm32);
+            load_op(ctx, sa_base::__INTERN_895, &v, imm32);
             load_op(ctx, sa_base::__INTERN_69, value, imm32);
             emit_extend(ctx, sa_base::__INTERN_69, cty);
             match rmw_op {
@@ -101,7 +101,7 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
             if roots.contains_key(r) {
                 if !ctx.flush_elide { flush_pins(ctx); }
                 let v = Value::Reg(r.clone());
-                load_op(ctx, sa_base::__INTERN_891, &v, imm32);
+                load_op(ctx, sa_base::__INTERN_895, &v, imm32);
                 emit(ctx, if ctx.object_mode { "    call sa_heap_free_root" }
                     else { "    call .Lsa_heap_free_root" });
                 ctx.rax_cache = None;
@@ -121,11 +121,11 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
                 None => match off {
                     Value::Reg(r) => {
                         let op = pin_operand(ctx, r);
-                        emit3(ctx, sa_base::__INTERN_2125, &op, "");
+                        emit3(ctx, sa_base::__INTERN_2146, &op, "");
                     }
                     _ => {
                         load_op(ctx, sa_base::__INTERN_69, off, imm32);
-                        emit(ctx, sa_base::__INTERN_1966);
+                        emit(ctx, sa_base::__INTERN_1984);
                     }
                 },
             }
@@ -141,16 +141,16 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
         }
         Body::Br { cond, then_label, else_label } => {
             match pin_of(ctx, cond) {
-                Some(_) => { let op = pin_operand(ctx, cond); emit3(ctx, sa_base::__INTERN_2315, &op, sa_base::__INTERN_1818); }
-                None => { let s = slot_op(ctx, cond); emit3(ctx, sa_base::__INTERN_803, &s, sa_base::__INTERN_1818); }
+                Some(_) => { let op = pin_operand(ctx, cond); emit3(ctx, sa_base::__INTERN_2341, &op, sa_base::__INTERN_1830); }
+                None => { let s = slot_op(ctx, cond); emit3(ctx, sa_base::__INTERN_807, &s, sa_base::__INTERN_1830); }
             }
             branch_merge_pins(ctx);
-            emit_cond_jump(ctx, insts, hi, sa_base::__INTERN_1862, then_label, else_label, idx + 1);
+            emit_cond_jump(ctx, insts, hi, sa_base::__INTERN_1877, then_label, else_label, idx + 1);
         }
         Body::Br_null { reg, null_label, notnull_label } => {
             match pin_of(ctx, reg) {
-                Some(_) => { let op = pin_operand(ctx, reg); emit3(ctx, sa_base::__INTERN_2315, &op, sa_base::__INTERN_1818); }
-                None => { let s = slot_op(ctx, reg); emit3(ctx, sa_base::__INTERN_803, &s, sa_base::__INTERN_1818); }
+                Some(_) => { let op = pin_operand(ctx, reg); emit3(ctx, sa_base::__INTERN_2341, &op, sa_base::__INTERN_1830); }
+                None => { let s = slot_op(ctx, reg); emit3(ctx, sa_base::__INTERN_807, &s, sa_base::__INTERN_1830); }
             }
             branch_merge_pins(ctx);
             emit_cond_jump(ctx, insts, hi, "e", null_label, notnull_label, idx + 1);
@@ -161,7 +161,7 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
             // STUB: emit_call_args (1512-) simplified to reg args only;
             // >6 args panic rather than silently mis-emit.
             if args.len() > 6 { panic!("STUB emit_call_args stack args"); }
-            let arg_regs: Vec<&'static str> = vec![sa_base::__INTERN_891, sa_base::__INTERN_1407, sa_base::__INTERN_680, sa_base::__INTERN_69, sa_base::__INTERN_1867, sa_base::__INTERN_1933];
+            let arg_regs: Vec<&'static str> = vec![sa_base::__INTERN_895, sa_base::__INTERN_1416, sa_base::__INTERN_683, sa_base::__INTERN_69, sa_base::__INTERN_1883, sa_base::__INTERN_1950];
             let mut i: usize = 0;
             while i < args.len() {
                 load_arg_op(ctx, arg_regs[i], &args[i].aval, imm32);
@@ -173,7 +173,7 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
                         && !ctx.stale_pins.contains_key(r);
                     if pinned_live {
                         let op = pin_operand(ctx, r);
-                        emit2(ctx, sa_base::__INTERN_1053, &op);
+                        emit2(ctx, sa_base::__INTERN_1057, &op);
                     } else {
                         let s = slot_op(ctx, r);
                         emit2(ctx, "    call qword ptr ", &s);
@@ -196,26 +196,26 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
             if !ctx.flush_elide { merge_pins(ctx); }
             let l_ok = fresh_id(ctx);
             let ss = slot_op(ctx, &status_slot_name(src));
-            emit3(ctx, sa_base::__INTERN_803, &ss, sa_base::__INTERN_1818);
-            emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_2270, l_ok, "");
+            emit3(ctx, sa_base::__INTERN_807, &ss, sa_base::__INTERN_1830);
+            emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_2295, l_ok, "");
             let ss2 = slot_op(ctx, &status_slot_name(src));
             emit2(ctx, sa_base::__INTERN_261, &ss2);
             let sv = slot_op(ctx, src);
-            emit2(ctx, sa_base::__INTERN_586, &sv);
+            emit2(ctx, sa_base::__INTERN_588, &sv);
             let rl = ret_label(ctx);
             emit2(ctx, sa_base::__INTERN_90, &rl);
-            emit_fresh(ctx, "", sa_base::__INTERN_2270, l_ok, ":");
+            emit_fresh(ctx, "", sa_base::__INTERN_2295, l_ok, ":");
         }
         Body::Try_op { dst, src } => {
             if !ctx.flush_elide { merge_pins(ctx); }
             let l_ok = fresh_id(ctx);
             let ss = slot_op(ctx, &status_slot_name(src));
-            emit3(ctx, sa_base::__INTERN_803, &ss, sa_base::__INTERN_1818);
-            emit_fresh(ctx, sa_base::__INTERN_622, "try_ok", l_ok, "");
+            emit3(ctx, sa_base::__INTERN_807, &ss, sa_base::__INTERN_1830);
+            emit_fresh(ctx, sa_base::__INTERN_625, "try_ok", l_ok, "");
             let ss2 = slot_op(ctx, &status_slot_name(src));
             emit2(ctx, sa_base::__INTERN_261, &ss2);
             let sv = slot_op(ctx, src);
-            emit2(ctx, sa_base::__INTERN_586, &sv);
+            emit2(ctx, sa_base::__INTERN_588, &sv);
             let rl = ret_label(ctx);
             emit2(ctx, sa_base::__INTERN_90, &rl);
             emit_fresh(ctx, "", "try_ok", l_ok, ":");
@@ -238,28 +238,28 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
                     emit_imm(ctx, "    mov edi, ", st);
                     emit(ctx, sa_base::__INTERN_139);
                     emit(ctx, sa_base::__INTERN_26);
-                    emit(ctx, sa_base::__INTERN_935);
+                    emit(ctx, sa_base::__INTERN_938);
                 }
             } else {
             load_op(ctx, sa_base::__INTERN_17, code, imm32);
             emit(ctx, "    and eax, 127");
             emit(ctx, "    add rax, 128");
-            emit(ctx, sa_base::__INTERN_1435);
+            emit(ctx, sa_base::__INTERN_1445);
             emit(ctx, sa_base::__INTERN_139);
             emit(ctx, sa_base::__INTERN_26);
-            emit(ctx, sa_base::__INTERN_935);
+            emit(ctx, sa_base::__INTERN_938);
             }
         }
         Body::Panic_msg { code, msg, len } => {
-            load_op(ctx, sa_base::__INTERN_1867, code, imm32);
+            load_op(ctx, sa_base::__INTERN_1883, code, imm32);
             emit(ctx, "    and r8d, 127");
             emit(ctx, "    add r8, 128");
             match (msg, len) {
                 (Some(mv), Some(lv)) => {
-                    load_op(ctx, sa_base::__INTERN_1407, mv, imm32);
-                    load_op(ctx, sa_base::__INTERN_680, lv, imm32);
+                    load_op(ctx, sa_base::__INTERN_1416, mv, imm32);
+                    load_op(ctx, sa_base::__INTERN_683, lv, imm32);
                     emit(ctx, "    mov edi, 2");
-                    emit(ctx, sa_base::__INTERN_86);
+                    emit(ctx, sa_base::__INTERN_87);
                     emit(ctx, sa_base::__INTERN_26);
                 }
                 _ => {}
@@ -267,7 +267,7 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
             emit(ctx, "    mov edi, r8d");
             emit(ctx, sa_base::__INTERN_139);
             emit(ctx, sa_base::__INTERN_26);
-            emit(ctx, sa_base::__INTERN_935);
+            emit(ctx, sa_base::__INTERN_938);
         }
         Body::Return(v) => {
             if fsig.return_fallible {
@@ -280,10 +280,10 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
                         let ss = slot_op(ctx, &status_slot_name(r));
                         emit2(ctx, sa_base::__INTERN_261, &ss);
                         let sv = slot_op(ctx, r);
-                        emit2(ctx, sa_base::__INTERN_586, &sv);
+                        emit2(ctx, sa_base::__INTERN_588, &sv);
                     }
                     Some(vv) => {
-                        load_op(ctx, sa_base::__INTERN_680, vv, imm32);
+                        load_op(ctx, sa_base::__INTERN_683, vv, imm32);
                         emit(ctx, sa_base::__INTERN_6);
                     }
                 }
@@ -317,39 +317,39 @@ pub fn dispatch(ctx: &mut FnCtx, pre: &mut Pre, m: &Module, fsig: &FuncSig,
             ctx.rax_cache = None;
             emit(ctx, sa_base::__INTERN_212);
             let jcc = match op.as_str() {
-                sa_base::__INTERN_2113 => "    jl ", sa_base::__INTERN_1927 => sa_base::__INTERN_2316, sa_base::__INTERN_2112 => "    jg ",
-                sa_base::__INTERN_2010 => "    jge ", sa_base::__INTERN_1695 => sa_base::__INTERN_622, _ => sa_base::__INTERN_213,
+                sa_base::__INTERN_2030 => "    jl ", sa_base::__INTERN_1874 => sa_base::__INTERN_2342, sa_base::__INTERN_2027 => "    jg ",
+                sa_base::__INTERN_1943 => "    jge ", sa_base::__INTERN_1705 => sa_base::__INTERN_625, _ => sa_base::__INTERN_213,
             };
             let l_ok = fresh_id(ctx);
-            emit_fresh(ctx, jcc, sa_base::__INTERN_2106, l_ok, "");
+            emit_fresh(ctx, jcc, sa_base::__INTERN_2128, l_ok, "");
             emit(ctx, "    mov edi, 191");
             emit(ctx, sa_base::__INTERN_139);
             emit(ctx, sa_base::__INTERN_26);
-            emit(ctx, sa_base::__INTERN_935);
-            emit_fresh(ctx, "", sa_base::__INTERN_2106, l_ok, ":");
+            emit(ctx, sa_base::__INTERN_938);
+            emit_fresh(ctx, "", sa_base::__INTERN_2128, l_ok, ":");
         }
         Body::Memcpy { dst, src, n } => mem_copy(ctx, dst, src, n, opts),
         Body::Memmove { dst, src, n } => mem_copy(ctx, dst, src, n, opts),
         Body::Memset { dst, val_byte, n } => {
-            load_op(ctx, sa_base::__INTERN_891, dst, imm32);
+            load_op(ctx, sa_base::__INTERN_895, dst, imm32);
             load_op(ctx, sa_base::__INTERN_17, val_byte, imm32);
             load_op(ctx, sa_base::__INTERN_69, n, imm32);
             ctx.rax_cache = None;
-            emit(ctx, sa_base::__INTERN_934);
+            emit(ctx, sa_base::__INTERN_937);
             emit(ctx, "    movzx eax, al");
             emit(ctx, "    movabs r8, 0x0101010101010101");
             emit(ctx, "    imul rax, r8");
-            emit(ctx, sa_base::__INTERN_1056);
-            emit(ctx, sa_base::__INTERN_1574);
-            emit(ctx, sa_base::__INTERN_1644);
-            emit(ctx, sa_base::__INTERN_2040);
-            emit(ctx, sa_base::__INTERN_2078);
-            emit(ctx, sa_base::__INTERN_1231);
+            emit(ctx, sa_base::__INTERN_1060);
+            emit(ctx, sa_base::__INTERN_1582);
+            emit(ctx, sa_base::__INTERN_1652);
+            emit(ctx, sa_base::__INTERN_2058);
+            emit(ctx, sa_base::__INTERN_2099);
+            emit(ctx, sa_base::__INTERN_1237);
         }
         Body::Rdtsc(dst) => {
             emit(ctx, "    rdtsc");
             emit(ctx, "    shl rdx, 32");
-            emit(ctx, sa_base::__INTERN_2041);
+            emit(ctx, sa_base::__INTERN_2059);
             store_op(ctx, sa_base::__INTERN_17, dst);
         }
         Body::Va_op { .. } => panic!("va_* instructions are not supported by the asm emitter"),
@@ -392,7 +392,7 @@ pub fn empty_quoted(s: &str) -> bool {
     false
 }
 pub fn rmw_xadd(ctx: &mut FnCtx, dst: &str, cty: PrimType, addr: &str, neg: bool) {
-    if neg { emit(ctx, sa_base::__INTERN_2212); }
+    if neg { emit(ctx, sa_base::__INTERN_2236); }
     emit(ctx, &format!("    lock xadd {} {}, {}", width_suffix(cty),
         addr, reg_low(sa_base::__INTERN_69, cty)));
     emit_extend(ctx, sa_base::__INTERN_69, cty);
@@ -402,18 +402,18 @@ pub fn rmw_cas(ctx: &mut FnCtx, dst: &str, cty: PrimType, addr: &str, op: Atomic
     match cty {
         PrimType::I32 => emit2(ctx, "    movsxd rax, dword ptr ", addr),
         PrimType::U32 => emit2(ctx, "    mov eax, dword ptr ", addr),
-        PrimType::I8 => emit4(ctx, sa_base::__INTERN_674, width_suffix(cty), " ", addr),
-        PrimType::I16 => emit4(ctx, sa_base::__INTERN_674, width_suffix(cty), " ", addr),
-        PrimType::I1 => emit4(ctx, sa_base::__INTERN_426, width_suffix(cty), " ", addr),
-        PrimType::U8 => emit4(ctx, sa_base::__INTERN_426, width_suffix(cty), " ", addr),
-        PrimType::U16 => emit4(ctx, sa_base::__INTERN_426, width_suffix(cty), " ", addr),
+        PrimType::I8 => emit4(ctx, sa_base::__INTERN_677, width_suffix(cty), " ", addr),
+        PrimType::I16 => emit4(ctx, sa_base::__INTERN_677, width_suffix(cty), " ", addr),
+        PrimType::I1 => emit4(ctx, sa_base::__INTERN_427, width_suffix(cty), " ", addr),
+        PrimType::U8 => emit4(ctx, sa_base::__INTERN_427, width_suffix(cty), " ", addr),
+        PrimType::U16 => emit4(ctx, sa_base::__INTERN_427, width_suffix(cty), " ", addr),
         _ => emit2(ctx, sa_base::__INTERN_261, addr),
     }
     let l_loop = fresh_id(ctx);
     emit_fresh(ctx, "", "rmw_cas", l_loop, ":");
     emit_extend(ctx, sa_base::__INTERN_17, cty);
     match op {
-        AtomicRmwOp::Rmw_and => { emit(ctx, sa_base::__INTERN_141); emit(ctx, sa_base::__INTERN_1973); }
+        AtomicRmwOp::Rmw_and => { emit(ctx, sa_base::__INTERN_141); emit(ctx, sa_base::__INTERN_1991); }
         AtomicRmwOp::Rmw_or => { emit(ctx, sa_base::__INTERN_141); emit(ctx, "    or rdx, rcx"); }
         AtomicRmwOp::Rmw_xor => { emit(ctx, sa_base::__INTERN_141); emit(ctx, "    xor rdx, rcx"); }
         AtomicRmwOp::Rmw_min => {
@@ -435,15 +435,15 @@ pub fn rmw_cas(ctx: &mut FnCtx, dst: &str, cty: PrimType, addr: &str, op: Atomic
         _ => {}
     }
     emit(ctx, &format!("    lock cmpxchg {} {}, {}", width_suffix(cty),
-        addr, reg_low(sa_base::__INTERN_680, cty)));
+        addr, reg_low(sa_base::__INTERN_683, cty)));
     emit_fresh(ctx, sa_base::__INTERN_213, "rmw_cas", l_loop, "");
     emit_extend(ctx, sa_base::__INTERN_17, cty);
     store_op(ctx, sa_base::__INTERN_17, dst);
 }
 pub fn mem_copy(ctx: &mut FnCtx, dst: &Value, src: &Value, n: &Value, opts: &EmitOpts) {
     let imm32 = opts.imm32_mov_on;
-    load_op(ctx, sa_base::__INTERN_891, dst, imm32);
-    load_op(ctx, sa_base::__INTERN_1407, src, imm32);
+    load_op(ctx, sa_base::__INTERN_895, dst, imm32);
+    load_op(ctx, sa_base::__INTERN_1416, src, imm32);
     load_op(ctx, sa_base::__INTERN_69, n, imm32);
     if ctx.object_mode && opts.memcpy_call_on {
         ctx.rax_cache = None;
@@ -451,33 +451,33 @@ pub fn mem_copy(ctx: &mut FnCtx, dst: &Value, src: &Value, n: &Value, opts: &Emi
     } else {
         let l_fwd = fresh_id(ctx);
         let l_done = fresh_id(ctx);
-        emit(ctx, sa_base::__INTERN_1976);
-        emit_fresh(ctx, sa_base::__INTERN_1980, sa_base::__INTERN_2114, l_fwd, "");
+        emit(ctx, sa_base::__INTERN_1994);
+        emit_fresh(ctx, sa_base::__INTERN_1998, sa_base::__INTERN_2134, l_fwd, "");
         ctx.rax_cache = None;
         emit(ctx, "    lea rax, [rsi + rcx]");
         emit(ctx, "    cmp rdi, rax");
-        emit_fresh(ctx, sa_base::__INTERN_1979, sa_base::__INTERN_2114, l_fwd, "");
+        emit_fresh(ctx, sa_base::__INTERN_1997, sa_base::__INTERN_2134, l_fwd, "");
         emit(ctx, "    std");
         emit(ctx, "    lea rdi, [rdi + rcx - 1]");
         emit(ctx, "    lea rsi, [rsi + rcx - 1]");
-        emit(ctx, sa_base::__INTERN_863);
-        emit(ctx, sa_base::__INTERN_934);
-        emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_2363, l_done, "");
-        emit_fresh(ctx, "", sa_base::__INTERN_2114, l_fwd, ":");
-        emit(ctx, sa_base::__INTERN_934);
-        emit(ctx, sa_base::__INTERN_1056);
-        emit(ctx, sa_base::__INTERN_1574);
+        emit(ctx, sa_base::__INTERN_867);
+        emit(ctx, sa_base::__INTERN_937);
+        emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_2386, l_done, "");
+        emit_fresh(ctx, "", sa_base::__INTERN_2134, l_fwd, ":");
+        emit(ctx, sa_base::__INTERN_937);
+        emit(ctx, sa_base::__INTERN_1060);
+        emit(ctx, sa_base::__INTERN_1582);
         emit(ctx, "    rep movsq");
-        emit(ctx, sa_base::__INTERN_2040);
-        emit(ctx, sa_base::__INTERN_2078);
-        emit(ctx, sa_base::__INTERN_863);
-        emit_fresh(ctx, "", sa_base::__INTERN_2363, l_done, ":");
+        emit(ctx, sa_base::__INTERN_2058);
+        emit(ctx, sa_base::__INTERN_2099);
+        emit(ctx, sa_base::__INTERN_867);
+        emit_fresh(ctx, "", sa_base::__INTERN_2386, l_done, ":");
     }
 }
 // Assign arm (5877-5935)
 pub fn dispatch_assign(ctx: &mut FnCtx, dst: &str, src: &Value, imm32: bool) {
     let bytes = dst.as_bytes();
-    if bytes.len() > 7 && &dst[dst.len() - 7..] == sa_base::__INTERN_1798 {
+    if bytes.len() > 7 && &dst[dst.len() - 7..] == sa_base::__INTERN_1810 {
         let base = String::from(&dst[..dst.len() - 7]);
         ctx.fallible_regs.insert(base, true);
     }
@@ -487,13 +487,13 @@ pub fn dispatch_assign(ctx: &mut FnCtx, dst: &str, src: &Value, imm32: bool) {
             if hit { ctx.rax_cache = None; }
             match pin_of(ctx, dst) {
                 Some(pin) => {
-                    emit_imm64_3(ctx, sa_base::__INTERN_32, &pin, sa_base::__INTERN_85, n);
+                    emit_imm64_3(ctx, sa_base::__INTERN_32, &pin, sa_base::__INTERN_79, n);
                     ctx.stale_pins.remove(dst);
                     ctx.dirty_pins.insert(String::from(dst), true);
                 }
                 None => {
                     let s = slot_op(ctx, dst);
-                    emit_imm64_3(ctx, sa_base::__INTERN_808, &s, sa_base::__INTERN_85, n);
+                    emit_imm64_3(ctx, sa_base::__INTERN_812, &s, sa_base::__INTERN_79, n);
                 }
             }
         }
@@ -502,7 +502,7 @@ pub fn dispatch_assign(ctx: &mut FnCtx, dst: &str, src: &Value, imm32: bool) {
                 let src_op = pin_operand(ctx, r);
                 match pin_of(ctx, dst) {
                     Some(pin) => {
-                        if pin != src_op { emit4(ctx, sa_base::__INTERN_32, &pin, sa_base::__INTERN_85, &src_op); }
+                        if pin != src_op { emit4(ctx, sa_base::__INTERN_32, &pin, sa_base::__INTERN_79, &src_op); }
                         ctx.stale_pins.remove(dst);
                         ctx.dirty_pins.insert(String::from(dst), true);
                         let hit = match &ctx.rax_cache { Some(c) => c == dst, None => false };
@@ -514,7 +514,7 @@ pub fn dispatch_assign(ctx: &mut FnCtx, dst: &str, src: &Value, imm32: bool) {
                             store_op(ctx, sa_base::__INTERN_17, dst);
                         } else {
                             let s = slot_op(ctx, dst);
-                            emit4(ctx, sa_base::__INTERN_32, &s, sa_base::__INTERN_85, &src_op);
+                            emit4(ctx, sa_base::__INTERN_32, &s, sa_base::__INTERN_79, &src_op);
                             let hit = match &ctx.rax_cache { Some(c) => c == dst, None => false };
                             if hit { ctx.rax_cache = None; }
                         }
@@ -548,9 +548,9 @@ pub fn dispatch_assign(ctx: &mut FnCtx, dst: &str, src: &Value, imm32: bool) {
 // let mut only for OCaml refs/Hashtbl/while counters.
 pub fn compare_cc(op: OpKind, unsigned_lhs: bool) -> &'static str {
     match op {
-        OpKind::Op_eq => "e", OpKind::Op_ne => sa_base::__INTERN_1862,
-        OpKind::Op_slt => "l", OpKind::Op_sle => sa_base::__INTERN_1927,
-        OpKind::Op_sgt => "g", OpKind::Op_sge => sa_base::__INTERN_2010,
+        OpKind::Op_eq => "e", OpKind::Op_ne => sa_base::__INTERN_1877,
+        OpKind::Op_slt => "l", OpKind::Op_sle => sa_base::__INTERN_1874,
+        OpKind::Op_sgt => "g", OpKind::Op_sge => sa_base::__INTERN_1943,
         OpKind::Op_lt => if unsigned_lhs { "b" } else { "l" },
         OpKind::Op_gt => if unsigned_lhs { "a" } else { "g" },
         OpKind::Op_ult => "b", OpKind::Op_ule => "be",
@@ -598,8 +598,8 @@ pub fn emit_indexed_access(ctx: &mut FnCtx, insts: &Vec<Instruction>, at: i64,
             let dst = dst.clone();
             match pin_of(ctx, &dst) {
                 Some(pin) => {
-                    if emit4_form { emit4(ctx, sa_base::__INTERN_32, &pin, sa_base::__INTERN_85, mem); }
-                    else { emit3(ctx, sa_base::__INTERN_32, &pin, &(String::from(sa_base::__INTERN_85) + mem)); }
+                    if emit4_form { emit4(ctx, sa_base::__INTERN_32, &pin, sa_base::__INTERN_79, mem); }
+                    else { emit3(ctx, sa_base::__INTERN_32, &pin, &(String::from(sa_base::__INTERN_79) + mem)); }
                     ctx.stale_pins.remove(&dst);
                     ctx.dirty_pins.insert(dst.clone(), true);
                     let hit = match &ctx.rax_cache { Some(c) => *c == dst, None => false };
@@ -620,20 +620,20 @@ pub fn emit_indexed_access(ctx: &mut FnCtx, insts: &Vec<Instruction>, at: i64,
                     match pin_of(ctx, &r) {
                         Some(pin) => {
                             pin_operand(ctx, &r);
-                            if emit4_form { emit4(ctx, sa_base::__INTERN_32, mem, sa_base::__INTERN_85, &pin); }
-                            else { emit3(ctx, sa_base::__INTERN_32, mem, &(String::from(sa_base::__INTERN_85) + &pin)); }
+                            if emit4_form { emit4(ctx, sa_base::__INTERN_32, mem, sa_base::__INTERN_79, &pin); }
+                            else { emit3(ctx, sa_base::__INTERN_32, mem, &(String::from(sa_base::__INTERN_79) + &pin)); }
                         }
                         None => {
-                            load_op(ctx, sa_base::__INTERN_680, &value, imm32);
+                            load_op(ctx, sa_base::__INTERN_683, &value, imm32);
                             emit3(ctx, sa_base::__INTERN_32, mem, ", rdx");
                         }
                     }
                 }
                 _ => {
                     match imm32_opt(&value) {
-                        Some(n) => emit_imm64_3(ctx, sa_base::__INTERN_808, mem, sa_base::__INTERN_85, n),
+                        Some(n) => emit_imm64_3(ctx, sa_base::__INTERN_812, mem, sa_base::__INTERN_79, n),
                         None => {
-                            load_op(ctx, sa_base::__INTERN_680, &value, imm32);
+                            load_op(ctx, sa_base::__INTERN_683, &value, imm32);
                             emit3(ctx, sa_base::__INTERN_32, mem, ", rdx");
                         }
                     }

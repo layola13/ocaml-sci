@@ -12,6 +12,251 @@ use std::io::Write;
 use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
                TcpStream, ToSocketAddrs, UdpSocket};
 
+pub fn v128_bytes(v: &TValue) -> Option<Vec<u8>> {
+    let (lo, hi) = match v {
+        TValue::VV128(lo, hi) => (*lo, *hi),
+        // immediate-shaped scalar: low lane, high zero
+        // (emit_wasm imm v128 lowering).
+        TValue::VInt(n) => (*n, 0),
+        _ => return None,
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    while i < 8 {
+        out.push(((lo >> (8 * i)) & 0xFF) as u8);
+        i += 1;
+    }
+    i = 0;
+    while i < 8 {
+        out.push(((hi >> (8 * i)) & 0xFF) as u8);
+        i += 1;
+    }
+    Some(out)
+}
+
+pub fn v128_from_bytes(bytes: &Vec<u8>) -> TValue {
+    let mut lo: i64 = 0;
+    let mut hi: i64 = 0;
+    let mut i: i64 = 0;
+    while i < 8 {
+        lo = lo | ((bytes[i as usize] as i64) << (8 * i));
+        hi = hi | ((bytes[(8 + i) as usize] as i64) << (8 * i));
+        i += 1;
+    }
+    TValue::VV128(lo, hi)
+}
+
+pub fn v128_lane_raw(bytes: &Vec<u8>, lane: i64, bits: i64) -> i64 {
+    let mut acc: i64 = 0;
+    let mut i: i64 = 0;
+    while i < bits / 8 {
+        acc = acc | ((bytes[(lane * (bits / 8) + i) as usize]
+                      as i64) << (8 * i));
+        i += 1;
+    }
+    acc
+}
+
+pub fn v128_lane_put(bytes: &mut Vec<u8>, lane: i64, bits: i64,
+                 v: i64) {
+    let mut i: i64 = 0;
+    while i < bits / 8 {
+        bytes[(lane * (bits / 8) + i) as usize] =
+            ((v >> (8 * i)) & 0xFF) as u8;
+        i += 1;
+    }
+}
+
+pub fn v128_lane_imm(v: &Option<Value>, lanes: i64, what: &str)
+    -> Result<i64, Flow> {
+    match v {
+        Some(Value::Imm(n)) | Some(Value::Imm_u(n)) => {
+            if *n < 0 || *n >= lanes {
+                Err(Flow::Runtime(format!(
+                    "{} lane {} out of range 0..{} in interpreter",
+                    what, n, lanes - 1)))
+            } else {
+                Ok(*n)
+            }
+        }
+        _ => Err(Flow::Runtime(format!(
+            "{} lane must be an immediate in interpreter",
+            what))),
+    }
+}
+
+// a/b already evaluated; b_raw/c_raw are the raw operands
+// (lane immediates, shuffle text mask).
+pub fn eval_v128_op(op: OpKind, a: &TValue, b: &Option<TValue>,
+                b_raw: &Option<Value>, c_raw: &Option<Value>,
+                target_ty: Option<PrimType>)
+    -> Result<TValue, Flow> {
+    let (lanes, bits, signed, fl) = match v128_shape(target_ty) {
+        Some(s) => s,
+        None => return Err(Flow::Runtime(String::from(
+            "v128 op target type unsupported in interpreter"))),
+    };
+    let ab = match v128_bytes(a) {
+        Some(x) => x,
+        None => return Err(Flow::Runtime(format!(
+            "unsupported op '{}' in interpreter: \
+             operand is not v128", op_kind_name(op)))),
+    };
+    match op {
+        OpKind::Op_add_v128 | OpKind::Op_sub_v128
+        | OpKind::Op_mul_v128 => {
+            if op == OpKind::Op_mul_v128 && bits == 8 {
+                return Err(Flow::Runtime(String::from(
+                    "mul_v128 as i8 unsupported in interpreter \
+                     (no i8x16.mul); use as i16")));
+            }
+            let bv = match b {
+                Some(x) => x,
+                None => return Err(Flow::Runtime(format!(
+                    "op {} missing operand in interpreter",
+                    op_kind_name(op)))),
+            };
+            let bb = match v128_bytes(bv) {
+                Some(x) => x,
+                None => return Err(Flow::Runtime(format!(
+                    "unsupported op '{}' in interpreter: \
+                     operand is not v128", op_kind_name(op)))),
+            };
+            let mut out = ab.clone();
+            let mut lane: i64 = 0;
+            while lane < lanes {
+                let x = v128_lane_raw(&ab, lane, bits);
+                let y = v128_lane_raw(&bb, lane, bits);
+                let z = if fl && bits == 32 {
+                    let fx = f32::from_bits(x as u32);
+                    let fy = f32::from_bits(y as u32);
+                    let fz = match op {
+                        OpKind::Op_add_v128 => fx + fy,
+                        OpKind::Op_sub_v128 => fx - fy,
+                        _ => fx * fy,
+                    };
+                    (fz.to_bits() as i64) & 0xFFFFFFFF
+                } else if fl {
+                    let fx = f64::from_bits(x as u64);
+                    let fy = f64::from_bits(y as u64);
+                    let fz = match op {
+                        OpKind::Op_add_v128 => fx + fy,
+                        OpKind::Op_sub_v128 => fx - fy,
+                        _ => fx * fy,
+                    };
+                    fz.to_bits() as i64
+                } else {
+                    match op {
+                        OpKind::Op_add_v128 =>
+                            x.wrapping_add(y),
+                        OpKind::Op_sub_v128 =>
+                            x.wrapping_sub(y),
+                        _ => x.wrapping_mul(y),
+                    }
+                };
+                v128_lane_put(&mut out, lane, bits, z);
+                lane += 1;
+            }
+            Ok(v128_from_bytes(&out))
+        }
+        OpKind::Op_extract_lane => {
+            let lane = v128_lane_imm(b_raw, lanes,
+                                     sa_base::__INTERN_1305)?;
+            let raw = v128_lane_raw(&ab, lane, bits);
+            if fl && bits == 32 {
+                Ok(TValue::VFloat(
+                    f32::from_bits(raw as u32) as f64))
+            } else if fl {
+                Ok(TValue::VFloat(f64::from_bits(raw as u64)))
+            } else if signed {
+                Ok(TValue::VInt(sign_extend(bits, raw)))
+            } else {
+                Ok(TValue::VInt(raw))
+            }
+        }
+        OpKind::Op_insert_lane => {
+            let bv = match b {
+                Some(x) => x,
+                None => return Err(Flow::Runtime(String::from(
+                    "insert_lane missing value in interpreter"))),
+            };
+            let lane = v128_lane_imm(c_raw, lanes,
+                                     sa_base::__INTERN_1414)?;
+            let raw = if fl && bits == 32 {
+                ((to_float(bv) as f32).to_bits() as i64)
+                    & 0xFFFFFFFF
+            } else if fl {
+                to_float(bv).to_bits() as i64
+            } else {
+                to_int64(bv)
+            };
+            let mut out = ab.clone();
+            v128_lane_put(&mut out, lane, bits, raw);
+            Ok(v128_from_bytes(&out))
+        }
+        OpKind::Op_shuffle_v128 => {
+            let bv = match b {
+                Some(x) => x,
+                None => return Err(Flow::Runtime(String::from(
+                    "shuffle_v128 missing operand in \
+                     interpreter"))),
+            };
+            let bb = match v128_bytes(bv) {
+                Some(x) => x,
+                None => return Err(Flow::Runtime(format!(
+                    "unsupported op '{}' in interpreter: \
+                     operand is not v128", op_kind_name(op)))),
+            };
+            let mut mask: Vec<i64> = Vec::new();
+            match c_raw {
+                Some(Value::Text_lit(t)) => {
+                    let parts: Vec<&str> =
+                        t.split(',').collect();
+                    let mut i: usize = 0;
+                    while i < parts.len() {
+                        let p = parts[i].trim();
+                        match p.parse::<i64>() {
+                            Ok(n) if n >= 0 && n < 32 => {
+                                mask.push(n);
+                            }
+                            _ => return Err(Flow::Runtime(
+                                format!(
+                                "shuffle_v128 mask lane '{}' \
+                                 not in 0..31 in interpreter",
+                                p))),
+                        }
+                        i += 1;
+                    }
+                    if mask.len() != 16 {
+                        return Err(Flow::Runtime(format!(
+                            "shuffle_v128 mask wants 16 lanes, \
+                             got {} in interpreter",
+                            mask.len())));
+                    }
+                }
+                _ => return Err(Flow::Runtime(String::from(
+                    "shuffle_v128 mask must be a text literal \
+                     in interpreter"))),
+            }
+            let mut out: Vec<u8> = vec![0u8; 16];
+            let mut i: usize = 0;
+            while i < 16 {
+                let m = mask[i];
+                out[i] = if m < 16 {
+                    ab[m as usize]
+                } else {
+                    bb[(m - 16) as usize]
+                };
+                i += 1;
+            }
+            Ok(v128_from_bytes(&out))
+        }
+        _ => Err(Flow::Runtime(format!(
+            "unsupported op '{}' in interpreter",
+            op_kind_name(op)))),
+    }
+}
+
 // eval_op (interp.ml 1206-1380). a/b/c already evaluated.
 pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
            c: &Option<TValue>, target_ty: Option<PrimType>,
@@ -49,7 +294,7 @@ pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
         OpKind::Op_sdiv | OpKind::Op_div => {
             if iv_b == 0 {
                 return Err(Flow::Panic(100,
-                    String::from(sa_base::__INTERN_942)));
+                    String::from(sa_base::__INTERN_946)));
             }
             if op == OpKind::Op_div && unsigned_lhs {
                 Ok(TValue::VInt(trunc(
@@ -61,14 +306,14 @@ pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
         OpKind::Op_udiv => {
             if iv_b == 0 {
                 return Err(Flow::Panic(100,
-                    String::from(sa_base::__INTERN_942)));
+                    String::from(sa_base::__INTERN_946)));
             }
             Ok(TValue::VInt(trunc(((iv_a as u64) / (iv_b as u64)) as i64)))
         }
         OpKind::Op_srem | OpKind::Op_rem => {
             if iv_b == 0 {
                 return Err(Flow::Panic(100,
-                    String::from(sa_base::__INTERN_942)));
+                    String::from(sa_base::__INTERN_946)));
             }
             if op == OpKind::Op_rem && unsigned_lhs {
                 Ok(TValue::VInt(trunc(
@@ -80,7 +325,7 @@ pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
         OpKind::Op_urem => {
             if iv_b == 0 {
                 return Err(Flow::Panic(100,
-                    String::from(sa_base::__INTERN_942)));
+                    String::from(sa_base::__INTERN_946)));
             }
             Ok(TValue::VInt(trunc(((iv_a as u64) % (iv_b as u64)) as i64)))
         }
@@ -288,6 +533,7 @@ pub fn eval_op(op: OpKind, a: &TValue, b: &Option<TValue>,
 
 pub fn infer_store_ty(v: &TValue) -> PrimType {
     match v {
+        TValue::VV128(_, _) => PrimType::V128,
         TValue::VFloat(_) => PrimType::F64,
         TValue::VPtr(_, _) | TValue::VFn(_) => PrimType::Ptr,
         TValue::VInt(_) => PrimType::U64,
@@ -336,11 +582,71 @@ impl Interp {
             frame_ty.insert(p.pname.clone(), p.pty);
             pi += 1;
         }
-        let labels: HashMap<String, i64> =
+        // round17 line3: one cheap pre-scan. Labels are
+        // only consulted by Jmp/Br/Br_null; alloc_roots
+        // only matters with a heap Alloc (extend no-ops
+        // on empty roots, defs/single feed nothing else).
+        let mut has_heap_alloc = false;
+        let mut has_jump = false;
+        let mut scan_i = lo;
+        while scan_i < hi {
+            match &self.m.insts[scan_i as usize].body {
+                Body::Alloc { stack, arena, .. } => {
+                    if !*stack && !*arena {
+                        has_heap_alloc = true;
+                    }
+                }
+                Body::Jmp(_) | Body::Br { .. }
+                | Body::Br_null { .. } => {
+                    has_jump = true;
+                }
+                _ => {}
+            }
+            scan_i += 1;
+        }
+        let labels: HashMap<String, i64> = if has_jump {
             match self.labels.get(&fsig.fname) {
                 Some(t) => t.clone(),
-                None => HashMap::new(),
-            };
+                None => {
+                    // last has_body sig with this name wins,
+                    // as in the old create-time construction
+                    let mut blo = lo;
+                    let mut bhi = hi;
+                    let mut sj: usize = 0;
+                    while sj < self.m.sigs.len() {
+                        let s2 = &self.m.sigs[sj];
+                        if s2.fname == fsig.fname
+                            && has_body(s2) {
+                            let (l2, h2) =
+                                func_range(&self.m, s2);
+                            blo = l2;
+                            bhi = h2;
+                        }
+                        sj += 1;
+                    }
+                    let mut tbl: HashMap<String, i64> =
+                        HashMap::new();
+                    let mut li = blo;
+                    while li < bhi {
+                        match &self.m.insts[li as usize].body {
+                            Body::Label(name) => {
+                                tbl.insert(name.clone(), li);
+                            }
+                            _ => {}
+                        }
+                        li += 1;
+                    }
+                    self.labels.insert(fsig.fname.clone(),
+                                       tbl.clone());
+                    tbl
+                }
+            }
+        } else {
+            HashMap::new()
+        };
+        let mut alloc_roots: HashMap<String, bool> =
+            HashMap::new();
+        if has_heap_alloc {
         // alloc roots: single-def heap Alloc plus Release_prov
         // home-slot extension (round8 thread5)
         let mut defs: HashMap<String, i64> = HashMap::new();
@@ -392,7 +698,6 @@ impl Interp {
             }
             i += 1;
         }
-        let mut alloc_roots: HashMap<String, bool> = HashMap::new();
         let mut i2 = lo;
         while i2 < hi {
             match &self.m.insts[i2 as usize].body {
@@ -414,17 +719,20 @@ impl Interp {
             sa_base::release_prov::extend(&self.m.insts, lo, hi,
                                         &single, &mut alloc_roots);
         }
-        // round11 thread7: clone inst range once per call,
-        // not the Instruction on every step.
-        let mut insts: Vec<Instruction> = Vec::new();
+        }
+        // round11 thread7: clone range once per call, not
+        // per step. round17 line3: bodies only, raw_text /
+        // origin_file / upstream are not cloned.
+        let mut bodies: Vec<Body> = Vec::new();
         {
             let mut ii = lo;
             while ii < hi {
-                insts.push(self.m.insts[ii as usize].clone());
+                bodies.push(
+                    self.m.insts[ii as usize].body.clone());
                 ii += 1;
             }
         }
-        let trace = std::env::var("SA_TRACE").is_ok();
+        let trace = trace_on();
         let mut pc = lo;
         let mut finished: Option<TValue> = None;
         let mut result: Result<(), Flow> = Ok(());
@@ -436,12 +744,13 @@ impl Interp {
                     break;
                 }
             }
-            let inst = &insts[(pc - lo) as usize];
+            let body = &bodies[(pc - lo) as usize];
             if trace {
                 eprintln!("[trace] {}: {}: {}",
-                          fsig.fname, pc, inst.raw_text);
+                          fsig.fname, pc,
+                          sa_base::syntax::mem_raw_of(self.m.insts[pc as usize].raw_text));
             }
-            match self.exec_inst(fsig, &inst.body, &mut frame,
+            match self.exec_inst(fsig, body, &mut frame,
                                  &mut frame_ty, &mut fallible_payload,
                                  &mut stack_blocks, &labels,
                                  &alloc_roots) {

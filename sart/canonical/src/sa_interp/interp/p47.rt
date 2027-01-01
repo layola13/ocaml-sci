@@ -42,12 +42,12 @@ pub fn dsc_keyring_ensure(st: &mut DscState) -> bool {
     let path = match std::env::var("SA_KEYRING_LIB") {
         Ok(v) => {
             if v.is_empty() {
-                String::from(sa_base::__INTERN_2012)
+                String::from(sa_base::__INTERN_2029)
             } else {
                 v
             }
         }
-        Err(_) => String::from(sa_base::__INTERN_2012),
+        Err(_) => String::from(sa_base::__INTERN_2029),
     };
     if st.keyring_path == path && st.keyring_handle != 0 {
         return st.keyring_ready;
@@ -640,7 +640,7 @@ impl Interp {
 
     pub fn dsc_aes_gcm_arm(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let encrypt = name == sa_base::__INTERN_814;
+        let encrypt = name == sa_base::__INTERN_817;
         let klen = self.dsc_ai(name, args, 1)?;
         let alen = self.dsc_ai(name, args, 4)?;
         let dlen = self.dsc_ai(name, args, 6)?;

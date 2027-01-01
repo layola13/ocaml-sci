@@ -1,802 +1,802 @@
 // sart round17 line5 regen: sa_emit::builtins piece 107/197
 use super::*;
-    pub const T5_0131_2: &str = r#"    mov rcx, [rsp+56]
-    mov r8, [rsp+80]
-    mov [rcx + r8*8], rax
-    mov rdi, [rsp]
-    mov rax, [rdi + 8]
-    mov [rsp+88], rax
-    mov rdi, [rsp]
-    mov rsi, [rsp+88]
-    mov edx, 8
-    mov rcx, [rsp+88]
-    call .Lrx_patch
-    mov rdi, [r12 + 24]
-    mov rsi, [rsp]
-    call .Lrx_gen
-    test eax, eax
-    jnz .Lgen_err
-    inc qword ptr [rsp+80]
-    jmp .Lgen_rep_opt_loop
+    pub const T5_0131_2: &str = r#"	mov rcx, [rsp+56]
+	mov r8, [rsp+80]
+	mov [rcx + r8*8], rax
+	mov rdi, [rsp]
+	mov rax, [rdi + 8]
+	mov [rsp+88], rax
+	mov rdi, [rsp]
+	mov rsi, [rsp+88]
+	mov edx, 8
+	mov rcx, [rsp+88]
+	call .Lrx_patch
+	mov rdi, [r12 + 24]
+	mov rsi, [rsp]
+	call .Lrx_gen
+	test eax, eax
+	jnz .Lgen_err
+	inc qword ptr [rsp+80]
+	jmp .Lgen_rep_opt_loop
 .Lgen_rep_opt_patch:
-    mov rdi, [rsp]
-    mov rax, [rdi + 8]
-    mov r14, rax
-    xor r13d, r13d
+	mov rdi, [rsp]
+	mov rax, [rdi + 8]
+	mov r14, rax
+	xor r13d, r13d
 .Lgen_rep_patch1:
-    cmp r13, [rsp+72]
-    jae .Lgen_ok
-    mov rcx, [rsp+56]
-    mov r15, [rcx + r13*8]
-    mov r8, r15
-    imul r8, r8, 40
-    mov rcx, [rsp]
-    mov rcx, [rcx]
-    add rcx, r8
-    mov rax, [rcx + 8]
-    mov rdi, [rsp]
-    mov rsi, r15
-    mov edx, 16
-    mov rcx, r14
-    push r13
-    push r14
-    push rax
-    call .Lrx_patch
-    pop rax
-    pop r14
-    pop r13
-    inc r13
-    jmp .Lgen_rep_patch1
+	cmp r13, [rsp+72]
+	jae .Lgen_ok
+	mov rcx, [rsp+56]
+	mov r15, [rcx + r13*8]
+	mov r8, r15
+	imul r8, r8, 40
+	mov rcx, [rsp]
+	mov rcx, [rcx]
+	add rcx, r8
+	mov rax, [rcx + 8]
+	mov rdi, [rsp]
+	mov rsi, r15
+	mov edx, 16
+	mov rcx, r14
+	push r13
+	push r14
+	push rax
+	call .Lrx_patch
+	pop rax
+	pop r14
+	pop r13
+	inc r13
+	jmp .Lgen_rep_patch1
 .Lgen_rep_inf:
-    cmp qword ptr [r12 + 8], 0
-    jne .Lgen_rep_inf_pos
-    mov rsi, 7
-    xor edx, edx
-    xor ecx, ecx
-    mov rdi, [rsp]
-    call .Lrx_emit
-    cmp rax, 0
-    jl .Lgen_err
-    mov [rsp+32], rax
-    mov rdi, [rsp]
-    mov rax, [rdi + 8]
-    mov [rsp+48], rax
-    mov rdi, [rsp]
-    mov rsi, [rsp+32]
-    mov edx, 8
-    mov rcx, [rsp+48]
-    call .Lrx_patch
-    mov rdi, [r12 + 24]
-    mov rsi, [rsp]
-    call .Lrx_gen
-    test eax, eax
-    jnz .Lgen_err
-    mov rsi, 8
-    mov rdx, [rsp+32]
-    xor ecx, ecx
-    mov rdi, [rsp]
-    call .Lrx_emit
-    cmp rax, 0
-    jl .Lgen_err
-    mov rdi, [rsp]
-    mov rax, [rdi + 8]
-    mov rdi, [rsp]
-    mov rsi, [rsp+32]
-    mov edx, 16
-    mov rcx, rax
-    call .Lrx_patch
-    jmp .Lgen_ok
+	cmp qword ptr [r12 + 8], 0
+	jne .Lgen_rep_inf_pos
+	mov rsi, 7
+	xor edx, edx
+	xor ecx, ecx
+	mov rdi, [rsp]
+	call .Lrx_emit
+	cmp rax, 0
+	jl .Lgen_err
+	mov [rsp+32], rax
+	mov rdi, [rsp]
+	mov rax, [rdi + 8]
+	mov [rsp+48], rax
+	mov rdi, [rsp]
+	mov rsi, [rsp+32]
+	mov edx, 8
+	mov rcx, [rsp+48]
+	call .Lrx_patch
+	mov rdi, [r12 + 24]
+	mov rsi, [rsp]
+	call .Lrx_gen
+	test eax, eax
+	jnz .Lgen_err
+	mov rsi, 8
+	mov rdx, [rsp+32]
+	xor ecx, ecx
+	mov rdi, [rsp]
+	call .Lrx_emit
+	cmp rax, 0
+	jl .Lgen_err
+	mov rdi, [rsp]
+	mov rax, [rdi + 8]
+	mov rdi, [rsp]
+	mov rsi, [rsp+32]
+	mov edx, 16
+	mov rcx, rax
+	call .Lrx_patch
+	jmp .Lgen_ok
 .Lgen_rep_inf_pos:
-    mov r13, 1
-    mov rax, [r12 + 8]
-    dec rax
-    mov [rsp+72], rax
+	mov r13, 1
+	mov rax, [r12 + 8]
+	dec rax
+	mov [rsp+72], rax
 .Lgen_rep_inf_pre:
-    cmp r13, [r12 + 8]
-    jae .Lgen_rep_inf_body
-    mov rdi, [r12 + 24]
-    mov rsi, [rsp]
-    push r13
-    call .Lrx_gen
-    pop r13
-    test eax, eax
-    jnz .Lgen_err
-    inc r13
-    jmp .Lgen_rep_inf_pre
+	cmp r13, [r12 + 8]
+	jae .Lgen_rep_inf_body
+	mov rdi, [r12 + 24]
+	mov rsi, [rsp]
+	push r13
+	call .Lrx_gen
+	pop r13
+	test eax, eax
+	jnz .Lgen_err
+	inc r13
+	jmp .Lgen_rep_inf_pre
 .Lgen_rep_inf_body:
-    mov rdi, [rsp]
-    mov rax, [rdi + 8]
-    mov [rsp+80], rax
-    mov rdi, [r12 + 24]
-    mov rsi, [rsp]
-    call .Lrx_gen
-    test eax, eax
-    jnz .Lgen_err
-    mov rsi, 7
-    mov rdx, [rsp+80]
-    xor ecx, ecx
-    mov rdi, [rsp]
-    call .Lrx_emit
-    cmp rax, 0
-    jl .Lgen_err
-    mov r15, rax
-    mov rdi, [rsp]
-    mov rax, [rdi + 8]
-    mov rdi, [rsp]
-    mov rsi, r15
-    mov edx, 16
-    mov rcx, rax
-    call .Lrx_patch
-    jmp .Lgen_ok
+	mov rdi, [rsp]
+	mov rax, [rdi + 8]
+	mov [rsp+80], rax
+	mov rdi, [r12 + 24]
+	mov rsi, [rsp]
+	call .Lrx_gen
+	test eax, eax
+	jnz .Lgen_err
+	mov rsi, 7
+	mov rdx, [rsp+80]
+	xor ecx, ecx
+	mov rdi, [rsp]
+	call .Lrx_emit
+	cmp rax, 0
+	jl .Lgen_err
+	mov r15, rax
+	mov rdi, [rsp]
+	mov rax, [rdi + 8]
+	mov rdi, [rsp]
+	mov rsi, r15
+	mov edx, 16
+	mov rcx, rax
+	call .Lrx_patch
+	jmp .Lgen_ok
 .Lgen_err:
-    mov eax, 1
+	mov eax, 1
 .Lgen_done:
-    add rsp, 128
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
-    # .Lrx_vm: rdi=pc rsi=sp rdx=state -> eax 0/1
-    # state: [0]prog [8]text [16]textlen [24]rstart [32]rend [40]icase [48]newline [56]caps [64]steps [72]ngroups
-    # frame: [rsp]=state [rsp+8]=oldcap [rsp+16]=slot
+	add rsp, 128
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
+	# .Lrx_vm: rdi=pc rsi=sp rdx=state -> eax 0/1
+	# state: [0]prog [8]text [16]textlen [24]rstart [32]rend [40]icase [48]newline [56]caps [64]steps [72]ngroups
+	# frame: [rsp]=state [rsp+8]=oldcap [rsp+16]=slot
 .Lrx_vm:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 40
-    mov r12, rdx
-    mov r13, rsi
-    mov r14, rdi
-    mov [rsp], r12
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 40
+	mov r12, rdx
+	mov r13, rsi
+	mov r14, rdi
+	mov [rsp], r12
 .Lvm_loop:
-    mov rax, [r12 + 64]
-    test rax, rax
-    jle .Lvm_fail
-    dec qword ptr [r12 + 64]
-    mov rax, r14
-    imul rax, rax, 40
-    add rax, [r12]
-    mov r15, rax
-    mov rax, [r15]
-    cmp eax, 0
-    je .Lvm_char
-    cmp eax, 1
-    je .Lvm_anyincl
-    cmp eax, 2
-    je .Lvm_anyexcl
-    cmp eax, 3
-    je .Lvm_class
-    cmp eax, 4
-    je .Lvm_bol
-    cmp eax, 5
-    je .Lvm_eol
-    cmp eax, 6
-    je .Lvm_save
-    cmp eax, 7
-    je .Lvm_split
-    cmp eax, 8
-    je .Lvm_jmp
-    cmp eax, 9
-    je .Lvm_match
-    cmp eax, 10
-    je .Lvm_backref
-    cmp eax, 11
-    je .Lvm_wb
-    jmp .Lvm_fail
+	mov rax, [r12 + 64]
+	test rax, rax
+	jle .Lvm_fail
+	dec qword ptr [r12 + 64]
+	mov rax, r14
+	imul rax, rax, 40
+	add rax, [r12]
+	mov r15, rax
+	mov rax, [r15]
+	cmp eax, 0
+	je .Lvm_char
+	cmp eax, 1
+	je .Lvm_anyincl
+	cmp eax, 2
+	je .Lvm_anyexcl
+	cmp eax, 3
+	je .Lvm_class
+	cmp eax, 4
+	je .Lvm_bol
+	cmp eax, 5
+	je .Lvm_eol
+	cmp eax, 6
+	je .Lvm_save
+	cmp eax, 7
+	je .Lvm_split
+	cmp eax, 8
+	je .Lvm_jmp
+	cmp eax, 9
+	je .Lvm_match
+	cmp eax, 10
+	je .Lvm_backref
+	cmp eax, 11
+	je .Lvm_wb
+	jmp .Lvm_fail
 .Lvm_char:
-    cmp r13, [r12 + 32]
-    jae .Lvm_fail
-    mov rcx, [r12 + 8]
-    movzx eax, byte ptr [rcx + r13]
-    mov r8, [r15 + 8]
-    cmp qword ptr [r12 + 40], 0
-    je .Lvm_char_cmp
-    cmp eax, 65
-    jb .Lvm_char_foldr8
-    cmp eax, 90
-    ja .Lvm_char_foldr8
-    add eax, 32
+	cmp r13, [r12 + 32]
+	jae .Lvm_fail
+	mov rcx, [r12 + 8]
+	movzx eax, byte ptr [rcx + r13]
+	mov r8, [r15 + 8]
+	cmp qword ptr [r12 + 40], 0
+	je .Lvm_char_cmp
+	cmp eax, 65
+	jb .Lvm_char_foldr8
+	cmp eax, 90
+	ja .Lvm_char_foldr8
+	add eax, 32
 .Lvm_char_foldr8:
-    mov rcx, r8
-    cmp rcx, 65
-    jb .Lvm_char_cmp
-    cmp rcx, 90
-    ja .Lvm_char_cmp
-    add rcx, 32
-    mov r8, rcx
+	mov rcx, r8
+	cmp rcx, 65
+	jb .Lvm_char_cmp
+	cmp rcx, 90
+	ja .Lvm_char_cmp
+	add rcx, 32
+	mov r8, rcx
 .Lvm_char_cmp:
-    cmp rax, r8
-    jne .Lvm_fail
-    inc r13
-    inc r14
-    jmp .Lvm_loop
+	cmp rax, r8
+	jne .Lvm_fail
+	inc r13
+	inc r14
+	jmp .Lvm_loop
 .Lvm_anyincl:
-    cmp r13, [r12 + 32]
-    jae .Lvm_fail
-    inc r13
-    inc r14
-    jmp .Lvm_loop
+	cmp r13, [r12 + 32]
+	jae .Lvm_fail
+	inc r13
+	inc r14
+	jmp .Lvm_loop
 .Lvm_anyexcl:
-    cmp r13, [r12 + 32]
-    jae .Lvm_fail
-    mov rcx, [r12 + 8]
-    movzx eax, byte ptr [rcx + r13]
-    cmp eax, 10
-    je .Lvm_fail
-    inc r13
-    inc r14
-    jmp .Lvm_loop
+	cmp r13, [r12 + 32]
+	jae .Lvm_fail
+	mov rcx, [r12 + 8]
+	movzx eax, byte ptr [rcx + r13]
+	cmp eax, 10
+	je .Lvm_fail
+	inc r13
+	inc r14
+	jmp .Lvm_loop
 .Lvm_class:
-    cmp r13, [r12 + 32]
-    jae .Lvm_fail
-    mov rcx, [r12 + 8]
-    movzx eax, byte ptr [rcx + r13]
-    mov r8, [r15 + 24]
-    mov edx, eax
-    shr edx, 3
-    movzx edx, byte ptr [r8 + rdx]
-    mov r9d, eax
-    and r9d, 7
-    mov r10d, 1
-    mov ecx, r9d
-    shl r10d, cl
-    test edx, r10d
-    jnz .Lvm_class_ok
-    cmp qword ptr [r12 + 40], 0
-    je .Lvm_fail
-    mov edx, eax
-    cmp eax, 65
-    jb .Lvm_class_low
-    cmp eax, 90
-    ja .Lvm_class_low
-    add edx, 32
-    jmp .Lvm_class_try
+	cmp r13, [r12 + 32]
+	jae .Lvm_fail
+	mov rcx, [r12 + 8]
+	movzx eax, byte ptr [rcx + r13]
+	mov r8, [r15 + 24]
+	mov edx, eax
+	shr edx, 3
+	movzx edx, byte ptr [r8 + rdx]
+	mov r9d, eax
+	and r9d, 7
+	mov r10d, 1
+	mov ecx, r9d
+	shl r10d, cl
+	test edx, r10d
+	jnz .Lvm_class_ok
+	cmp qword ptr [r12 + 40], 0
+	je .Lvm_fail
+	mov edx, eax
+	cmp eax, 65
+	jb .Lvm_class_low
+	cmp eax, 90
+	ja .Lvm_class_low
+	add edx, 32
+	jmp .Lvm_class_try
 .Lvm_class_low:
-    cmp eax, 97
-    jb .Lvm_fail
-    cmp eax, 122
-    ja .Lvm_fail
-    sub edx, 32
+	cmp eax, 97
+	jb .Lvm_fail
+	cmp eax, 122
+	ja .Lvm_fail
+	sub edx, 32
 .Lvm_class_try:
-    mov r9d, edx
-    shr r9d, 3
-    movzx r9d, byte ptr [r8 + r9]
-    mov r10d, edx
-    and r10d, 7
-    mov eax, 1
-    mov ecx, r10d
-    shl eax, cl
-    test r9d, eax
-    jz .Lvm_fail
+	mov r9d, edx
+	shr r9d, 3
+	movzx r9d, byte ptr [r8 + r9]
+	mov r10d, edx
+	and r10d, 7
+	mov eax, 1
+	mov ecx, r10d
+	shl eax, cl
+	test r9d, eax
+	jz .Lvm_fail
 .Lvm_class_ok:
-    inc r13
-    inc r14
-    jmp .Lvm_loop
+	inc r13
+	inc r14
+	jmp .Lvm_loop
 .Lvm_bol:
-    cmp r13, [r12 + 24]
-    je .Lvm_bol_ok
-    cmp qword ptr [r12 + 48], 0
-    je .Lvm_fail
-    test r13, r13
-    jz .Lvm_fail
-    mov rcx, [r12 + 8]
-    mov rax, r13
-    dec rax
-    movzx eax, byte ptr [rcx + rax]
-    cmp eax, 10
-    jne .Lvm_fail
+	cmp r13, [r12 + 24]
+	je .Lvm_bol_ok
+	cmp qword ptr [r12 + 48], 0
+	je .Lvm_fail
+	test r13, r13
+	jz .Lvm_fail
+	mov rcx, [r12 + 8]
+	mov rax, r13
+	dec rax
+	movzx eax, byte ptr [rcx + rax]
+	cmp eax, 10
+	jne .Lvm_fail
 .Lvm_bol_ok:
-    inc r14
-    jmp .Lvm_loop
+	inc r14
+	jmp .Lvm_loop
 .Lvm_eol:
-    cmp r13, [r12 + 32]
-    je .Lvm_eol_ok
-    cmp qword ptr [r12 + 48], 0
-    je .Lvm_fail
-    cmp r13, [r12 + 32]
-    jae .Lvm_fail
-    mov rcx, [r12 + 8]
-    movzx eax, byte ptr [rcx + r13]
-    cmp eax, 10
-    jne .Lvm_fail
+	cmp r13, [r12 + 32]
+	je .Lvm_eol_ok
+	cmp qword ptr [r12 + 48], 0
+	je .Lvm_fail
+	cmp r13, [r12 + 32]
+	jae .Lvm_fail
+	mov rcx, [r12 + 8]
+	movzx eax, byte ptr [rcx + r13]
+	cmp eax, 10
+	jne .Lvm_fail
 .Lvm_eol_ok:
-    inc r14
-    jmp .Lvm_loop
+	inc r14
+	jmp .Lvm_loop
 .Lvm_save:
-    mov rax, [r15 + 8]
-    mov [rsp+16], rax
-    mov rcx, [r12 + 56]
-    mov rax, [rcx + rax*8]
-    mov [rsp+8], rax
-    mov rcx, [r12 + 56]
-    mov rax, [rsp+16]
-    mov [rcx + rax*8], r13
-    lea rdi, [r14 + 1]
-    mov rsi, r13
-    mov rdx, r12
-    call .Lrx_vm
-    test eax, eax
-    jnz .Lvm_ret
-    mov rcx, [r12 + 56]
-    mov rax, [rsp+16]
-    mov rdx, [rsp+8]
-    mov [rcx + rax*8], rdx
-    xor eax, eax
-    jmp .Lvm_ret
+	mov rax, [r15 + 8]
+	mov [rsp+16], rax
+	mov rcx, [r12 + 56]
+	mov rax, [rcx + rax*8]
+	mov [rsp+8], rax
+	mov rcx, [r12 + 56]
+	mov rax, [rsp+16]
+	mov [rcx + rax*8], r13
+	lea rdi, [r14 + 1]
+	mov rsi, r13
+	mov rdx, r12
+	call .Lrx_vm
+	test eax, eax
+	jnz .Lvm_ret
+	mov rcx, [r12 + 56]
+	mov rax, [rsp+16]
+	mov rdx, [rsp+8]
+	mov [rcx + rax*8], rdx
+	xor eax, eax
+	jmp .Lvm_ret
 .Lvm_split:
-    mov rdi, [r15 + 8]
-    mov rsi, r13
-    mov rdx, r12
-    call .Lrx_vm
-    test eax, eax
-    jnz .Lvm_ret1
-    mov rdi, [r15 + 16]
-    mov rsi, r13
-    mov rdx, r12
-    call .Lrx_vm
-    jmp .Lvm_ret
+	mov rdi, [r15 + 8]
+	mov rsi, r13
+	mov rdx, r12
+	call .Lrx_vm
+	test eax, eax
+	jnz .Lvm_ret1
+	mov rdi, [r15 + 16]
+	mov rsi, r13
+	mov rdx, r12
+	call .Lrx_vm
+	jmp .Lvm_ret
 .Lvm_jmp:
-    mov r14, [r15 + 8]
-    jmp .Lvm_loop
+	mov r14, [r15 + 8]
+	jmp .Lvm_loop
 .Lvm_match:
-    mov eax, 1
-    jmp .Lvm_ret
+	mov eax, 1
+	jmp .Lvm_ret
 .Lvm_backref:
-    mov rax, [r15 + 8]
-    mov rcx, [r12 + 56]
-    lea r8, [rax*2]
-    mov r8, [rcx + r8*8]
-    lea r9, [r8]
-    mov rax, [r15 + 8]
-    lea r9, [rax*2+1]
-    mov rcx, [r12 + 56]
-    mov r9, [rcx + r9*8]
-    cmp r8, 0
-    jl .Lvm_fail
-    cmp r9, 0
-    jl .Lvm_fail
-    mov r11, r9
-    sub r11, r8
-    mov rax, r13
-    add rax, r11
-    cmp rax, [r12 + 32]
-    ja .Lvm_fail
-    xor ecx, ecx
+	mov rax, [r15 + 8]
+	mov rcx, [r12 + 56]
+	lea r8, [rax*2]
+	mov r8, [rcx + r8*8]
+	lea r9, [r8]
+	mov rax, [r15 + 8]
+	lea r9, [rax*2+1]
+	mov rcx, [r12 + 56]
+	mov r9, [rcx + r9*8]
+	cmp r8, 0
+	jl .Lvm_fail
+	cmp r9, 0
+	jl .Lvm_fail
+	mov r11, r9
+	sub r11, r8
+	mov rax, r13
+	add rax, r11
+	cmp rax, [r12 + 32]
+	ja .Lvm_fail
+	xor ecx, ecx
 .Lvm_br_loop:
-    cmp rcx, r11
-    jae .Lvm_br_ok
-    mov rax, [r12 + 8]
-    add rax, r13
-    movzx eax, byte ptr [rax + rcx]
-    mov r9d, eax
-    mov rax, [r12 + 8]
-    add rax, r8
-    movzx eax, byte ptr [rax + rcx]
-    cmp qword ptr [r12 + 40], 0
-    je .Lvm_br_cmp
-    cmp eax, 65
-    jb .Lvm_br_cmp_pre
-    cmp eax, 90
-    ja .Lvm_br_cmp_pre
-    add eax, 32
+	cmp rcx, r11
+	jae .Lvm_br_ok
+	mov rax, [r12 + 8]
+	add rax, r13
+	movzx eax, byte ptr [rax + rcx]
+	mov r9d, eax
+	mov rax, [r12 + 8]
+	add rax, r8
+	movzx eax, byte ptr [rax + rcx]
+	cmp qword ptr [r12 + 40], 0
+	je .Lvm_br_cmp
+	cmp eax, 65
+	jb .Lvm_br_cmp_pre
+	cmp eax, 90
+	ja .Lvm_br_cmp_pre
+	add eax, 32
 .Lvm_br_cmp_pre:
-    cmp r9d, 65
-    jb .Lvm_br_cmp
-    cmp r9d, 90
-    ja .Lvm_br_cmp
-    add r9d, 32
+	cmp r9d, 65
+	jb .Lvm_br_cmp
+	cmp r9d, 90
+	ja .Lvm_br_cmp
+	add r9d, 32
 .Lvm_br_cmp:
-    cmp eax, r9d
-    jne .Lvm_fail
-    inc rcx
-    jmp .Lvm_br_loop
+	cmp eax, r9d
+	jne .Lvm_fail
+	inc rcx
+	jmp .Lvm_br_loop
 .Lvm_br_ok:
-    lea rdi, [r14 + 1]
-    lea rsi, [r13 + r11]
-    mov rdx, r12
-    call .Lrx_vm
-    jmp .Lvm_ret
+	lea rdi, [r14 + 1]
+	lea rsi, [r13 + r11]
+	mov rdx, r12
+	call .Lrx_vm
+	jmp .Lvm_ret
 .Lvm_wb:
-    xor r8d, r8d
-    mov rax, r13
-    dec rax
-    js .Lvm_wb_before_done
-    cmp rax, [r12 + 16]
-    jae .Lvm_wb_before_done
-    mov rcx, [r12 + 8]
-    movzx eax, byte ptr [rcx + rax]
-    mov edi, eax
-    call .Lrx_is_word
-    mov r8d, eax
+	xor r8d, r8d
+	mov rax, r13
+	dec rax
+	js .Lvm_wb_before_done
+	cmp rax, [r12 + 16]
+	jae .Lvm_wb_before_done
+	mov rcx, [r12 + 8]
+	movzx eax, byte ptr [rcx + rax]
+	mov edi, eax
+	call .Lrx_is_word
+	mov r8d, eax
 .Lvm_wb_before_done:
-    xor r9d, r9d
-    cmp r13, [r12 + 16]
-    jae .Lvm_wb_after_done
-    mov rcx, [r12 + 8]
-    movzx eax, byte ptr [rcx + r13]
-    mov edi, eax
-    call .Lrx_is_word
-    mov r9d, eax
+	xor r9d, r9d
+	cmp r13, [r12 + 16]
+	jae .Lvm_wb_after_done
+	mov rcx, [r12 + 8]
+	movzx eax, byte ptr [rcx + r13]
+	mov edi, eax
+	call .Lrx_is_word
+	mov r9d, eax
 .Lvm_wb_after_done:
-    mov rax, [r15 + 8]
-    cmp eax, 0
-    je .Lvm_wb0
-    cmp eax, 1
-    je .Lvm_wb1
-    cmp eax, 2
-    je .Lvm_wb2
-    test r8d, r8d
-    jz .Lvm_fail
-    test r9d, r9d
-    jnz .Lvm_fail
-    jmp .Lvm_wb_ok
+	mov rax, [r15 + 8]
+	cmp eax, 0
+	je .Lvm_wb0
+	cmp eax, 1
+	je .Lvm_wb1
+	cmp eax, 2
+	je .Lvm_wb2
+	test r8d, r8d
+	jz .Lvm_fail
+	test r9d, r9d
+	jnz .Lvm_fail
+	jmp .Lvm_wb_ok
 .Lvm_wb0:
-    cmp r8d, r9d
-    je .Lvm_fail
-    jmp .Lvm_wb_ok
+	cmp r8d, r9d
+	je .Lvm_fail
+	jmp .Lvm_wb_ok
 .Lvm_wb1:
-    cmp r8d, r9d
-    jne .Lvm_fail
-    jmp .Lvm_wb_ok
+	cmp r8d, r9d
+	jne .Lvm_fail
+	jmp .Lvm_wb_ok
 .Lvm_wb2:
-    test r8d, r8d
-    jnz .Lvm_fail
-    test r9d, r9d
-    jz .Lvm_fail
+	test r8d, r8d
+	jnz .Lvm_fail
+	test r9d, r9d
+	jz .Lvm_fail
 .Lvm_wb_ok:
-    inc r14
-    jmp .Lvm_loop
+	inc r14
+	jmp .Lvm_loop
 .Lvm_ret1:
-    mov eax, 1
-    jmp .Lvm_ret
+	mov eax, 1
+	jmp .Lvm_ret
 .Lvm_fail:
-    xor eax, eax
+	xor eax, eax
 .Lvm_ret:
-    add rsp, 40
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
-    # .Lrx_is_word: edi=byte -> eax 1 word
+	add rsp, 40
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
+	# .Lrx_is_word: edi=byte -> eax 1 word
 .Lrx_is_word:
-    cmp edi, 48
-    jb .Liw_no
-    cmp edi, 57
-    jbe .Liw_yes
-    cmp edi, 65
-    jb .Liw_no
-    cmp edi, 90
-    jbe .Liw_yes
-    cmp edi, 97
-    jb .Liw_no
-    cmp edi, 122
-    jbe .Liw_yes
-    cmp edi, 95
-    je .Liw_yes
+	cmp edi, 48
+	jb .Liw_no
+	cmp edi, 57
+	jbe .Liw_yes
+	cmp edi, 65
+	jb .Liw_no
+	cmp edi, 90
+	jbe .Liw_yes
+	cmp edi, 97
+	jb .Liw_no
+	cmp edi, 122
+	jbe .Liw_yes
+	cmp edi, 95
+	je .Liw_yes
 .Liw_no:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 .Liw_yes:
-    mov eax, 1
-    ret
-    # .Lrx_exec: rdi=regexblk rsi=text rdx=textlen rcx=start r8=end r9=caps -> eax
-    # state at [rsp+32]: prog text textlen rstart rend icase newline caps steps ngroups (offsets 0..72 from statebase)
+	mov eax, 1
+	ret
+	# .Lrx_exec: rdi=regexblk rsi=text rdx=textlen rcx=start r8=end r9=caps -> eax
+	# state at [rsp+32]: prog text textlen rstart rend icase newline caps steps ngroups (offsets 0..72 from statebase)
 .Lrx_exec:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 176
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32+32], r8
-    mov [rsp+40], r9
-    mov rax, [rdi + 8]
-    mov [rsp+32], rax
-    mov [rsp+40], rsi
-    mov [rsp+48], rdx
-    mov [rsp+56], rcx
-    mov [rsp+64], r8
-    mov rax, [rdi + 32]
-    mov [rsp+72], rax
-    mov rax, [rdi + 40]
-    mov [rsp+80], rax
-    mov [rsp+88], r9
-    mov rax, [rdi + 24]
-    mov [rsp+104], rax
-    mov r12, rcx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 176
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32+32], r8
+	mov [rsp+40], r9
+	mov rax, [rdi + 8]
+	mov [rsp+32], rax
+	mov [rsp+40], rsi
+	mov [rsp+48], rdx
+	mov [rsp+56], rcx
+	mov [rsp+64], r8
+	mov rax, [rdi + 32]
+	mov [rsp+72], rax
+	mov rax, [rdi + 40]
+	mov [rsp+80], rax
+	mov [rsp+88], r9
+	mov rax, [rdi + 24]
+	mov [rsp+104], rax
+	mov r12, rcx
 .Lexec_loop:
-    cmp r12, [rsp+64]
-    ja .Lexec_fail
-    mov rax, [rsp+104]
-    lea rax, [rax*2+2]
-    mov rcx, rax
-    mov rdi, [rsp+88]
-    mov rax, -1
-    cld
-    rep stosq
-    mov qword ptr [rsp+96], 2000000
-    lea rdi, [rsp+32]
-    mov rsi, r12
-    xor edi, edi
-    lea rdi, [rsp]
-    mov rsi, r12
-    lea rdx, [rsp+32]
-    xor edi, edi
-    call .Lrx_vm
-    test eax, eax
-    jnz .Lexec_ok
-    inc r12
-    jmp .Lexec_loop
+	cmp r12, [rsp+64]
+	ja .Lexec_fail
+	mov rax, [rsp+104]
+	lea rax, [rax*2+2]
+	mov rcx, rax
+	mov rdi, [rsp+88]
+	mov rax, -1
+	cld
+	rep stosq
+	mov qword ptr [rsp+96], 2000000
+	lea rdi, [rsp+32]
+	mov rsi, r12
+	xor edi, edi
+	lea rdi, [rsp]
+	mov rsi, r12
+	lea rdx, [rsp+32]
+	xor edi, edi
+	call .Lrx_vm
+	test eax, eax
+	jnz .Lexec_ok
+	inc r12
+	jmp .Lexec_loop
 .Lexec_ok:
-    mov eax, 1
-    jmp .Lexec_done
+	mov eax, 1
+	jmp .Lexec_done
 .Lexec_fail:
-    xor eax, eax
+	xor eax, eax
 .Lexec_done:
-    add rsp, 176
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
-    # magic checks: RGX1=827869010 RGM1=827148114 RGL1=827082578 RGS1=827541330 RGB1=826427218
-    # .Lrx_valid_magic: rdi=blk esi=magic -> eax 0 ok
-    # all rx blocks are 64B (.Lrx_alloc 64; max field read +48), so
-    # require the whole descriptor inside the arena: offset <=
-    # SA_HEAP_BYTES-64 unsigned, else a handle hugging the arena end
-    # would read past it after the magic check.
+	add rsp, 176
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
+	# magic checks: RGX1=827869010 RGM1=827148114 RGL1=827082578 RGS1=827541330 RGB1=826427218
+	# .Lrx_valid_magic: rdi=blk esi=magic -> eax 0 ok
+	# all rx blocks are 64B (.Lrx_alloc 64; max field read +48), so
+	# require the whole descriptor inside the arena: offset <=
+	# SA_HEAP_BYTES-64 unsigned, else a handle hugging the arena end
+	# would read past it after the magic check.
 .Lrx_valid_magic:
-    test rdi, rdi
-    jz .Lrvm_bad
-    mov rax, rdi
-    lea rcx, [rip + sa_heap]
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-64
-    ja .Lrvm_bad
-    cmp esi, [rdi]
-    jne .Lrvm_bad
-    xor eax, eax
-    ret
+	test rdi, rdi
+	jz .Lrvm_bad
+	mov rax, rdi
+	lea rcx, [rip + sa_heap]
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-64
+	ja .Lrvm_bad
+	cmp esi, [rdi]
+	jne .Lrvm_bad
+	xor eax, eax
+	ret
 .Lrvm_bad:
-    mov eax, 1
-    ret
-    # sa_regex_compile(&pat,len,cflags i32) -> u64
-    # frame: [rsp]=pat [rsp+8]=len [rsp+16]=cflags [rsp+24]=efflen [rsp+32]=pstate(56) [rsp+128]=ps(24) [rsp+152]=node
+	mov eax, 1
+	ret
+	# sa_regex_compile(&pat,len,cflags i32) -> u64
+	# frame: [rsp]=pat [rsp+8]=len [rsp+16]=cflags [rsp+24]=efflen [rsp+32]=pstate(56) [rsp+128]=ps(24) [rsp+152]=node
 sa_regex_compile:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 176
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    test rsi, rsi
-    jz .Lrcomp_len
-    test rdi, rdi
-    jnz .Lrcomp_len
-    jmp .Lrcomp_zero
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 176
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	test rsi, rsi
+	jz .Lrcomp_len
+	test rdi, rdi
+	jnz .Lrcomp_len
+	jmp .Lrcomp_zero
 .Lrcomp_len:
-    xor ecx, ecx
+	xor ecx, ecx
 .Lrcomp_scan0:
-    cmp rcx, [rsp+8]
-    jae .Lrcomp_eff
-    mov rax, [rsp]
-    movzx eax, byte ptr [rax + rcx]
-    test eax, eax
-    jz .Lrcomp_eff0
-    inc rcx
-    jmp .Lrcomp_scan0
+	cmp rcx, [rsp+8]
+	jae .Lrcomp_eff
+	mov rax, [rsp]
+	movzx eax, byte ptr [rax + rcx]
+	test eax, eax
+	jz .Lrcomp_eff0
+	inc rcx
+	jmp .Lrcomp_scan0
 .Lrcomp_eff0:
-    mov [rsp+24], rcx
-    jmp .Lrcomp_state
+	mov [rsp+24], rcx
+	jmp .Lrcomp_state
 .Lrcomp_eff:
-    mov rax, [rsp+8]
-    mov [rsp+24], rax
+	mov rax, [rsp+8]
+	mov [rsp+24], rax
 .Lrcomp_state:
-    mov rax, [rsp]
-    mov [rsp+32], rax
-    mov rax, [rsp+24]
-    mov [rsp+40], rax
-    mov qword ptr [rsp+48], 0
-    mov qword ptr [rsp+56], 0
-    mov rax, [rsp+16]
-    and eax, 1
-    setne al
-    movzx eax, al
-    mov [rsp+64], rax
-    mov rax, [rsp+16]
-    and eax, 4
-    setne al
-    movzx eax, al
-    mov [rsp+72], rax
-    mov qword ptr [rsp+80], 0
-    mov qword ptr [rsp+128], 0
-    mov qword ptr [rsp+136], 0
-    mov qword ptr [rsp+144], 0
-    lea rdi, [rsp+32]
-    call .Lrx_parse_alt
-    test rax, rax
-    jz .Lrcomp_zero
-    mov [rsp+152], rax
-    cmp qword ptr [rsp+80], 0
-    jne .Lrcomp_zero
-    mov rax, [rsp+48]
-    cmp rax, [rsp+40]
-    jne .Lrcomp_zero
-    mov rsi, 6
-    xor edx, edx
-    xor ecx, ecx
-    lea rdi, [rsp+128]
-    call .Lrx_emit
-    cmp rax, 0
-    jl .Lrcomp_zero
-    mov rdi, [rsp+152]
-    lea rsi, [rsp+128]
-    call .Lrx_gen
-    test eax, eax
-    jnz .Lrcomp_zero
-    mov rsi, 6
-    mov edx, 1
-    xor ecx, ecx
-    lea rdi, [rsp+128]
-    call .Lrx_emit
-    cmp rax, 0
-    jl .Lrcomp_zero
-    mov rsi, 9
-    xor edx, edx
-    xor ecx, ecx
-    lea rdi, [rsp+128]
-    call .Lrx_emit
-    cmp rax, 0
-    jl .Lrcomp_zero
-    mov rdi, 64
-    call .Lrx_alloc
-    test rax, rax
-    jz .Lrcomp_zero
-    mov r13, rax
-    mov qword ptr [r13], 827869010
-    mov rcx, [rsp+128]
-    mov [r13 + 8], rcx
-    mov rcx, [rsp+136]
-    mov [r13 + 16], rcx
-    mov rcx, [rsp+56]
-    mov [r13 + 24], rcx
-    mov rax, [rsp+16]
-    and eax, 2
-    setne al
-    movzx eax, al
-    mov [r13 + 32], rax
-    mov rax, [rsp+16]
-    and eax, 4
-    setne al
-    movzx eax, al
-    mov [r13 + 40], rax
-    mov rax, r13
-    jmp .Lrcomp_done
+	mov rax, [rsp]
+	mov [rsp+32], rax
+	mov rax, [rsp+24]
+	mov [rsp+40], rax
+	mov qword ptr [rsp+48], 0
+	mov qword ptr [rsp+56], 0
+	mov rax, [rsp+16]
+	and eax, 1
+	setne al
+	movzx eax, al
+	mov [rsp+64], rax
+	mov rax, [rsp+16]
+	and eax, 4
+	setne al
+	movzx eax, al
+	mov [rsp+72], rax
+	mov qword ptr [rsp+80], 0
+	mov qword ptr [rsp+128], 0
+	mov qword ptr [rsp+136], 0
+	mov qword ptr [rsp+144], 0
+	lea rdi, [rsp+32]
+	call .Lrx_parse_alt
+	test rax, rax
+	jz .Lrcomp_zero
+	mov [rsp+152], rax
+	cmp qword ptr [rsp+80], 0
+	jne .Lrcomp_zero
+	mov rax, [rsp+48]
+	cmp rax, [rsp+40]
+	jne .Lrcomp_zero
+	mov rsi, 6
+	xor edx, edx
+	xor ecx, ecx
+	lea rdi, [rsp+128]
+	call .Lrx_emit
+	cmp rax, 0
+	jl .Lrcomp_zero
+	mov rdi, [rsp+152]
+	lea rsi, [rsp+128]
+	call .Lrx_gen
+	test eax, eax
+	jnz .Lrcomp_zero
+	mov rsi, 6
+	mov edx, 1
+	xor ecx, ecx
+	lea rdi, [rsp+128]
+	call .Lrx_emit
+	cmp rax, 0
+	jl .Lrcomp_zero
+	mov rsi, 9
+	xor edx, edx
+	xor ecx, ecx
+	lea rdi, [rsp+128]
+	call .Lrx_emit
+	cmp rax, 0
+	jl .Lrcomp_zero
+	mov rdi, 64
+	call .Lrx_alloc
+	test rax, rax
+	jz .Lrcomp_zero
+	mov r13, rax
+	mov qword ptr [r13], 827869010
+	mov rcx, [rsp+128]
+	mov [r13 + 8], rcx
+	mov rcx, [rsp+136]
+	mov [r13 + 16], rcx
+	mov rcx, [rsp+56]
+	mov [r13 + 24], rcx
+	mov rax, [rsp+16]
+	and eax, 2
+	setne al
+	movzx eax, al
+	mov [r13 + 32], rax
+	mov rax, [rsp+16]
+	and eax, 4
+	setne al
+	movzx eax, al
+	mov [r13 + 40], rax
+	mov rax, r13
+	jmp .Lrcomp_done
 .Lrcomp_zero:
-    xor eax, eax
+	xor eax, eax
 .Lrcomp_done:
-    add rsp, 176
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
-    # sa_regex_match(regex,&text,len) -> u64
+	add rsp, 176
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
+	# sa_regex_match(regex,&text,len) -> u64
 sa_regex_match:
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 128
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov esi, 827869010
-    mov rdi, [rsp]
-    call .Lrx_valid_magic
-    test eax, eax
-    jnz .Lrmat_zero
-    cmp qword ptr [rsp+16], 0
-    je .Lrmat_textok
-    cmp qword ptr [rsp+8], 0
-    je .Lrmat_zero
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 128
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov esi, 827869010
+	mov rdi, [rsp]
+	call .Lrx_valid_magic
+	test eax, eax
+	jnz .Lrmat_zero
+	cmp qword ptr [rsp+16], 0
+	je .Lrmat_textok
+	cmp qword ptr [rsp+8], 0
+	je .Lrmat_zero
 .Lrmat_textok:
-    xor ecx, ecx
+	xor ecx, ecx
 .Lrmat_nulscan:
-    cmp rcx, [rsp+16]
-    jae .Lrmat_dup
-    mov rax, [rsp+8]
-    movzx eax, byte ptr [rax + rcx]
-    test eax, eax
-    jz .Lrmat_zero
-    inc rcx
-    jmp .Lrmat_nulscan
+	cmp rcx, [rsp+16]
+	jae .Lrmat_dup
+	mov rax, [rsp+8]
+	movzx eax, byte ptr [rax + rcx]
+	test eax, eax
+	jz .Lrmat_zero
+	inc rcx
+	jmp .Lrmat_nulscan
 .Lrmat_dup:
-    mov rdi, [rsp+8]
-    mov rsi, [rsp+16]
-    call .Lrx_str_dup
-    test rax, rax
-    jz .Lrmat_zero
-    mov [rsp+24], rax
-    mov rax, [rsp]
-    mov rax, [rax + 24]
-    lea rax, [rax*2+2]
-    shl rax, 3
-    mov r11, rax
-    call .Lsa_net_alloc
-    test rax, rax
-    jz .Lrmat_zero
-    mov [rsp+32], rax
-    mov rdi, [rsp]
-    mov rsi, [rsp+24]
-    mov rdx, [rsp+16]
-    xor ecx, ecx
-    mov r8, [rsp+16]
-    mov r9, [rsp+32]
-    call .Lrx_exec
-    test eax, eax
-    jz .Lrmat_zero
-    mov rdi, 64
-    call .Lrx_alloc
-    test rax, rax
-    jz .Lrmat_zero
-    mov qword ptr [rax], 827148114
-    mov rcx, [rsp+24]
-    mov [rax + 8], rcx
-    mov rcx, [rsp+16]
-    mov [rax + 16], rcx
-    mov rcx, [rsp+32]
-    mov [rax + 24], rcx
-    mov rcx, [rsp]
-    mov rcx, [rcx + 24]
-    inc rcx
-    mov [rax + 32], rcx
-    jmp .Lrmat_done
+	mov rdi, [rsp+8]
+	mov rsi, [rsp+16]
+	call .Lrx_str_dup
+	test rax, rax
+	jz .Lrmat_zero
+	mov [rsp+24], rax
+	mov rax, [rsp]
+	mov rax, [rax + 24]
+	lea rax, [rax*2+2]
+	shl rax, 3
+	mov r11, rax
+	call .Lsa_net_alloc
+	test rax, rax
+	jz .Lrmat_zero
+	mov [rsp+32], rax
+	mov rdi, [rsp]
+	mov rsi, [rsp+24]
+	mov rdx, [rsp+16]
+	xor ecx, ecx
+	mov r8, [rsp+16]
+	mov r9, [rsp+32]
+	call .Lrx_exec
+	test eax, eax
+	jz .Lrmat_zero
+	mov rdi, 64
+	call .Lrx_alloc
+	test rax, rax
+	jz .Lrmat_zero
+	mov qword ptr [rax], 827148114
+	mov rcx, [rsp+24]
+	mov [rax + 8], rcx
+	mov rcx, [rsp+16]
+	mov [rax + 16], rcx
+	mov rcx, [rsp+32]
+	mov [rax + 24], rcx
+	mov rcx, [rsp]
+	mov rcx, [rcx + 24]
+	inc rcx
+	mov [rax + 32], rcx
+	jmp .Lrmat_done
 .Lrmat_zero:
-    xor eax, eax
+	xor eax, eax
 .Lrmat_done:
-    add rsp, 128
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
-    # sa_regex_group_ptr(match,idx u32) -> ptr
+	add rsp, 128
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
+	# sa_regex_group_ptr(match,idx u32) -> ptr
 sa_regex_group_ptr:
-    push r12
-    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov esi, 827148114
-    mov rdi, [rsp]
-    call .Lrx_valid_magic
-    test eax, eax
-    jnz .Lrgp_zero
-    mov rax, [rsp]
-    mov rcx, [rax + 32]
-    cmp [rsp+8], rcx
-    jae .Lrgp_zero
-    mov rax, [rsp]
-    mov rcx, [rax + 24]
-    mov rax, [rsp+8]
-    shl rax, 1
-    mov rdx, [rcx + rax*8]
-    cmp rdx, 0
-    jl .Lrgp_zero
-    mov rax, [rsp]
-    mov rax, [rax + 8]
-    add rax, rdx
-    jmp .Lrgp_done
+	push r12
+	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov esi, 827148114
+	mov rdi, [rsp]
+	call .Lrx_valid_magic
+	test eax, eax
+	jnz .Lrgp_zero
+	mov rax, [rsp]
+	mov rcx, [rax + 32]
+	cmp [rsp+8], rcx
+	jae .Lrgp_zero
+	mov rax, [rsp]
+	mov rcx, [rax + 24]
+	mov rax, [rsp+8]
+	shl rax, 1
+	mov rdx, [rcx + rax*8]
+	cmp rdx, 0
+	jl .Lrgp_zero
+	mov rax, [rsp]
+	mov rax, [rax + 8]
+	add rax, rdx
+	jmp .Lrgp_done
 .Lrgp_zero:
-    xor eax, eax
+	xor eax, eax
 .Lrgp_done:
-    add rsp, 40
-    pop r12"#;
+	add rsp, 40
+	pop r12"#;

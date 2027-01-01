@@ -1,802 +1,802 @@
 // sart round17 line5 regen: sa_emit::builtins piece 31/197
 use super::*;
     pub const T0330_1: &str = r##".Lst_eq:
-    cmp rdx, r8
-    jne .Lst_eq_no
-    xor r9, r9
+	cmp rdx, r8
+	jne .Lst_eq_no
+	xor r9, r9
 .Lst_eq_loop:
-    cmp r9, rdx
-    jae .Lst_eq_yes
-    movzx eax, byte ptr [rsi+r9]
-    cmp al, byte ptr [rcx+r9]
-    jne .Lst_eq_no
-    inc r9
-    jmp .Lst_eq_loop
+	cmp r9, rdx
+	jae .Lst_eq_yes
+	movzx eax, byte ptr [rsi+r9]
+	cmp al, byte ptr [rcx+r9]
+	jne .Lst_eq_no
+	inc r9
+	jmp .Lst_eq_loop
 .Lst_eq_yes:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Lst_eq_no:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 .Lst_append:
-    mov rax, rcx
-    mov rcx, rsi
-    mov rsi, rdx
-    mov rdx, rax
-    jmp .Lh_append_blob
+	mov rax, rcx
+	mov rcx, rsi
+	mov rsi, rdx
+	mov rdx, rax
+	jmp .Lh_append_blob
 .Lst_print:
-    mov edi, 1
-    mov eax, 1
-    syscall
-    ret
+	mov edi, 1
+	mov eax, 1
+	syscall
+	ret
 .Lst_find_active:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov r13, rsi
-    xor r14, r14
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov r12, rdi
+	mov r13, rsi
+	xor r14, r14
 .Lst_fa_loop:
-    cmp r14, 16
-    jae .Lst_fa_none
-    lea rax, [rip + sa_st_active_used]
-    cmp qword ptr [rax+r14*8], 0
-    je .Lst_fa_next
-    mov rax, r14
-    shl rax, 6
-    lea rbx, [rip + sa_st_active]
-    add rbx, rax
-    mov rsi, qword ptr [rbx+48]
-    mov rdx, qword ptr [rbx+56]
-    mov rcx, r12
-    mov r8, r13
-    call .Lst_eq
-    test eax, eax
-    jnz .Lst_fa_found
+	cmp r14, 16
+	jae .Lst_fa_none
+	lea rax, [rip + sa_st_active_used]
+	cmp qword ptr [rax+r14*8], 0
+	je .Lst_fa_next
+	mov rax, r14
+	shl rax, 6
+	lea rbx, [rip + sa_st_active]
+	add rbx, rax
+	mov rsi, qword ptr [rbx+48]
+	mov rdx, qword ptr [rbx+56]
+	mov rcx, r12
+	mov r8, r13
+	call .Lst_eq
+	test eax, eax
+	jnz .Lst_fa_found
 .Lst_fa_next:
-    inc r14
-    jmp .Lst_fa_loop
+	inc r14
+	jmp .Lst_fa_loop
 .Lst_fa_found:
-    mov rax, rbx
-    jmp .Lst_fa_out
+	mov rax, rbx
+	jmp .Lst_fa_out
 .Lst_fa_none:
-    xor eax, eax
+	xor eax, eax
 .Lst_fa_out:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lst_finalize_slot:
-    push rbx
-    push r12
-    mov rbx, rdi
-    cmp qword ptr [rbx+24], 0
-    je .Lst_fs_mark
-    mov rax, qword ptr [rip + sa_st_calls_count]
-    cmp rax, 16
-    jae .Lst_fs_mark
-    inc qword ptr [rip + sa_st_calls_count]
-    shl rax, 6
-    lea rdx, [rip + sa_st_calls]
-    add rdx, rax
-    xor rcx, rcx
+	push rbx
+	push r12
+	mov rbx, rdi
+	cmp qword ptr [rbx+24], 0
+	je .Lst_fs_mark
+	mov rax, qword ptr [rip + sa_st_calls_count]
+	cmp rax, 16
+	jae .Lst_fs_mark
+	inc qword ptr [rip + sa_st_calls_count]
+	shl rax, 6
+	lea rdx, [rip + sa_st_calls]
+	add rdx, rax
+	xor rcx, rcx
 .Lst_fs_copy:
-    cmp rcx, 64
-    jae .Lst_fs_mark
-    mov rax, qword ptr [rbx+rcx]
-    mov qword ptr [rdx+rcx], rax
-    add rcx, 8
-    jmp .Lst_fs_copy
+	cmp rcx, 64
+	jae .Lst_fs_mark
+	mov rax, qword ptr [rbx+rcx]
+	mov qword ptr [rdx+rcx], rax
+	add rcx, 8
+	jmp .Lst_fs_copy
 .Lst_fs_mark:
-    lea rax, [rip + sa_st_active]
-    mov rcx, rbx
-    sub rcx, rax
-    shr rcx, 6
-    lea rax, [rip + sa_st_active_used]
-    mov qword ptr [rax+rcx*8], 0
-    pop r12
-    pop rbx
-    ret
+	lea rax, [rip + sa_st_active]
+	mov rcx, rbx
+	sub rcx, rax
+	shr rcx, 6
+	lea rax, [rip + sa_st_active_used]
+	mov qword ptr [rax+rcx*8], 0
+	pop r12
+	pop rbx
+	ret
 .Lst_finalize_key:
-    call .Lst_find_active
-    test rax, rax
-    jz .Lst_fk_ret
-    mov rdi, rax
-    jmp .Lst_finalize_slot
+	call .Lst_find_active
+	test rax, rax
+	jz .Lst_fk_ret
+	mov rdi, rax
+	jmp .Lst_finalize_slot
 .Lst_fk_ret:
-    ret
+	ret
 .Lst_add_active:
-    push rbx
-    push r12
-    xor r12, r12
+	push rbx
+	push r12
+	xor r12, r12
 .Lst_aa_loop:
-    cmp r12, 16
-    jae .Lst_aa_ret
-    lea rax, [rip + sa_st_active_used]
-    cmp qword ptr [rax+r12*8], 0
-    je .Lst_aa_found
-    inc r12
-    jmp .Lst_aa_loop
+	cmp r12, 16
+	jae .Lst_aa_ret
+	lea rax, [rip + sa_st_active_used]
+	cmp qword ptr [rax+r12*8], 0
+	je .Lst_aa_found
+	inc r12
+	jmp .Lst_aa_loop
 .Lst_aa_found:
-    lea rax, [rip + sa_st_active_used]
-    mov qword ptr [rax+r12*8], 1
-    mov rax, r12
-    shl rax, 6
-    lea rbx, [rip + sa_st_active]
-    add rbx, rax
-    mov rax, qword ptr [rip + sa_st_tmp_id]
-    mov qword ptr [rbx], rax
-    mov rax, qword ptr [rip + sa_st_tmp_idlen]
-    mov qword ptr [rbx+8], rax
-    mov rax, qword ptr [rip + sa_st_tmp_name]
-    mov qword ptr [rbx+16], rax
-    mov rax, qword ptr [rip + sa_st_tmp_namelen]
-    mov qword ptr [rbx+24], rax
-    mov qword ptr [rbx+32], 0
-    mov qword ptr [rbx+40], 0
-    mov rax, qword ptr [rip + sa_st_tmp_key]
-    mov qword ptr [rbx+48], rax
-    mov rax, qword ptr [rip + sa_st_tmp_keylen]
-    mov qword ptr [rbx+56], rax
-    cmp qword ptr [rip + sa_st_tmp_argslen], 0
-    je .Lst_aa_ret
-    lea rdi, [rbx+32]
-    lea rsi, [rbx+40]
-    mov rdx, qword ptr [rip + sa_st_tmp_args]
-    mov rcx, qword ptr [rip + sa_st_tmp_argslen]
-    call .Lst_append
+	lea rax, [rip + sa_st_active_used]
+	mov qword ptr [rax+r12*8], 1
+	mov rax, r12
+	shl rax, 6
+	lea rbx, [rip + sa_st_active]
+	add rbx, rax
+	mov rax, qword ptr [rip + sa_st_tmp_id]
+	mov qword ptr [rbx], rax
+	mov rax, qword ptr [rip + sa_st_tmp_idlen]
+	mov qword ptr [rbx+8], rax
+	mov rax, qword ptr [rip + sa_st_tmp_name]
+	mov qword ptr [rbx+16], rax
+	mov rax, qword ptr [rip + sa_st_tmp_namelen]
+	mov qword ptr [rbx+24], rax
+	mov qword ptr [rbx+32], 0
+	mov qword ptr [rbx+40], 0
+	mov rax, qword ptr [rip + sa_st_tmp_key]
+	mov qword ptr [rbx+48], rax
+	mov rax, qword ptr [rip + sa_st_tmp_keylen]
+	mov qword ptr [rbx+56], rax
+	cmp qword ptr [rip + sa_st_tmp_argslen], 0
+	je .Lst_aa_ret
+	lea rdi, [rbx+32]
+	lea rsi, [rbx+40]
+	mov rdx, qword ptr [rip + sa_st_tmp_args]
+	mov rcx, qword ptr [rip + sa_st_tmp_argslen]
+	call .Lst_append
 .Lst_aa_ret:
-    pop r12
-    pop rbx
-    ret
+	pop r12
+	pop rbx
+	ret
 .Lst_capture_usage:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rbx, rdi
-    mov r12, rsi
-    xor r13, r13
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov rbx, rdi
+	mov r12, rsi
+	xor r13, r13
 .Lst_cu_search:
-    mov rax, r12
-    sub rax, 7
-    cmp r13, rax
-    ja .Lst_cu_ret
-    lea rsi, [rbx+r13]
-    mov edx, 7
-    lea rcx, [rip + sa_st_usage_key]
-    mov r8d, 7
-    call .Lst_eq
-    test eax, eax
-    jz .Lst_cu_next
-    lea r14, [r13+7]
+	mov rax, r12
+	sub rax, 7
+	cmp r13, rax
+	ja .Lst_cu_ret
+	lea rsi, [rbx+r13]
+	mov edx, 7
+	lea rcx, [rip + sa_st_usage_key]
+	mov r8d, 7
+	call .Lst_eq
+	test eax, eax
+	jz .Lst_cu_next
+	lea r14, [r13+7]
 .Lst_cu_ws1:
-    cmp r14, r12
-    jae .Lst_cu_ret
-    cmp byte ptr [rbx+r14], 32
-    je .Lst_cu_ws1_inc
-    cmp byte ptr [rbx+r14], 9
-    jne .Lst_cu_colon
+	cmp r14, r12
+	jae .Lst_cu_ret
+	cmp byte ptr [rbx+r14], 32
+	je .Lst_cu_ws1_inc
+	cmp byte ptr [rbx+r14], 9
+	jne .Lst_cu_colon
 .Lst_cu_ws1_inc:
-    inc r14
-    jmp .Lst_cu_ws1
+	inc r14
+	jmp .Lst_cu_ws1
 .Lst_cu_colon:
-    cmp byte ptr [rbx+r14], 58
-    jne .Lst_cu_next
-    inc r14
+	cmp byte ptr [rbx+r14], 58
+	jne .Lst_cu_next
+	inc r14
 .Lst_cu_ws2:
-    cmp r14, r12
-    jae .Lst_cu_ret
-    cmp byte ptr [rbx+r14], 32
-    je .Lst_cu_ws2_inc
-    cmp byte ptr [rbx+r14], 9
-    jne .Lst_cu_brace
+	cmp r14, r12
+	jae .Lst_cu_ret
+	cmp byte ptr [rbx+r14], 32
+	je .Lst_cu_ws2_inc
+	cmp byte ptr [rbx+r14], 9
+	jne .Lst_cu_brace
 .Lst_cu_ws2_inc:
-    inc r14
-    jmp .Lst_cu_ws2
+	inc r14
+	jmp .Lst_cu_ws2
 .Lst_cu_brace:
-    cmp byte ptr [rbx+r14], 123
-    jne .Lst_cu_next
-    xor r15, r15
-    mov rcx, r14
-    xor r8, r8
-    xor r9, r9
+	cmp byte ptr [rbx+r14], 123
+	jne .Lst_cu_next
+	xor r15, r15
+	mov rcx, r14
+	xor r8, r8
+	xor r9, r9
 .Lst_cu_scan:
-    cmp rcx, r12
-    jae .Lst_cu_ret
-    movzx eax, byte ptr [rbx+rcx]
-    test r8, r8
-    jnz .Lst_cu_instr
-    cmp al, 34
-    je .Lst_cu_setstr
-    cmp al, 123
-    je .Lst_cu_depth_inc
-    cmp al, 125
-    je .Lst_cu_depth_dec
-    jmp .Lst_cu_scan_next
+	cmp rcx, r12
+	jae .Lst_cu_ret
+	movzx eax, byte ptr [rbx+rcx]
+	test r8, r8
+	jnz .Lst_cu_instr
+	cmp al, 34
+	je .Lst_cu_setstr
+	cmp al, 123
+	je .Lst_cu_depth_inc
+	cmp al, 125
+	je .Lst_cu_depth_dec
+	jmp .Lst_cu_scan_next
 .Lst_cu_setstr:
-    mov r8d, 1
-    xor r9, r9
-    jmp .Lst_cu_scan_next
+	mov r8d, 1
+	xor r9, r9
+	jmp .Lst_cu_scan_next
 .Lst_cu_depth_inc:
-    inc r15
-    jmp .Lst_cu_scan_next
+	inc r15
+	jmp .Lst_cu_scan_next
 .Lst_cu_depth_dec:
-    dec r15
-    test r15, r15
-    jnz .Lst_cu_scan_next
-    mov qword ptr [rip + sa_st_usage_len], 0
-    lea rdi, [rip + sa_st_usage_ptr]
-    lea rsi, [rip + sa_st_usage_len]
-    lea rdx, [rbx+r14]
-    mov rcx, rcx
-    sub rcx, r14
-    inc rcx
-    call .Lst_append
-    jmp .Lst_cu_ret
+	dec r15
+	test r15, r15
+	jnz .Lst_cu_scan_next
+	mov qword ptr [rip + sa_st_usage_len], 0
+	lea rdi, [rip + sa_st_usage_ptr]
+	lea rsi, [rip + sa_st_usage_len]
+	lea rdx, [rbx+r14]
+	mov rcx, rcx
+	sub rcx, r14
+	inc rcx
+	call .Lst_append
+	jmp .Lst_cu_ret
 .Lst_cu_instr:
-    test r9, r9
-    jnz .Lst_cu_esc_done
-    cmp al, 92
-    je .Lst_cu_esc_set
-    cmp al, 34
-    jne .Lst_cu_scan_next
-    xor r8, r8
-    jmp .Lst_cu_scan_next
+	test r9, r9
+	jnz .Lst_cu_esc_done
+	cmp al, 92
+	je .Lst_cu_esc_set
+	cmp al, 34
+	jne .Lst_cu_scan_next
+	xor r8, r8
+	jmp .Lst_cu_scan_next
 .Lst_cu_esc_set:
-    mov r9d, 1
-    jmp .Lst_cu_scan_next
+	mov r9d, 1
+	jmp .Lst_cu_scan_next
 .Lst_cu_esc_done:
-    xor r9, r9
+	xor r9, r9
 .Lst_cu_scan_next:
-    inc rcx
-    jmp .Lst_cu_scan
+	inc rcx
+	jmp .Lst_cu_scan
 .Lst_cu_next:
-    inc r13
-    jmp .Lst_cu_search
+	inc r13
+	jmp .Lst_cu_search
 .Lst_cu_ret:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lst_handle_event:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 128
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    call .Lst_capture_usage
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    call sa_json_parse
-    test rax, rax
-    jz .Lst_he_ret
-    mov rbx, rax
-    cmp qword ptr [rip + sa_st_mode], 0
-    je .Lst_he_responses
-    jmp .Lst_he_chat
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 128
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	call .Lst_capture_usage
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	call sa_json_parse
+	test rax, rax
+	jz .Lst_he_ret
+	mov rbx, rax
+	cmp qword ptr [rip + sa_st_mode], 0
+	je .Lst_he_responses
+	jmp .Lst_he_chat
 .Lst_he_responses:
-    mov rdi, rbx
-    lea rsi, [rip + sa_st_k_type]
-    mov edx, 4
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_ret
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    lea rcx, [rip + sa_st_t_textdelta]
-    mov r8d, 26
-    call .Lst_eq
-    test eax, eax
-    jnz .Lst_he_text_delta
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    lea rcx, [rip + sa_st_t_reason1]
-    mov r8d, 37
-    call .Lst_eq
-    test eax, eax
-    jnz .Lst_he_reason_delta
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    lea rcx, [rip + sa_st_t_reason2]
-    mov r8d, 29
-    call .Lst_eq
-    test eax, eax
-    jnz .Lst_he_reason_delta
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    lea rcx, [rip + sa_st_t_itemadded]
-    mov r8d, 26
-    call .Lst_eq
-    test eax, eax
-    jnz .Lst_he_item_added
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    lea rcx, [rip + sa_st_t_argsdelta]
-    mov r8d, 38
-    call .Lst_eq
-    test eax, eax
-    jnz .Lst_he_args_delta
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    lea rcx, [rip + sa_st_t_completed]
-    mov r8d, 18
-    call .Lst_eq
-    test eax, eax
-    jz .Lst_he_ret
-    mov qword ptr [rip + sa_st_done], 1
-    jmp .Lst_he_ret
+	mov rdi, rbx
+	lea rsi, [rip + sa_st_k_type]
+	mov edx, 4
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_ret
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	lea rcx, [rip + sa_st_t_textdelta]
+	mov r8d, 26
+	call .Lst_eq
+	test eax, eax
+	jnz .Lst_he_text_delta
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	lea rcx, [rip + sa_st_t_reason1]
+	mov r8d, 37
+	call .Lst_eq
+	test eax, eax
+	jnz .Lst_he_reason_delta
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	lea rcx, [rip + sa_st_t_reason2]
+	mov r8d, 29
+	call .Lst_eq
+	test eax, eax
+	jnz .Lst_he_reason_delta
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	lea rcx, [rip + sa_st_t_itemadded]
+	mov r8d, 26
+	call .Lst_eq
+	test eax, eax
+	jnz .Lst_he_item_added
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	lea rcx, [rip + sa_st_t_argsdelta]
+	mov r8d, 38
+	call .Lst_eq
+	test eax, eax
+	jnz .Lst_he_args_delta
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	lea rcx, [rip + sa_st_t_completed]
+	mov r8d, 18
+	call .Lst_eq
+	test eax, eax
+	jz .Lst_he_ret
+	mov qword ptr [rip + sa_st_done], 1
+	jmp .Lst_he_ret
 .Lst_he_text_delta:
-    mov rdi, rbx
-    lea rsi, [rip + sa_st_k_delta]
-    mov edx, 5
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_ret
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    call .Lst_print
-    lea rdi, [rip + sa_st_text_ptr]
-    lea rsi, [rip + sa_st_text_len]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+24]
-    call .Lst_append
-    jmp .Lst_he_ret
+	mov rdi, rbx
+	lea rsi, [rip + sa_st_k_delta]
+	mov edx, 5
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_ret
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	call .Lst_print
+	lea rdi, [rip + sa_st_text_ptr]
+	lea rsi, [rip + sa_st_text_len]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+24]
+	call .Lst_append
+	jmp .Lst_he_ret
 .Lst_he_reason_delta:
-    mov rdi, rbx
-    lea rsi, [rip + sa_st_k_delta]
-    mov edx, 5
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_ret
-    lea rdi, [rip + sa_st_reason_ptr]
-    lea rsi, [rip + sa_st_reason_len]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+24]
-    call .Lst_append
-    jmp .Lst_he_ret
+	mov rdi, rbx
+	lea rsi, [rip + sa_st_k_delta]
+	mov edx, 5
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_ret
+	lea rdi, [rip + sa_st_reason_ptr]
+	lea rsi, [rip + sa_st_reason_len]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+24]
+	call .Lst_append
+	jmp .Lst_he_ret
 .Lst_he_item_added:
-    mov rdi, rbx
-    lea rsi, [rip + sa_st_k_item]
-    mov edx, 4
-    lea rcx, [rsp+32]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lst_he_ret
-    mov r12, qword ptr [rsp+32]
-    mov rdi, r12
-    lea rsi, [rip + sa_st_k_type]
-    mov edx, 4
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_ret
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    lea rcx, [rip + sa_st_function_call]
-    mov r8d, 13
-    call .Lst_eq
-    test eax, eax
-    jz .Lst_he_ret
-    mov qword ptr [rip + sa_st_tmp_id], 0
-    mov qword ptr [rip + sa_st_tmp_idlen], 0
-    mov qword ptr [rip + sa_st_tmp_name], 0
-    mov qword ptr [rip + sa_st_tmp_namelen], 0
-    mov rdi, r12
-    lea rsi, [rip + sa_st_k_call_id]
-    mov edx, 7
-    lea rcx, [rip + sa_st_tmp_id]
-    lea r8, [rip + sa_st_tmp_idlen]
-    call sa_json_object_get_string
-    mov rdi, r12
-    lea rsi, [rip + sa_st_k_name]
-    mov edx, 4
-    lea rcx, [rip + sa_st_tmp_name]
-    lea r8, [rip + sa_st_tmp_namelen]
-    call sa_json_object_get_string
-    mov rax, qword ptr [rip + sa_st_tmp_id]
-    mov qword ptr [rip + sa_st_tmp_key], rax
-    mov rax, qword ptr [rip + sa_st_tmp_idlen]
-    mov qword ptr [rip + sa_st_tmp_keylen], rax
-    mov qword ptr [rip + sa_st_tmp_args], 0
-    mov qword ptr [rip + sa_st_tmp_argslen], 0
-    mov rdi, qword ptr [rip + sa_st_tmp_key]
-    mov rsi, qword ptr [rip + sa_st_tmp_keylen]
-    call .Lst_finalize_key
-    call .Lst_add_active
-    jmp .Lst_he_ret
+	mov rdi, rbx
+	lea rsi, [rip + sa_st_k_item]
+	mov edx, 4
+	lea rcx, [rsp+32]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lst_he_ret
+	mov r12, qword ptr [rsp+32]
+	mov rdi, r12
+	lea rsi, [rip + sa_st_k_type]
+	mov edx, 4
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_ret
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	lea rcx, [rip + sa_st_function_call]
+	mov r8d, 13
+	call .Lst_eq
+	test eax, eax
+	jz .Lst_he_ret
+	mov qword ptr [rip + sa_st_tmp_id], 0
+	mov qword ptr [rip + sa_st_tmp_idlen], 0
+	mov qword ptr [rip + sa_st_tmp_name], 0
+	mov qword ptr [rip + sa_st_tmp_namelen], 0
+	mov rdi, r12
+	lea rsi, [rip + sa_st_k_call_id]
+	mov edx, 7
+	lea rcx, [rip + sa_st_tmp_id]
+	lea r8, [rip + sa_st_tmp_idlen]
+	call sa_json_object_get_string
+	mov rdi, r12
+	lea rsi, [rip + sa_st_k_name]
+	mov edx, 4
+	lea rcx, [rip + sa_st_tmp_name]
+	lea r8, [rip + sa_st_tmp_namelen]
+	call sa_json_object_get_string
+	mov rax, qword ptr [rip + sa_st_tmp_id]
+	mov qword ptr [rip + sa_st_tmp_key], rax
+	mov rax, qword ptr [rip + sa_st_tmp_idlen]
+	mov qword ptr [rip + sa_st_tmp_keylen], rax
+	mov qword ptr [rip + sa_st_tmp_args], 0
+	mov qword ptr [rip + sa_st_tmp_argslen], 0
+	mov rdi, qword ptr [rip + sa_st_tmp_key]
+	mov rsi, qword ptr [rip + sa_st_tmp_keylen]
+	call .Lst_finalize_key
+	call .Lst_add_active
+	jmp .Lst_he_ret
 .Lst_he_args_delta:
-    mov qword ptr [rsp+32], 0
-    mov rdi, rbx
-    lea rsi, [rip + sa_st_k_item_id]
-    mov edx, 7
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_args_last
-    mov rdi, qword ptr [rsp+16]
-    mov rsi, qword ptr [rsp+24]
-    call .Lst_find_active
-    mov qword ptr [rsp+32], rax
+	mov qword ptr [rsp+32], 0
+	mov rdi, rbx
+	lea rsi, [rip + sa_st_k_item_id]
+	mov edx, 7
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_args_last
+	mov rdi, qword ptr [rsp+16]
+	mov rsi, qword ptr [rsp+24]
+	call .Lst_find_active
+	mov qword ptr [rsp+32], rax
 .Lst_he_args_last:
-    cmp qword ptr [rsp+32], 0
-    jne .Lst_he_args_have
-    xor r12, r12
-    mov r13, 16
+	cmp qword ptr [rsp+32], 0
+	jne .Lst_he_args_have
+	xor r12, r12
+	mov r13, 16
 .Lst_he_args_scan:
-    test r13, r13
-    jz .Lst_he_args_have
-    dec r13
-    lea rax, [rip + sa_st_active_used]
-    cmp qword ptr [rax+r13*8], 0
-    je .Lst_he_args_scan
-    mov rax, r13
-    shl rax, 6
-    lea rcx, [rip + sa_st_active]
-    add rax, rcx
-    mov qword ptr [rsp+32], rax
+	test r13, r13
+	jz .Lst_he_args_have
+	dec r13
+	lea rax, [rip + sa_st_active_used]
+	cmp qword ptr [rax+r13*8], 0
+	je .Lst_he_args_scan
+	mov rax, r13
+	shl rax, 6
+	lea rcx, [rip + sa_st_active]
+	add rax, rcx
+	mov qword ptr [rsp+32], rax
 .Lst_he_args_have:
-    cmp qword ptr [rsp+32], 0
-    je .Lst_he_ret
-    mov rdi, rbx
-    lea rsi, [rip + sa_st_k_delta]
-    mov edx, 5
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_ret
-    mov rax, qword ptr [rsp+32]
-    lea rdi, [rax+32]
-    lea rsi, [rax+40]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+24]
-    call .Lst_append
-    jmp .Lst_he_ret
+	cmp qword ptr [rsp+32], 0
+	je .Lst_he_ret
+	mov rdi, rbx
+	lea rsi, [rip + sa_st_k_delta]
+	mov edx, 5
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_ret
+	mov rax, qword ptr [rsp+32]
+	lea rdi, [rax+32]
+	lea rsi, [rax+40]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+24]
+	call .Lst_append
+	jmp .Lst_he_ret
 .Lst_he_chat:
-    mov rdi, rbx
-    lea rsi, [rip + sa_st_k_choices]
-    mov edx, 7
-    lea rcx, [rsp+32]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lst_he_ret
-    mov rdi, qword ptr [rsp+32]
-    xor esi, esi
-    lea rdx, [rsp+40]
-    call sa_json_array_get
-    test eax, eax
-    jnz .Lst_he_ret
-    mov rdi, qword ptr [rsp+40]
-    lea rsi, [rip + sa_st_k_delta]
-    mov edx, 5
-    lea rcx, [rsp+48]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lst_he_ret
-    mov r12, qword ptr [rsp+48]
-    mov rdi, r12
-    lea rsi, [rip + sa_st_k_content]
-    mov edx, 7
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_chat_reason
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, qword ptr [rsp+24]
-    call .Lst_print
-    lea rdi, [rip + sa_st_text_ptr]
-    lea rsi, [rip + sa_st_text_len]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+24]
-    call .Lst_append
+	mov rdi, rbx
+	lea rsi, [rip + sa_st_k_choices]
+	mov edx, 7
+	lea rcx, [rsp+32]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lst_he_ret
+	mov rdi, qword ptr [rsp+32]
+	xor esi, esi
+	lea rdx, [rsp+40]
+	call sa_json_array_get
+	test eax, eax
+	jnz .Lst_he_ret
+	mov rdi, qword ptr [rsp+40]
+	lea rsi, [rip + sa_st_k_delta]
+	mov edx, 5
+	lea rcx, [rsp+48]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lst_he_ret
+	mov r12, qword ptr [rsp+48]
+	mov rdi, r12
+	lea rsi, [rip + sa_st_k_content]
+	mov edx, 7
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_chat_reason
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, qword ptr [rsp+24]
+	call .Lst_print
+	lea rdi, [rip + sa_st_text_ptr]
+	lea rsi, [rip + sa_st_text_len]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+24]
+	call .Lst_append
 .Lst_he_chat_reason:
-    mov rdi, r12
-    lea rsi, [rip + sa_st_k_reasoning]
-    mov edx, 9
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_chat_reason2
-    lea rdi, [rip + sa_st_reason_ptr]
-    lea rsi, [rip + sa_st_reason_len]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+24]
-    call .Lst_append
+	mov rdi, r12
+	lea rsi, [rip + sa_st_k_reasoning]
+	mov edx, 9
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_chat_reason2
+	lea rdi, [rip + sa_st_reason_ptr]
+	lea rsi, [rip + sa_st_reason_len]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+24]
+	call .Lst_append
 .Lst_he_chat_reason2:
-    mov rdi, r12
-    lea rsi, [rip + sa_st_k_reasoning_content]
-    mov edx, 17
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_chat_tools
-    lea rdi, [rip + sa_st_reason_ptr]
-    lea rsi, [rip + sa_st_reason_len]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+24]
-    call .Lst_append
+	mov rdi, r12
+	lea rsi, [rip + sa_st_k_reasoning_content]
+	mov edx, 17
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_chat_tools
+	lea rdi, [rip + sa_st_reason_ptr]
+	lea rsi, [rip + sa_st_reason_len]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+24]
+	call .Lst_append
 .Lst_he_chat_tools:
-    mov rdi, r12
-    lea rsi, [rip + sa_st_k_tool_calls]
-    mov edx, 10
-    lea rcx, [rsp+56]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lst_he_ret
-    mov rdi, qword ptr [rsp+56]
-    lea rsi, [rsp+64]
-    call sa_json_value_count
-    test eax, eax
-    jnz .Lst_he_ret
-    mov qword ptr [rsp+72], 0
+	mov rdi, r12
+	lea rsi, [rip + sa_st_k_tool_calls]
+	mov edx, 10
+	lea rcx, [rsp+56]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lst_he_ret
+	mov rdi, qword ptr [rsp+56]
+	lea rsi, [rsp+64]
+	call sa_json_value_count
+	test eax, eax
+	jnz .Lst_he_ret
+	mov qword ptr [rsp+72], 0
 .Lst_he_tc_loop:
-    mov rax, qword ptr [rsp+72]
-    cmp rax, qword ptr [rsp+64]
-    jae .Lst_he_ret
-    mov rdi, qword ptr [rsp+56]
-    mov rsi, rax
-    lea rdx, [rsp+80]
-    call sa_json_array_get
-    test eax, eax
-    jnz .Lst_he_tc_next
-    mov r13, qword ptr [rsp+80]
-    mov byte ptr [rsp+96], 48
-    mov qword ptr [rsp+88], 1
-    lea rax, [rsp+96]
-    mov qword ptr [rsp+104], rax
-    mov rdi, r13
-    lea rsi, [rip + sa_st_k_index]
-    mov edx, 5
-    lea rcx, [rsp+112]
-    call sa_json_object_get_i64
-    test eax, eax
-    jnz .Lst_he_tc_id
-    mov rax, qword ptr [rsp+112]
-    lea rdi, [rsp+96]
-    call .Lh_itoa
-    mov qword ptr [rsp+88], rax
+	mov rax, qword ptr [rsp+72]
+	cmp rax, qword ptr [rsp+64]
+	jae .Lst_he_ret
+	mov rdi, qword ptr [rsp+56]
+	mov rsi, rax
+	lea rdx, [rsp+80]
+	call sa_json_array_get
+	test eax, eax
+	jnz .Lst_he_tc_next
+	mov r13, qword ptr [rsp+80]
+	mov byte ptr [rsp+96], 48
+	mov qword ptr [rsp+88], 1
+	lea rax, [rsp+96]
+	mov qword ptr [rsp+104], rax
+	mov rdi, r13
+	lea rsi, [rip + sa_st_k_index]
+	mov edx, 5
+	lea rcx, [rsp+112]
+	call sa_json_object_get_i64
+	test eax, eax
+	jnz .Lst_he_tc_id
+	mov rax, qword ptr [rsp+112]
+	lea rdi, [rsp+96]
+	call .Lh_itoa
+	mov qword ptr [rsp+88], rax
 .Lst_he_tc_id:
-    mov rdi, r13
-    lea rsi, [rip + sa_st_k_id]
-    mov edx, 2
-    lea rcx, [rip + sa_st_tmp_id]
-    lea r8, [rip + sa_st_tmp_idlen]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_tc_args_delta
-    mov qword ptr [rip + sa_st_tmp_name], 0
-    mov qword ptr [rip + sa_st_tmp_namelen], 0
-    mov qword ptr [rip + sa_st_tmp_args], 0
-    mov qword ptr [rip + sa_st_tmp_argslen], 0
-    mov rdi, r13
-    lea rsi, [rip + sa_st_k_function]
-    mov edx, 8
-    lea rcx, [rsp+80]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lst_he_tc_add
-    mov r14, qword ptr [rsp+80]
-    mov rdi, r14
-    lea rsi, [rip + sa_st_k_name]
-    mov edx, 4
-    lea rcx, [rip + sa_st_tmp_name]
-    lea r8, [rip + sa_st_tmp_namelen]
-    call sa_json_object_get_string
-    mov rdi, r14
-    lea rsi, [rip + sa_st_k_arguments]
-    mov edx, 9
-    lea rcx, [rip + sa_st_tmp_args]
-    lea r8, [rip + sa_st_tmp_argslen]
-    call sa_json_object_get_string
+	mov rdi, r13
+	lea rsi, [rip + sa_st_k_id]
+	mov edx, 2
+	lea rcx, [rip + sa_st_tmp_id]
+	lea r8, [rip + sa_st_tmp_idlen]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_tc_args_delta
+	mov qword ptr [rip + sa_st_tmp_name], 0
+	mov qword ptr [rip + sa_st_tmp_namelen], 0
+	mov qword ptr [rip + sa_st_tmp_args], 0
+	mov qword ptr [rip + sa_st_tmp_argslen], 0
+	mov rdi, r13
+	lea rsi, [rip + sa_st_k_function]
+	mov edx, 8
+	lea rcx, [rsp+80]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lst_he_tc_add
+	mov r14, qword ptr [rsp+80]
+	mov rdi, r14
+	lea rsi, [rip + sa_st_k_name]
+	mov edx, 4
+	lea rcx, [rip + sa_st_tmp_name]
+	lea r8, [rip + sa_st_tmp_namelen]
+	call sa_json_object_get_string
+	mov rdi, r14
+	lea rsi, [rip + sa_st_k_arguments]
+	mov edx, 9
+	lea rcx, [rip + sa_st_tmp_args]
+	lea r8, [rip + sa_st_tmp_argslen]
+	call sa_json_object_get_string
 .Lst_he_tc_add:
-    mov rax, qword ptr [rsp+104]
-    mov qword ptr [rip + sa_st_tmp_key], rax
-    mov rax, qword ptr [rsp+88]
-    mov qword ptr [rip + sa_st_tmp_keylen], rax
-    mov rdi, qword ptr [rip + sa_st_tmp_key]
-    mov rsi, qword ptr [rip + sa_st_tmp_keylen]
-    call .Lst_finalize_key
-    call .Lst_add_active
-    jmp .Lst_he_tc_next
+	mov rax, qword ptr [rsp+104]
+	mov qword ptr [rip + sa_st_tmp_key], rax
+	mov rax, qword ptr [rsp+88]
+	mov qword ptr [rip + sa_st_tmp_keylen], rax
+	mov rdi, qword ptr [rip + sa_st_tmp_key]
+	mov rsi, qword ptr [rip + sa_st_tmp_keylen]
+	call .Lst_finalize_key
+	call .Lst_add_active
+	jmp .Lst_he_tc_next
 .Lst_he_tc_args_delta:
-    mov rdi, qword ptr [rsp+104]
-    mov rsi, qword ptr [rsp+88]
-    call .Lst_find_active
-    test rax, rax
-    jz .Lst_he_tc_next
-    mov qword ptr [rsp+80], rax
-    mov rdi, r13
-    lea rsi, [rip + sa_st_k_function]
-    mov edx, 8
-    lea rcx, [rsp+112]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lst_he_tc_next
-    mov rdi, qword ptr [rsp+112]
-    lea rsi, [rip + sa_st_k_arguments]
-    mov edx, 9
-    lea rcx, [rsp+16]
-    lea r8, [rsp+24]
-    call sa_json_object_get_string
-    test eax, eax
-    jnz .Lst_he_tc_next
-    mov rax, qword ptr [rsp+80]
-    lea rdi, [rax+32]
-    lea rsi, [rax+40]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+24]
-    call .Lst_append
+	mov rdi, qword ptr [rsp+104]
+	mov rsi, qword ptr [rsp+88]
+	call .Lst_find_active
+	test rax, rax
+	jz .Lst_he_tc_next
+	mov qword ptr [rsp+80], rax
+	mov rdi, r13
+	lea rsi, [rip + sa_st_k_function]
+	mov edx, 8
+	lea rcx, [rsp+112]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lst_he_tc_next
+	mov rdi, qword ptr [rsp+112]
+	lea rsi, [rip + sa_st_k_arguments]
+	mov edx, 9
+	lea rcx, [rsp+16]
+	lea r8, [rsp+24]
+	call sa_json_object_get_string
+	test eax, eax
+	jnz .Lst_he_tc_next
+	mov rax, qword ptr [rsp+80]
+	lea rdi, [rax+32]
+	lea rsi, [rax+40]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+24]
+	call .Lst_append
 .Lst_he_tc_next:
-    inc qword ptr [rsp+72]
-    jmp .Lst_he_tc_loop
+	inc qword ptr [rsp+72]
+	jmp .Lst_he_tc_loop
 .Lst_he_ret:
-    add rsp, 128
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 128
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lst_append_escaped:
-    push rbx
-    push r12
-    push r13
-    push r14
-    sub rsp, 16
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    xor rcx, rcx
-    mov qword ptr [rsp], rcx
+	push rbx
+	push r12
+	push r13
+	push r14
+	sub rsp, 16
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	xor rcx, rcx
+	mov qword ptr [rsp], rcx
 .Lst_ae_loop:
-    mov rcx, qword ptr [rsp]
-    cmp rcx, r14
-    jae .Lst_ae_ret
-    movzx eax, byte ptr [r13+rcx]
-    cmp al, 34
-    je .Lst_ae_esc2
-    cmp al, 92
-    je .Lst_ae_esc2
-    cmp al, 10
-    je .Lst_ae_n
-    cmp al, 13
-    je .Lst_ae_r
-    cmp al, 9
-    je .Lst_ae_t
-    mov byte ptr [rsp+8], al
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rsp+8]
-    mov ecx, 1
-    call .Lst_append
-    jmp .Lst_ae_next
+	mov rcx, qword ptr [rsp]
+	cmp rcx, r14
+	jae .Lst_ae_ret
+	movzx eax, byte ptr [r13+rcx]
+	cmp al, 34
+	je .Lst_ae_esc2
+	cmp al, 92
+	je .Lst_ae_esc2
+	cmp al, 10
+	je .Lst_ae_n
+	cmp al, 13
+	je .Lst_ae_r
+	cmp al, 9
+	je .Lst_ae_t
+	mov byte ptr [rsp+8], al
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rsp+8]
+	mov ecx, 1
+	call .Lst_append
+	jmp .Lst_ae_next
 .Lst_ae_esc2:
-    mov byte ptr [rsp+8], 92
-    mov byte ptr [rsp+9], al
-    jmp .Lst_ae_esc_send
+	mov byte ptr [rsp+8], 92
+	mov byte ptr [rsp+9], al
+	jmp .Lst_ae_esc_send
 .Lst_ae_n:
-    mov byte ptr [rsp+8], 92
-    mov byte ptr [rsp+9], 110
-    jmp .Lst_ae_esc_send
+	mov byte ptr [rsp+8], 92
+	mov byte ptr [rsp+9], 110
+	jmp .Lst_ae_esc_send
 .Lst_ae_r:
-    mov byte ptr [rsp+8], 92
-    mov byte ptr [rsp+9], 114
-    jmp .Lst_ae_esc_send
+	mov byte ptr [rsp+8], 92
+	mov byte ptr [rsp+9], 114
+	jmp .Lst_ae_esc_send
 .Lst_ae_t:
-    mov byte ptr [rsp+8], 92
-    mov byte ptr [rsp+9], 116
+	mov byte ptr [rsp+8], 92
+	mov byte ptr [rsp+9], 116
 .Lst_ae_esc_send:
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rsp+8]
-    mov ecx, 2
-    call .Lst_append
+	mov rdi, rbx
+	mov rsi, r12
+	lea rdx, [rsp+8]
+	mov ecx, 2
+	call .Lst_append
 .Lst_ae_next:
-    inc qword ptr [rsp]
-    jmp .Lst_ae_loop
+	inc qword ptr [rsp]
+	jmp .Lst_ae_loop
 .Lst_ae_ret:
-    add rsp, 16
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 16
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_http_client_sse_turn:
-    mov qword ptr [rip + sa_st_ex], 0
-    jmp .Lst_turn_common
+	mov qword ptr [rip + sa_st_ex], 0
+	jmp .Lst_turn_common
 sa_http_client_sse_turn_ex:
-    mov qword ptr [rip + sa_st_ex], 1
+	mov qword ptr [rip + sa_st_ex], 1
 .Lst_turn_common:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 512
-    mov qword ptr [rsp], rdi
-    mov qword ptr [rsp+8], rsi
-    mov qword ptr [rsp+16], rdx
-    mov qword ptr [rsp+24], rcx
-    mov qword ptr [rsp+32], r8
-    mov qword ptr [rsp+40], r9
-    mov rax, qword ptr [rsp+560]
-    mov qword ptr [rsp+48], rax
-    mov qword ptr [rip + sa_st_mode], rax
-    mov rax, qword ptr [rsp+568]
-    mov qword ptr [rsp+56], rax
-    mov rax, qword ptr [rsp+576]
-    mov qword ptr [rsp+64], rax
-    mov rax, qword ptr [rsp+584]
-    mov qword ptr [rsp+72], rax
-    mov rax, qword ptr [rsp+592]
-    mov qword ptr [rsp+80], rax
-    mov qword ptr [rsp+88], 0
-    mov qword ptr [rsp+96], 0
-    mov qword ptr [rsp+104], 0
-    mov qword ptr [rsp+112], 0
-    cmp qword ptr [rip + sa_st_ex], 1
-    jne .Lst_turn_validate
-    mov rax, qword ptr [rsp+600]
-    mov qword ptr [rsp+88], rax
-    mov rax, qword ptr [rsp+608]
-    mov qword ptr [rsp+96], rax
-    mov rax, qword ptr [rsp+616]
-    mov qword ptr [rsp+104], rax
-    mov rax, qword ptr [rsp+624]
-    mov qword ptr [rsp+112], rax
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 512
+	mov qword ptr [rsp], rdi
+	mov qword ptr [rsp+8], rsi
+	mov qword ptr [rsp+16], rdx
+	mov qword ptr [rsp+24], rcx
+	mov qword ptr [rsp+32], r8
+	mov qword ptr [rsp+40], r9
+	mov rax, qword ptr [rsp+560]
+	mov qword ptr [rsp+48], rax
+	mov qword ptr [rip + sa_st_mode], rax
+	mov rax, qword ptr [rsp+568]
+	mov qword ptr [rsp+56], rax
+	mov rax, qword ptr [rsp+576]
+	mov qword ptr [rsp+64], rax
+	mov rax, qword ptr [rsp+584]
+	mov qword ptr [rsp+72], rax
+	mov rax, qword ptr [rsp+592]
+	mov qword ptr [rsp+80], rax
+	mov qword ptr [rsp+88], 0
+	mov qword ptr [rsp+96], 0
+	mov qword ptr [rsp+104], 0
+	mov qword ptr [rsp+112], 0
+	cmp qword ptr [rip + sa_st_ex], 1
+	jne .Lst_turn_validate
+	mov rax, qword ptr [rsp+600]
+	mov qword ptr [rsp+88], rax
+	mov rax, qword ptr [rsp+608]
+	mov qword ptr [rsp+96], rax
+	mov rax, qword ptr [rsp+616]
+	mov qword ptr [rsp+104], rax
+	mov rax, qword ptr [rsp+624]
+	mov qword ptr [rsp+112], rax
 .Lst_turn_validate:
-    cmp qword ptr [rsp+56], 0
-    je .Lst_turn_error
-    cmp qword ptr [rsp+64], 0
-    je .Lst_turn_error
-    cmp qword ptr [rsp+72], 0
-    je .Lst_turn_error
-    cmp qword ptr [rsp+80], 0
-    je .Lst_turn_error
-    mov rax, qword ptr [rsp+56]
-    mov qword ptr [rax], 0
-    mov rax, qword ptr [rsp+64]
-    mov qword ptr [rax], 0
-    mov rax, qword ptr [rsp+72]
-    mov qword ptr [rax], 0
-    mov rax, qword ptr [rsp+80]
-    mov qword ptr [rax], 0
-    cmp qword ptr [rsp+88], 0
-    je .Lst_turn_clear_reason
-    cmp qword ptr [rsp+96], 0
-    je .Lst_turn_clear_reason
-    mov rax, qword ptr [rsp+88]
-    mov qword ptr [rax], 0
-    mov rax, qword ptr [rsp+96]
-    mov qword ptr [rax], 0
+	cmp qword ptr [rsp+56], 0
+	je .Lst_turn_error
+	cmp qword ptr [rsp+64], 0
+	je .Lst_turn_error
+	cmp qword ptr [rsp+72], 0
+	je .Lst_turn_error
+	cmp qword ptr [rsp+80], 0
+	je .Lst_turn_error
+	mov rax, qword ptr [rsp+56]
+	mov qword ptr [rax], 0
+	mov rax, qword ptr [rsp+64]
+	mov qword ptr [rax], 0
+	mov rax, qword ptr [rsp+72]
+	mov qword ptr [rax], 0
+	mov rax, qword ptr [rsp+80]
+	mov qword ptr [rax], 0
+	cmp qword ptr [rsp+88], 0
+	je .Lst_turn_clear_reason
+	cmp qword ptr [rsp+96], 0
+	je .Lst_turn_clear_reason
+	mov rax, qword ptr [rsp+88]
+	mov qword ptr [rax], 0
+	mov rax, qword ptr [rsp+96]
+	mov qword ptr [rax], 0
 .Lst_turn_clear_reason:
-    cmp qword ptr [rsp+104], 0
-    je .Lst_turn_url
-    cmp qword ptr [rsp+112], 0
-    je .Lst_turn_url
-    mov rax, qword ptr [rsp+104]
-    mov qword ptr [rax], 0
-    mov rax, qword ptr [rsp+112]
-    mov qword ptr [rax], 0
+	cmp qword ptr [rsp+104], 0
+	je .Lst_turn_url
+	cmp qword ptr [rsp+112], 0
+	je .Lst_turn_url
+	mov rax, qword ptr [rsp+104]
+	mov qword ptr [rax], 0
+	mov rax, qword ptr [rsp+112]
+	mov qword ptr [rax], 0
 .Lst_turn_url:"##;

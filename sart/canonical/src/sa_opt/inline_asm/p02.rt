@@ -654,10 +654,10 @@ use sa_base::syntax::*;
                         ok: rename_opt_reg(&mut rn_tbl, &rn_prefix, ok),
                         base: memo_rename(&mut rn_tbl, &rn_prefix, base),
                         offset: *offset,
-                        expected: rename_value(&mut rn_tbl, &rn_prefix,
-                                               expected),
-                        new_value: rename_value(&mut rn_tbl, &rn_prefix,
-                                                new_value),
+                        expected: Box::new(rename_value(&mut rn_tbl, &rn_prefix,
+                                               expected)),
+                        new_value: Box::new(rename_value(&mut rn_tbl, &rn_prefix,
+                                                new_value)),
                         ty: *ty, succ_ordering: *succ_ordering,
                         fail_ordering: *fail_ordering,
                     });
@@ -731,7 +731,7 @@ use sa_base::syntax::*;
                     if st.sites >= max_sites_per_caller
                         || st.added >= added_cap
                     {
-                        count_reject(plan, sa_base::__INTERN_1797);
+                        count_reject(plan, sa_base::__INTERN_1809);
                     } else {
                         let v = inlineable(plan, m, func);
                         match &v.callee {
@@ -775,7 +775,7 @@ use sa_base::syntax::*;
                                         + sum_est_cost(plan, m, inners)
                                         > 384
                                 {
-                                    count_reject(plan, sa_base::__INTERN_1797);
+                                    count_reject(plan, sa_base::__INTERN_1809);
                                 } else if depth2_ok
                                     && inners.len() > 1
                                     && inners_all_leaf(plan, m, inners)
@@ -786,7 +786,7 @@ use sa_base::syntax::*;
                                             + sum_est_cost(plan, m, inners)
                                             > added_cap)
                                 {
-                                    count_reject(plan, sa_base::__INTERN_1797);
+                                    count_reject(plan, sa_base::__INTERN_1809);
                                 } else {
                                     if plan.counting {
                                         plan.expanded_sites += 1;
@@ -800,7 +800,7 @@ use sa_base::syntax::*;
                             None => {
                                 let reason = match &v.reason {
                                     Some(r) => r.clone(),
-                                    None => String::from(sa_base::__INTERN_1837),
+                                    None => String::from(sa_base::__INTERN_1849),
                                 };
                                 count_reject(plan, &reason);
                             }

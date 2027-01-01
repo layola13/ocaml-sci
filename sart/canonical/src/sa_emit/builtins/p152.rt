@@ -1,885 +1,885 @@
 // sart round17 line5 regen: sa_emit::builtins piece 152/197
 use super::*;
     pub const T6_0017: &str = r#".Lh2_append_setting:
-    push rbx
-    push r12
-    sub rsp, 16
-    mov rbx, rsi
-    mov rax, rdx
-    shr rax, 8
-    mov byte ptr [rsp], al
-    mov byte ptr [rsp+1], dl
-    mov rax, rcx
-    shr rax, 24
-    mov byte ptr [rsp+2], al
-    mov rax, rcx
-    shr rax, 16
-    mov byte ptr [rsp+3], al
-    mov rax, rcx
-    shr rax, 8
-    mov byte ptr [rsp+4], al
-    mov byte ptr [rsp+5], cl
-    mov r12, rdi
-    lea rsi, [rsp]
-    mov edx, 6
-    mov rcx, rbx
-    mov rdi, r12
-    call .Lh_append_blob
-    add rsp, 16
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	sub rsp, 16
+	mov rbx, rsi
+	mov rax, rdx
+	shr rax, 8
+	mov byte ptr [rsp], al
+	mov byte ptr [rsp+1], dl
+	mov rax, rcx
+	shr rax, 24
+	mov byte ptr [rsp+2], al
+	mov rax, rcx
+	shr rax, 16
+	mov byte ptr [rsp+3], al
+	mov rax, rcx
+	shr rax, 8
+	mov byte ptr [rsp+4], al
+	mov byte ptr [rsp+5], cl
+	mov r12, rdi
+	lea rsi, [rsp]
+	mov edx, 6
+	mov rcx, rbx
+	mov rdi, r12
+	call .Lh_append_blob
+	add rsp, 16
+	pop r12
+	pop rbx
+	ret
 .Lh2_numeric:
-    push rbx
-    push r12
-    push r13
-    sub rsp, 64
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov qword ptr [rsp], rcx
-    mov qword ptr [rsp+8], r8
-    mov qword ptr [rsp+16], r9
-    mov rax, qword ptr [rsp+96]
-    mov qword ptr [rsp+24], rax
-    mov rax, qword ptr [rsp+104]
-    mov qword ptr [rsp+32], rax
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    lea rcx, [rsp+40]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lh2_num_ok
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    lea rcx, [rsp+40]
-    call sa_json_object_get_i64
-    test eax, eax
-    jnz .Lh2_num_bad
-    mov rax, qword ptr [rsp+40]
-    cmp rax, qword ptr [rsp+24]
-    jb .Lh2_num_bad
-    cmp rax, qword ptr [rsp+32]
-    ja .Lh2_num_bad
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+40]
-    call .Lh2_append_setting
+	push rbx
+	push r12
+	push r13
+	sub rsp, 64
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov qword ptr [rsp], rcx
+	mov qword ptr [rsp+8], r8
+	mov qword ptr [rsp+16], r9
+	mov rax, qword ptr [rsp+96]
+	mov qword ptr [rsp+24], rax
+	mov rax, qword ptr [rsp+104]
+	mov qword ptr [rsp+32], rax
+	mov rdi, rbx
+	mov rsi, r12
+	mov rdx, r13
+	lea rcx, [rsp+40]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lh2_num_ok
+	mov rdi, rbx
+	mov rsi, r12
+	mov rdx, r13
+	lea rcx, [rsp+40]
+	call sa_json_object_get_i64
+	test eax, eax
+	jnz .Lh2_num_bad
+	mov rax, qword ptr [rsp+40]
+	cmp rax, qword ptr [rsp+24]
+	jb .Lh2_num_bad
+	cmp rax, qword ptr [rsp+32]
+	ja .Lh2_num_bad
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+40]
+	call .Lh2_append_setting
 .Lh2_num_ok:
-    xor eax, eax
-    jmp .Lh2_num_out
+	xor eax, eax
+	jmp .Lh2_num_out
 .Lh2_num_bad:
-    mov eax, 1
+	mov eax, 1
 .Lh2_num_out:
-    add rsp, 64
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 64
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh2_bool:
-    push rbx
-    push r12
-    push r13
-    sub rsp, 48
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov qword ptr [rsp], rcx
-    mov qword ptr [rsp+8], r8
-    mov qword ptr [rsp+16], r9
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    lea rcx, [rsp+24]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lh2_bool_ok
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    lea rcx, [rsp+24]
-    call sa_json_object_get_bool
-    test eax, eax
-    jnz .Lh2_bool_bad
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    mov rdx, qword ptr [rsp+16]
-    mov rcx, qword ptr [rsp+24]
-    and ecx, 1
-    call .Lh2_append_setting
+	push rbx
+	push r12
+	push r13
+	sub rsp, 48
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov qword ptr [rsp], rcx
+	mov qword ptr [rsp+8], r8
+	mov qword ptr [rsp+16], r9
+	mov rdi, rbx
+	mov rsi, r12
+	mov rdx, r13
+	lea rcx, [rsp+24]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lh2_bool_ok
+	mov rdi, rbx
+	mov rsi, r12
+	mov rdx, r13
+	lea rcx, [rsp+24]
+	call sa_json_object_get_bool
+	test eax, eax
+	jnz .Lh2_bool_bad
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	mov rdx, qword ptr [rsp+16]
+	mov rcx, qword ptr [rsp+24]
+	and ecx, 1
+	call .Lh2_append_setting
 .Lh2_bool_ok:
-    xor eax, eax
-    jmp .Lh2_bool_out
+	xor eax, eax
+	jmp .Lh2_bool_out
 .Lh2_bool_bad:
-    mov eax, 1
+	mov eax, 1
 .Lh2_bool_out:
-    add rsp, 48
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 48
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh2_pack:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 128
-    mov qword ptr [rsp], rdx
-    mov qword ptr [rsp+8], rcx
-    mov qword ptr [rcx], 0
-    mov qword ptr [rdx], 0
-    call sa_json_parse
-    test rax, rax
-    jz .Lh2_pack_bad
-    mov rbx, rax
-    mov rdi, rbx
-    call sa_json_kind
-    cmp eax, 7
-    jne .Lh2_pack_bad
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_custom]
-    mov edx, 14
-    lea rcx, [rsp+16]
-    call sa_json_object_get
-    test eax, eax
-    jnz .Lh2_pack_numeric
-    mov r12, qword ptr [rsp+16]
-    mov rdi, r12
-    call sa_json_kind
-    cmp eax, 7
-    jne .Lh2_pack_bad
-    mov rdi, r12
-    lea rsi, [rsp+24]
-    call sa_json_value_count
-    test eax, eax
-    jnz .Lh2_pack_bad
-    cmp qword ptr [rsp+24], 10
-    ja .Lh2_pack_bad
-    mov qword ptr [rsp+32], 0
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 128
+	mov qword ptr [rsp], rdx
+	mov qword ptr [rsp+8], rcx
+	mov qword ptr [rcx], 0
+	mov qword ptr [rdx], 0
+	call sa_json_parse
+	test rax, rax
+	jz .Lh2_pack_bad
+	mov rbx, rax
+	mov rdi, rbx
+	call sa_json_kind
+	cmp eax, 7
+	jne .Lh2_pack_bad
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_custom]
+	mov edx, 14
+	lea rcx, [rsp+16]
+	call sa_json_object_get
+	test eax, eax
+	jnz .Lh2_pack_numeric
+	mov r12, qword ptr [rsp+16]
+	mov rdi, r12
+	call sa_json_kind
+	cmp eax, 7
+	jne .Lh2_pack_bad
+	mov rdi, r12
+	lea rsi, [rsp+24]
+	call sa_json_value_count
+	test eax, eax
+	jnz .Lh2_pack_bad
+	cmp qword ptr [rsp+24], 10
+	ja .Lh2_pack_bad
+	mov qword ptr [rsp+32], 0
 .Lh2_pack_custom_loop:
-    mov rax, qword ptr [rsp+32]
-    cmp rax, qword ptr [rsp+24]
-    jae .Lh2_pack_numeric
-    mov rdi, r12
-    mov rsi, rax
-    lea rdx, [rsp+40]
-    lea rcx, [rsp+48]
-    call sa_json_object_key_at
-    test eax, eax
-    jnz .Lh2_pack_bad
-    mov rsi, qword ptr [rsp+40]
-    mov rcx, qword ptr [rsp+48]
-    call .Lh_atoi
-    mov qword ptr [rsp+56], rax
-    test rax, rax
-    jz .Lh2_pack_bad
-    cmp rax, 65535
-    ja .Lh2_pack_bad
-    mov rdi, r12
-    mov rsi, qword ptr [rsp+40]
-    mov rdx, qword ptr [rsp+48]
-    lea rcx, [rsp+64]
-    call sa_json_object_get_i64
-    test eax, eax
-    jnz .Lh2_pack_bad
-    cmp qword ptr [rsp+64], 0
-    jl .Lh2_pack_bad
-    mov rax, 4294967295
-    cmp qword ptr [rsp+64], rax
-    ja .Lh2_pack_bad
-    mov rax, qword ptr [rsp+56]
-    cmp rax, 1
-    je .Lh2_pack_custom_next
-    cmp rax, 2
-    je .Lh2_pack_custom_next
-    cmp rax, 3
-    je .Lh2_pack_custom_next
-    cmp rax, 4
-    je .Lh2_pack_custom_next
-    cmp rax, 5
-    je .Lh2_pack_custom_next
-    cmp rax, 6
-    je .Lh2_pack_custom_next
-    cmp rax, 8
-    je .Lh2_pack_custom_next
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    mov rdx, qword ptr [rsp+56]
-    mov rcx, qword ptr [rsp+64]
-    call .Lh2_append_setting
+	mov rax, qword ptr [rsp+32]
+	cmp rax, qword ptr [rsp+24]
+	jae .Lh2_pack_numeric
+	mov rdi, r12
+	mov rsi, rax
+	lea rdx, [rsp+40]
+	lea rcx, [rsp+48]
+	call sa_json_object_key_at
+	test eax, eax
+	jnz .Lh2_pack_bad
+	mov rsi, qword ptr [rsp+40]
+	mov rcx, qword ptr [rsp+48]
+	call .Lh_atoi
+	mov qword ptr [rsp+56], rax
+	test rax, rax
+	jz .Lh2_pack_bad
+	cmp rax, 65535
+	ja .Lh2_pack_bad
+	mov rdi, r12
+	mov rsi, qword ptr [rsp+40]
+	mov rdx, qword ptr [rsp+48]
+	lea rcx, [rsp+64]
+	call sa_json_object_get_i64
+	test eax, eax
+	jnz .Lh2_pack_bad
+	cmp qword ptr [rsp+64], 0
+	jl .Lh2_pack_bad
+	mov rax, 4294967295
+	cmp qword ptr [rsp+64], rax
+	ja .Lh2_pack_bad
+	mov rax, qword ptr [rsp+56]
+	cmp rax, 1
+	je .Lh2_pack_custom_next
+	cmp rax, 2
+	je .Lh2_pack_custom_next
+	cmp rax, 3
+	je .Lh2_pack_custom_next
+	cmp rax, 4
+	je .Lh2_pack_custom_next
+	cmp rax, 5
+	je .Lh2_pack_custom_next
+	cmp rax, 6
+	je .Lh2_pack_custom_next
+	cmp rax, 8
+	je .Lh2_pack_custom_next
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	mov rdx, qword ptr [rsp+56]
+	mov rcx, qword ptr [rsp+64]
+	call .Lh2_append_setting
 .Lh2_pack_custom_next:
-    inc qword ptr [rsp+32]
-    jmp .Lh2_pack_custom_loop
+	inc qword ptr [rsp+32]
+	jmp .Lh2_pack_custom_loop
 .Lh2_pack_numeric:
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_hts]
-    mov edx, 15
-    mov rcx, qword ptr [rsp]
-    mov r8, qword ptr [rsp+8]
-    mov r9d, 1
-    push -1
-    push 0
-    call .Lh2_numeric
-    add rsp, 16
-    test eax, eax
-    jnz .Lh2_pack_bad
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_mcs]
-    mov edx, 20
-    mov rcx, qword ptr [rsp]
-    mov r8, qword ptr [rsp+8]
-    mov r9d, 3
-    push -1
-    push 0
-    call .Lh2_numeric
-    add rsp, 16
-    test eax, eax
-    jnz .Lh2_pack_bad
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_iws]
-    mov edx, 17
-    mov rcx, qword ptr [rsp]
-    mov r8, qword ptr [rsp+8]
-    mov r9d, 4
-    push 2147483647
-    push 0
-    call .Lh2_numeric
-    add rsp, 16
-    test eax, eax
-    jnz .Lh2_pack_bad
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_mfs]
-    mov edx, 12
-    mov rcx, qword ptr [rsp]
-    mov r8, qword ptr [rsp+8]
-    mov r9d, 5
-    push 16777215
-    push 16384
-    call .Lh2_numeric
-    add rsp, 16
-    test eax, eax
-    jnz .Lh2_pack_bad
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_mhs]
-    mov edx, 13
-    lea rcx, [rsp+16]
-    call sa_json_object_get
-    test eax, eax
-    jz .Lh2_pack_mhs
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_mhls]
-    mov edx, 17
-    mov rcx, qword ptr [rsp]
-    mov r8, qword ptr [rsp+8]
-    mov r9d, 6
-    push -1
-    push 0
-    call .Lh2_numeric
-    add rsp, 16
-    test eax, eax
-    jnz .Lh2_pack_bad
-    jmp .Lh2_pack_bools
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_hts]
+	mov edx, 15
+	mov rcx, qword ptr [rsp]
+	mov r8, qword ptr [rsp+8]
+	mov r9d, 1
+	push -1
+	push 0
+	call .Lh2_numeric
+	add rsp, 16
+	test eax, eax
+	jnz .Lh2_pack_bad
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_mcs]
+	mov edx, 20
+	mov rcx, qword ptr [rsp]
+	mov r8, qword ptr [rsp+8]
+	mov r9d, 3
+	push -1
+	push 0
+	call .Lh2_numeric
+	add rsp, 16
+	test eax, eax
+	jnz .Lh2_pack_bad
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_iws]
+	mov edx, 17
+	mov rcx, qword ptr [rsp]
+	mov r8, qword ptr [rsp+8]
+	mov r9d, 4
+	push 2147483647
+	push 0
+	call .Lh2_numeric
+	add rsp, 16
+	test eax, eax
+	jnz .Lh2_pack_bad
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_mfs]
+	mov edx, 12
+	mov rcx, qword ptr [rsp]
+	mov r8, qword ptr [rsp+8]
+	mov r9d, 5
+	push 16777215
+	push 16384
+	call .Lh2_numeric
+	add rsp, 16
+	test eax, eax
+	jnz .Lh2_pack_bad
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_mhs]
+	mov edx, 13
+	lea rcx, [rsp+16]
+	call sa_json_object_get
+	test eax, eax
+	jz .Lh2_pack_mhs
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_mhls]
+	mov edx, 17
+	mov rcx, qword ptr [rsp]
+	mov r8, qword ptr [rsp+8]
+	mov r9d, 6
+	push -1
+	push 0
+	call .Lh2_numeric
+	add rsp, 16
+	test eax, eax
+	jnz .Lh2_pack_bad
+	jmp .Lh2_pack_bools
 .Lh2_pack_mhs:
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_mhs]
-    mov edx, 13
-    mov rcx, qword ptr [rsp]
-    mov r8, qword ptr [rsp+8]
-    mov r9d, 6
-    push -1
-    push 0
-    call .Lh2_numeric
-    add rsp, 16
-    test eax, eax
-    jnz .Lh2_pack_bad
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_mhs]
+	mov edx, 13
+	mov rcx, qword ptr [rsp]
+	mov r8, qword ptr [rsp+8]
+	mov r9d, 6
+	push -1
+	push 0
+	call .Lh2_numeric
+	add rsp, 16
+	test eax, eax
+	jnz .Lh2_pack_bad
 .Lh2_pack_bools:
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_push]
-    mov edx, 10
-    mov rcx, qword ptr [rsp]
-    mov r8, qword ptr [rsp+8]
-    mov r9d, 2
-    call .Lh2_bool
-    test eax, eax
-    jnz .Lh2_pack_bad
-    mov rdi, rbx
-    lea rsi, [rip + sa_h2_k_ecp]
-    mov edx, 21
-    mov rcx, qword ptr [rsp]
-    mov r8, qword ptr [rsp+8]
-    mov r9d, 8
-    call .Lh2_bool
-    test eax, eax
-    jnz .Lh2_pack_bad
-    xor eax, eax
-    jmp .Lh2_pack_out
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_push]
+	mov edx, 10
+	mov rcx, qword ptr [rsp]
+	mov r8, qword ptr [rsp+8]
+	mov r9d, 2
+	call .Lh2_bool
+	test eax, eax
+	jnz .Lh2_pack_bad
+	mov rdi, rbx
+	lea rsi, [rip + sa_h2_k_ecp]
+	mov edx, 21
+	mov rcx, qword ptr [rsp]
+	mov r8, qword ptr [rsp+8]
+	mov r9d, 8
+	call .Lh2_bool
+	test eax, eax
+	jnz .Lh2_pack_bad
+	xor eax, eax
+	jmp .Lh2_pack_out
 .Lh2_pack_bad:
-    mov eax, 1
+	mov eax, 1
 .Lh2_pack_out:
-    add rsp, 128
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 128
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh2_append_text:
-    mov rax, rcx
-    mov rcx, rsi
-    mov rsi, rdx
-    mov rdx, rax
-    jmp .Lh_append_blob
+	mov rax, rcx
+	mov rcx, rsi
+	mov rsi, rdx
+	mov rdx, rax
+	jmp .Lh_append_blob
 .Lh2_append_u32:
-    push rbx
-    push r12
-    sub rsp, 40
-    mov rbx, rdi
-    mov r12, rsi
-    mov rax, rdx
-    lea rdi, [rsp]
-    call .Lh_itoa
-    mov rcx, rax
-    lea rdx, [rsp]
-    mov rsi, r12
-    mov rdi, rbx
-    call .Lh2_append_text
-    add rsp, 40
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	sub rsp, 40
+	mov rbx, rdi
+	mov r12, rsi
+	mov rax, rdx
+	lea rdi, [rsp]
+	call .Lh_itoa
+	mov rcx, rax
+	lea rdx, [rsp]
+	mov rsi, r12
+	mov rdi, rbx
+	call .Lh2_append_text
+	add rsp, 40
+	pop r12
+	pop rbx
+	ret
 .Lh2_unpack:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 96
-    mov rbx, rdi
-    mov r12, rsi
-    mov qword ptr [rsp], rdx
-    mov qword ptr [rsp+8], rcx
-    mov qword ptr [rcx], 0
-    mov qword ptr [rdx], 0
-    mov rax, r12
-    xor edx, edx
-    mov ecx, 6
-    div rcx
-    test rdx, rdx
-    jnz .Lh2_unpack_bad
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    lea rdx, [rip + sa_h2_lbrace]
-    mov ecx, 1
-    call .Lh2_append_text
-    mov qword ptr [rsp+16], 1
-    mov qword ptr [rsp+24], 0
-    mov qword ptr [rsp+32], 0
-    mov qword ptr [rsp+40], 0
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 96
+	mov rbx, rdi
+	mov r12, rsi
+	mov qword ptr [rsp], rdx
+	mov qword ptr [rsp+8], rcx
+	mov qword ptr [rcx], 0
+	mov qword ptr [rdx], 0
+	mov rax, r12
+	xor edx, edx
+	mov ecx, 6
+	div rcx
+	test rdx, rdx
+	jnz .Lh2_unpack_bad
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	lea rdx, [rip + sa_h2_lbrace]
+	mov ecx, 1
+	call .Lh2_append_text
+	mov qword ptr [rsp+16], 1
+	mov qword ptr [rsp+24], 0
+	mov qword ptr [rsp+32], 0
+	mov qword ptr [rsp+40], 0
 .Lh2_unpack_loop:
-    mov rax, qword ptr [rsp+24]
-    cmp rax, r12
-    jae .Lh2_unpack_custom
-    movzx r13d, byte ptr [rbx+rax]
-    shl r13, 8
-    movzx ecx, byte ptr [rbx+rax+1]
-    or r13, rcx
-    movzx r14d, byte ptr [rbx+rax+2]
-    shl r14, 24
-    movzx ecx, byte ptr [rbx+rax+3]
-    shl rcx, 16
-    or r14, rcx
-    movzx ecx, byte ptr [rbx+rax+4]
-    shl rcx, 8
-    or r14, rcx
-    movzx ecx, byte ptr [rbx+rax+5]
-    or r14, rcx
-    cmp r13, 1
-    je .Lh2_unpack_hts
-    cmp r13, 2
-    je .Lh2_unpack_push
-    cmp r13, 3
-    je .Lh2_unpack_mcs
-    cmp r13, 4
-    je .Lh2_unpack_iws
-    cmp r13, 5
-    je .Lh2_unpack_mfs
-    cmp r13, 6
-    je .Lh2_unpack_mhls
-    cmp r13, 8
-    je .Lh2_unpack_ecp
-    mov rax, qword ptr [rsp+32]
-    cmp rax, 32
-    jae .Lh2_unpack_next
-    lea rcx, [rip + sa_h2_custom_ids]
-    mov qword ptr [rcx+rax*8], r13
-    lea rcx, [rip + sa_h2_custom_vals]
-    mov qword ptr [rcx+rax*8], r14
-    inc qword ptr [rsp+32]
-    jmp .Lh2_unpack_next
+	mov rax, qword ptr [rsp+24]
+	cmp rax, r12
+	jae .Lh2_unpack_custom
+	movzx r13d, byte ptr [rbx+rax]
+	shl r13, 8
+	movzx ecx, byte ptr [rbx+rax+1]
+	or r13, rcx
+	movzx r14d, byte ptr [rbx+rax+2]
+	shl r14, 24
+	movzx ecx, byte ptr [rbx+rax+3]
+	shl rcx, 16
+	or r14, rcx
+	movzx ecx, byte ptr [rbx+rax+4]
+	shl rcx, 8
+	or r14, rcx
+	movzx ecx, byte ptr [rbx+rax+5]
+	or r14, rcx
+	cmp r13, 1
+	je .Lh2_unpack_hts
+	cmp r13, 2
+	je .Lh2_unpack_push
+	cmp r13, 3
+	je .Lh2_unpack_mcs
+	cmp r13, 4
+	je .Lh2_unpack_iws
+	cmp r13, 5
+	je .Lh2_unpack_mfs
+	cmp r13, 6
+	je .Lh2_unpack_mhls
+	cmp r13, 8
+	je .Lh2_unpack_ecp
+	mov rax, qword ptr [rsp+32]
+	cmp rax, 32
+	jae .Lh2_unpack_next
+	lea rcx, [rip + sa_h2_custom_ids]
+	mov qword ptr [rcx+rax*8], r13
+	lea rcx, [rip + sa_h2_custom_vals]
+	mov qword ptr [rcx+rax*8], r14
+	inc qword ptr [rsp+32]
+	jmp .Lh2_unpack_next
 .Lh2_unpack_hts:
-    lea r15, [rip + sa_h2_f_hts]
-    mov qword ptr [rsp+40], 18
-    jmp .Lh2_unpack_num_field
+	lea r15, [rip + sa_h2_f_hts]
+	mov qword ptr [rsp+40], 18
+	jmp .Lh2_unpack_num_field
 .Lh2_unpack_mcs:
-    lea r15, [rip + sa_h2_f_mcs]
-    mov qword ptr [rsp+40], 23
-    jmp .Lh2_unpack_num_field
+	lea r15, [rip + sa_h2_f_mcs]
+	mov qword ptr [rsp+40], 23
+	jmp .Lh2_unpack_num_field
 .Lh2_unpack_iws:
-    lea r15, [rip + sa_h2_f_iws]
-    mov qword ptr [rsp+40], 20
-    jmp .Lh2_unpack_num_field
+	lea r15, [rip + sa_h2_f_iws]
+	mov qword ptr [rsp+40], 20
+	jmp .Lh2_unpack_num_field
 .Lh2_unpack_mfs:
-    lea r15, [rip + sa_h2_f_mfs]
-    mov qword ptr [rsp+40], 15
-    jmp .Lh2_unpack_num_field
+	lea r15, [rip + sa_h2_f_mfs]
+	mov qword ptr [rsp+40], 15
+	jmp .Lh2_unpack_num_field
 .Lh2_unpack_mhls:
-    lea r15, [rip + sa_h2_f_mhls]
-    mov qword ptr [rsp+40], 20
-    call .Lh2_unpack_field_head
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    mov rdx, r14
-    call .Lh2_append_u32
-    lea r15, [rip + sa_h2_f_mhs]
-    mov qword ptr [rsp+40], 16
-    jmp .Lh2_unpack_num_field
+	lea r15, [rip + sa_h2_f_mhls]
+	mov qword ptr [rsp+40], 20
+	call .Lh2_unpack_field_head
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	mov rdx, r14
+	call .Lh2_append_u32
+	lea r15, [rip + sa_h2_f_mhs]
+	mov qword ptr [rsp+40], 16
+	jmp .Lh2_unpack_num_field
 .Lh2_unpack_push:
-    lea r15, [rip + sa_h2_f_push]
-    mov qword ptr [rsp+40], 13
-    jmp .Lh2_unpack_bool_field
+	lea r15, [rip + sa_h2_f_push]
+	mov qword ptr [rsp+40], 13
+	jmp .Lh2_unpack_bool_field
 .Lh2_unpack_ecp:
-    lea r15, [rip + sa_h2_f_ecp]
-    mov qword ptr [rsp+40], 24
+	lea r15, [rip + sa_h2_f_ecp]
+	mov qword ptr [rsp+40], 24
 .Lh2_unpack_bool_field:
-    call .Lh2_unpack_field_head
-    test r14, r14
-    jz .Lh2_unpack_false
-    lea rdx, [rip + sa_h2_true]
-    mov ecx, 4
-    jmp .Lh2_unpack_bool_go
+	call .Lh2_unpack_field_head
+	test r14, r14
+	jz .Lh2_unpack_false
+	lea rdx, [rip + sa_h2_true]
+	mov ecx, 4
+	jmp .Lh2_unpack_bool_go
 .Lh2_unpack_false:
-    lea rdx, [rip + sa_h2_false]
-    mov ecx, 5
+	lea rdx, [rip + sa_h2_false]
+	mov ecx, 5
 .Lh2_unpack_bool_go:
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    call .Lh2_append_text
-    jmp .Lh2_unpack_next
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	call .Lh2_append_text
+	jmp .Lh2_unpack_next
 .Lh2_unpack_num_field:
-    call .Lh2_unpack_field_head
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    mov rdx, r14
-    call .Lh2_append_u32
+	call .Lh2_unpack_field_head
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	mov rdx, r14
+	call .Lh2_append_u32
 .Lh2_unpack_next:
-    add qword ptr [rsp+24], 6
-    jmp .Lh2_unpack_loop
+	add qword ptr [rsp+24], 6
+	jmp .Lh2_unpack_loop
 .Lh2_unpack_field_head:
-    cmp qword ptr [rsp+24], 0
-    jne .Lh2_unpack_head_first
-    mov rdi, qword ptr [rsp+8]
-    mov rsi, qword ptr [rsp+16]
-    lea rdx, [rip + sa_h2_comma]
-    mov ecx, 1
-    call .Lh2_append_text
+	cmp qword ptr [rsp+24], 0
+	jne .Lh2_unpack_head_first
+	mov rdi, qword ptr [rsp+8]
+	mov rsi, qword ptr [rsp+16]
+	lea rdx, [rip + sa_h2_comma]
+	mov ecx, 1
+	call .Lh2_append_text
 .Lh2_unpack_head_first:
-    mov qword ptr [rsp+24], 0
-    mov rdi, qword ptr [rsp+8]
-    mov rsi, qword ptr [rsp+16]
-    mov rdx, r15
-    mov rcx, qword ptr [rsp+48]
-    jmp .Lh2_append_text
+	mov qword ptr [rsp+24], 0
+	mov rdi, qword ptr [rsp+8]
+	mov rsi, qword ptr [rsp+16]
+	mov rdx, r15
+	mov rcx, qword ptr [rsp+48]
+	jmp .Lh2_append_text
 .Lh2_unpack_custom:
-    cmp qword ptr [rsp+32], 0
-    je .Lh2_unpack_close
-    cmp qword ptr [rsp+16], 0
-    jne .Lh2_unpack_custom_first
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    lea rdx, [rip + sa_h2_comma]
-    mov ecx, 1
-    call .Lh2_append_text
+	cmp qword ptr [rsp+32], 0
+	je .Lh2_unpack_close
+	cmp qword ptr [rsp+16], 0
+	jne .Lh2_unpack_custom_first
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	lea rdx, [rip + sa_h2_comma]
+	mov ecx, 1
+	call .Lh2_append_text
 .Lh2_unpack_custom_first:
-    mov qword ptr [rsp+16], 0
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    lea rdx, [rip + sa_h2_f_custom]
-    mov ecx, 18
-    call .Lh2_append_text
-    mov qword ptr [rsp+24], 0
+	mov qword ptr [rsp+16], 0
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	lea rdx, [rip + sa_h2_f_custom]
+	mov ecx, 18
+	call .Lh2_append_text
+	mov qword ptr [rsp+24], 0
 .Lh2_unpack_custom_loop:
-    mov rax, qword ptr [rsp+24]
-    cmp rax, qword ptr [rsp+32]
-    jae .Lh2_unpack_custom_close
-    test rax, rax
-    jz .Lh2_unpack_custom_item
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    lea rdx, [rip + sa_h2_comma]
-    mov ecx, 1
-    call .Lh2_append_text
+	mov rax, qword ptr [rsp+24]
+	cmp rax, qword ptr [rsp+32]
+	jae .Lh2_unpack_custom_close
+	test rax, rax
+	jz .Lh2_unpack_custom_item
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	lea rdx, [rip + sa_h2_comma]
+	mov ecx, 1
+	call .Lh2_append_text
 .Lh2_unpack_custom_item:
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    lea rdx, [rip + sa_h2_quote]
-    mov ecx, 1
-    call .Lh2_append_text
-    mov rax, qword ptr [rsp+24]
-    lea rcx, [rip + sa_h2_custom_ids]
-    mov rdx, qword ptr [rcx+rax*8]
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    call .Lh2_append_u32
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    lea rdx, [rip + sa_h2_quote_colon]
-    mov ecx, 2
-    call .Lh2_append_text
-    mov rax, qword ptr [rsp+24]
-    lea rcx, [rip + sa_h2_custom_vals]
-    mov rdx, qword ptr [rcx+rax*8]
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    call .Lh2_append_u32
-    inc qword ptr [rsp+24]
-    jmp .Lh2_unpack_custom_loop
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	lea rdx, [rip + sa_h2_quote]
+	mov ecx, 1
+	call .Lh2_append_text
+	mov rax, qword ptr [rsp+24]
+	lea rcx, [rip + sa_h2_custom_ids]
+	mov rdx, qword ptr [rcx+rax*8]
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	call .Lh2_append_u32
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	lea rdx, [rip + sa_h2_quote_colon]
+	mov ecx, 2
+	call .Lh2_append_text
+	mov rax, qword ptr [rsp+24]
+	lea rcx, [rip + sa_h2_custom_vals]
+	mov rdx, qword ptr [rcx+rax*8]
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	call .Lh2_append_u32
+	inc qword ptr [rsp+24]
+	jmp .Lh2_unpack_custom_loop
 .Lh2_unpack_custom_close:
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    lea rdx, [rip + sa_h2_rbrace]
-    mov ecx, 1
-    call .Lh2_append_text
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	lea rdx, [rip + sa_h2_rbrace]
+	mov ecx, 1
+	call .Lh2_append_text
 .Lh2_unpack_close:
-    mov rdi, qword ptr [rsp]
-    mov rsi, qword ptr [rsp+8]
-    lea rdx, [rip + sa_h2_rbrace]
-    mov ecx, 1
-    call .Lh2_append_text
-    xor eax, eax
-    jmp .Lh2_unpack_out
+	mov rdi, qword ptr [rsp]
+	mov rsi, qword ptr [rsp+8]
+	lea rdx, [rip + sa_h2_rbrace]
+	mov ecx, 1
+	call .Lh2_append_text
+	xor eax, eax
+	jmp .Lh2_unpack_out
 .Lh2_unpack_bad:
-    mov eax, 1
+	mov eax, 1
 .Lh2_unpack_out:
-    add rsp, 96
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	add rsp, 96
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T6_0018: &str = r#"sa_std_http2_client_request:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbp
-    sub rsp, 8200
-    mov rbp, rsp
-    mov qword ptr [rbp+0], rdi
-    mov qword ptr [rbp+8], rsi
-    mov qword ptr [rbp+16], rdx
-    mov qword ptr [rbp+24], rcx
-    mov qword ptr [rbp+32], r8
-    mov qword ptr [rbp+40], r9
-    mov qword ptr [rbp+48], 0
-    mov qword ptr [rbp+56], 0
-    mov rax, qword ptr [rbp+8200+48+8]
-    mov qword ptr [rbp+64], rax
-    mov qword ptr [rbp+72], 0
-    jmp .Lh2c_common
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbp
+	sub rsp, 8200
+	mov rbp, rsp
+	mov qword ptr [rbp+0], rdi
+	mov qword ptr [rbp+8], rsi
+	mov qword ptr [rbp+16], rdx
+	mov qword ptr [rbp+24], rcx
+	mov qword ptr [rbp+32], r8
+	mov qword ptr [rbp+40], r9
+	mov qword ptr [rbp+48], 0
+	mov qword ptr [rbp+56], 0
+	mov rax, qword ptr [rbp+8200+48+8]
+	mov qword ptr [rbp+64], rax
+	mov qword ptr [rbp+72], 0
+	jmp .Lh2c_common
 sa_std_http2_client_request_with_settings:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbp
-    sub rsp, 8200
-    mov rbp, rsp
-    mov qword ptr [rbp+0], rdi
-    mov qword ptr [rbp+8], rsi
-    mov qword ptr [rbp+16], rdx
-    mov qword ptr [rbp+24], rcx
-    mov qword ptr [rbp+32], r8
-    mov qword ptr [rbp+40], r9
-    mov rax, qword ptr [rbp+8200+48+8]
-    mov qword ptr [rbp+48], rax
-    mov rax, qword ptr [rbp+8200+48+16]
-    mov qword ptr [rbp+56], rax
-    mov rax, qword ptr [rbp+8200+48+24]
-    mov qword ptr [rbp+64], rax
-    mov qword ptr [rbp+72], 1
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbp
+	sub rsp, 8200
+	mov rbp, rsp
+	mov qword ptr [rbp+0], rdi
+	mov qword ptr [rbp+8], rsi
+	mov qword ptr [rbp+16], rdx
+	mov qword ptr [rbp+24], rcx
+	mov qword ptr [rbp+32], r8
+	mov qword ptr [rbp+40], r9
+	mov rax, qword ptr [rbp+8200+48+8]
+	mov qword ptr [rbp+48], rax
+	mov rax, qword ptr [rbp+8200+48+16]
+	mov qword ptr [rbp+56], rax
+	mov rax, qword ptr [rbp+8200+48+24]
+	mov qword ptr [rbp+64], rax
+	mov qword ptr [rbp+72], 1
 .Lh2c_common:
-    mov qword ptr [rbp+80], -1
-    mov qword ptr [rbp+144], 0
-    mov qword ptr [rbp+152], 0
-    mov qword ptr [rbp+160], 0
-    mov qword ptr [rbp+168], 0
-    mov qword ptr [rbp+176], 0
-    mov qword ptr [rbp+184], 0
-    mov qword ptr [rbp+192], 0
-    mov qword ptr [rbp+200], 0
-    mov qword ptr [rbp+208], 0
-    mov qword ptr [rbp+216], 0
-    mov qword ptr [rbp+224], 0
-    mov qword ptr [rbp+232], 0
-    mov qword ptr [rbp+240], 1
-    mov qword ptr [rbp+296], 0
-    mov qword ptr [rbp+304], 0
-    mov qword ptr [rbp+312], 4096
-    cmp qword ptr [rbp+64], 0
-    je .Lh2c_bad22
-    mov rax, qword ptr [rbp+64]
-    mov qword ptr [rax], 0"#;
+	mov qword ptr [rbp+80], -1
+	mov qword ptr [rbp+144], 0
+	mov qword ptr [rbp+152], 0
+	mov qword ptr [rbp+160], 0
+	mov qword ptr [rbp+168], 0
+	mov qword ptr [rbp+176], 0
+	mov qword ptr [rbp+184], 0
+	mov qword ptr [rbp+192], 0
+	mov qword ptr [rbp+200], 0
+	mov qword ptr [rbp+208], 0
+	mov qword ptr [rbp+216], 0
+	mov qword ptr [rbp+224], 0
+	mov qword ptr [rbp+232], 0
+	mov qword ptr [rbp+240], 1
+	mov qword ptr [rbp+296], 0
+	mov qword ptr [rbp+304], 0
+	mov qword ptr [rbp+312], 4096
+	cmp qword ptr [rbp+64], 0
+	je .Lh2c_bad22
+	mov rax, qword ptr [rbp+64]
+	mov qword ptr [rax], 0"#;
     pub const T6_0019: &str = r#".Lh2c_parse_url:
-    cmp qword ptr [rbp+0], 0
-    je .Lh2c_bad22
-    cmp qword ptr [rbp+8], 7
-    jb .Lh2c_url_err
-    mov rax, qword ptr [rbp+0]
-    cmp dword ptr [rax], 0x70747468
-    jne .Lh2c_url_err
-    cmp byte ptr [rax+4], 58
-    jne .Lh2c_url_err
-    cmp byte ptr [rax+5], 47
-    jne .Lh2c_url_err
-    cmp byte ptr [rax+6], 47
-    jne .Lh2c_url_err
-    lea rax, [rax+7]
-    mov qword ptr [rbp+96], rax
-    mov rcx, qword ptr [rbp+8]
-    sub rcx, 7
-    xor r12d, r12d
+	cmp qword ptr [rbp+0], 0
+	je .Lh2c_bad22
+	cmp qword ptr [rbp+8], 7
+	jb .Lh2c_url_err
+	mov rax, qword ptr [rbp+0]
+	cmp dword ptr [rax], 0x70747468
+	jne .Lh2c_url_err
+	cmp byte ptr [rax+4], 58
+	jne .Lh2c_url_err
+	cmp byte ptr [rax+5], 47
+	jne .Lh2c_url_err
+	cmp byte ptr [rax+6], 47
+	jne .Lh2c_url_err
+	lea rax, [rax+7]
+	mov qword ptr [rbp+96], rax
+	mov rcx, qword ptr [rbp+8]
+	sub rcx, 7
+	xor r12d, r12d
 .Lh2c_slash_scan:
-    cmp r12, rcx
-    jae .Lh2c_no_path
-    mov rax, qword ptr [rbp+96]
-    cmp byte ptr [rax+r12], 47
-    je .Lh2c_path_found
-    inc r12
-    jmp .Lh2c_slash_scan
+	cmp r12, rcx
+	jae .Lh2c_no_path
+	mov rax, qword ptr [rbp+96]
+	cmp byte ptr [rax+r12], 47
+	je .Lh2c_path_found
+	inc r12
+	jmp .Lh2c_slash_scan
 .Lh2c_no_path:
-    mov qword ptr [rbp+104], r12
-    lea rax, [rip + sa_h_slash]
-    mov qword ptr [rbp+112], rax
-    mov qword ptr [rbp+120], 1
-    jmp .Lh2c_authority
+	mov qword ptr [rbp+104], r12
+	lea rax, [rip + sa_h_slash]
+	mov qword ptr [rbp+112], rax
+	mov qword ptr [rbp+120], 1
+	jmp .Lh2c_authority
 .Lh2c_path_found:
-    mov qword ptr [rbp+104], r12
-    mov rax, qword ptr [rbp+96]
-    add rax, r12
-    mov qword ptr [rbp+112], rax
-    mov rax, rcx
-    sub rax, r12
-    mov qword ptr [rbp+120], rax
+	mov qword ptr [rbp+104], r12
+	mov rax, qword ptr [rbp+96]
+	add rax, r12
+	mov qword ptr [rbp+112], rax
+	mov rax, rcx
+	sub rax, r12
+	mov qword ptr [rbp+120], rax
 .Lh2c_authority:
-    mov rax, qword ptr [rbp+96]
-    mov qword ptr [rbp+128], rax
-    mov rax, qword ptr [rbp+104]
-    mov qword ptr [rbp+136], rax
-    mov qword ptr [rbp+88], 80
-    cmp qword ptr [rbp+104], 0
-    je .Lh2c_url_err
-    mov rax, qword ptr [rbp+96]
-    cmp byte ptr [rax], 91
-    je .Lh2c_conn_err
-    xor r12d, r12d
+	mov rax, qword ptr [rbp+96]
+	mov qword ptr [rbp+128], rax
+	mov rax, qword ptr [rbp+104]
+	mov qword ptr [rbp+136], rax
+	mov qword ptr [rbp+88], 80
+	cmp qword ptr [rbp+104], 0
+	je .Lh2c_url_err
+	mov rax, qword ptr [rbp+96]
+	cmp byte ptr [rax], 91
+	je .Lh2c_conn_err
+	xor r12d, r12d
 .Lh2c_colon_scan:
-    cmp r12, qword ptr [rbp+104]
-    jae .Lh2c_connect
-    mov rax, qword ptr [rbp+96]
-    cmp byte ptr [rax+r12], 58
-    je .Lh2c_port_found
-    inc r12
-    jmp .Lh2c_colon_scan
+	cmp r12, qword ptr [rbp+104]
+	jae .Lh2c_connect
+	mov rax, qword ptr [rbp+96]
+	cmp byte ptr [rax+r12], 58
+	je .Lh2c_port_found
+	inc r12
+	jmp .Lh2c_colon_scan
 .Lh2c_port_found:
-    test r12, r12
-    jz .Lh2c_url_err
-    mov qword ptr [rbp+104], r12
-    mov rax, qword ptr [rbp+96]
-    lea rsi, [rax+r12+1]
-    mov rcx, qword ptr [rbp+136]
-    sub rcx, r12
-    dec rcx
-    jz .Lh2c_url_err
-    mov qword ptr [rbp+448], rcx
-    xor r13d, r13d
+	test r12, r12
+	jz .Lh2c_url_err
+	mov qword ptr [rbp+104], r12
+	mov rax, qword ptr [rbp+96]
+	lea rsi, [rax+r12+1]
+	mov rcx, qword ptr [rbp+136]
+	sub rcx, r12
+	dec rcx
+	jz .Lh2c_url_err
+	mov qword ptr [rbp+448], rcx
+	xor r13d, r13d
 .Lh2c_port_digits:
-    cmp r13, rcx
-    jae .Lh2c_port_atoi
-    movzx eax, byte ptr [rsi+r13]
-    cmp al, 48
-    jb .Lh2c_url_err
-    cmp al, 57
-    ja .Lh2c_url_err
-    inc r13
-    jmp .Lh2c_port_digits
+	cmp r13, rcx
+	jae .Lh2c_port_atoi
+	movzx eax, byte ptr [rsi+r13]
+	cmp al, 48
+	jb .Lh2c_url_err
+	cmp al, 57
+	ja .Lh2c_url_err
+	inc r13
+	jmp .Lh2c_port_digits
 .Lh2c_port_atoi:
-    call .Lh_atoi
-    test rax, rax
-    jz .Lh2c_url_err
-    cmp rax, 65535
-    ja .Lh2c_url_err
-    mov qword ptr [rbp+88], rax"#;
+	call .Lh_atoi
+	test rax, rax
+	jz .Lh2c_url_err
+	cmp rax, 65535
+	ja .Lh2c_url_err
+	mov qword ptr [rbp+88], rax"#;
     pub const T6_0020: &str = r#".Lh2c_connect:
-    mov edi, 2
-    mov esi, 1
-    xor edx, edx
-    mov eax, 41
-    syscall
-    test rax, rax
-    js .Lh2c_conn_err
-    mov qword ptr [rbp+80], rax
-    mov qword ptr [rbp+384], 10
-    mov qword ptr [rbp+392], 0
-    mov rdi, rax
-    mov esi, 1
-    mov edx, 20
-    lea r10, [rbp+384]
-    mov r8d, 16
-    mov eax, 54
-    syscall
-    mov rdi, qword ptr [rbp+80]
-    mov esi, 1
-    mov edx, 21
-    lea r10, [rbp+384]
-    mov r8d, 16
-    mov eax, 54
-    syscall
-    lea rdi, [rbp+352]
-    mov rsi, qword ptr [rbp+96]
-    mov rcx, qword ptr [rbp+104]
-    mov rdx, qword ptr [rbp+88]
-    call .Lh_sockaddr
-    test eax, eax
-    jnz .Lh2c_conn_err_close
-    mov rdi, qword ptr [rbp+80]
-    lea rsi, [rbp+352]
-    mov edx, 16
-    mov eax, 42
-    syscall
-    test rax, rax
-    js .Lh2c_conn_err_close"#;
-    pub const T6_0021: &str = r#"    cmp qword ptr [rbp+72], 0
-    je .Lh2c_build_req
-    mov rdi, qword ptr [rbp+48]
-    mov rsi, qword ptr [rbp+56]
-    lea rdx, [rbp+144]
-    lea rcx, [rbp+152]
-    call .Lh2_pack
-    test eax, eax
-    jnz .Lh2c_fail_close
+	mov edi, 2
+	mov esi, 1
+	xor edx, edx
+	mov eax, 41
+	syscall
+	test rax, rax
+	js .Lh2c_conn_err
+	mov qword ptr [rbp+80], rax
+	mov qword ptr [rbp+384], 10
+	mov qword ptr [rbp+392], 0
+	mov rdi, rax
+	mov esi, 1
+	mov edx, 20
+	lea r10, [rbp+384]
+	mov r8d, 16
+	mov eax, 54
+	syscall
+	mov rdi, qword ptr [rbp+80]
+	mov esi, 1
+	mov edx, 21
+	lea r10, [rbp+384]
+	mov r8d, 16
+	mov eax, 54
+	syscall
+	lea rdi, [rbp+352]
+	mov rsi, qword ptr [rbp+96]
+	mov rcx, qword ptr [rbp+104]
+	mov rdx, qword ptr [rbp+88]
+	call .Lh_sockaddr
+	test eax, eax
+	jnz .Lh2c_conn_err_close
+	mov rdi, qword ptr [rbp+80]
+	lea rsi, [rbp+352]
+	mov edx, 16
+	mov eax, 42
+	syscall
+	test rax, rax
+	js .Lh2c_conn_err_close"#;
+    pub const T6_0021: &str = r#"	cmp qword ptr [rbp+72], 0
+	je .Lh2c_build_req
+	mov rdi, qword ptr [rbp+48]
+	mov rsi, qword ptr [rbp+56]
+	lea rdx, [rbp+144]
+	lea rcx, [rbp+152]
+	call .Lh2_pack
+	test eax, eax
+	jnz .Lh2c_fail_close
 .Lh2c_build_req:"#;
-    pub const T6_0022: &str = r#"    lea rdi, [rbp+160]
-    lea rsi, [rip + sa_h2_preface]
-    mov edx, 24
-    call .Lh2c_append
-    lea rdi, [rbp+160]
-    mov esi, 4
-    xor edx, edx
-    xor ecx, ecx
-    mov r8, qword ptr [rbp+152]
-    call .Lh2c_frame_hdr
-    cmp qword ptr [rbp+152], 0
-    je .Lh2c_headers
-    lea rdi, [rbp+160]
-    mov rsi, qword ptr [rbp+144]
-    mov rdx, qword ptr [rbp+152]
-    call .Lh2c_append
+    pub const T6_0022: &str = r#"	lea rdi, [rbp+160]
+	lea rsi, [rip + sa_h2_preface]
+	mov edx, 24
+	call .Lh2c_append
+	lea rdi, [rbp+160]
+	mov esi, 4
+	xor edx, edx
+	xor ecx, ecx
+	mov r8, qword ptr [rbp+152]
+	call .Lh2c_frame_hdr
+	cmp qword ptr [rbp+152], 0
+	je .Lh2c_headers
+	lea rdi, [rbp+160]
+	mov rsi, qword ptr [rbp+144]
+	mov rdx, qword ptr [rbp+152]
+	call .Lh2c_append
 .Lh2c_headers:"#;
-    pub const T6_0023: &str = r#"    lea rdi, [rbp+192]
-    lea rsi, [rip + sa_h2c_m_method]
-    mov edx, 7
-    mov rcx, qword ptr [rbp+16]
-    mov r8, qword ptr [rbp+24]
-    cmp qword ptr [rbp+16], 0
-    jne .Lh2c_m_ok
-    lea rcx, [rip + sa_h2c_get]
-    mov r8d, 3
+    pub const T6_0023: &str = r#"	lea rdi, [rbp+192]
+	lea rsi, [rip + sa_h2c_m_method]
+	mov edx, 7
+	mov rcx, qword ptr [rbp+16]
+	mov r8, qword ptr [rbp+24]
+	cmp qword ptr [rbp+16], 0
+	jne .Lh2c_m_ok
+	lea rcx, [rip + sa_h2c_get]
+	mov r8d, 3
 .Lh2c_m_ok:
-    call .Lh2c_encode_literal
-    lea rdi, [rbp+192]
-    lea rsi, [rip + sa_h2c_m_scheme]
-    mov edx, 7
-    lea rcx, [rip + sa_h2c_http]
-    mov r8d, 4
-    call .Lh2c_encode_literal
-    lea rdi, [rbp+192]
-    lea rsi, [rip + sa_h2c_m_authority]
-    mov edx, 10
-    mov rcx, qword ptr [rbp+128]
-    mov r8, qword ptr [rbp+136]
-    call .Lh2c_encode_literal
-    lea rdi, [rbp+192]
-    lea rsi, [rip + sa_h2c_m_path]
-    mov edx, 5
-    mov rcx, qword ptr [rbp+112]
-    mov r8, qword ptr [rbp+120]
-    call .Lh2c_encode_literal
-    lea rdi, [rbp+160]
-    mov esi, 1
-    mov edx, 4
-    cmp qword ptr [rbp+40], 0
-    jne .Lh2c_hdr_flags
-    cmp qword ptr [rbp+32], 0
-    jne .Lh2c_hdr_flags
-    mov edx, 5
+	call .Lh2c_encode_literal
+	lea rdi, [rbp+192]
+	lea rsi, [rip + sa_h2c_m_scheme]
+	mov edx, 7
+	lea rcx, [rip + sa_h2c_http]
+	mov r8d, 4
+	call .Lh2c_encode_literal
+	lea rdi, [rbp+192]
+	lea rsi, [rip + sa_h2c_m_authority]
+	mov edx, 10
+	mov rcx, qword ptr [rbp+128]
+	mov r8, qword ptr [rbp+136]
+	call .Lh2c_encode_literal
+	lea rdi, [rbp+192]
+	lea rsi, [rip + sa_h2c_m_path]
+	mov edx, 5
+	mov rcx, qword ptr [rbp+112]
+	mov r8, qword ptr [rbp+120]
+	call .Lh2c_encode_literal
+	lea rdi, [rbp+160]
+	mov esi, 1
+	mov edx, 4
+	cmp qword ptr [rbp+40], 0
+	jne .Lh2c_hdr_flags
+	cmp qword ptr [rbp+32], 0
+	jne .Lh2c_hdr_flags
+	mov edx, 5
 .Lh2c_hdr_flags:
-    mov ecx, 1
-    mov r8, qword ptr [rbp+200]
-    call .Lh2c_frame_hdr
-    lea rdi, [rbp+160]
-    mov rsi, qword ptr [rbp+192]
-    mov rdx, qword ptr [rbp+200]
-    call .Lh2c_append
-    mov qword ptr [rbp+192], 0
-    mov qword ptr [rbp+200], 0"#;
-    pub const T6_0024: &str = r#"    cmp qword ptr [rbp+40], 0
-    je .Lh2c_send_req
-    cmp qword ptr [rbp+32], 0
-    je .Lh2c_send_req
-    mov qword ptr [rbp+448], 0
+	mov ecx, 1
+	mov r8, qword ptr [rbp+200]
+	call .Lh2c_frame_hdr
+	lea rdi, [rbp+160]
+	mov rsi, qword ptr [rbp+192]
+	mov rdx, qword ptr [rbp+200]
+	call .Lh2c_append
+	mov qword ptr [rbp+192], 0
+	mov qword ptr [rbp+200], 0"#;
+    pub const T6_0024: &str = r#"	cmp qword ptr [rbp+40], 0
+	je .Lh2c_send_req
+	cmp qword ptr [rbp+32], 0
+	je .Lh2c_send_req
+	mov qword ptr [rbp+448], 0
 .Lh2c_data_loop:
-    mov rax, qword ptr [rbp+40]
-    sub rax, qword ptr [rbp+448]
-    cmp rax, 16384
-    jbe .Lh2c_data_n
-    mov rax, 16384
+	mov rax, qword ptr [rbp+40]
+	sub rax, qword ptr [rbp+448]
+	cmp rax, 16384
+	jbe .Lh2c_data_n
+	mov rax, 16384
 .Lh2c_data_n:
-    mov qword ptr [rbp+456], rax
-    lea rdi, [rbp+160]
-    xor esi, esi
-    xor edx, edx
-    mov rcx, qword ptr [rbp+448]
-    add rcx, rax
-    cmp rcx, qword ptr [rbp+40]
-    jne .Lh2c_data_flags
-    mov edx, 1
+	mov qword ptr [rbp+456], rax
+	lea rdi, [rbp+160]
+	xor esi, esi
+	xor edx, edx
+	mov rcx, qword ptr [rbp+448]
+	add rcx, rax
+	cmp rcx, qword ptr [rbp+40]
+	jne .Lh2c_data_flags
+	mov edx, 1
 .Lh2c_data_flags:
-    mov ecx, 1
-    mov r8, rax
-    call .Lh2c_frame_hdr
-    lea rdi, [rbp+160]
-    mov rsi, qword ptr [rbp+32]
-    add rsi, qword ptr [rbp+448]
-    mov rdx, qword ptr [rbp+456]
-    call .Lh2c_append
-    mov rax, qword ptr [rbp+456]
-    add qword ptr [rbp+448], rax
-    mov rax, qword ptr [rbp+448]
-    cmp rax, qword ptr [rbp+40]
-    jb .Lh2c_data_loop
+	mov ecx, 1
+	mov r8, rax
+	call .Lh2c_frame_hdr
+	lea rdi, [rbp+160]
+	mov rsi, qword ptr [rbp+32]
+	add rsi, qword ptr [rbp+448]
+	mov rdx, qword ptr [rbp+456]
+	call .Lh2c_append
+	mov rax, qword ptr [rbp+456]
+	add qword ptr [rbp+448], rax
+	mov rax, qword ptr [rbp+448]
+	cmp rax, qword ptr [rbp+40]
+	jb .Lh2c_data_loop
 .Lh2c_send_req:
-    mov rdi, qword ptr [rbp+80]
-    mov rsi, qword ptr [rbp+160]
-    mov rdx, qword ptr [rbp+168]
-    call .Lh_send_all
-    test eax, eax
-    jnz .Lh2c_fail_close
-    mov qword ptr [rbp+160], 0
-    mov qword ptr [rbp+168], 0"#;
+	mov rdi, qword ptr [rbp+80]
+	mov rsi, qword ptr [rbp+160]
+	mov rdx, qword ptr [rbp+168]
+	call .Lh_send_all
+	test eax, eax
+	jnz .Lh2c_fail_close
+	mov qword ptr [rbp+160], 0
+	mov qword ptr [rbp+168], 0"#;

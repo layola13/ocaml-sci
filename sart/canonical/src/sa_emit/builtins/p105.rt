@@ -1,151 +1,151 @@
 // sart round17 line5 regen: sa_emit::builtins piece 105/197
 use super::*;
-    pub const T5_0130_2: &str = r#"    mov rax, [rsp]
-    mov rcx, [rax]
-    movzx eax, byte ptr [rcx + r13]
-    cmp eax, 58
-    jne .Lrpci_find_next
-    mov rax, [rsp]
-    mov rcx, [rax]
-    movzx eax, byte ptr [rcx + r13 + 1]
-    cmp eax, 93
-    je .Lrpci_name_found
+    pub const T5_0130_2: &str = r#"	mov rax, [rsp]
+	mov rcx, [rax]
+	movzx eax, byte ptr [rcx + r13]
+	cmp eax, 58
+	jne .Lrpci_find_next
+	mov rax, [rsp]
+	mov rcx, [rax]
+	movzx eax, byte ptr [rcx + r13 + 1]
+	cmp eax, 93
+	je .Lrpci_name_found
 .Lrpci_find_next:
-    inc r13
-    jmp .Lrpci_find
+	inc r13
+	jmp .Lrpci_find
 .Lrpci_name_found:
-    mov [rsp+24], r13
-    # lookup name in table: entries (ptr,len) pairs at .Lrx_posix_names, 12 entries
-    xor r14d, r14d
+	mov [rsp+24], r13
+	# lookup name in table: entries (ptr,len) pairs at .Lrx_posix_names, 12 entries
+	xor r14d, r14d
 .Lrpci_lookup:
-    cmp r14, 12
-    jae .Lrpci_fail
-    lea rax, [rip + .Lrx_posix_names]
-    mov rcx, r14
-    shl rcx, 4
-    mov rdi, [rax + rcx]
-    mov rsi, [rax + rcx + 8]
-    mov rax, [rsp+16]
-    neg rax
-    add rax, r13
-    cmp rsi, rax
-    jne .Lrpci_lookup_next
-    mov rax, [rsp]
-    mov rax, [rax]
-    add rax, [rsp+16]
-    mov rdi, rax
-    mov rsi, [rsp+24]
-    sub rsi, [rsp+16]
-    lea rdx, [rip + .Lrx_posix_names]
-    mov rcx, r14
-    shl rcx, 4
-    mov r8, [rdx + rcx + 8]
-    mov rdx, [rdx + rcx]
-    mov rcx, r8
-    push r14
-    call .Lrx_eq_bytes
-    pop r14
-    test eax, eax
-    jnz .Lrpci_name_hit
+	cmp r14, 12
+	jae .Lrpci_fail
+	lea rax, [rip + .Lrx_posix_names]
+	mov rcx, r14
+	shl rcx, 4
+	mov rdi, [rax + rcx]
+	mov rsi, [rax + rcx + 8]
+	mov rax, [rsp+16]
+	neg rax
+	add rax, r13
+	cmp rsi, rax
+	jne .Lrpci_lookup_next
+	mov rax, [rsp]
+	mov rax, [rax]
+	add rax, [rsp+16]
+	mov rdi, rax
+	mov rsi, [rsp+24]
+	sub rsi, [rsp+16]
+	lea rdx, [rip + .Lrx_posix_names]
+	mov rcx, r14
+	shl rcx, 4
+	mov r8, [rdx + rcx + 8]
+	mov rdx, [rdx + rcx]
+	mov rcx, r8
+	push r14
+	call .Lrx_eq_bytes
+	pop r14
+	test eax, eax
+	jnz .Lrpci_name_hit
 .Lrpci_lookup_next:
-    inc r14
-    jmp .Lrpci_lookup
+	inc r14
+	jmp .Lrpci_lookup
 .Lrpci_name_hit:
-    mov rax, [rsp]
-    mov rcx, [rsp+24]
-    add rcx, 2
-    mov [rax + 16], rcx
-    xor r15d, r15d
+	mov rax, [rsp]
+	mov rcx, [rsp+24]
+	add rcx, 2
+	mov [rax + 16], rcx
+	xor r15d, r15d
 .Lrpci_setloop:
-    cmp r15, 256
-    jae .Lrpci_ok
-    mov rdi, r14
-    mov esi, r15d
-    push r14
-    push r15
-    call .Lrx_class_pred
-    pop r15
-    pop r14
-    test eax, eax
-    jz .Lrpci_setnext
-    mov rdi, [rsp+8]
-    mov esi, r15d
-    call .Lrx_set_bit
+	cmp r15, 256
+	jae .Lrpci_ok
+	mov rdi, r14
+	mov esi, r15d
+	push r14
+	push r15
+	call .Lrx_class_pred
+	pop r15
+	pop r14
+	test eax, eax
+	jz .Lrpci_setnext
+	mov rdi, [rsp+8]
+	mov esi, r15d
+	call .Lrx_set_bit
 .Lrpci_setnext:
-    inc r15
-    jmp .Lrpci_setloop
+	inc r15
+	jmp .Lrpci_setloop
 .Lrpci_collate:
-    mov rax, [rsp]
-    inc qword ptr [rax + 16]
-    mov rdi, [rsp]
-    call .Lrx_bump
-    cmp eax, -1
-    je .Lrpci_fail
-    mov r13d, eax
-    mov rdi, [rsp]
-    call .Lrx_bump
-    cmp eax, -1
-    je .Lrpci_fail
-    mov rdi, [rsp]
-    call .Lrx_bump
-    cmp eax, -1
-    je .Lrpci_fail
-    mov rdi, [rsp+8]
-    mov esi, r13d
-    call .Lrx_set_bit
-    jmp .Lrpci_ok
+	mov rax, [rsp]
+	inc qword ptr [rax + 16]
+	mov rdi, [rsp]
+	call .Lrx_bump
+	cmp eax, -1
+	je .Lrpci_fail
+	mov r13d, eax
+	mov rdi, [rsp]
+	call .Lrx_bump
+	cmp eax, -1
+	je .Lrpci_fail
+	mov rdi, [rsp]
+	call .Lrx_bump
+	cmp eax, -1
+	je .Lrpci_fail
+	mov rdi, [rsp+8]
+	mov esi, r13d
+	call .Lrx_set_bit
+	jmp .Lrpci_ok
 .Lrpci_range:
-    mov rdi, [rsp]
-    call .Lrx_peek
-    cmp eax, 45
-    jne .Lrpci_single
-    mov rax, [rsp]
-    inc qword ptr [rax + 16]
-    mov rdi, [rsp]
-    call .Lrx_peek
-    cmp eax, 93
-    je .Lrpci_dash_lit
-    cmp eax, -1
-    je .Lrpci_fail
-    mov rdi, [rsp]
-    call .Lrx_bump
-    mov r13d, eax
-    cmp r13d, r12d
-    jb .Lrpci_fail
-    mov r14d, r12d
+	mov rdi, [rsp]
+	call .Lrx_peek
+	cmp eax, 45
+	jne .Lrpci_single
+	mov rax, [rsp]
+	inc qword ptr [rax + 16]
+	mov rdi, [rsp]
+	call .Lrx_peek
+	cmp eax, 93
+	je .Lrpci_dash_lit
+	cmp eax, -1
+	je .Lrpci_fail
+	mov rdi, [rsp]
+	call .Lrx_bump
+	mov r13d, eax
+	cmp r13d, r12d
+	jb .Lrpci_fail
+	mov r14d, r12d
 .Lrpci_rloop:
-    cmp r14d, r13d
-    ja .Lrpci_ok
-    mov rdi, [rsp+8]
-    mov esi, r14d
-    push r14
-    push r13
-    call .Lrx_set_bit
-    pop r13
-    pop r14
-    inc r14d
-    jmp .Lrpci_rloop
+	cmp r14d, r13d
+	ja .Lrpci_ok
+	mov rdi, [rsp+8]
+	mov esi, r14d
+	push r14
+	push r13
+	call .Lrx_set_bit
+	pop r13
+	pop r14
+	inc r14d
+	jmp .Lrpci_rloop
 .Lrpci_dash_lit:
-    mov rdi, [rsp+8]
-    mov esi, r12d
-    call .Lrx_set_bit
-    mov rdi, [rsp+8]
-    mov esi, 45
-    call .Lrx_set_bit
-    jmp .Lrpci_ok
+	mov rdi, [rsp+8]
+	mov esi, r12d
+	call .Lrx_set_bit
+	mov rdi, [rsp+8]
+	mov esi, 45
+	call .Lrx_set_bit
+	jmp .Lrpci_ok
 .Lrpci_single:
-    mov rdi, [rsp+8]
-    mov esi, r12d
-    call .Lrx_set_bit
+	mov rdi, [rsp+8]
+	mov esi, r12d
+	call .Lrx_set_bit
 .Lrpci_ok:
-    mov eax, 1
-    jmp .Lrpci_done
+	mov eax, 1
+	jmp .Lrpci_done
 .Lrpci_fail:
-    xor eax, eax
+	xor eax, eax
 .Lrpci_done:
-    add rsp, 40
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	add rsp, 40
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret"#;

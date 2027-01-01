@@ -1,4 +1,4 @@
-// sart round17 line5 regen: app::glue piece 6/46
+// sart round21 line3: app piece 6/6 (item-level move from app::glue)
 use super::*;
 use std::collections::HashMap;
 use sa_base::{capability, release_prov,
@@ -15,6 +15,119 @@ use sa_emit::{builtins, emit_function,
               USAGE_TEXT, VERSION_STRING};
 use sa_interp::interp;
 use crate::{emit_wasm, sla_front};
+
+pub fn do_build_sla_cmd(opts: &Vec<String>, flags: &Vec<String>,
+                    pos: &Vec<String>) -> i64 {
+    if opt_value(opts, sa_base::__INTERN_1868).is_some() && pos.len() > 1 {
+        eprintln!("error: --crate names one unit's namespace; batch units derive theirs from their paths");
+        return 2;
+    }
+    if str_contains(flags, sa_base::__INTERN_1596) {
+        eprintln!("error: build-sla has no --runtime (runtime units are .sa extern decls; use build-asm)");
+        return 2;
+    }
+    match opt_value(opts, sa_base::__INTERN_1306) {
+        None => {}
+        Some(v) if v == sa_base::__INTERN_1024 => {}
+        Some(other) => {
+            eprintln!("error: build-sla is static-only (--link={} unsupported)",
+                      other);
+            return 2;
+        }
+    }
+    if opt_value(opts, sa_base::__INTERN_815).is_some() {
+        eprintln!("error: build-sla has no --cache-dir (content cache is build-asm's; --cold is the cold path)");
+        return 2;
+    }
+    if str_contains(flags, "cold") && str_contains(flags, sa_base::__INTERN_2373) {
+        eprintln!("error: --cold and --defcache are exclusive");
+        return 2;
+    }
+    if pos.is_empty() {
+        let _ = file_arg(pos, sa_base::__INTERN_2309);
+        return 2;
+    }
+    if pos.len() > 1 || opt_value(opts, sa_base::__INTERN_1594).is_some() {
+        if opt_value(opts, "o").is_some() {
+            eprintln!("error: -o is single-file only; batch mode needs --out-dir");
+            return 2;
+        }
+        if opt_value(opts, sa_base::__INTERN_1362).is_none() {
+            eprintln!("error: build-sla batch requires --out-dir");
+            return 2;
+        }
+    }
+    if pos.len() == 1 && opt_value(opts, sa_base::__INTERN_1594).is_none() {
+        let (code, _, _, _) = do_build_sla_one(opts, flags, &pos[0]);
+        return code;
+    }
+    let out_dir = opt_value(opts, sa_base::__INTERN_1362).unwrap();
+    let _ = std::fs::create_dir(&out_dir);
+    // flat out-dir collision refusal (main.ml do_build_sla)
+    let mut seen: Vec<(String, String)> = Vec::new();
+    let mut ci: usize = 0;
+    while ci < pos.len() {
+        let base = basename(&replace_sla_ext(&pos[ci],
+            if str_contains(flags, sa_base::__INTERN_595) { sa_base::__INTERN_2011 }
+            else { sa_base::__INTERN_2111 }));
+        let mut sj: usize = 0;
+        while sj < seen.len() {
+            if seen[sj].0 == base {
+                eprintln!("error: build-sla output collision: {} and {} both write {}",
+                          seen[sj].1, pos[ci], base);
+                return 2;
+            }
+            sj += 1;
+        }
+        seen.push((base, pos[ci].clone()));
+        ci += 1;
+    }
+    let bt0 = now_s();
+    let mut failures: i64 = 0;
+    let mut sa_total: i64 = 0;
+    let mut asm_total: i64 = 0;
+    let mut out_total: i64 = 0;
+    let mut fi: usize = 0;
+    while fi < pos.len() {
+        let (code, sa_b, asm_b, out_b) =
+            do_build_sla_one(opts, flags, &pos[fi]);
+        if code != 0 { failures += 1; }
+        else {
+            sa_total += sa_b;
+            asm_total += asm_b;
+            out_total += out_b;
+        }
+        fi += 1;
+    }
+    eprintln!("[build-sla] files={} jobs=1 direct={} fallback=0 failures={} sa_bytes={} asm_bytes={} out_bytes={} total={:.3}s",
+              pos.len(),
+              if str_contains(flags, sa_base::__INTERN_595) {
+                  pos.len() as i64 - failures
+              } else { 0 },
+              failures, sa_total, asm_total, out_total,
+              now_s() - bt0);
+    if failures > 0 { 1 } else { 0 }
+}
+
+pub fn replace_sla_ext(path: &str, ext: &str) -> String {
+    if path.len() > 4 && path.ends_with(sa_base::__INTERN_1584) {
+        format!("{}{}", &path[0..path.len() - 4], ext)
+    } else {
+        format!("{}{}", path, ext)
+    }
+}
+
+pub fn sla_dirname(path: &str) -> String {
+    let mut i = path.len();
+    while i > 0 {
+        if path.as_bytes()[i - 1] == 47 {
+            if i == 1 { return String::from("/"); }
+            return String::from(&path[0..i - 1]);
+        }
+        i -= 1;
+    }
+    String::from(".")
+}
 
 // @import "x.sla" textual expansion, recursive, cycle-guarded;
 // resolution: importing file's dir, then ancestors (oracle
@@ -84,7 +197,7 @@ pub fn sla_expand(path: &str, src: &str, depth: i64)
 
 pub fn sla_crate_of_path(path: &str) -> String {
     let base = basename(path);
-    let stem = if base.ends_with(sa_base::__INTERN_1576) {
+    let stem = if base.ends_with(sa_base::__INTERN_1584) {
         &base[0..base.len() - 4]
     } else { &base[..] };
     let mut o = String::new();
@@ -130,16 +243,16 @@ pub fn do_build_sla_one(opts: &Vec<String>, flags: &Vec<String>,
     let tt1 = now_s();
     if str_contains(flags, "dump-sa")
         || str_contains(flags, "keep-sa") {
-        let sa_path = replace_sla_ext(path, sa_base::__INTERN_1617);
+        let sa_path = replace_sla_ext(path, sa_base::__INTERN_1626);
         let _ = write_out(&sa_path, &sa);
     }
     let extra: Vec<String> = Vec::new();
     let m = flattener::parse_string(
-        &replace_sla_ext(path, sa_base::__INTERN_1617), &extra, &sa);
+        &replace_sla_ext(path, sa_base::__INTERN_1626), &extra, &sa);
     let _gas = referee::verify(&m);
     let tt2 = now_s();
-    let mode = if str_contains(flags, sa_base::__INTERN_1513) { 1 } else { 0 };
-    let crate_ns = match (mode, opt_value(opts, sa_base::__INTERN_1854)) {
+    let mode = if str_contains(flags, sa_base::__INTERN_1522) { 1 } else { 0 };
+    let crate_ns = match (mode, opt_value(opts, sa_base::__INTERN_1868)) {
         (1, Some(ns)) => {
             if !valid_crate_namespace(&ns) {
                 eprintln!("error: invalid --crate '{}' (expected [A-Za-z_][A-Za-z0-9_]*)",
@@ -155,15 +268,15 @@ pub fn do_build_sla_one(opts: &Vec<String>, flags: &Vec<String>,
         }
         (_, None) => None,
     };
-    let emit_obj = str_contains(flags, sa_base::__INTERN_592);
+    let emit_obj = str_contains(flags, sa_base::__INTERN_595);
     let out = match (opt_value(opts, "o"),
-                     opt_value(opts, sa_base::__INTERN_1355)) {
+                     opt_value(opts, sa_base::__INTERN_1362)) {
         (Some(o), _) => o,
         (None, Some(dir)) => format!("{}/{}", dir,
             basename(&replace_sla_ext(path,
-                if emit_obj { sa_base::__INTERN_1993 } else { sa_base::__INTERN_2090 }))),
+                if emit_obj { sa_base::__INTERN_2011 } else { sa_base::__INTERN_2111 }))),
         (None, None) => replace_sla_ext(path,
-            if emit_obj { sa_base::__INTERN_1993 } else { sa_base::__INTERN_2090 }),
+            if emit_obj { sa_base::__INTERN_2011 } else { sa_base::__INTERN_2111 }),
     };
     let asm = emit_asm_mode(&m, false, mode, &crate_ns, None);
     match emit_function::take_emit_error() {
@@ -203,12 +316,14 @@ pub fn do_build_sla_one(opts: &Vec<String>, flags: &Vec<String>,
     }
     (code, sa.len() as i64, asm.len() as i64, out_bytes)
 }
+
 pub fn do_build_ll_cmd(pos: &Vec<String>) -> i64 {
-    let path = file_arg(pos, sa_base::__INTERN_2342);
+    let path = file_arg(pos, sa_base::__INTERN_2367);
     let (_m, _gas) = load_and_verify(&path);
     eprintln!("error: build-ll: LLVM backend is deferred in ocaml-sci (ASM-only direction; see docs/MIGRATION.md)");
     1
 }
+
 // round15 line5: known sys runtime surface. ASM emits these as
 // plain extern calls and emit_js implements sys_write/read_file
 // inline, but SA source carries no @extern decl for them, so
@@ -226,6 +341,7 @@ pub fn wasm_sys_param(name: &str, ty: sa_types::PrimType)
                     pcap: sa_types::Cap::By_value,
                     pnominal: None }
 }
+
 pub fn wasm_sys_runtime_sigs(m: &mut syntax::Module) {
     let mut called: Vec<String> = Vec::new();
     let mut j: usize = 0;
@@ -256,13 +372,13 @@ pub fn wasm_sys_runtime_sigs(m: &mut syntax::Module) {
                 (Vec::new(), sa_types::PrimType::I64)
             } else if name == sa_base::__INTERN_151 {
                 (vec![wasm_sys_param("path", sa_types::PrimType::Ptr),
-                      wasm_sys_param(sa_base::__INTERN_2366, sa_types::PrimType::U64),
+                      wasm_sys_param(sa_base::__INTERN_2389, sa_types::PrimType::U64),
                       wasm_sys_param("buf", sa_types::PrimType::Ptr),
                       wasm_sys_param("buf_len", sa_types::PrimType::U64)],
                  sa_types::PrimType::I64)
             } else {
                 (vec![wasm_sys_param("path", sa_types::PrimType::Ptr),
-                      wasm_sys_param(sa_base::__INTERN_2366, sa_types::PrimType::U64),
+                      wasm_sys_param(sa_base::__INTERN_2389, sa_types::PrimType::U64),
                       wasm_sys_param("len_out", sa_types::PrimType::Ptr)],
                  sa_types::PrimType::Ptr)
             };
@@ -279,8 +395,9 @@ pub fn wasm_sys_runtime_sigs(m: &mut syntax::Module) {
         c += 1;
     }
 }
+
 pub fn do_build_wasm_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
-    let path = file_arg(pos, sa_base::__INTERN_1191);
+    let path = file_arg(pos, sa_base::__INTERN_1197);
     let (mut m, _gas) = load_and_verify(&path);
     wasm_sys_runtime_sigs(&mut m);
     match std::env::var("SA_WASM_EXN") {
@@ -328,6 +445,7 @@ pub fn do_build_wasm_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
         }
     }
 }
+
 pub fn do_sla_cmd(args: &Vec<String>) -> i64 {
     if args.is_empty() {
         eprintln!("usage: sa sla <command> [options]");
@@ -335,28 +453,29 @@ pub fn do_sla_cmd(args: &Vec<String>) -> i64 {
     }
     let cmd = args[0].clone();
     let rest: Vec<String> = args[1..].to_vec();
-    if cmd == "help" || cmd == sa_base::__INTERN_2326 || cmd == sa_base::__INTERN_1685 {
+    if cmd == "help" || cmd == sa_base::__INTERN_2351 || cmd == sa_base::__INTERN_1694 {
         eprint!("{}", SLA_HELP);
         return 0;
     }
     if cmd == "init" { return do_init(&rest); }
     if cmd == "lint" { return do_lint(&rest); }
-    if cmd == sa_base::__INTERN_1351 {
+    if cmd == sa_base::__INTERN_1358 {
         let (opts, flags, pos) = split_options(&rest);
         return do_build_cmd(&opts, &flags, &pos);
     }
-    if cmd == sa_base::__INTERN_1443 || cmd == sa_base::__INTERN_1191 || cmd == sa_base::__INTERN_1821
-        || cmd == sa_base::__INTERN_2059 {
+    if cmd == sa_base::__INTERN_1452 || cmd == sa_base::__INTERN_1197 || cmd == sa_base::__INTERN_1833
+        || cmd == sa_base::__INTERN_2078 {
         return sla_build_target(&cmd, &rest);
     }
     if cmd == "skills" || cmd == "stability" || cmd == "build-exe"
-        || cmd == "build-workspace" || cmd == sa_base::__INTERN_800 || cmd == sa_base::__INTERN_2304 {
+        || cmd == "build-workspace" || cmd == sa_base::__INTERN_804 || cmd == sa_base::__INTERN_2329 {
         eprintln!("error: sla {} is not implemented in ocaml-sci yet (BG CLI subset: init, lint, build, check, build-js, build-wasm, build-c)", cmd);
         return 1;
     }
     eprintln!("Unknown sla command: {}", cmd);
     1
 }
+
 // sla build-js/wasm/c/check target routing (main.ml 3245-3367):
 // .sa inputs keep host-backend behavior, .sla needs the SLA
 // frontend (unspliced, loud). Option parse errors mirror
@@ -366,21 +485,21 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
     let mut i: usize = 0;
     while i < args.len() {
         let a = &args[i];
-        if a == sa_base::__INTERN_2326 || a == sa_base::__INTERN_1685 {
+        if a == sa_base::__INTERN_2351 || a == sa_base::__INTERN_1694 {
             eprint!("usage: sa sla {} [file] [-p <package>] [--out <file>]\n",
                     cmd);
             return 0;
         }
-        if a == sa_base::__INTERN_1646 || a == sa_base::__INTERN_1850 || a == sa_base::__INTERN_1991
+        if a == sa_base::__INTERN_1654 || a == sa_base::__INTERN_1862 || a == sa_base::__INTERN_2009
             || a == "-p" || a == "--package"
-            || a == sa_base::__INTERN_2089 {
-            if a == sa_base::__INTERN_2089 && i + 1 < args.len() {
+            || a == sa_base::__INTERN_2110 {
+            if a == sa_base::__INTERN_2110 && i + 1 < args.len() {
                 let v = &args[i + 1];
-                if v != "auto" && v != sa_base::__INTERN_2304 && v != sa_base::__INTERN_2196 {
+                if v != "auto" && v != sa_base::__INTERN_2329 && v != sa_base::__INTERN_2219 {
                     eprintln!("error: unknown --test-backend '{}' (auto|sab|sa)", v);
                     return 1;
                 }
-                if v == sa_base::__INTERN_2304 {
+                if v == sa_base::__INTERN_2329 {
                     eprintln!("error: sla {} --test-backend sab is deferred in ocaml-sci (SAB phase 3); use auto|sa", cmd);
                     return 1;
                 }
@@ -388,14 +507,14 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
             i += 2;
             continue;
         }
-        if a.starts_with(sa_base::__INTERN_2152) || a.starts_with(sa_base::__INTERN_2274)
+        if a.starts_with(sa_base::__INTERN_2172) || a.starts_with(sa_base::__INTERN_2299)
             || a.starts_with("--package=") || a.starts_with("-p=")
-            || a == "--no-cache" || a == sa_base::__INTERN_2151
+            || a == "--no-cache" || a == sa_base::__INTERN_2171
             || a == "--error-format=json" {
             i += 1;
             continue;
         }
-        if a == sa_base::__INTERN_2242 || a == "--emit-sab-file" {
+        if a == sa_base::__INTERN_2266 || a == "--emit-sab-file" {
             eprintln!("error: sla {} --emit-sab is deferred in ocaml-sci (SAB phase 3)", cmd);
             return 1;
         }
@@ -415,49 +534,49 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
     let path = match file {
         Some(f) => f,
         None => {
-            if std::path::Path::new(sa_base::__INTERN_1740).exists() {
-                String::from(sa_base::__INTERN_1740)
-            } else if std::path::Path::new(sa_base::__INTERN_1698).exists() {
-                String::from(sa_base::__INTERN_1698)
+            if std::path::Path::new(sa_base::__INTERN_1751).exists() {
+                String::from(sa_base::__INTERN_1751)
+            } else if std::path::Path::new(sa_base::__INTERN_1709).exists() {
+                String::from(sa_base::__INTERN_1709)
             } else {
                 eprintln!("Error: missing file argument and no workspace source could be resolved from the current directory");
                 return 1;
             }
         }
     };
-    if path.ends_with(sa_base::__INTERN_1617) && cmd != sa_base::__INTERN_2059 {
+    if path.ends_with(sa_base::__INTERN_1626) && cmd != sa_base::__INTERN_2078 {
         let pos = vec![path];
         let empty: Vec<String> = Vec::new();
-        if cmd == sa_base::__INTERN_1443 {
+        if cmd == sa_base::__INTERN_1452 {
             let mut jopts: Vec<String> = Vec::new();
             let mut ji: usize = 0;
             while ji < args.len() {
-                if (args[ji] == sa_base::__INTERN_1646 || args[ji] == sa_base::__INTERN_1850)
+                if (args[ji] == sa_base::__INTERN_1654 || args[ji] == sa_base::__INTERN_1862)
                     && ji + 1 < args.len() {
                     jopts.push(format!("o={}", args[ji + 1]));
                     ji += 1;
-                } else if args[ji].starts_with(sa_base::__INTERN_2152) {
+                } else if args[ji].starts_with(sa_base::__INTERN_2172) {
                     jopts.push(format!("o={}", &args[ji][6..]));
-                } else if args[ji] == sa_base::__INTERN_1991
+                } else if args[ji] == sa_base::__INTERN_2009
                     && ji + 1 < args.len() {
                     jopts.push(format!("format={}", args[ji + 1]));
                     ji += 1;
-                } else if args[ji].starts_with(sa_base::__INTERN_2274) {
+                } else if args[ji].starts_with(sa_base::__INTERN_2299) {
                     jopts.push(format!("format={}", &args[ji][9..]));
                 }
                 ji += 1;
             }
             return do_build_js_cmd(&jopts, &pos);
         }
-        if cmd == sa_base::__INTERN_1191 {
+        if cmd == sa_base::__INTERN_1197 {
             let mut wopts: Vec<String> = Vec::new();
             let mut wi: usize = 0;
             while wi < args.len() {
-                if (args[wi] == sa_base::__INTERN_1646 || args[wi] == sa_base::__INTERN_1850)
+                if (args[wi] == sa_base::__INTERN_1654 || args[wi] == sa_base::__INTERN_1862)
                     && wi + 1 < args.len() {
                     wopts.push(format!("o={}", args[wi + 1]));
                     wi += 1;
-                } else if args[wi].starts_with(sa_base::__INTERN_2152) {
+                } else if args[wi].starts_with(sa_base::__INTERN_2172) {
                     wopts.push(format!("o={}", &args[wi][6..]));
                 }
                 wi += 1;
@@ -469,409 +588,57 @@ pub fn sla_build_target(cmd: &str, args: &Vec<String>) -> i64 {
     sla_frontend_unspliced(cmd)
 }
 
-// sart round11(20270101) thread3: emit_c core spliced into CLI.
-// Core subset of lib/emit_c.ml (71,071 lines OCaml; extern-family
-// runtime bodies NOT ported): every SA register is a uint64_t slot,
-// pointers/floats ride as bit patterns, fallible fns return
-// struct sa_fallible {status;value} with a <reg>__status shadow,
-// @const -> static byte arrays (vtable -> fn-ptr slot array),
-// defined fns are sa_<name>, externs keep their C name with typed
-// conversion at the boundary. Builtin externs (sa_print_bytes /
-// sys_print / sys_exit / sa_sys_exit / sys_argc / sys_argv) are
-// implemented inline; libc names resolve against libc; every other
-// extern gets a weak stub that prints a diagnostic and exits 1
-// (a linked strong runtime symbol overrides it), mirroring the
-// oracle's unknown-extern contract. Unsupported shapes (v128 ops,
-// va_*, native) fail loudly with an Emit_error-style message,
-// never wrong C. --shrink/--constpool are accepted (flag + env
-// escape, last flag wins) but are no-op transforms in this core:
-// output bytes differ from the oracle, behavior is the gate.
-
-pub fn ec_sanitize(s: &str) -> String {
-    let mut out = String::new();
-    let b = s.as_bytes();
-    let mut i: usize = 0;
-    while i < b.len() {
-        let c = b[i];
-        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-            || (c >= 48 && c <= 57) || c == 95 {
-            out.push(c as char);
-        } else {
-            out.push('_');
-        }
-        i += 1;
+pub fn do_build_c_cmd(opts: &Vec<String>, flags: &Vec<String>,
+                  pos: &Vec<String>) -> i64 {
+    let path = file_arg(pos, sa_base::__INTERN_1833);
+    if let Some(msg) = ec_stream_env_error() {
+        eprintln!("error: build-c: {}", msg);
+        return 2;
     }
-    if out.is_empty() { return String::from("_"); }
-    let c0 = out.as_bytes()[0];
-    if c0 >= 48 && c0 <= 57 {
-        return format!("_{}", out);
-    }
-    out
-}
-
-pub fn ec_reg(r: &str) -> String {
-    // C keywords get a trailing underscore (oracle reg_name shape).
-    let kw = ["auto", "break", "case", "char", sa_base::__INTERN_2255, sa_base::__INTERN_2344,
-        sa_base::__INTERN_1822, "do", sa_base::__INTERN_1921, sa_base::__INTERN_2007, sa_base::__INTERN_2175, sa_base::__INTERN_2179, sa_base::__INTERN_1856,
-        sa_base::__INTERN_2182, "goto", sa_base::__INTERN_2258, "inline", "int", "long", "register",
-        "restrict", sa_base::__INTERN_681, "short", sa_base::__INTERN_2204, "sizeof", sa_base::__INTERN_1020,
-        sa_base::__INTERN_1742, "switch", "typedef", "union", sa_base::__INTERN_2378, sa_base::__INTERN_621,
-        "volatile", sa_base::__INTERN_2075, "_Bool", "_Complex", "_Imaginary",
-        "unix", "linux", "i386", "sun", "stdin", "stdout", "stderr",
-        "errno", "EOF", "NULL", sa_base::__INTERN_120, sa_base::__INTERN_87, sa_base::__INTERN_2168];
-    let n = ec_sanitize(r);
-    let mut i: usize = 0;
-    while i < kw.len() {
-        if n == kw[i] { return format!("{}_", n); }
-        i += 1;
-    }
-    n
-}
-
-pub fn ec_fn_name(fname: &str) -> String {
-    format!("sa_{}", ec_sanitize(fname))
-}
-
-pub fn ec_const_name(cname: &str) -> String {
-    format!("sa_const_{}", ec_sanitize(cname))
-}
-
-pub fn ec_imm(v: i64) -> String {
-    if v == -9223372036854775807 - 1 {
-        return String::from("((uint64_t)INT64_MIN)");
-    }
-    format!("((uint64_t)({}LL))", v)
-}
-
-pub fn ec_value(v: &syntax::Value) -> String {
-    match v {
-        syntax::Value::Reg(r) => ec_reg(r),
-        syntax::Value::Const_ref(c) =>
-            format!("((uint64_t)(uintptr_t){})", ec_const_name(c)),
-        syntax::Value::Imm(n) => ec_imm(*n),
-        syntax::Value::Imm_u(n) => ec_imm(*n),
-        syntax::Value::Float_lit(f) => {
-            if f.is_infinite() {
-                if *f > 0.0 { String::from("sa_bits(INFINITY)") }
-                else { String::from("sa_bits(-INFINITY)") }
-            } else if f.is_nan() {
-                String::from("sa_bits(NAN)")
-            } else {
-                format!("sa_bits({:?})", f)
-            }
-        }
-        syntax::Value::Text_lit(t) =>
-            format!("((uint64_t)(uintptr_t){:?})", t),
-    }
-}
-
-pub fn ec_ty_bits(ty: sa_types::PrimType) -> i64 {
-    sa_types::prim_type_bits(ty)
-}
-
-pub fn ec_ty_signed(ty: sa_types::PrimType) -> bool {
-    match ty {
-        sa_types::PrimType::I1 | sa_types::PrimType::I8
-        | sa_types::PrimType::I16 | sa_types::PrimType::I32
-        | sa_types::PrimType::I64 => true,
-        _ => false,
-    }
-}
-
-// C type for an extern boundary slot of this SA type.
-pub fn ec_c_type(ty: sa_types::PrimType) -> &'static str {
-    match ty {
-        sa_types::PrimType::Void => sa_base::__INTERN_621,
-        sa_types::PrimType::Ptr | sa_types::PrimType::Blob_handle
-        | sa_types::PrimType::V128 => sa_base::__INTERN_2208,
-        sa_types::PrimType::F64 => sa_base::__INTERN_1921,
-        sa_types::PrimType::F32 => sa_base::__INTERN_1856,
-        sa_types::PrimType::I64 => "int64_t",
-        sa_types::PrimType::I32 => "int32_t",
-        sa_types::PrimType::I16 => "int16_t",
-        sa_types::PrimType::I8 | sa_types::PrimType::I1 => "int8_t",
-        sa_types::PrimType::U32 => "uint32_t",
-        sa_types::PrimType::U16 => "uint16_t",
-        sa_types::PrimType::U8 => "uint8_t",
-        _ => sa_base::__INTERN_1479,
-    }
-}
-
-// slot -> C argument expression for extern param type ty.
-pub fn ec_to_c(ty: sa_types::PrimType, e: &str) -> String {
-    match ty {
-        sa_types::PrimType::Ptr | sa_types::PrimType::Blob_handle
-        | sa_types::PrimType::V128 =>
-            format!("(void *)(uintptr_t)({})", e),
-        sa_types::PrimType::F64 => format!("sa_f64({})", e),
-        sa_types::PrimType::F32 => format!("sa_f32({})", e),
-        sa_types::PrimType::U64 => format!("(uint64_t)({})", e),
-        _ => format!("({})({})", ec_c_type(ty), e),
-    }
-}
-
-// C return expression -> slot.
-pub fn ec_from_c(ty: sa_types::PrimType, e: &str) -> String {
-    match ty {
-        sa_types::PrimType::Ptr | sa_types::PrimType::Blob_handle
-        | sa_types::PrimType::V128 =>
-            format!("((uint64_t)(uintptr_t)({}))", e),
-        sa_types::PrimType::F64 => format!("sa_bits({})", e),
-        sa_types::PrimType::F32 => format!("sa_bits32({})", e),
-        _ => {
-            if ec_ty_signed(ty) && ec_ty_bits(ty) < 64 {
-                format!("sa_sext((uint64_t)({}), {})", e, ec_ty_bits(ty))
-            } else {
-                format!("((uint64_t)({}))", e)
-            }
+    // shrink/constpool: last explicit flag wins, else env =0
+    // escape (main.ml opt_on). Accepted; no-op in this core.
+    let _shrink = ec_opt_on(flags, "shrink", sa_base::__INTERN_2322,
+        "SA_EMIT_C_SHRINK");
+    let _constpool = ec_opt_on(flags, sa_base::__INTERN_2312, sa_base::__INTERN_2214,
+        "SA_EMIT_C_CONSTPOOL");
+    let (m, _gas) = load_and_verify(&path);
+    let out = match opt_value(opts, "o") {
+        Some(o) => o,
+        None => replace_extension(&path, ".c"),
+    };
+    match ec_emit_module(&m) {
+        Ok(text) => write_out(&out, &text),
+        Err(msg) => {
+            eprintln!("error: build-c: {}", msg);
+            1
         }
     }
 }
 
-pub fn ec_order(o: &Option<sa_types::AtomicOrdering>) -> &'static str {
-    match o {
-        Some(sa_types::AtomicOrdering::Relaxed) => "__ATOMIC_RELAXED",
-        Some(sa_types::AtomicOrdering::Acquire) => sa_base::__INTERN_2001,
-        Some(sa_types::AtomicOrdering::Release) => sa_base::__INTERN_2002,
-        Some(sa_types::AtomicOrdering::Acq_rel) => sa_base::__INTERN_1439,
-        _ => sa_base::__INTERN_1440,
-    }
-}
-
-pub fn ec_is_builtin_extern(name: &str) -> bool {
-    name == sa_base::__INTERN_144 || name == sa_base::__INTERN_490
-        || name == sa_base::__INTERN_366 || name == sa_base::__INTERN_294
-        || name == sa_base::__INTERN_295 || name == sa_base::__INTERN_489
-}
-
-pub fn ec_is_libc_extern(name: &str) -> bool {
-    let libc = [sa_base::__INTERN_1741,
-        "strcmp", "strncmp", "strcpy", "strncpy", "strcat", sa_base::__INTERN_813,
-        sa_base::__INTERN_943, sa_base::__INTERN_623, sa_base::__INTERN_1699, "printf", "fprintf", "sprintf",
-        "snprintf", "puts", "putchar", "fwrite", "fread", "fopen",
-        "fclose", "exit", "_exit", "abort", "getenv", "atoi", "atol",
-        "abs", "labs", "clock", "time", "rand", "srand", "qsort",
-        "isalpha", "isdigit", "isspace", "tolower", "toupper"];
-    let mut i: usize = 0;
-    while i < libc.len() {
-        if name == libc[i] { return true; }
-        i += 1;
-    }
-    false
-}
-
-pub const EC_PRELUDE: &str = "/* generated by sart emit_c core (round11 thread3) */\n\
-/* link: -lm when sa_math_* are used. Ruled weak stubs return sentinel; others exit(1)\n\
-   with a diagnostic unless a strong runtime symbol overrides. */\n\
-#include <stdint.h>\n#include <stddef.h>\n#include <stdlib.h>\n\
-#include <string.h>\n#include <stdio.h>\n#include <time.h>\n#include <ctype.h>\n#include <math.h>\n\
-#if defined(__GNUC__) || defined(__clang__)\n\
-#define SA_UNUSED __attribute__((unused))\n\
-#define SA_WEAK __attribute__((weak))\n#else\n\
-#define SA_UNUSED\n#define SA_WEAK\n#endif\n\
-#if defined(__has_include)\n# if __has_include(<alloca.h>)\n\
-#  include <alloca.h>\n#  define SA_ALLOCA alloca\n# endif\n#endif\n\
-#ifndef SA_ALLOCA\n# if defined(_MSC_VER)\n#  include <malloc.h>\n\
-#  define SA_ALLOCA _alloca\n# else\n#  define SA_ALLOCA __builtin_alloca\n# endif\n#endif\n\
-struct sa_fallible { uint64_t status; uint64_t value; };\n\
-static SA_UNUSED double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }\n\
-static SA_UNUSED uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }\n\
-static SA_UNUSED float sa_f32(uint64_t x) { uint32_t u = (uint32_t)x; float f; memcpy(&f, &u, 4); return f; }\n\
-static SA_UNUSED uint64_t sa_bits32(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }\n\
-static SA_UNUSED uint64_t sa_sext(uint64_t x, int bits) {\n\
-  if (bits >= 64) return x;\n\
-  uint64_t m = 1ULL << (bits - 1);\n\
-  x &= ((1ULL << bits) - 1ULL);\n  return (x ^ m) - m;\n}\n\
-static SA_UNUSED void sa_panic_user(uint64_t code, const char *msg, uint64_t len) {\n\
-  int64_t c = (int64_t)(code << 1) >> 1;\n\
-  int64_t n = (int64_t)(len << 1) >> 1;\n\
-  fprintf(stderr, \"PANIC: code=%lld \", (long long)c);\n\
-  if (msg && n > 0 && n <= 1073741824LL) fwrite(msg, 1, (size_t)n, stderr);\n\
-  fputc('\\n', stderr);\n  exit((int)(128 + (code & 127)));\n}\n\
-static SA_UNUSED void sa_panic(uint64_t code) {\n\
-  const char *msg;\n  switch (code) {\n\
-  case 100: msg = \"division by zero\"; break;\n\
-  case 101: msg = \"memory access out of bounds\"; break;\n\
-  case 105: msg = \"null or invalid pointer dereference\"; break;\n\
-  case 107: msg = \"allocation size out of range\"; break;\n\
-  case 134: msg = \"abort\"; break;\n\
-  case 9001: msg = \"arithmetic overflow\"; break;\n\
-  default: msg = \"panic\"; break;\n  }\n\
-  sa_panic_user(code, msg, strlen(msg));\n}\n\
-/* round13t8: null-base load/store/atomic traps panic 105\n\
-   like the oracle checked access (seq25 ssh buffer_data=0\n\
-   segfaulted); unknown non-null bases stay bare, as oracle. */\n\
-static SA_UNUSED void *sa_cx_addr(uint64_t base, int64_t off) {\n\
-  if (!base) sa_panic(105);\n\
-  return (void *)((char *)(uintptr_t)base + off);\n\
-}\n\
-static SA_UNUSED uint64_t sa_sdiv(uint64_t a, uint64_t b) {\n\
-  if ((int64_t)b == 0) sa_panic(100);\n\
-  if ((int64_t)a == INT64_MIN && (int64_t)b == -1) return a;\n\
-  return (uint64_t)((int64_t)a / (int64_t)b);\n}\n\
-static SA_UNUSED uint64_t sa_srem(uint64_t a, uint64_t b) {\n\
-  if ((int64_t)b == 0) sa_panic(100);\n\
-  if ((int64_t)a == INT64_MIN && (int64_t)b == -1) return 0;\n\
-  return (uint64_t)((int64_t)a % (int64_t)b);\n}\n\
-static SA_UNUSED uint64_t sa_udiv(uint64_t a, uint64_t b) {\n\
-  if (b == 0) sa_panic(100);\n  return a / b;\n}\n\
-static SA_UNUSED uint64_t sa_urem(uint64_t a, uint64_t b) {\n\
-  if (b == 0) sa_panic(100);\n  return a % b;\n}\n\
-static int sa_argc_g SA_UNUSED;\n\
-static char **sa_argv_g SA_UNUSED;\n\
-static SA_UNUSED void sa_reg_init(void) {}\n";
-
-pub fn ec_builtin_def(name: &str) -> &'static str {
-    match name {
-        sa_base::__INTERN_144 | sa_base::__INTERN_490 =>
-            "static void sa_print_bytes(void *msg, uint64_t len) {\n  if ((int64_t)len > 1073741824LL) sa_panic(101);\n  fwrite(msg, 1, (int64_t)len > 0 ? (size_t)len : 0, stdout);\n  fflush(stdout);\n}\n",
-        sa_base::__INTERN_366 | sa_base::__INTERN_294 =>
-            "static void sys_exit(uint64_t code) { exit((int)code); }\n",
-        sa_base::__INTERN_295 =>
-            "static uint64_t sys_argc(void) { return (uint64_t)sa_argc_g; }\n",
-        sa_base::__INTERN_489 =>
-            "static void *sys_argv(uint64_t i) {\n  if ((int64_t)i < 0 || (int64_t)i >= sa_argc_g) return (void *)0;\n  return (void *)sa_argv_g[i];\n}\n",
-        _ => "",
-    }
-}
-
-// Name a builtin extern is defined/called under (aliases collapse).
-pub fn ec_builtin_c_name(name: &str) -> &'static str {
-    match name {
-        sa_base::__INTERN_490 => sa_base::__INTERN_144,
-        sa_base::__INTERN_294 => sa_base::__INTERN_366,
-        sa_base::__INTERN_1512 => "sa_cx2_libc_malloc",
-        sa_base::__INTERN_2170 => "sa_cx2_libc_calloc",
-        sa_base::__INTERN_1143 => "sa_cx2_libc_realloc",
-        sa_base::__INTERN_1857 => "sa_cx2_libc_free",
-        sa_base::__INTERN_1509 => "sa_cx2_dlopen",
-        sa_base::__INTERN_1666 => "sa_cx2_dlsym",
-        sa_base::__INTERN_1352 => "sa_cx2_dlclose",
-        sa_base::__INTERN_1700 => "sa_cx2_mmap",
-        sa_base::__INTERN_1193 => "sa_cx2_mprotect",
-        sa_base::__INTERN_1703 => "sa_cx2_munmap",
-        sa_base::__INTERN_151 => "sa_cx2_sys_write_file",
-        sa_base::__INTERN_263 => "sa_cx2_sys_read_file",
-        _ => "",
-    }
-}
-
-pub fn ec_sig_params(s: &syntax::FuncSig) -> String {
-    if s.params.is_empty() && !s.is_variadic {
-        return String::from(sa_base::__INTERN_621);
-    }
-    let mut out = String::new();
-    let mut i: usize = 0;
-    while i < s.params.len() {
-        if i > 0 { out.push_str(sa_base::__INTERN_85); }
-        out.push_str("uint64_t ");
-        out.push_str(&ec_reg(&s.params[i].pname));
-        i += 1;
-    }
-    if s.is_variadic {
-        if !s.params.is_empty() { out.push_str(sa_base::__INTERN_85); }
-        out.push_str(sa_base::__INTERN_1911);
-    }
-    out
-}
-
-pub fn ec_extern_params(s: &syntax::FuncSig) -> String {
-    if s.params.is_empty() && !s.is_variadic {
-        return String::from(sa_base::__INTERN_621);
-    }
-    let mut out = String::new();
-    let mut i: usize = 0;
-    while i < s.params.len() {
-        if i > 0 { out.push_str(sa_base::__INTERN_85); }
-        out.push_str(ec_c_type(s.params[i].pty));
-        out.push(' ');
-        out.push_str(&ec_reg(&s.params[i].pname));
-        i += 1;
-    }
-    if s.is_variadic {
-        if !s.params.is_empty() { out.push_str(sa_base::__INTERN_85); }
-        out.push_str(sa_base::__INTERN_1911);
-    }
-    out
-}
-
-pub fn ec_ret_type(s: &syntax::FuncSig) -> String {
-    if s.return_fallible {
-        return String::from(sa_base::__INTERN_1948);
-    }
-    if s.return_ty == sa_types::PrimType::Void {
-        return String::from(sa_base::__INTERN_621);
-    }
-    String::from(sa_base::__INTERN_1479)
-}
-
-pub fn ec_find_sig<'a>(m: &'a syntax::Module, name: &str)
-    -> Option<&'a syntax::FuncSig> {
-    let mut i: usize = 0;
-    while i < m.sigs.len() {
-        if m.sigs[i].fname == name { return Some(&m.sigs[i]); }
-        i += 1;
-    }
-    None
-}
-
-pub fn ec_const_decl(c: &syntax::ConstDecl) -> String {
-    let name = ec_const_name(&c.cname);
-    match c.ckind {
-        syntax::ConstKind::VTable => {
-            let mut out = format!("static uint64_t {}[] = {{", name);
-            let mut i: usize = 0;
-            while i < c.vtable_slots.len() {
-                if i > 0 { out.push_str(sa_base::__INTERN_85); }
-                let slot = &c.vtable_slots[i];
-                // slots are (slot_name, fn_name without '@')
-                out.push_str(&format!(
-                    "(uint64_t)(uintptr_t){}",
-                    ec_fn_name(slot.1.trim_start_matches('@'))));
-                i += 1;
-            }
-            if c.vtable_slots.is_empty() { out.push('0'); }
-            out.push_str(" };\n");
-            out
+pub fn do_build_js_cmd(opts: &Vec<String>, pos: &Vec<String>) -> i64 {
+    // Oracle order (main.ml do_build_js): verify first, then
+    // --format validation (rc2), then emission (Emit_error rc1).
+    let path = file_arg(pos, sa_base::__INTERN_1452);
+    let (m, _gas) = load_and_verify(&path);
+    let cjs = match opt_value(opts, sa_base::__INTERN_2205) {
+        None => false,
+        Some(v) if v == "esm" => false,
+        Some(v) if v == "cjs" => true,
+        Some(other) => {
+            eprintln!("error: unknown --format '{}' (esm|cjs)", other);
+            return 2;
         }
-        syntax::ConstKind::Repeat => {
-            let n = match c.crepeat_count { Some(n) => n, None => 0 };
-            let b = match c.crepeat_byte { Some(b) => b, None => 0 };
-            // BSS + constructor fill (oracle large-repeat shape);
-            // small repeats inline as a byte array.
-            if n > 4096 {
-                format!("static unsigned char {}[{}];\n\
-#if defined(__GNUC__) || defined(__clang__)\n\
-static void {}_fill(void) __attribute__((constructor));\n\
-static void {}_fill(void) {{ memset({}, {}, {}); }}\n#endif\n",
-                    name, n + 1, name, name, name, b & 255, n)
-            } else {
-                let mut out = format!(
-                    "static const unsigned char {}[] = {{", name);
-                let mut i: i64 = 0;
-                while i < n {
-                    if i > 0 { out.push_str(sa_base::__INTERN_85); }
-                    out.push_str(&format!("{}", b & 255));
-                    i += 1;
-                }
-                if n > 0 { out.push_str(sa_base::__INTERN_85); }
-                out.push_str("0 };\n");
-                out
-            }
-        }
-        _ => {
-            let bytes = c.cbytes.as_bytes();
-            let mut out = format!(
-                "static const unsigned char {}[] = {{", name);
-            let mut i: usize = 0;
-            while i < bytes.len() {
-                if i > 0 { out.push_str(sa_base::__INTERN_85); }
-                out.push_str(&format!("{}", bytes[i]));
-                i += 1;
-            }
-            if !bytes.is_empty() { out.push_str(sa_base::__INTERN_85); }
-            out.push_str("0 };\n");
-            out
+    };
+    let out = match opt_value(opts, "o") {
+        Some(o) => o,
+        None => replace_extension(&path,
+            if cjs { ".cjs" } else { ".mjs" }),
+    };
+    match ej_emit_module(&m, cjs) {
+        Ok(text) => write_out(&out, &text),
+        Err(msg) => {
+            eprintln!("error: build-js: {}", msg);
+            1
         }
     }
 }

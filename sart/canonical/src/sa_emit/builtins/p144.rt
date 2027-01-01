@@ -1,157 +1,157 @@
 // sart round17 line5 regen: sa_emit::builtins piece 144/197
 use super::*;
-    pub const T6_0008_3: &str = r#"    cmp word ptr [rsp+52], 0x2e32
-    jne .Lssh_cc_ver199
-    cmp byte ptr [rsp+54], 48
-    je .Lssh_cc_verok
+    pub const T6_0008_3: &str = r#"	cmp word ptr [rsp+52], 0x2e32
+	jne .Lssh_cc_ver199
+	cmp byte ptr [rsp+54], 48
+	je .Lssh_cc_verok
 .Lssh_cc_ver199:
-    cmp word ptr [rsp+52], 0x2e31
-    jne .Lssh_cc_net
-    cmp word ptr [rsp+54], 0x3939
-    jne .Lssh_cc_net
+	cmp word ptr [rsp+52], 0x2e31
+	jne .Lssh_cc_net
+	cmp word ptr [rsp+54], 0x3939
+	jne .Lssh_cc_net
 .Lssh_cc_verok:
-    cmp byte ptr [rsp+55], 45
-    jne .Lssh_cc_net
-    mov r15, qword ptr [rbx+520]
-    add r15, 2048
-    mov byte ptr [r15], 20
-    lea rdi, [r15+1]
-    mov esi, 16
-    xor edx, edx
-    mov eax, 318
-    syscall
-    cmp rax, 16
-    jne .Lssh_cc_net
-    lea r12, [r15+17]
-    mov rdi, r12
-    lea rsi, [rip + .Lssh_alg_kex_list_c]
-    mov edx, 75
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    lea rsi, [rip + .Lssh_alg_host]
-    mov edx, 11
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    lea rsi, [rip + .Lssh_alg_enc_list]
-    mov edx, 45
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    lea rsi, [rip + .Lssh_alg_enc_list]
-    mov edx, 45
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    lea rsi, [rip + .Lssh_alg_mac]
-    mov edx, 13
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    lea rsi, [rip + .Lssh_alg_mac]
-    mov edx, 13
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    lea rsi, [rip + .Lssh_alg_none]
-    mov edx, 4
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    lea rsi, [rip + .Lssh_alg_none]
-    mov edx, 4
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    xor esi, esi
-    xor edx, edx
-    call .Lssh_put_nl
-    mov r12, rax
-    mov rdi, r12
-    xor esi, esi
-    xor edx, edx
-    call .Lssh_put_nl
-    mov r12, rax
-    mov byte ptr [r12], 0
-    inc r12
-    mov dword ptr [r12], 0
-    add r12, 4
-    mov rdx, r12
-    sub rdx, r15
-    mov qword ptr [rbx+1184], rdx
-    mov r8, 4096
-    call .Lssh_alloc_raw
-    test rax, rax
-    jz .Lssh_cc_net
-    mov qword ptr [rbx+1192], rax
-    mov rdi, rax
-    mov rsi, r15
-    mov rcx, qword ptr [rbx+1184]
-    cld
-    rep movsb
-    mov rdi, rbx
-    mov rsi, r15
-    mov rdx, qword ptr [rbx+1184]
-    call .Lssh_send_packet
-    test eax, eax
-    jnz .Lssh_cc_net
-    mov rdi, rbx
-    mov rsi, r15
-    mov edx, 4096
-    call .Lssh_recv_packet
-    cmp rax, 1
-    jl .Lssh_cc_net
-    cmp byte ptr [r15], 20
-    jne .Lssh_cc_net
-    mov qword ptr [rbx+1200], rax
-    mov r8, 4096
-    call .Lssh_alloc_raw
-    test rax, rax
-    jz .Lssh_cc_net
-    mov qword ptr [rbx+1208], rax
-    mov rdi, rax
-    mov rsi, r15
-    mov rcx, qword ptr [rbx+1200]
-    cld
-    rep movsb
-    mov rdi, rbx
-    call .Lssh_kex
-    test eax, eax
-    jnz .Lssh_cc_kxerr
-    mov rax, qword ptr [rbx+16]
-    mov qword ptr [rax], rbx
-    xor eax, eax
-    jmp .Lssh_cc_out
+	cmp byte ptr [rsp+55], 45
+	jne .Lssh_cc_net
+	mov r15, qword ptr [rbx+520]
+	add r15, 2048
+	mov byte ptr [r15], 20
+	lea rdi, [r15+1]
+	mov esi, 16
+	xor edx, edx
+	mov eax, 318
+	syscall
+	cmp rax, 16
+	jne .Lssh_cc_net
+	lea r12, [r15+17]
+	mov rdi, r12
+	lea rsi, [rip + .Lssh_alg_kex_list_c]
+	mov edx, 75
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	lea rsi, [rip + .Lssh_alg_host]
+	mov edx, 11
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	lea rsi, [rip + .Lssh_alg_enc_list]
+	mov edx, 45
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	lea rsi, [rip + .Lssh_alg_enc_list]
+	mov edx, 45
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	lea rsi, [rip + .Lssh_alg_mac]
+	mov edx, 13
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	lea rsi, [rip + .Lssh_alg_mac]
+	mov edx, 13
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	lea rsi, [rip + .Lssh_alg_none]
+	mov edx, 4
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	lea rsi, [rip + .Lssh_alg_none]
+	mov edx, 4
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	xor esi, esi
+	xor edx, edx
+	call .Lssh_put_nl
+	mov r12, rax
+	mov rdi, r12
+	xor esi, esi
+	xor edx, edx
+	call .Lssh_put_nl
+	mov r12, rax
+	mov byte ptr [r12], 0
+	inc r12
+	mov dword ptr [r12], 0
+	add r12, 4
+	mov rdx, r12
+	sub rdx, r15
+	mov qword ptr [rbx+1184], rdx
+	mov r8, 4096
+	call .Lssh_alloc_raw
+	test rax, rax
+	jz .Lssh_cc_net
+	mov qword ptr [rbx+1192], rax
+	mov rdi, rax
+	mov rsi, r15
+	mov rcx, qword ptr [rbx+1184]
+	cld
+	rep movsb
+	mov rdi, rbx
+	mov rsi, r15
+	mov rdx, qword ptr [rbx+1184]
+	call .Lssh_send_packet
+	test eax, eax
+	jnz .Lssh_cc_net
+	mov rdi, rbx
+	mov rsi, r15
+	mov edx, 4096
+	call .Lssh_recv_packet
+	cmp rax, 1
+	jl .Lssh_cc_net
+	cmp byte ptr [r15], 20
+	jne .Lssh_cc_net
+	mov qword ptr [rbx+1200], rax
+	mov r8, 4096
+	call .Lssh_alloc_raw
+	test rax, rax
+	jz .Lssh_cc_net
+	mov qword ptr [rbx+1208], rax
+	mov rdi, rax
+	mov rsi, r15
+	mov rcx, qword ptr [rbx+1200]
+	cld
+	rep movsb
+	mov rdi, rbx
+	call .Lssh_kex
+	test eax, eax
+	jnz .Lssh_cc_kxerr
+	mov rax, qword ptr [rbx+16]
+	mov qword ptr [rax], rbx
+	xor eax, eax
+	jmp .Lssh_cc_out
 .Lssh_cc_kxerr:
-    mov r12d, eax
-    cmp qword ptr [rbx+8], 0
-    jl .Lssh_cc_kxerr2
-    mov rdi, qword ptr [rbx+8]
-    mov eax, 3
-    syscall
+	mov r12d, eax
+	cmp qword ptr [rbx+8], 0
+	jl .Lssh_cc_kxerr2
+	mov rdi, qword ptr [rbx+8]
+	mov eax, 3
+	syscall
 .Lssh_cc_kxerr2:
-    mov eax, r12d
-    jmp .Lssh_cc_out
+	mov eax, r12d
+	jmp .Lssh_cc_out
 .Lssh_cc_net:
-    cmp qword ptr [rbx+8], 0
-    jl .Lssh_cc_net2
-    mov rdi, qword ptr [rbx+8]
-    mov eax, 3
-    syscall
+	cmp qword ptr [rbx+8], 0
+	jl .Lssh_cc_net2
+	mov rdi, qword ptr [rbx+8]
+	mov eax, 3
+	syscall
 .Lssh_cc_net2:
-    mov eax, 7
-    jmp .Lssh_cc_out
+	mov eax, 7
+	jmp .Lssh_cc_out
 .Lssh_cc_inv:
-    mov eax, 1
+	mov eax, 1
 .Lssh_cc_out:
-    add rsp, 336
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 336
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lssh_version: .ascii "SSH-2.0-ocaml-sci\r\n"
 .Lssh_alg_kex: .ascii "curve25519-sha256"
 .Lssh_alg_kex_alias: .ascii "curve25519-sha256@libssh.org"

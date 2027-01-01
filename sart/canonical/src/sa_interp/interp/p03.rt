@@ -35,7 +35,7 @@ impl Interp {
                 let n64 = to_int64(&self.eval_value(frame, size)?);
                 if n64 < 0 || n64 > 0x40000000 {
                     return Err(Flow::Panic(107,
-                        String::from(sa_base::__INTERN_1581)));
+                        String::from(sa_base::__INTERN_1589)));
                 }
                 let n = n64 as usize;
                 let existing = if *stack {
@@ -316,6 +316,22 @@ impl Interp {
                     Some(x) => Some(self.eval_value(frame, x)?),
                     None => None,
                 };
+                if is_v128_op(*op) {
+                    let v = eval_v128_op(*op, &av, &bv, b, c,
+                                         *target_ty)?;
+                    let dty = if *op
+                        == OpKind::Op_extract_lane {
+                        match target_ty {
+                            Some(t) => *t,
+                            None => PrimType::I32,
+                        }
+                    } else {
+                        PrimType::V128
+                    };
+                    frame_set(frame, dst, v);
+                    frame_ty_set(frame_ty, dst, dty);
+                    return Ok(Step::Next);
+                }
                 let lhs_ty = value_ty(frame_ty, a);
                 let dst_ty = if op_is_float(*op)
                     && !op_is_compare(*op) {
@@ -462,7 +478,7 @@ impl Interp {
                         }
                     }
                     _ => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1257))),
+                        sa_base::__INTERN_1263))),
                 }
             }
             Body::Try_op { dst, src } => {
@@ -487,14 +503,14 @@ impl Interp {
                         }
                     }
                     _ => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1257))),
+                        sa_base::__INTERN_1263))),
                 }
             }
             Body::Early_return => Ok(Step::Done(
                 TValue::VFallible(1, vec![TValue::VVoid]))),
             Body::Panic(code) => {
                 let c = to_int64(&self.eval_value(frame, code)?);
-                Err(Flow::Panic(c, String::from(sa_base::__INTERN_1864)))
+                Err(Flow::Panic(c, String::from(sa_base::__INTERN_1880)))
             }
             Body::Panic_msg { code, msg, len } => {
                 let c = to_int64(&self.eval_value(frame, code)?);
@@ -550,11 +566,11 @@ impl Interp {
                 let x = to_int64(&self.eval_reg(frame, reg)?);
                 let y = to_int64(&self.eval_value(frame, bound)?);
                 let ok = match op.as_str() {
-                    sa_base::__INTERN_2113 => x < y,
-                    sa_base::__INTERN_1927 => x <= y,
-                    sa_base::__INTERN_2112 => x > y,
-                    sa_base::__INTERN_2010 => x >= y,
-                    sa_base::__INTERN_1695 => x == y,
+                    sa_base::__INTERN_2030 => x < y,
+                    sa_base::__INTERN_1874 => x <= y,
+                    sa_base::__INTERN_2027 => x > y,
+                    sa_base::__INTERN_1943 => x >= y,
+                    sa_base::__INTERN_1705 => x == y,
                     _ => x != y,
                 };
                 if !ok {
@@ -593,7 +609,7 @@ impl Interp {
                         Ok(Step::Next)
                     }
                     _ => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1447))),
+                        sa_base::__INTERN_1456))),
                 }
             }
             Body::Memset { dst, val_byte, n } => {
@@ -610,7 +626,7 @@ impl Interp {
                         Ok(Step::Next)
                     }
                     None => Err(Flow::Runtime(String::from(
-                        sa_base::__INTERN_1300))),
+                        sa_base::__INTERN_1307))),
                 }
             }
             Body::Rdtsc(dst) => {
@@ -675,7 +691,13 @@ pub fn frame_ty_set(frame_ty: &mut HashMap<String, PrimType>,
                 dst: &String, v: PrimType) {
     match frame_ty.get_mut(dst) {
         Some(slot) => { *slot = v; }
-        None => { frame_ty.insert(dst.clone(), v); }
+        // round17 line3: absent reads as I64 at both get
+        // sites (value_ty, Borrow), so skip the insert.
+        None => {
+            if v != PrimType::I64 {
+                frame_ty.insert(dst.clone(), v);
+            }
+        }
     }
 }
 

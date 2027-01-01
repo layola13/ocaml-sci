@@ -1,892 +1,892 @@
 // sart round17 line5 regen: sa_emit::builtins piece 23/197
 use super::*;
     pub const T0309: &str = r#"sa_env_xdg_data_home_dir:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    lea rsi, [rip + sa_env_xdata_key]
-    mov ecx, 13
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdg_home_fallback_sa_env_xdg_data_home_dir
-    test r9, r9
-    jnz .Lenv_xdg_have_sa_env_xdg_data_home_dir
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	lea rsi, [rip + sa_env_xdata_key]
+	mov ecx, 13
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdg_home_fallback_sa_env_xdg_data_home_dir
+	test r9, r9
+	jnz .Lenv_xdg_have_sa_env_xdg_data_home_dir
 .Lenv_xdg_home_fallback_sa_env_xdg_data_home_dir:
-    lea rsi, [rip + sa_env_home_key]
-    mov ecx, 4
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdg_zero_sa_env_xdg_data_home_dir
-    mov r12, rax
-    mov r13, r9
-    mov r8, r13
-    add r8, 40
-    call .Lenv_alloc_raw
-    test rax, rax
-    jz .Lenv_xdg_zero_sa_env_xdg_data_home_dir
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    test r13, r13
-    jnz .Lenv_xdg_copyhome_sa_env_xdg_data_home_dir
-    mov byte ptr [r15], 47
-    inc r15
-    jmp .Lenv_xdg_copysub_sa_env_xdg_data_home_dir
+	lea rsi, [rip + sa_env_home_key]
+	mov ecx, 4
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdg_zero_sa_env_xdg_data_home_dir
+	mov r12, rax
+	mov r13, r9
+	mov r8, r13
+	add r8, 40
+	call .Lenv_alloc_raw
+	test rax, rax
+	jz .Lenv_xdg_zero_sa_env_xdg_data_home_dir
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	test r13, r13
+	jnz .Lenv_xdg_copyhome_sa_env_xdg_data_home_dir
+	mov byte ptr [r15], 47
+	inc r15
+	jmp .Lenv_xdg_copysub_sa_env_xdg_data_home_dir
 .Lenv_xdg_copyhome_sa_env_xdg_data_home_dir:
-    mov rsi, r12
-    mov rcx, r13
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov rax, r13
-    dec rax
-    cmp byte ptr [r12+rax], 47
-    je .Lenv_xdg_copysub_sa_env_xdg_data_home_dir
-    mov byte ptr [r15], 47
-    inc r15
+	mov rsi, r12
+	mov rcx, r13
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov rax, r13
+	dec rax
+	cmp byte ptr [r12+rax], 47
+	je .Lenv_xdg_copysub_sa_env_xdg_data_home_dir
+	mov byte ptr [r15], 47
+	inc r15
 .Lenv_xdg_copysub_sa_env_xdg_data_home_dir:
-    lea rsi, [rip + sa_env_sub_local_share]
-    mov ecx, 12
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov byte ptr [r15], 0
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	lea rsi, [rip + sa_env_sub_local_share]
+	mov ecx, 12
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov byte ptr [r15], 0
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_xdg_zero_sa_env_xdg_data_home_dir:
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_xdg_have_sa_env_xdg_data_home_dir:
-    mov rsi, rax
-    mov rcx, r9
-    call .Lenv_buf_from
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov rsi, rax
+	mov rcx, r9
+	call .Lenv_buf_from
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_env_xdg_config_home_dir:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    lea rsi, [rip + sa_env_xconfig_key]
-    mov ecx, 15
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdg_home_fallback_sa_env_xdg_config_home_dir
-    test r9, r9
-    jnz .Lenv_xdg_have_sa_env_xdg_config_home_dir
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	lea rsi, [rip + sa_env_xconfig_key]
+	mov ecx, 15
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdg_home_fallback_sa_env_xdg_config_home_dir
+	test r9, r9
+	jnz .Lenv_xdg_have_sa_env_xdg_config_home_dir
 .Lenv_xdg_home_fallback_sa_env_xdg_config_home_dir:
-    lea rsi, [rip + sa_env_home_key]
-    mov ecx, 4
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdg_zero_sa_env_xdg_config_home_dir
-    mov r12, rax
-    mov r13, r9
-    mov r8, r13
-    add r8, 40
-    call .Lenv_alloc_raw
-    test rax, rax
-    jz .Lenv_xdg_zero_sa_env_xdg_config_home_dir
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    test r13, r13
-    jnz .Lenv_xdg_copyhome_sa_env_xdg_config_home_dir
-    mov byte ptr [r15], 47
-    inc r15
-    jmp .Lenv_xdg_copysub_sa_env_xdg_config_home_dir
+	lea rsi, [rip + sa_env_home_key]
+	mov ecx, 4
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdg_zero_sa_env_xdg_config_home_dir
+	mov r12, rax
+	mov r13, r9
+	mov r8, r13
+	add r8, 40
+	call .Lenv_alloc_raw
+	test rax, rax
+	jz .Lenv_xdg_zero_sa_env_xdg_config_home_dir
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	test r13, r13
+	jnz .Lenv_xdg_copyhome_sa_env_xdg_config_home_dir
+	mov byte ptr [r15], 47
+	inc r15
+	jmp .Lenv_xdg_copysub_sa_env_xdg_config_home_dir
 .Lenv_xdg_copyhome_sa_env_xdg_config_home_dir:
-    mov rsi, r12
-    mov rcx, r13
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov rax, r13
-    dec rax
-    cmp byte ptr [r12+rax], 47
-    je .Lenv_xdg_copysub_sa_env_xdg_config_home_dir
-    mov byte ptr [r15], 47
-    inc r15
+	mov rsi, r12
+	mov rcx, r13
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov rax, r13
+	dec rax
+	cmp byte ptr [r12+rax], 47
+	je .Lenv_xdg_copysub_sa_env_xdg_config_home_dir
+	mov byte ptr [r15], 47
+	inc r15
 .Lenv_xdg_copysub_sa_env_xdg_config_home_dir:
-    lea rsi, [rip + sa_env_sub_config]
-    mov ecx, 7
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov byte ptr [r15], 0
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	lea rsi, [rip + sa_env_sub_config]
+	mov ecx, 7
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov byte ptr [r15], 0
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_xdg_zero_sa_env_xdg_config_home_dir:
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_xdg_have_sa_env_xdg_config_home_dir:
-    mov rsi, rax
-    mov rcx, r9
-    call .Lenv_buf_from
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov rsi, rax
+	mov rcx, r9
+	call .Lenv_buf_from
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_env_xdg_state_home_dir:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    lea rsi, [rip + sa_env_xstate_key]
-    mov ecx, 14
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdg_home_fallback_sa_env_xdg_state_home_dir
-    test r9, r9
-    jnz .Lenv_xdg_have_sa_env_xdg_state_home_dir
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	lea rsi, [rip + sa_env_xstate_key]
+	mov ecx, 14
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdg_home_fallback_sa_env_xdg_state_home_dir
+	test r9, r9
+	jnz .Lenv_xdg_have_sa_env_xdg_state_home_dir
 .Lenv_xdg_home_fallback_sa_env_xdg_state_home_dir:
-    lea rsi, [rip + sa_env_home_key]
-    mov ecx, 4
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdg_zero_sa_env_xdg_state_home_dir
-    mov r12, rax
-    mov r13, r9
-    mov r8, r13
-    add r8, 40
-    call .Lenv_alloc_raw
-    test rax, rax
-    jz .Lenv_xdg_zero_sa_env_xdg_state_home_dir
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    test r13, r13
-    jnz .Lenv_xdg_copyhome_sa_env_xdg_state_home_dir
-    mov byte ptr [r15], 47
-    inc r15
-    jmp .Lenv_xdg_copysub_sa_env_xdg_state_home_dir
+	lea rsi, [rip + sa_env_home_key]
+	mov ecx, 4
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdg_zero_sa_env_xdg_state_home_dir
+	mov r12, rax
+	mov r13, r9
+	mov r8, r13
+	add r8, 40
+	call .Lenv_alloc_raw
+	test rax, rax
+	jz .Lenv_xdg_zero_sa_env_xdg_state_home_dir
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	test r13, r13
+	jnz .Lenv_xdg_copyhome_sa_env_xdg_state_home_dir
+	mov byte ptr [r15], 47
+	inc r15
+	jmp .Lenv_xdg_copysub_sa_env_xdg_state_home_dir
 .Lenv_xdg_copyhome_sa_env_xdg_state_home_dir:
-    mov rsi, r12
-    mov rcx, r13
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov rax, r13
-    dec rax
-    cmp byte ptr [r12+rax], 47
-    je .Lenv_xdg_copysub_sa_env_xdg_state_home_dir
-    mov byte ptr [r15], 47
-    inc r15
+	mov rsi, r12
+	mov rcx, r13
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov rax, r13
+	dec rax
+	cmp byte ptr [r12+rax], 47
+	je .Lenv_xdg_copysub_sa_env_xdg_state_home_dir
+	mov byte ptr [r15], 47
+	inc r15
 .Lenv_xdg_copysub_sa_env_xdg_state_home_dir:
-    lea rsi, [rip + sa_env_sub_local_state]
-    mov ecx, 12
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov byte ptr [r15], 0
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	lea rsi, [rip + sa_env_sub_local_state]
+	mov ecx, 12
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov byte ptr [r15], 0
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_xdg_zero_sa_env_xdg_state_home_dir:
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_xdg_have_sa_env_xdg_state_home_dir:
-    mov rsi, rax
-    mov rcx, r9
-    call .Lenv_buf_from
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov rsi, rax
+	mov rcx, r9
+	call .Lenv_buf_from
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_env_xdg_cache_home_dir:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    lea rsi, [rip + sa_env_xcache_key]
-    mov ecx, 14
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdg_home_fallback_sa_env_xdg_cache_home_dir
-    test r9, r9
-    jnz .Lenv_xdg_have_sa_env_xdg_cache_home_dir
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	lea rsi, [rip + sa_env_xcache_key]
+	mov ecx, 14
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdg_home_fallback_sa_env_xdg_cache_home_dir
+	test r9, r9
+	jnz .Lenv_xdg_have_sa_env_xdg_cache_home_dir
 .Lenv_xdg_home_fallback_sa_env_xdg_cache_home_dir:
-    lea rsi, [rip + sa_env_home_key]
-    mov ecx, 4
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdg_zero_sa_env_xdg_cache_home_dir
-    mov r12, rax
-    mov r13, r9
-    mov r8, r13
-    add r8, 40
-    call .Lenv_alloc_raw
-    test rax, rax
-    jz .Lenv_xdg_zero_sa_env_xdg_cache_home_dir
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    test r13, r13
-    jnz .Lenv_xdg_copyhome_sa_env_xdg_cache_home_dir
-    mov byte ptr [r15], 47
-    inc r15
-    jmp .Lenv_xdg_copysub_sa_env_xdg_cache_home_dir
+	lea rsi, [rip + sa_env_home_key]
+	mov ecx, 4
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdg_zero_sa_env_xdg_cache_home_dir
+	mov r12, rax
+	mov r13, r9
+	mov r8, r13
+	add r8, 40
+	call .Lenv_alloc_raw
+	test rax, rax
+	jz .Lenv_xdg_zero_sa_env_xdg_cache_home_dir
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	test r13, r13
+	jnz .Lenv_xdg_copyhome_sa_env_xdg_cache_home_dir
+	mov byte ptr [r15], 47
+	inc r15
+	jmp .Lenv_xdg_copysub_sa_env_xdg_cache_home_dir
 .Lenv_xdg_copyhome_sa_env_xdg_cache_home_dir:
-    mov rsi, r12
-    mov rcx, r13
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov rax, r13
-    dec rax
-    cmp byte ptr [r12+rax], 47
-    je .Lenv_xdg_copysub_sa_env_xdg_cache_home_dir
-    mov byte ptr [r15], 47
-    inc r15
+	mov rsi, r12
+	mov rcx, r13
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov rax, r13
+	dec rax
+	cmp byte ptr [r12+rax], 47
+	je .Lenv_xdg_copysub_sa_env_xdg_cache_home_dir
+	mov byte ptr [r15], 47
+	inc r15
 .Lenv_xdg_copysub_sa_env_xdg_cache_home_dir:
-    lea rsi, [rip + sa_env_sub_cache]
-    mov ecx, 6
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov byte ptr [r15], 0
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	lea rsi, [rip + sa_env_sub_cache]
+	mov ecx, 6
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov byte ptr [r15], 0
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_xdg_zero_sa_env_xdg_cache_home_dir:
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_xdg_have_sa_env_xdg_cache_home_dir:
-    mov rsi, rax
-    mov rcx, r9
-    call .Lenv_buf_from
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov rsi, rax
+	mov rcx, r9
+	call .Lenv_buf_from
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_env_xdg_data_dirs:
-    lea rsi, [rip + sa_env_xdata_dirs_key]
-    mov ecx, 13
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdgd_def_sa_env_xdg_data_dirs
-    test r9, r9
-    jz .Lenv_xdgd_def_sa_env_xdg_data_dirs
-    mov rsi, rax
-    mov rcx, r9
-    call .Lenv_buf_from
-    ret
+	lea rsi, [rip + sa_env_xdata_dirs_key]
+	mov ecx, 13
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdgd_def_sa_env_xdg_data_dirs
+	test r9, r9
+	jz .Lenv_xdgd_def_sa_env_xdg_data_dirs
+	mov rsi, rax
+	mov rcx, r9
+	call .Lenv_buf_from
+	ret
 .Lenv_xdgd_def_sa_env_xdg_data_dirs:
-    lea rsi, [rip + sa_env_def_data_dirs]
-    mov ecx, 29
-    call .Lenv_buf_from
-    ret
+	lea rsi, [rip + sa_env_def_data_dirs]
+	mov ecx, 29
+	call .Lenv_buf_from
+	ret
 sa_env_xdg_config_dirs:
-    lea rsi, [rip + sa_env_xconfig_dirs_key]
-    mov ecx, 15
-    call .Lenv_lookup
-    cmp rax, -1
-    je .Lenv_xdgd_def_sa_env_xdg_config_dirs
-    test r9, r9
-    jz .Lenv_xdgd_def_sa_env_xdg_config_dirs
-    mov rsi, rax
-    mov rcx, r9
-    call .Lenv_buf_from
-    ret
+	lea rsi, [rip + sa_env_xconfig_dirs_key]
+	mov ecx, 15
+	call .Lenv_lookup
+	cmp rax, -1
+	je .Lenv_xdgd_def_sa_env_xdg_config_dirs
+	test r9, r9
+	jz .Lenv_xdgd_def_sa_env_xdg_config_dirs
+	mov rsi, rax
+	mov rcx, r9
+	call .Lenv_buf_from
+	ret
 .Lenv_xdgd_def_sa_env_xdg_config_dirs:
-    lea rsi, [rip + sa_env_def_config_dirs]
-    mov ecx, 8
-    call .Lenv_buf_from
-    ret"#;
+	lea rsi, [rip + sa_env_def_config_dirs]
+	mov ecx, 8
+	call .Lenv_buf_from
+	ret"#;
     pub const T0310: &str = r#"sa_env_buffer_data:
-    test rdi, rdi
-    jz .Lenv_bdata_zero
-    lea rcx, [rip + sa_heap]
-    mov rax, rdi
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-16
-    ja .Lenv_bdata_zero
-    cmp qword ptr [rdi+8], -1
-    je .Lenv_bdata_zero
-    lea rax, [rdi+16]
-    ret
+	test rdi, rdi
+	jz .Lenv_bdata_zero
+	lea rcx, [rip + sa_heap]
+	mov rax, rdi
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-16
+	ja .Lenv_bdata_zero
+	cmp qword ptr [rdi+8], -1
+	je .Lenv_bdata_zero
+	lea rax, [rdi+16]
+	ret
 .Lenv_bdata_zero:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_env_buffer_len:
-    test rdi, rdi
-    jz .Lenv_blen_zero
-    lea rcx, [rip + sa_heap]
-    mov rax, rdi
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-16
-    ja .Lenv_blen_zero
-    cmp qword ptr [rdi+8], -1
-    je .Lenv_blen_zero
-    mov rax, [rdi]
-    ret
+	test rdi, rdi
+	jz .Lenv_blen_zero
+	lea rcx, [rip + sa_heap]
+	mov rax, rdi
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-16
+	ja .Lenv_blen_zero
+	cmp qword ptr [rdi+8], -1
+	je .Lenv_blen_zero
+	mov rax, [rdi]
+	ret
 .Lenv_blen_zero:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_env_buffer_free:
-    test rdi, rdi
-    jz .Lenv_buf_free_done
-    lea rcx, [rip + sa_heap]
-    mov rax, rdi
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-16
-    ja .Lenv_buf_free_done
-    mov qword ptr [rdi+8], -1
-    call .Lsa_heap_free_desc
+	test rdi, rdi
+	jz .Lenv_buf_free_done
+	lea rcx, [rip + sa_heap]
+	mov rax, rdi
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-16
+	ja .Lenv_buf_free_done
+	mov qword ptr [rdi+8], -1
+	call .Lsa_heap_free_desc
 .Lenv_buf_free_done:
-    xor eax, eax
-    ret"#;
+	xor eax, eax
+	ret"#;
     pub const T0311: &str = r#".Lio_alloc_raw:
-    cmp r8, SA_HEAP_BYTES
-    ja .Lio_alloc_raw_fail
-    push rdi
-    lea rdi, [r8+24]
-    call .Lsa_desc_alloc
-    pop rdi
-    test rax, rax
-    jz 1f
-    mov byte ptr [rax+r8], 0
+	cmp r8, SA_HEAP_BYTES
+	ja .Lio_alloc_raw_fail
+	push rdi
+	lea rdi, [r8+24]
+	call .Lsa_desc_alloc
+	pop rdi
+	test rax, rax
+	jz 1f
+	mov byte ptr [rax+r8], 0
 1:
-    ret
+	ret
 .Lio_alloc_raw_fail:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 .Lio_write_loop:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    xor r14, r14
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	xor r14, r14
 .Lio_wl_loop:
-    cmp r14, r13
-    jae .Lio_wl_ok
-    mov rdi, rbx
-    lea rsi, [r12+r14]
-    mov rdx, r13
-    sub rdx, r14
-    mov eax, 1
-    syscall
-    test rax, rax
-    jle .Lio_wl_fail
-    add r14, rax
-    jmp .Lio_wl_loop
+	cmp r14, r13
+	jae .Lio_wl_ok
+	mov rdi, rbx
+	lea rsi, [r12+r14]
+	mov rdx, r13
+	sub rdx, r14
+	mov eax, 1
+	syscall
+	test rax, rax
+	jle .Lio_wl_fail
+	add r14, rax
+	jmp .Lio_wl_loop
 .Lio_wl_ok:
-    xor eax, eax
-    jmp .Lio_wl_out
+	xor eax, eax
+	jmp .Lio_wl_out
 .Lio_wl_fail:
-    mov rax, -1
+	mov rax, -1
 .Lio_wl_out:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_read_loop:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    xor r14, r14
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	xor r14, r14
 .Lio_rl_loop:
-    cmp r14, r13
-    jae .Lio_rl_ok
-    mov rdi, rbx
-    lea rsi, [r12+r14]
-    mov rdx, r13
-    sub rdx, r14
-    xor r10d, r10d
-    xor r8d, r8d
-    xor r9d, r9d
-    mov eax, 0
-    syscall
-    test rax, rax
-    jle .Lio_rl_done
-    add r14, rax
-    jmp .Lio_rl_loop
+	cmp r14, r13
+	jae .Lio_rl_ok
+	mov rdi, rbx
+	lea rsi, [r12+r14]
+	mov rdx, r13
+	sub rdx, r14
+	xor r10d, r10d
+	xor r8d, r8d
+	xor r9d, r9d
+	mov eax, 0
+	syscall
+	test rax, rax
+	jle .Lio_rl_done
+	add r14, rax
+	jmp .Lio_rl_loop
 .Lio_rl_done:
-    test r14, r14
-    jnz .Lio_rl_ok
-    mov rax, -1
-    jmp .Lio_rl_out
+	test r14, r14
+	jnz .Lio_rl_ok
+	mov rax, -1
+	jmp .Lio_rl_out
 .Lio_rl_ok:
-    mov rax, r14
+	mov rax, r14
 .Lio_rl_out:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0312: &str = r#"sa_io_stdin:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 sa_io_stdout:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 sa_io_stderr:
-    mov eax, 3
-    ret
+	mov eax, 3
+	ret
 sa_io_flush:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_io_close:
-    cmp rdi, 1
-    jb .Lio_close_bad
-    cmp rdi, 3
-    ja .Lio_close_bad
-    xor eax, eax
-    ret
+	cmp rdi, 1
+	jb .Lio_close_bad
+	cmp rdi, 3
+	ja .Lio_close_bad
+	xor eax, eax
+	ret
 .Lio_close_bad:
-    mov eax, 2
-    ret
+	mov eax, 2
+	ret
 sa_io_buffer_data:
-    test rdi, rdi
-    jz .Lio_bdata_zero
-    lea rcx, [rip + sa_heap]
-    mov rax, rdi
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-16
-    ja .Lio_bdata_zero
-    cmp qword ptr [rdi+8], -1
-    je .Lio_bdata_zero
-    lea rax, [rdi+16]
-    ret
+	test rdi, rdi
+	jz .Lio_bdata_zero
+	lea rcx, [rip + sa_heap]
+	mov rax, rdi
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-16
+	ja .Lio_bdata_zero
+	cmp qword ptr [rdi+8], -1
+	je .Lio_bdata_zero
+	lea rax, [rdi+16]
+	ret
 .Lio_bdata_zero:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_io_buffer_len:
-    test rdi, rdi
-    jz .Lio_blen_zero
-    lea rcx, [rip + sa_heap]
-    mov rax, rdi
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-16
-    ja .Lio_blen_zero
-    cmp qword ptr [rdi+8], -1
-    je .Lio_blen_zero
-    mov rax, [rdi]
-    ret
+	test rdi, rdi
+	jz .Lio_blen_zero
+	lea rcx, [rip + sa_heap]
+	mov rax, rdi
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-16
+	ja .Lio_blen_zero
+	cmp qword ptr [rdi+8], -1
+	je .Lio_blen_zero
+	mov rax, [rdi]
+	ret
 .Lio_blen_zero:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_io_buffer_free:
-    test rdi, rdi
-    jz .Lio_buf_free_done
-    lea rcx, [rip + sa_heap]
-    mov rax, rdi
-    sub rax, rcx
-    cmp rax, SA_HEAP_BYTES-16
-    ja .Lio_buf_free_done
-    mov qword ptr [rdi+8], -1
-    call .Lsa_heap_free_desc
+	test rdi, rdi
+	jz .Lio_buf_free_done
+	lea rcx, [rip + sa_heap]
+	mov rax, rdi
+	sub rax, rcx
+	cmp rax, SA_HEAP_BYTES-16
+	ja .Lio_buf_free_done
+	mov qword ptr [rdi+8], -1
+	call .Lsa_heap_free_desc
 .Lio_buf_free_done:
-    xor eax, eax
-    ret"#;
+	xor eax, eax
+	ret"#;
     pub const T0313: &str = r#"sa_io_write:
-    cmp rdi, 1
-    jb .Lio_write_bad
-    cmp rdi, 3
-    ja .Lio_write_bad
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    dec rdi
-    call .Lio_write_loop
-    test rax, rax
-    jnz .Lio_write_fail
-    mov [r14], r13
-    xor eax, eax
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	cmp rdi, 1
+	jb .Lio_write_bad
+	cmp rdi, 3
+	ja .Lio_write_bad
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	dec rdi
+	call .Lio_write_loop
+	test rax, rax
+	jnz .Lio_write_fail
+	mov [r14], r13
+	xor eax, eax
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_write_fail:
-    mov eax, 6
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov eax, 6
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_write_bad:
-    mov eax, 2
-    ret"#;
+	mov eax, 2
+	ret"#;
     pub const T0314: &str = r#"sa_io_write_all:
-    cmp rdi, 1
-    jb .Lio_wall_bad
-    cmp rdi, 3
-    ja .Lio_wall_bad
-    dec rdi
-    call .Lio_write_loop
-    test rax, rax
-    jnz .Lio_wall_bad
-    xor eax, eax
-    ret
+	cmp rdi, 1
+	jb .Lio_wall_bad
+	cmp rdi, 3
+	ja .Lio_wall_bad
+	dec rdi
+	call .Lio_write_loop
+	test rax, rax
+	jnz .Lio_wall_bad
+	xor eax, eax
+	ret
 .Lio_wall_bad:
-    mov eax, 6
-    ret"#;
+	mov eax, 6
+	ret"#;
     pub const T0315: &str = r#"sa_io_read:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    cmp rbx, 1
-    jne .Lio_read_bad
-    dec rbx
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    xor r10d, r10d
-    xor r8d, r8d
-    xor r9d, r9d
-    mov eax, 0
-    syscall
-    test rax, rax
-    js .Lio_read_bad
-    mov [r14], rax
-    xor eax, eax
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	cmp rbx, 1
+	jne .Lio_read_bad
+	dec rbx
+	mov rdi, rbx
+	mov rsi, r12
+	mov rdx, r13
+	xor r10d, r10d
+	xor r8d, r8d
+	xor r9d, r9d
+	mov eax, 0
+	syscall
+	test rax, rax
+	js .Lio_read_bad
+	mov [r14], rax
+	xor eax, eax
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_read_bad:
-    mov eax, 2
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov eax, 2
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_io_read_exact:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    cmp rbx, 1
-    jne .Lio_readx_bad
-    mov rdi, rbx
-    dec rdi
-    mov rsi, r12
-    mov rdx, r13
-    call .Lio_read_loop
-    cmp rax, r13
-    jne .Lio_readx_bad
-    xor eax, eax
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	cmp rbx, 1
+	jne .Lio_readx_bad
+	mov rdi, rbx
+	dec rdi
+	mov rsi, r12
+	mov rdx, r13
+	call .Lio_read_loop
+	cmp rax, r13
+	jne .Lio_readx_bad
+	xor eax, eax
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_readx_bad:
-    mov eax, 6
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	mov eax, 6
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0316: &str = r#"sa_io_read_line:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    cmp r12, 1
-    jne .Lio_line_bad
-    mov r8, r13
-    add r8, 24
-    call .Lio_alloc_raw
-    test rax, rax
-    jz .Lio_line_bad
-    mov rbx, rax
-    lea r15, [rax+24]
-    mov [rsp+8], r13
-    xor r13, r13
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	cmp r12, 1
+	jne .Lio_line_bad
+	mov r8, r13
+	add r8, 24
+	call .Lio_alloc_raw
+	test rax, rax
+	jz .Lio_line_bad
+	mov rbx, rax
+	lea r15, [rax+24]
+	mov [rsp+8], r13
+	xor r13, r13
 .Lio_line_loop:
-    cmp r13, [rsp+8]
-    jae .Lio_line_done
-    mov rdi, r12
-    dec rdi
-    lea rsi, [rsp]
-    mov edx, 1
-    xor r10d, r10d
-    xor r8d, r8d
-    xor r9d, r9d
-    mov eax, 0
-    syscall
-    test rax, rax
-    jle .Lio_line_done
-    movzx eax, byte ptr [rsp]
-    mov [r15], al
-    inc r15
-    inc r13
-    cmp al, 10
-    jne .Lio_line_loop
+	cmp r13, [rsp+8]
+	jae .Lio_line_done
+	mov rdi, r12
+	dec rdi
+	lea rsi, [rsp]
+	mov edx, 1
+	xor r10d, r10d
+	xor r8d, r8d
+	xor r9d, r9d
+	mov eax, 0
+	syscall
+	test rax, rax
+	jle .Lio_line_done
+	movzx eax, byte ptr [rsp]
+	mov [r15], al
+	inc r15
+	inc r13
+	cmp al, 10
+	jne .Lio_line_loop
 .Lio_line_done:
-    mov byte ptr [r15], 0
-    lea rax, [rbx+8]
-    mov [rax], r13
-    mov [r14], rax
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov byte ptr [r15], 0
+	lea rax, [rbx+8]
+	mov [rax], r13
+	mov [r14], rax
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_line_bad:
-    mov eax, 2
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	mov eax, 2
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0317: &str = r#"sa_io_writev_all:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    cmp rbx, 1
-    jb .Lio_wv_bad
-    cmp rbx, 3
-    ja .Lio_wv_bad
-    cmp r14, 16
-    jb .Lio_wv_inv
-    xor r15, r15
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	cmp rbx, 1
+	jb .Lio_wv_bad
+	cmp rbx, 3
+	ja .Lio_wv_bad
+	cmp r14, 16
+	jb .Lio_wv_inv
+	xor r15, r15
 .Lio_wv_loop:
-    cmp r15, r13
-    jae .Lio_wv_ok
-    mov rax, r15
-    imul rax, r14
-    add rax, r12
-    mov rsi, [rax]
-    mov rdx, [rax+8]
-    mov rdi, rbx
-    dec rdi
-    call .Lio_write_loop
-    test rax, rax
-    jnz .Lio_wv_bad
-    inc r15
-    jmp .Lio_wv_loop
+	cmp r15, r13
+	jae .Lio_wv_ok
+	mov rax, r15
+	imul rax, r14
+	add rax, r12
+	mov rsi, [rax]
+	mov rdx, [rax+8]
+	mov rdi, rbx
+	dec rdi
+	call .Lio_write_loop
+	test rax, rax
+	jnz .Lio_wv_bad
+	inc r15
+	jmp .Lio_wv_loop
 .Lio_wv_ok:
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_wv_inv:
-    mov eax, 1
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov eax, 1
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_wv_bad:
-    mov eax, 6
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov eax, 6
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_io_writev_pairs:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov r15, r8
-    cmp rbx, 1
-    jb .Lio_wp_bad
-    cmp rbx, 3
-    ja .Lio_wp_bad
-    xor r9, r9
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov r15, r8
+	cmp rbx, 1
+	jb .Lio_wp_bad
+	cmp rbx, 3
+	ja .Lio_wp_bad
+	xor r9, r9
 .Lio_wp_loop:
-    cmp r9, r15
-    jae .Lio_wp_ok
-    mov rax, r9
-    shl rax, 4
-    add rax, r14
-    mov r10, [rax]
-    mov r11, [rax+8]
-    cmp r10, 0
-    jae .Lio_wp_lo_ok
-    xor r10d, r10d
+	cmp r9, r15
+	jae .Lio_wp_ok
+	mov rax, r9
+	shl rax, 4
+	add rax, r14
+	mov r10, [rax]
+	mov r11, [rax+8]
+	cmp r10, 0
+	jae .Lio_wp_lo_ok
+	xor r10d, r10d
 .Lio_wp_lo_ok:
-    cmp r11, r13
-    jbe .Lio_wp_hi_ok
-    mov r11, r13
+	cmp r11, r13
+	jbe .Lio_wp_hi_ok
+	mov r11, r13
 .Lio_wp_hi_ok:
-    cmp r10, r11
-    jae .Lio_wp_next
-    mov rsi, r12
-    add rsi, r10
-    mov rdx, r11
-    sub rdx, r10
-    mov rdi, rbx
-    dec rdi
-    call .Lio_write_loop
-    test rax, rax
-    jnz .Lio_wp_bad
+	cmp r10, r11
+	jae .Lio_wp_next
+	mov rsi, r12
+	add rsi, r10
+	mov rdx, r11
+	sub rdx, r10
+	mov rdi, rbx
+	dec rdi
+	call .Lio_write_loop
+	test rax, rax
+	jnz .Lio_wp_bad
 .Lio_wp_next:
-    inc r9
-    jmp .Lio_wp_loop
+	inc r9
+	jmp .Lio_wp_loop
 .Lio_wp_ok:
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lio_wp_bad:
-    mov eax, 6
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	mov eax, 6
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;

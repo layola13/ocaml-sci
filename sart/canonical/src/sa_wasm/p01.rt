@@ -1,0 +1,796 @@
+// sart round17 line5 regen: app::emit_wasm piece 1/5
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+
+    pub const TY_I32: u8 = 0x7f;
+    pub const TY_I64: u8 = 0x7e;
+    pub const TY_F32: u8 = 0x7d;
+    pub const TY_F64: u8 = 0x7c;
+
+    #[derive(Drop)]
+    pub struct Ctx {
+        pub func_index: HashMap<String, i64>,
+        pub sig_index: HashMap<String, i64>,
+        pub const_addr: HashMap<String, i64>,
+        pub text_addr: HashMap<String, i64>,
+        pub statics: Vec<u8>,
+        pub heap_start: i64,
+        pub imports: Vec<String>,
+        pub defined: Vec<i64>,
+        pub types: Vec<(Vec<u8>, Vec<u8>)>,
+        pub func_type: Vec<i64>,
+        pub indirect: HashMap<i64, Indirect>,
+        pub table_size: i64,
+        pub err: String,
+    }
+
+    // Resolved call_indirect signature, keyed by global
+    // instruction index (resolved before bodies are emitted
+    // so type_id can extend ctx.types).
+    #[derive(Clone, Drop)]
+    pub struct Indirect {
+        pub type_idx: i64,
+        pub params: Vec<u8>,
+        pub results: Vec<u8>,
+        pub fallible: bool,
+        pub ret_ty: u8,
+    }
+
+    pub fn wty(t: PrimType) -> u8 {
+        match t {
+            PrimType::V128 => TY_V128,
+            PrimType::F64 => TY_F64,
+            PrimType::F32 => TY_F32,
+            PrimType::I32 | PrimType::U32 => TY_I32,
+            PrimType::Void => 0,
+            _ => TY_I64,
+        }
+    }
+
+    pub fn uleb(out: &mut Vec<u8>, mut v: u64) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 { b |= 0x80; }
+            out.push(b);
+            if v == 0 { break; }
+        }
+    }
+
+    pub fn sleb(out: &mut Vec<u8>, mut v: i64) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            let done = (v == 0 && (b & 0x40) == 0)
+                || (v == -1 && (b & 0x40) != 0);
+            if !done { b |= 0x80; }
+            out.push(b);
+            if done { break; }
+        }
+    }
+
+    pub fn section(out: &mut Vec<u8>, id: u8, body: &Vec<u8>) {
+        out.push(id);
+        uleb(out, body.len() as u64);
+        let mut i: usize = 0;
+        while i < body.len() { out.push(body[i]); i += 1; }
+    }
+
+    pub fn wname(out: &mut Vec<u8>, s: &str) {
+        uleb(out, s.len() as u64);
+        let b = s.as_bytes();
+        let mut i: usize = 0;
+        while i < b.len() { out.push(b[i]); i += 1; }
+    }
+
+    pub fn type_id(ctx: &mut Ctx, params: &Vec<u8>, results: &Vec<u8>) -> i64 {
+        let mut i: usize = 0;
+        while i < ctx.types.len() {
+            if &ctx.types[i].0 == params && &ctx.types[i].1 == results {
+                return i as i64;
+            }
+            i += 1;
+        }
+        ctx.types.push((params.clone(), results.clone()));
+        (ctx.types.len() - 1) as i64
+    }
+
+    pub fn sig_types(s: &FuncSig) -> (Vec<u8>, Vec<u8>) {
+        let mut params: Vec<u8> = Vec::new();
+        let mut i: usize = 0;
+        while i < s.params.len() {
+            let t = wty(s.params[i].pty);
+            params.push(if t == 0 { TY_I64 } else { t });
+            i += 1;
+        }
+        let mut results: Vec<u8> = Vec::new();
+        if s.return_fallible { results.push(TY_I64); }
+        let rt = wty(s.return_ty);
+        if rt != 0 { results.push(rt); }
+        else if s.return_fallible { results.push(TY_I64); }
+        (params, results)
+    }
+
+    // Collect statics (consts + text literals), imports
+    // (called externs only, oracle on-demand registry), and
+    // the function index space: imports, defined, helpers.
+    pub fn prepare(ctx: &mut Ctx, m: &Module) -> bool {
+        let mut i: usize = 0;
+        while i < m.sigs.len() {
+            if !ctx.sig_index.contains_key(&m.sigs[i].fname) {
+                ctx.sig_index.insert(m.sigs[i].fname.clone(), i as i64);
+            }
+            i += 1;
+        }
+        let mut addr: i64 = 1024;
+        let mut ci: usize = 0;
+        while ci < m.consts.len() {
+            let c = &m.consts[ci];
+            addr = (addr + 7) & !7;
+            while (1024 + ctx.statics.len() as i64) < addr {
+                ctx.statics.push(0);
+            }
+            ctx.const_addr.insert(c.cname.clone(), addr);
+            match c.ckind {
+                ConstKind::Utf8 | ConstKind::Hex
+                | ConstKind::Struct_ => {
+                    let b = c.cbytes.as_bytes();
+                    let mut k: usize = 0;
+                    while k < b.len() { ctx.statics.push(b[k]); k += 1; }
+                    addr += b.len() as i64;
+                }
+                ConstKind::Repeat => {
+                    let n = match c.crepeat_count { Some(v) => v, None => 0 };
+                    let byte = match c.crepeat_byte {
+                        Some(v) => (v & 0xff) as u8, None => 0 };
+                    let mut k: i64 = 0;
+                    while k < n { ctx.statics.push(byte); k += 1; }
+                    addr += n;
+                }
+                ConstKind::VTable => {
+                    // slot array of ptrs to static closure
+                    // objects {code_index, ncaptures=0} laid
+                    // out after it (oracle layout); bytes are
+                    // patched below once func indices exist.
+                    let n = c.vtable_slots.len() as i64;
+                    let mut k: i64 = 0;
+                    while k < 24 * n { ctx.statics.push(0); k += 1; }
+                    addr += 24 * n;
+                }
+            }
+            ci += 1;
+        }
+        // text literals interned after consts
+        let mut ii: usize = 0;
+        while ii < m.insts.len() {
+            collect_text(ctx, &m.insts[ii].body, &mut addr);
+            ii += 1;
+        }
+        ctx.heap_start = (addr + 7) & !7;
+        if ctx.heap_start < 1024 { ctx.heap_start = 1024; }
+        // called names in first-call order
+        let mut called: Vec<String> = Vec::new();
+        let mut j: usize = 0;
+        while j < m.insts.len() {
+            match &m.insts[j].body {
+                Body::Call { func, .. } => {
+                    let mut seen = false;
+                    let mut k: usize = 0;
+                    while k < called.len() {
+                        if &called[k] == func { seen = true; }
+                        k += 1;
+                    }
+                    if !seen { called.push(func.clone()); }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        let mut c: usize = 0;
+        while c < called.len() {
+            match ctx.sig_index.get(&called[c]) {
+                Some(&si) => {
+                    if (m.sigs[si as usize].fkind == FuncKind::External
+                        || m.sigs[si as usize].fkind == FuncKind::Exported_decl)
+                        && wasm_builtin_kind(&called[c],
+                            m.sigs[si as usize].params.len() as i64) < 0 {
+                        ctx.func_index.insert(called[c].clone(),
+                                              ctx.imports.len() as i64);
+                        ctx.imports.push(called[c].clone());
+                    }
+                }
+                None => {
+                    ctx.err = format!("emit_wasm: call to unknown function @{}",
+                                      called[c]);
+                    return false;
+                }
+            }
+            c += 1;
+        }
+        // vtable slot targets are address-taken: an extern
+        // target never called directly still needs an import
+        // slot (appended after called imports, order kept).
+        let mut vc: usize = 0;
+        while vc < m.consts.len() {
+            if m.consts[vc].ckind == ConstKind::VTable {
+                let mut vi: usize = 0;
+                while vi < m.consts[vc].vtable_slots.len() {
+                    let fname = m.consts[vc].vtable_slots[vi].1.clone();
+                    match ctx.sig_index.get(&fname) {
+                        Some(&si) => {
+                            let k = m.sigs[si as usize].fkind;
+                            if (k == FuncKind::External
+                                || k == FuncKind::Exported_decl)
+                                && wasm_builtin_kind(&fname,
+                                    m.sigs[si as usize].params.len()
+                                        as i64) < 0
+                                && !ctx.func_index.contains_key(&fname) {
+                                ctx.func_index.insert(
+                                    fname.clone(),
+                                    ctx.imports.len() as i64);
+                                ctx.imports.push(fname);
+                            }
+                        }
+                        None => {
+                            ctx.err = format!(
+                                "emit_wasm: vtable {} slot target undefined: {}",
+                                m.consts[vc].cname, fname);
+                            return false;
+                        }
+                    }
+                    vi += 1;
+                }
+            }
+            vc += 1;
+        }
+        let mut s: usize = 0;
+        while s < m.sigs.len() {
+            if has_body(&m.sigs[s]) {
+                ctx.func_index.insert(
+                    m.sigs[s].fname.clone(),
+                    (ctx.imports.len() + ctx.defined.len()) as i64);
+                ctx.defined.push(s as i64);
+            }
+            s += 1;
+        }
+        ctx.table_size =
+            (ctx.imports.len() + ctx.defined.len()) as i64;
+        // r21 line7: malloc/free/realloc/calloc are wasm
+        // builtins (helpers 8..11 after r22 merge with
+        // line4 buckets at 5..7), not host imports -- the
+        // oracle already treats realloc this way; JS/C
+        // runtimes implement all four. Direct calls only:
+        // helpers stay outside the indirect table.
+        let mut bi2: usize = 0;
+        while bi2 < m.sigs.len() {
+            let kind = wasm_builtin_kind(&m.sigs[bi2].fname,
+                m.sigs[bi2].params.len() as i64);
+            if kind >= 0 && !has_body(&m.sigs[bi2]) {
+                ctx.func_index.insert(m.sigs[bi2].fname.clone(),
+                    ctx.table_size + kind);
+            }
+            bi2 += 1;
+        }
+        // patch vtable statics: slot i -> closure object at
+        // addr+8n+16i, closure = {code_index, 0}
+        let mut pc: usize = 0;
+        while pc < m.consts.len() {
+            let c = &m.consts[pc];
+            if c.ckind == ConstKind::VTable {
+                let base = ctx.const_addr[&c.cname];
+                let n = c.vtable_slots.len() as i64;
+                let mut i: usize = 0;
+                while i < c.vtable_slots.len() {
+                    let fname = &c.vtable_slots[i].1;
+                    let code = match ctx.func_index.get(fname) {
+                        Some(&v) => v,
+                        None => {
+                            ctx.err = format!(
+                                "emit_wasm: vtable {} slot target undefined: {}",
+                                c.cname, fname);
+                            return false;
+                        }
+                    };
+                    put_i64_at(ctx, base + 8 * (i as i64),
+                               base + 8 * n + 16 * (i as i64));
+                    put_i64_at(ctx, base + 8 * n + 16 * (i as i64),
+                               code);
+                    put_i64_at(ctx, base + 8 * n + 16 * (i as i64) + 8,
+                               0);
+                    i += 1;
+                }
+            }
+            pc += 1;
+        }
+        true
+    }
+
+    pub fn put_i64_at(ctx: &mut Ctx, addr: i64, v: i64) {
+        let off = (addr - 1024) as usize;
+        let mut k: usize = 0;
+        while k < 8 {
+            ctx.statics[off + k] = ((v >> (8 * (k as i64))) & 0xff) as u8;
+            k += 1;
+        }
+    }
+
+    pub fn collect_text(ctx: &mut Ctx, b: &Body, addr: &mut i64) {
+        // Only call args / assign / op operands carry Text_lit
+        // in the core subset; scan the common shapes.
+        match b {
+            Body::Call { args, .. } => {
+                let mut i: usize = 0;
+                while i < args.len() {
+                    intern_text(ctx, &args[i].aval, addr);
+                    i += 1;
+                }
+            }
+            Body::Assign { src, .. } => intern_text(ctx, src, addr),
+            Body::Op { a, b: ob, .. } => {
+                intern_text(ctx, a, addr);
+                match ob { Some(v) => intern_text(ctx, v, addr), None => {} }
+            }
+            Body::Return(v) => match v {
+                Some(val) => intern_text(ctx, val, addr), None => {} },
+            _ => {}
+        }
+    }
+
+    pub fn intern_text(ctx: &mut Ctx, v: &Value, addr: &mut i64) {
+        match v {
+            Value::Text_lit(t) => {
+                if ctx.text_addr.contains_key(t) { return; }
+                *addr = (*addr + 7) & !7;
+                while (1024 + ctx.statics.len() as i64) < *addr {
+                    ctx.statics.push(0);
+                }
+                ctx.text_addr.insert(t.clone(), *addr);
+                let b = t.as_bytes();
+                let mut k: usize = 0;
+                while k < b.len() { ctx.statics.push(b[k]); k += 1; }
+                *addr += b.len() as i64;
+            }
+            _ => {}
+        }
+    }
+// emit_wasm part 2: per-function emission (block dispatch).
+// Included inside pub mod emit_wasm by patch.py.
+    #[derive(Drop)]
+    pub struct Fctx {
+        pub locals: HashMap<String, i64>,
+        pub local_tys: Vec<u8>,
+        pub reg_ty: HashMap<String, u8>,
+        pub labels: Vec<String>,
+        pub ret_ty: u8,
+        pub fallible: bool,
+        pub pc: i64,
+        pub ret_local: i64,
+        pub status_local: i64,
+        pub tmp: i64,
+        pub tmp2: i64,
+        pub tmpf: i64,
+        pub fname: String,
+        pub err: String,
+        // round20 line5: Release provenance roots
+        pub roots: HashMap<String, bool>,
+    }
+
+    pub fn reg_type(f: &Fctx, name: &str) -> u8 {
+        match f.reg_ty.get(name) { Some(&t) => t, None => TY_I64 }
+    }
+
+    pub fn add_local(f: &mut Fctx, name: &str, ty: u8) -> i64 {
+        match f.locals.get(name) {
+            Some(&i) => i,
+            None => {
+                let i = f.local_tys.len() as i64;
+                f.locals.insert(String::from(name), i);
+                f.local_tys.push(ty);
+                f.reg_ty.insert(String::from(name), ty);
+                i
+            }
+        }
+    }
+
+    pub fn convert(out: &mut Vec<u8>, from: u8, to: u8) {
+        if from == to || to == 0 { return; }
+        if from == TY_I64 && to == TY_F64 { out.push(0xbf); }
+        else if from == TY_F64 && to == TY_I64 { out.push(0xbd); }
+        else if from == TY_I64 && to == TY_F32 {
+            out.push(0xbf); out.push(0xb6);
+        } else if from == TY_F32 && to == TY_I64 {
+            out.push(0xbb); out.push(0xbd);
+        } else if from == TY_F64 && to == TY_F32 { out.push(0xb6); }
+        else if from == TY_F32 && to == TY_F64 { out.push(0xbb); }
+        else if from == TY_I32 && to == TY_I64 { out.push(0xad); }
+        else if from == TY_I32 && to == TY_F64 { out.push(0xb7); }
+        else if from == TY_I32 && to == TY_F32 { out.push(0xb2); }
+        else if from == TY_F64 && to == TY_I32 {
+            out.push(0xfc); uleb(out, 2);
+        } else if from == TY_F32 && to == TY_I32 {
+            out.push(0xfc); uleb(out, 0);
+        }
+        else if from == TY_I64 && to == TY_I32 { out.push(0xa7); }
+    }
+
+    pub fn emit_value(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
+                      v: &Value, want: u8) {
+        match v {
+            Value::Imm(n) | Value::Imm_u(n) => {
+                if want == TY_V128 {
+                    // imm v128 = low i64 lane, high lane 0
+                    out.push(0xfd); uleb(out, 12);
+                    let mut k: i64 = 0;
+                    while k < 8 {
+                        out.push(((*n >> (k * 8)) & 0xff) as u8);
+                        k += 1;
+                    }
+                    let mut k2: i64 = 0;
+                    while k2 < 8 { out.push(0); k2 += 1; }
+                } else if want == TY_F64 {
+                    out.push(0x44);
+                    let bits = (*n as f64).to_bits();
+                    let mut k: i64 = 0;
+                    while k < 8 { out.push((bits >> (k * 8)) as u8); k += 1; }
+                } else if want == TY_I32 {
+                    out.push(0x41); sleb(out, (*n << 32) >> 32);
+                } else {
+                    out.push(0x42); sleb(out, *n);
+                    convert(out, TY_I64, want);
+                }
+            }
+            Value::Float_lit(x) => {
+                if want == TY_V128 {
+                    out.push(0x44);
+                    let bits = x.to_bits();
+                    let mut k: i64 = 0;
+                    while k < 8 {
+                        out.push((bits >> (k * 8)) as u8);
+                        k += 1;
+                    }
+                    out.push(0xfd); uleb(out, 20);
+                    return;
+                }
+                out.push(0x44);
+                let bits = x.to_bits();
+                let mut k: i64 = 0;
+                while k < 8 { out.push((bits >> (k * 8)) as u8); k += 1; }
+                convert(out, TY_F64, want);
+            }
+            Value::Reg(name) => {
+                let idx = add_local(f, name, reg_type(f, name));
+                if (reg_type(f, name) == TY_V128) != (want == TY_V128)
+                    && want != 0 {
+                    f.err = format!(
+                        "emit_wasm: register {} v128/scalar mismatch",
+                        name);
+                }
+                out.push(0x20); uleb(out, idx as u64);
+                convert(out, reg_type(f, name), want);
+            }
+            Value::Const_ref(name) => {
+                if want == TY_V128 {
+                    f.err = String::from(
+                        "emit_wasm: @const cannot be a v128 value");
+                }
+                match ctx.const_addr.get(name) {
+                    Some(&a) => { out.push(0x42); sleb(out, a); }
+                    None => {
+                        f.err = format!("emit_wasm: unknown @const {}", name);
+                        out.push(0x42); sleb(out, 0);
+                    }
+                }
+                convert(out, TY_I64, want);
+            }
+            Value::Text_lit(t) => {
+                if want == TY_V128 {
+                    f.err = String::from(
+                        "emit_wasm: text literal cannot be a v128 value");
+                }
+                match ctx.text_addr.get(t) {
+                    Some(&a) => { out.push(0x42); sleb(out, a); }
+                    None => { out.push(0x42); sleb(out, 0); }
+                }
+                convert(out, TY_I64, want);
+            }
+        }
+    }
+
+    pub fn set_dst(f: &mut Fctx, out: &mut Vec<u8>, dst: &str, ty: u8) {
+        let idx = add_local(f, dst, ty);
+        out.push(0x21); uleb(out, idx as u64);
+    }
+
+    pub fn addr_of(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
+                   base: &str) {
+        // base may name a @const directly (load VT+0)
+        match ctx.const_addr.get(base) {
+            Some(&a) => {
+                out.push(0x41); sleb(out, a);
+                return;
+            }
+            None => {}
+        }
+        let idx = add_local(f, base, TY_I64);
+        out.push(0x20); uleb(out, idx as u64);
+        convert(out, reg_type(f, base), TY_I64);
+        out.push(0xa7); // i32.wrap_i64
+    }
+
+    pub fn memarg(out: &mut Vec<u8>, offset: i64) {
+        uleb(out, 0);
+        uleb(out, offset as u64);
+    }
+
+    pub fn emit_load(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>, dst: &str,
+                     base: &str, offset: i64, ty: PrimType) {
+        addr_of(ctx, f, out, base);
+        match ty {
+            PrimType::V128 => {
+                out.push(0xfd); uleb(out, 0); memarg(out, offset);
+                set_dst(f, out, dst, TY_V128);
+            }
+            PrimType::F64 => { out.push(0x2b); memarg(out, offset);
+                               set_dst(f, out, dst, TY_F64); }
+            PrimType::F32 => { out.push(0x2a); memarg(out, offset);
+                               out.push(0xbb);
+                               set_dst(f, out, dst, TY_F64); }
+            PrimType::I8 => { out.push(0x2c); memarg(out, offset);
+                              out.push(0xac); set_dst(f, out, dst, TY_I64); }
+            PrimType::U8 | PrimType::I1 => {
+                out.push(0x2d); memarg(out, offset);
+                out.push(0xad); set_dst(f, out, dst, TY_I64); }
+            PrimType::I16 => { out.push(0x2e); memarg(out, offset);
+                               out.push(0xac); set_dst(f, out, dst, TY_I64); }
+            PrimType::U16 => { out.push(0x2f); memarg(out, offset);
+                               out.push(0xad); set_dst(f, out, dst, TY_I64); }
+            PrimType::I32 => { out.push(0x34); memarg(out, offset);
+                               set_dst(f, out, dst, TY_I64); }
+            PrimType::U32 => { out.push(0x35); memarg(out, offset);
+                               set_dst(f, out, dst, TY_I64); }
+            _ => { out.push(0x29); memarg(out, offset);
+                   set_dst(f, out, dst, TY_I64); }
+        }
+    }
+
+    pub fn emit_store(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
+                      base: &str, offset: i64, value: &Value,
+                      ty: Option<PrimType>) {
+        let t = match ty { Some(v) => v, None => PrimType::I64 };
+        addr_of(ctx, f, out, base);
+        match t {
+            PrimType::V128 => {
+                emit_value(ctx, f, out, value, TY_V128);
+                out.push(0xfd); uleb(out, 11); memarg(out, offset);
+            }
+            PrimType::F64 => { emit_value(ctx, f, out, value, TY_F64);
+                               out.push(0x39); memarg(out, offset); }
+            PrimType::F32 => { emit_value(ctx, f, out, value, TY_F64);
+                               out.push(0xb6);
+                               out.push(0x38); memarg(out, offset); }
+            PrimType::I8 | PrimType::U8 | PrimType::I1 => {
+                emit_value(ctx, f, out, value, TY_I64);
+                out.push(0xa7); out.push(0x3a); memarg(out, offset); }
+            PrimType::I16 | PrimType::U16 => {
+                emit_value(ctx, f, out, value, TY_I64);
+                out.push(0xa7); out.push(0x3b); memarg(out, offset); }
+            PrimType::I32 | PrimType::U32 => {
+                emit_value(ctx, f, out, value, TY_I64);
+                out.push(0xa7); out.push(0x36); memarg(out, offset); }
+            _ => { emit_value(ctx, f, out, value, TY_I64);
+                   out.push(0x37); memarg(out, offset); }
+        }
+    }
+
+    pub fn emit_op(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
+                   dst: &str, op: OpKind, a: &Value,
+                   b: &Option<Value>, c: &Option<Value>,
+                   target_ty: Option<PrimType>) {
+        let is_float = match op {
+            OpKind::Op_fadd | OpKind::Op_fsub | OpKind::Op_fmul
+            | OpKind::Op_fdiv | OpKind::Op_fneg | OpKind::Op_fcmp_eq
+            | OpKind::Op_fcmp_ne | OpKind::Op_fcmp_lt | OpKind::Op_fcmp_le
+            | OpKind::Op_fcmp_gt | OpKind::Op_fcmp_ge => true,
+            _ => false,
+        };
+        let want = if is_float { TY_F64 } else { TY_I64 };
+        match op {
+            OpKind::Op_neg => {
+                out.push(0x42); sleb(out, 0);
+                emit_value(ctx, f, out, a, TY_I64);
+                out.push(0x7d); set_dst(f, out, dst, TY_I64);
+            }
+            OpKind::Op_not => {
+                emit_value(ctx, f, out, a, TY_I64);
+                out.push(0x42); sleb(out, -1);
+                out.push(0x73); set_dst(f, out, dst, TY_I64);
+            }
+            OpKind::Op_fneg => {
+                emit_value(ctx, f, out, a, TY_F64);
+                out.push(0x9a); set_dst(f, out, dst, TY_F64);
+            }
+            OpKind::Op_trunc | OpKind::Op_zext | OpKind::Op_sext => {
+                emit_value(ctx, f, out, a, TY_I64);
+                let bits = match target_ty {
+                    Some(t) => prim_type_bits(t), None => 64 };
+                // trunc to a signed narrow target sign-extends
+                // (oracle/emit_c: trunc 511 as i8 == -1, seq215;
+                // round17: mask-only gave 255). sext likewise.
+                // i64.extend8/16/32_s = 0xc2/0xc3/0xc4 (was
+                // i32 forms 0xc0/0xc1 on an i64 stack value).
+                let signed = match target_ty {
+                    Some(PrimType::I8) | Some(PrimType::I16)
+                    | Some(PrimType::I32) => true,
+                    _ => false,
+                };
+                if op == OpKind::Op_sext
+                    || (op == OpKind::Op_trunc && signed) {
+                    match bits {
+                        8 => out.push(0xc2),
+                        16 => out.push(0xc3),
+                        32 => out.push(0xc4),
+                        _ => {}
+                    }
+                } else if bits > 0 && bits < 64 {
+                    out.push(0x42);
+                    sleb(out, (1i64 << bits) - 1);
+                    out.push(0x83);
+                }
+                set_dst(f, out, dst, TY_I64);
+            }
+            OpKind::Op_sitofp => {
+                emit_value(ctx, f, out, a, TY_I64);
+                out.push(0xb9); set_dst(f, out, dst, TY_F64);
+            }
+            OpKind::Op_uitofp => {
+                emit_value(ctx, f, out, a, TY_I64);
+                out.push(0xba); set_dst(f, out, dst, TY_F64);
+            }
+            OpKind::Op_fptosi => {
+                emit_value(ctx, f, out, a, TY_F64);
+                out.push(0xfc); uleb(out, 6);
+                set_dst(f, out, dst, TY_I64);
+            }
+            OpKind::Op_fptrunc => {
+                emit_value(ctx, f, out, a, TY_F64);
+                out.push(0xb6); out.push(0xbb);
+                set_dst(f, out, dst, TY_F64);
+            }
+            OpKind::Op_fpext => {
+                emit_value(ctx, f, out, a, TY_F64);
+                set_dst(f, out, dst, TY_F64);
+            }
+            OpKind::Op_bitcast => {
+                // direction by source reg type; imm = int bits
+                let from = match a {
+                    Value::Reg(n) => reg_type(f, n),
+                    Value::Float_lit(_) => TY_F64,
+                    _ => TY_I64,
+                };
+                emit_value(ctx, f, out, a, from);
+                if from == TY_F64 {
+                    out.push(0xbd); set_dst(f, out, dst, TY_I64);
+                } else {
+                    out.push(0xbf); set_dst(f, out, dst, TY_F64);
+                }
+            }
+            OpKind::Op_ctsel | OpKind::Op_ctsel_mask => {
+                emit_value(ctx, f, out, a, TY_I64);
+                match b {
+                    Some(bv) => emit_value(ctx, f, out, bv, TY_I64),
+                    None => { out.push(0x42); sleb(out, 0); }
+                }
+                match c {
+                    Some(cv) => emit_value(ctx, f, out, cv, TY_I64),
+                    None => { out.push(0x42); sleb(out, 0); }
+                }
+                out.push(0x50); // i64.eqz -> cond==0
+                out.push(0x45); // i32.eqz -> cond!=0
+                out.push(0x1c); uleb(out, 1); out.push(TY_I64);
+                set_dst(f, out, dst, TY_I64);
+            }
+            OpKind::Op_add_v128 | OpKind::Op_sub_v128
+            | OpKind::Op_mul_v128 | OpKind::Op_shuffle_v128
+            | OpKind::Op_extract_lane | OpKind::Op_insert_lane => {
+                emit_v128_op(ctx, f, out, dst, op, a, b, c,
+                             target_ty);
+            }
+            _ => {
+                emit_value(ctx, f, out, a, want);
+                match b {
+                    Some(bv) => emit_value(ctx, f, out, bv, want),
+                    None => {
+                        f.err = format!("emit_wasm: op {} missing operand",
+                                        op_kind_name(op));
+                        emit_value(ctx, f, out, a, want);
+                    }
+                }
+                let opcode: u8 = match op {
+                    OpKind::Op_add => 0x7c, OpKind::Op_sub => 0x7d,
+                    OpKind::Op_mul => 0x7e, OpKind::Op_sdiv => 0x7f,
+                    OpKind::Op_udiv => 0x80, OpKind::Op_srem => 0x81,
+                    OpKind::Op_urem => 0x82, OpKind::Op_and => 0x83,
+                    OpKind::Op_or => 0x84, OpKind::Op_xor => 0x85,
+                    OpKind::Op_shl => 0x86, OpKind::Op_ashr => 0x87,
+                    OpKind::Op_lshr | OpKind::Op_shr => 0x88,
+                    OpKind::Op_div => 0x7f, OpKind::Op_rem => 0x81,
+                    OpKind::Op_fadd => 0xa0, OpKind::Op_fsub => 0xa1,
+                    OpKind::Op_fmul => 0xa2, OpKind::Op_fdiv => 0xa3,
+                    _ => 0,
+                };
+                if opcode != 0 {
+                    out.push(opcode);
+                    set_dst(f, out, dst, want);
+                } else {
+                    // comparisons: i64/f64 cmp -> i32 -> i64
+                    let cmp: u8 = match op {
+                        OpKind::Op_eq => 0x51, OpKind::Op_ne => 0x52,
+                        OpKind::Op_slt | OpKind::Op_lt => 0x53,
+                        OpKind::Op_ult => 0x54,
+                        OpKind::Op_sgt | OpKind::Op_gt => 0x55,
+                        OpKind::Op_ugt => 0x56,
+                        OpKind::Op_sle => 0x57, OpKind::Op_ule => 0x58,
+                        OpKind::Op_sge => 0x59, OpKind::Op_uge => 0x5a,
+                        OpKind::Op_fcmp_eq => 0x61,
+                        OpKind::Op_fcmp_ne => 0x62,
+                        OpKind::Op_fcmp_lt => 0x63,
+                        OpKind::Op_fcmp_gt => 0x64,
+                        OpKind::Op_fcmp_le => 0x65,
+                        OpKind::Op_fcmp_ge => 0x66,
+                        _ => 0,
+                    };
+                    if cmp == 0 {
+                        f.err = format!("emit_wasm: op {} not spliced yet",
+                                        op_kind_name(op));
+                        out.push(0x1a);
+                        out.push(0x42); sleb(out, 0);
+                    } else {
+                        out.push(cmp);
+                        out.push(0xad);
+                    }
+                    set_dst(f, out, dst, TY_I64);
+                }
+            }
+        }
+    }
+
+// emit_wasm part 3: instruction emission.
+// Included inside pub mod emit_wasm by patch.py.
+    pub fn label_index(f: &mut Fctx, name: &str) -> i64 {
+        let mut i: usize = 0;
+        while i < f.labels.len() {
+            if &f.labels[i] == name { return i as i64; }
+            i += 1;
+        }
+        f.err = format!("emit_wasm: unknown label {}", name);
+        0
+    }
+
+    pub fn goto_pc(f: &mut Fctx, out: &mut Vec<u8>, idx: i64,
+                   loop_depth: i64) {
+        out.push(0x41); sleb(out, idx);
+        out.push(0x21); uleb(out, f.pc as u64);
+        out.push(0x0c); uleb(out, loop_depth as u64);
+    }
+
+    pub fn emit_panic(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
+                      code: &Value, msg: &Option<Value>,
+                      len: &Option<Value>) {
+        out.push(0x42); sleb(out, 1);
+        out.push(0x24); uleb(out, 1);
+        emit_value(ctx, f, out, code, TY_I64);
+        out.push(0x24); uleb(out, 2);
+        match msg {
+            Some(v) => emit_value(ctx, f, out, v, TY_I64),
+            None => { out.push(0x42); sleb(out, 0); }
+        }
+        out.push(0x24); uleb(out, 3);
+        match len {
+            Some(v) => emit_value(ctx, f, out, v, TY_I64),
+            None => { out.push(0x42); sleb(out, 0); }
+        }
+        out.push(0x24); uleb(out, 4);
+        out.push(0x00); // unreachable
+    }

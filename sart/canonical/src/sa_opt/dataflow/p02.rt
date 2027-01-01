@@ -1,0 +1,151 @@
+// sart round17 line5 regen: sa_opt::dataflow piece 2/2
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+pub fn try_rename(out: &mut Vec<Instruction>, lo: i64, hi: i64,
+              i: i64, d: i64, dst: &str, src: &str,
+              allow_cross: bool,
+              coal_label_idx: &mut Option<HashMap<String, i64>>,
+              changed: &mut bool) -> bool {
+    // r22 (r21 line2): renaming src def to dst is sound in
+    // one straight segment, or cross-label when def
+    // dominates copy, copy re-execution passes def again
+    // (loop reset dst = src preserved), and no dst read or
+    // write and no src read is reachable from def+1
+    // without passing the copy.
+    let mut seg_ok = straight_between(out, lo, d, i, src);
+    if !seg_ok && allow_cross {
+        ensure_label_idx(out, lo, hi, coal_label_idx);
+        let label_idx = match coal_label_idx {
+            Some(t) => t.clone(),
+            None => HashMap::new(),
+        };
+        seg_ok = !reachable_avoiding(out, lo, hi, lo, d, i, "", 0,
+                                     &label_idx)
+            && !reachable_avoiding(out, lo, hi, i + 1, d, i, "", 0,
+                                   &label_idx)
+            && !reachable_avoiding(out, lo, hi, d + 1, i, -1, dst,
+                                   1, &label_idx)
+            && !reachable_avoiding(out, lo, hi, d + 1, i, -1, dst,
+                                   2, &label_idx)
+            && !reachable_avoiding(out, lo, hi, d + 1, i, -1, src,
+                                   1, &label_idx);
+    }
+    if d < i && i - d <= 32 && seg_ok
+        && !touched_between(out, lo, d, i, dst) {
+        match rename_def(&out[(d - lo) as usize].body.clone(), dst) {
+            Some(nb) => {
+                out[(d - lo) as usize].body = nb;
+                out[(i - lo) as usize].body = Body::Assign {
+                    dst: String::from(dst),
+                    src: Value::Reg(String::from(dst)),
+                };
+                *changed = true;
+                true
+            }
+            None => false,
+        }
+    } else {
+        false
+    }
+}
+
+// Bounded CFG reachability from idx's successors: name value-dead
+// after idx (read before rewrite on some path => not dead;
+// Release/Move reads do not count; Native blocks; >2048 visited
+// gives up as not dead). Stack order = OCaml succs @ stack.
+pub fn dead_after(out: &Vec<Instruction>, lo: i64, hi: i64, idx: i64,
+              name: &str,
+              coal_label_idx: &mut Option<HashMap<String, i64>>) -> bool {
+    if coal_label_idx.is_none() {
+        let mut t: HashMap<String, i64> = HashMap::new();
+        let mut k = lo;
+        while k < hi {
+            match &out[(k - lo) as usize].body {
+                Body::Label(l) => {
+                    t.insert(l.clone(), k);
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        *coal_label_idx = Some(t);
+    }
+    let label_idx = match coal_label_idx {
+        Some(t) => t.clone(),
+        None => HashMap::new(),
+    };
+    let mut stack: Vec<i64> = succs(out, lo, hi, idx, &label_idx);
+    let mut seen: HashMap<i64, bool> = HashMap::new();
+    let mut visited: i64 = 0;
+    let mut dead = true;
+    while !stack.is_empty() && dead {
+        let i = stack.remove(0);
+        if !seen.contains_key(&i) {
+            seen.insert(i, true);
+            visited += 1;
+            if visited > 2048 {
+                dead = false;
+            } else {
+                match &out[(i - lo) as usize].body {
+                    Body::Native(_) => dead = false,
+                    Body::Release(_) | Body::Move_inst(_) => {
+                        let mut s = succs(out, lo, hi, i, &label_idx);
+                        s.append(&mut stack);
+                        stack = s;
+                    }
+                    _ => {
+                        let (rs, ws) = inst_reads_writes(
+                            &out[(i - lo) as usize]);
+                        if str_mem(&rs, name) {
+                            dead = false;
+                        } else if !str_mem(&ws, name) {
+                            let mut s = succs(out, lo, hi, i, &label_idx);
+                            s.append(&mut stack);
+                            stack = s;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dead
+}
+
+pub fn succs(out: &Vec<Instruction>, lo: i64, hi: i64, i: i64,
+         label_idx: &HashMap<String, i64>) -> Vec<i64> {
+    match &out[(i - lo) as usize].body {
+        Body::Jmp(l) => lab(label_idx, l),
+        Body::Br { then_label, else_label, .. } => {
+            let mut v = lab(label_idx, then_label);
+            let mut w = lab(label_idx, else_label);
+            v.append(&mut w);
+            v
+        }
+        Body::Br_null { null_label, notnull_label, .. } => {
+            let mut v = lab(label_idx, null_label);
+            let mut w = lab(label_idx, notnull_label);
+            v.append(&mut w);
+            v
+        }
+        Body::Return(_) | Body::Early_return | Body::Panic(_)
+        | Body::Panic_msg { .. } => Vec::new(),
+        _ => {
+            if i + 1 < hi {
+                vec![i + 1]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+}
+pub fn lab(label_idx: &HashMap<String, i64>, l: &str) -> Vec<i64> {
+    match label_idx.get(l) {
+        Some(j) => vec![*j],
+        None => Vec::new(),
+    }
+}
+

@@ -19,14 +19,14 @@ impl Interp {
         -> Result<TValue, Flow> {
         let iid = self.nhc_id;
         match name {
-            sa_base::__INTERN_1942 => {
+            sa_base::__INTERN_1959 => {
                 if self.dsc_null(name, args, 0)? {
                     return Ok(TValue::VInt(-22));
                 }
                 self.dsc_store(name, args, 0, PrimType::U32, 1)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1461 => {
+            sa_base::__INTERN_1470 => {
                 if self.dsc_null(name, args, 9)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -358,7 +358,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_2121 => {
+            sa_base::__INTERN_2141 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let mut g = DSC.lock();
                 let removed = g.my_conns.remove(&(iid, h));
@@ -405,7 +405,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_2142 => {
+            sa_base::__INTERN_2162 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let mut g = DSC.lock();
                 let (conn, slot) =
@@ -451,7 +451,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_2122 => {
+            sa_base::__INTERN_2142 => {
                 if self.dsc_null(name, args, 3)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -508,7 +508,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_2018 => {
+            sa_base::__INTERN_2037 => {
                 if self.dsc_null(name, args, 3)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -643,11 +643,11 @@ impl Interp {
                                sh)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1031
-            | sa_base::__INTERN_1111
-            | sa_base::__INTERN_1112
-            | sa_base::__INTERN_1110
-            | sa_base::__INTERN_1719 => {
+            sa_base::__INTERN_1035
+            | sa_base::__INTERN_1115
+            | sa_base::__INTERN_1116
+            | sa_base::__INTERN_1114
+            | sa_base::__INTERN_1730 => {
                 let sh = self.dsc_ai(name, args, 0)?;
                 let idx = self.dsc_ai(name, args, 1)?;
                 let count = {
@@ -665,14 +665,14 @@ impl Interp {
                     return Ok(TValue::VInt(-22));
                 }
                 let binding: Option<MyBind> = match name {
-                    sa_base::__INTERN_1031 => {
+                    sa_base::__INTERN_1035 => {
                         Some(MyBind::Null)
                     }
-                    sa_base::__INTERN_1111 => Some(MyBind::I64(
+                    sa_base::__INTERN_1115 => Some(MyBind::I64(
                         self.dsc_ai(name, args, 2)?)),
-                    sa_base::__INTERN_1112 => Some(MyBind::U64(
+                    sa_base::__INTERN_1116 => Some(MyBind::U64(
                         self.dsc_ai(name, args, 2)?)),
-                    sa_base::__INTERN_1110 => {
+                    sa_base::__INTERN_1114 => {
                         let raw = self.need(name, args, 2)?;
                         Some(MyBind::F64(to_float(&raw)))
                     }
@@ -695,7 +695,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1667 => {
+            sa_base::__INTERN_1676 => {
                 let sh = self.dsc_ai(name, args, 0)?;
                 let g = DSC.lock();
                 match g.my_stmts.get(&(iid, sh)) {
@@ -705,7 +705,7 @@ impl Interp {
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_1831 => {
+            sa_base::__INTERN_1843 => {
                 if self.dsc_null(name, args, 1)? {
                     return Ok(TValue::VInt(-22));
                 }
@@ -826,7 +826,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1892 => {
+            sa_base::__INTERN_1911 => {
                 let sh = self.dsc_ai(name, args, 0)?;
                 let mut g = DSC.lock();
                 let st = match g.my_stmts.remove(&(iid, sh)) {
@@ -854,12 +854,12 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_1593 | sa_base::__INTERN_1784 => {
+            sa_base::__INTERN_1602 | sa_base::__INTERN_1796 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let g = DSC.lock();
                 match g.my_conns.get(&(iid, h)) {
                     Some((c, _)) => Ok(TValue::VInt(
-                        if name == sa_base::__INTERN_1593 {
+                        if name == sa_base::__INTERN_1602 {
                             c.errno
                         } else {
                             c.conn_id
@@ -867,17 +867,17 @@ impl Interp {
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_1374 | sa_base::__INTERN_1109
-            | sa_base::__INTERN_1749 => {
+            sa_base::__INTERN_1381 | sa_base::__INTERN_1113
+            | sa_base::__INTERN_1760 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let data = {
                     let g = DSC.lock();
                     match g.my_conns.get(&(iid, h)) {
                         Some((c, _)) => Some(
-                            if name == sa_base::__INTERN_1374 {
+                            if name == sa_base::__INTERN_1381 {
                                 c.sqlstate.clone()
                             } else if name
-                                == sa_base::__INTERN_1109 {
+                                == sa_base::__INTERN_1113 {
                                 c.errmsg.clone()
                             } else {
                                 c.version.clone()
@@ -894,7 +894,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1873 => {
+            sa_base::__INTERN_1889 => {
                 let rh = self.dsc_ai(name, args, 0)?;
                 let mut g = DSC.lock();
                 if g.my_results.remove(&(iid, rh)).is_some() {

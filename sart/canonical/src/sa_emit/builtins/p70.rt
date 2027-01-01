@@ -1,802 +1,802 @@
 // sart round17 line5 regen: sa_emit::builtins piece 70/197
 use super::*;
-    pub const T4_0023_8: &str = r#"    mov [rsp+288], eax
-    mov eax, [rsp+272]
-    add eax, [rsp+288]
-    lea rcx, [rip + .Lmd5_k]
-    add eax, dword ptr [rcx+244]
-    add eax, dword ptr [rsp+44]
-    rol eax, 10
-    add eax, [rsp+276]
-    mov ecx, [rsp+284]
-    mov [rsp+292], ecx
-    mov edx, [rsp+280]
-    mov [rsp+284], edx
-    mov edx, [rsp+276]
-    mov [rsp+280], edx
-    mov [rsp+276], eax
-    mov eax, [rsp+292]
-    mov [rsp+272], eax
-    mov eax, [rsp+276]
-    mov ecx, [rsp+284]
-    not ecx
-    or eax, ecx
-    xor eax, [rsp+280]
-    mov [rsp+288], eax
-    mov eax, [rsp+272]
-    add eax, [rsp+288]
-    lea rcx, [rip + .Lmd5_k]
-    add eax, dword ptr [rcx+248]
-    add eax, dword ptr [rsp+8]
-    rol eax, 15
-    add eax, [rsp+276]
-    mov ecx, [rsp+284]
-    mov [rsp+292], ecx
-    mov edx, [rsp+280]
-    mov [rsp+284], edx
-    mov edx, [rsp+276]
-    mov [rsp+280], edx
-    mov [rsp+276], eax
-    mov eax, [rsp+292]
-    mov [rsp+272], eax
-    mov eax, [rsp+276]
-    mov ecx, [rsp+284]
-    not ecx
-    or eax, ecx
-    xor eax, [rsp+280]
-    mov [rsp+288], eax
-    mov eax, [rsp+272]
-    add eax, [rsp+288]
-    lea rcx, [rip + .Lmd5_k]
-    add eax, dword ptr [rcx+252]
-    add eax, dword ptr [rsp+36]
-    rol eax, 21
-    add eax, [rsp+276]
-    mov ecx, [rsp+284]
-    mov [rsp+292], ecx
-    mov edx, [rsp+280]
-    mov [rsp+284], edx
-    mov edx, [rsp+276]
-    mov [rsp+280], edx
-    mov [rsp+276], eax
-    mov eax, [rsp+292]
-    mov [rsp+272], eax
+    pub const T4_0023_8: &str = r#"	mov [rsp+288], eax
+	mov eax, [rsp+272]
+	add eax, [rsp+288]
+	lea rcx, [rip + .Lmd5_k]
+	add eax, dword ptr [rcx+244]
+	add eax, dword ptr [rsp+44]
+	rol eax, 10
+	add eax, [rsp+276]
+	mov ecx, [rsp+284]
+	mov [rsp+292], ecx
+	mov edx, [rsp+280]
+	mov [rsp+284], edx
+	mov edx, [rsp+276]
+	mov [rsp+280], edx
+	mov [rsp+276], eax
+	mov eax, [rsp+292]
+	mov [rsp+272], eax
+	mov eax, [rsp+276]
+	mov ecx, [rsp+284]
+	not ecx
+	or eax, ecx
+	xor eax, [rsp+280]
+	mov [rsp+288], eax
+	mov eax, [rsp+272]
+	add eax, [rsp+288]
+	lea rcx, [rip + .Lmd5_k]
+	add eax, dword ptr [rcx+248]
+	add eax, dword ptr [rsp+8]
+	rol eax, 15
+	add eax, [rsp+276]
+	mov ecx, [rsp+284]
+	mov [rsp+292], ecx
+	mov edx, [rsp+280]
+	mov [rsp+284], edx
+	mov edx, [rsp+276]
+	mov [rsp+280], edx
+	mov [rsp+276], eax
+	mov eax, [rsp+292]
+	mov [rsp+272], eax
+	mov eax, [rsp+276]
+	mov ecx, [rsp+284]
+	not ecx
+	or eax, ecx
+	xor eax, [rsp+280]
+	mov [rsp+288], eax
+	mov eax, [rsp+272]
+	add eax, [rsp+288]
+	lea rcx, [rip + .Lmd5_k]
+	add eax, dword ptr [rcx+252]
+	add eax, dword ptr [rsp+36]
+	rol eax, 21
+	add eax, [rsp+276]
+	mov ecx, [rsp+284]
+	mov [rsp+292], ecx
+	mov edx, [rsp+280]
+	mov [rsp+284], edx
+	mov edx, [rsp+276]
+	mov [rsp+280], edx
+	mov [rsp+276], eax
+	mov eax, [rsp+292]
+	mov [rsp+272], eax
 .Lmd5_addback:
-    mov rcx, [rsp+264]
-    xor r8d, r8d
+	mov rcx, [rsp+264]
+	xor r8d, r8d
 .Lmd5_abloop:
-    cmp r8, 4
-    jae .Lmd5_ret
-    mov eax, [rsp+r8*4+272]
-    add [rcx+r8*4], eax
-    inc r8
-    jmp .Lmd5_abloop
+	cmp r8, 4
+	jae .Lmd5_ret
+	mov eax, [rsp+r8*4+272]
+	add [rcx+r8*4], eax
+	inc r8
+	jmp .Lmd5_abloop
 .Lmd5_ret:
-    add rsp, 512
-    ret
+	add rsp, 512
+	ret
 .Lsa_md5_digest:
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov dword ptr [rsp+256], 1732584193
-    mov dword ptr [rsp+260], -271733879
-    mov dword ptr [rsp+264], -1732584194
-    mov dword ptr [rsp+268], 271733878
-    mov rax, [rsp+8]
-    shr rax, 6
-    mov [rsp+24], rax
-    mov qword ptr [rsp+32], 0
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov dword ptr [rsp+256], 1732584193
+	mov dword ptr [rsp+260], -271733879
+	mov dword ptr [rsp+264], -1732584194
+	mov dword ptr [rsp+268], 271733878
+	mov rax, [rsp+8]
+	shr rax, 6
+	mov [rsp+24], rax
+	mov qword ptr [rsp+32], 0
 .Lmd_loop:
-    mov rax, [rsp+32]
-    cmp rax, [rsp+24]
-    jae .Lmd_pad
-    mov rax, [rsp+32]
-    shl rax, 6
-    add rax, [rsp]
-    mov rdi, rax
-    lea rsi, [rsp+256]
-    call .Lmd5_block
-    inc qword ptr [rsp+32]
-    jmp .Lmd_loop
+	mov rax, [rsp+32]
+	cmp rax, [rsp+24]
+	jae .Lmd_pad
+	mov rax, [rsp+32]
+	shl rax, 6
+	add rax, [rsp]
+	mov rdi, rax
+	lea rsi, [rsp+256]
+	call .Lmd5_block
+	inc qword ptr [rsp+32]
+	jmp .Lmd_loop
 .Lmd_pad:
-    lea rdi, [rsp+352]
-    xor eax, eax
-    mov ecx, 128
-    cld
-    rep stosb
-    mov rax, [rsp+8]
-    and rax, 63
-    mov [rsp+40], rax
-    mov rax, [rsp+24]
-    shl rax, 6
-    add rax, [rsp]
-    mov rsi, rax
-    lea rdi, [rsp+352]
-    mov rcx, [rsp+40]
-    cld
-    rep movsb
-    mov rax, [rsp+40]
-    lea rcx, [rsp+352]
-    mov byte ptr [rcx+rax], 128
-    mov rax, [rsp+8]
-    shl rax, 3
-    cmp qword ptr [rsp+40], 56
-    jb .Lmd_onepart
-    mov [rsp+472], rax
-    lea rdi, [rsp+352]
-    lea rsi, [rsp+256]
-    call .Lmd5_block
-    lea rdi, [rsp+416]
-    lea rsi, [rsp+256]
-    call .Lmd5_block
-    jmp .Lmd_out
+	lea rdi, [rsp+352]
+	xor eax, eax
+	mov ecx, 128
+	cld
+	rep stosb
+	mov rax, [rsp+8]
+	and rax, 63
+	mov [rsp+40], rax
+	mov rax, [rsp+24]
+	shl rax, 6
+	add rax, [rsp]
+	mov rsi, rax
+	lea rdi, [rsp+352]
+	mov rcx, [rsp+40]
+	cld
+	rep movsb
+	mov rax, [rsp+40]
+	lea rcx, [rsp+352]
+	mov byte ptr [rcx+rax], 128
+	mov rax, [rsp+8]
+	shl rax, 3
+	cmp qword ptr [rsp+40], 56
+	jb .Lmd_onepart
+	mov [rsp+472], rax
+	lea rdi, [rsp+352]
+	lea rsi, [rsp+256]
+	call .Lmd5_block
+	lea rdi, [rsp+416]
+	lea rsi, [rsp+256]
+	call .Lmd5_block
+	jmp .Lmd_out
 .Lmd_onepart:
-    mov [rsp+408], rax
-    lea rdi, [rsp+352]
-    lea rsi, [rsp+256]
-    call .Lmd5_block
+	mov [rsp+408], rax
+	lea rdi, [rsp+352]
+	lea rsi, [rsp+256]
+	call .Lmd5_block
 .Lmd_out:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lmd_outloop:
-    cmp r8, 4
-    jae .Lmd_done
-    mov eax, [rsp+r8*4+256]
-    mov rcx, [rsp+16]
-    mov [rcx+r8*4], eax
-    inc r8
-    jmp .Lmd_outloop
+	cmp r8, 4
+	jae .Lmd_done
+	mov eax, [rsp+r8*4+256]
+	mov rcx, [rsp+16]
+	mov [rcx+r8*4], eax
+	inc r8
+	jmp .Lmd_outloop
 .Lmd_done:
-    add rsp, 512
-    ret
+	add rsp, 512
+	ret
 .Lsha1_block:
-    sub rsp, 512
-    mov [rsp+320], rdi
-    mov [rsp+328], rsi
-    mov qword ptr [rsp+364], 0
+	sub rsp, 512
+	mov [rsp+320], rdi
+	mov [rsp+328], rsi
+	mov qword ptr [rsp+364], 0
 .Ls1_wload:
-    mov r8, [rsp+364]
-    cmp r8, 16
-    jae .Ls1_wexpand
-    mov rcx, [rsp+320]
-    mov eax, [rcx+r8*4]
-    bswap eax
-    mov [rsp+r8*4], eax
-    inc qword ptr [rsp+364]
-    jmp .Ls1_wload
+	mov r8, [rsp+364]
+	cmp r8, 16
+	jae .Ls1_wexpand
+	mov rcx, [rsp+320]
+	mov eax, [rcx+r8*4]
+	bswap eax
+	mov [rsp+r8*4], eax
+	inc qword ptr [rsp+364]
+	jmp .Ls1_wload
 .Ls1_wexpand:
-    mov qword ptr [rsp+364], 16
+	mov qword ptr [rsp+364], 16
 .Ls1_wexp:
-    mov rax, [rsp+364]
-    cmp rax, 80
-    jae .Ls1_initvars
-    mov rcx, [rsp+364]
-    mov eax, [rsp+rcx*4-12]
-    xor eax, [rsp+rcx*4-32]
-    xor eax, [rsp+rcx*4-56]
-    xor eax, [rsp+rcx*4-64]
-    rol eax, 1
-    mov rcx, [rsp+364]
-    mov [rsp+rcx*4], eax
-    inc qword ptr [rsp+364]
-    jmp .Ls1_wexp
+	mov rax, [rsp+364]
+	cmp rax, 80
+	jae .Ls1_initvars
+	mov rcx, [rsp+364]
+	mov eax, [rsp+rcx*4-12]
+	xor eax, [rsp+rcx*4-32]
+	xor eax, [rsp+rcx*4-56]
+	xor eax, [rsp+rcx*4-64]
+	rol eax, 1
+	mov rcx, [rsp+364]
+	mov [rsp+rcx*4], eax
+	inc qword ptr [rsp+364]
+	jmp .Ls1_wexp
 .Ls1_initvars:
-    mov rcx, [rsp+328]
-    mov eax, [rcx]
-    mov [rsp+336], eax
-    mov eax, [rcx+4]
-    mov [rsp+340], eax
-    mov eax, [rcx+8]
-    mov [rsp+344], eax
-    mov eax, [rcx+12]
-    mov [rsp+348], eax
-    mov eax, [rcx+16]
-    mov [rsp+352], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+0]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+4]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+8]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+12]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+16]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+20]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+24]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+28]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+32]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+36]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+40]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+44]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+48]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+52]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+56]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+60]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+64]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+68]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+72]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    mov ecx, [rsp+344]
-    and ecx, eax
-    mov edx, [rsp+340]
-    not edx
-    and edx, [rsp+348]
-    or ecx, edx
-    mov [rsp+356], ecx
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x5A827999
-    add eax, dword ptr [rsp+76]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    xor eax, [rsp+344]
-    xor eax, [rsp+348]
-    mov [rsp+356], eax
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x6ED9EBA1
-    add eax, dword ptr [rsp+80]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    xor eax, [rsp+344]
-    xor eax, [rsp+348]
-    mov [rsp+356], eax
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x6ED9EBA1
-    add eax, dword ptr [rsp+84]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    xor eax, [rsp+344]
-    xor eax, [rsp+348]
-    mov [rsp+356], eax
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x6ED9EBA1
-    add eax, dword ptr [rsp+88]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax
-    mov eax, [rsp+340]
-    xor eax, [rsp+344]
-    xor eax, [rsp+348]
-    mov [rsp+356], eax
-    mov eax, [rsp+336]
-    rol eax, 5
-    add eax, [rsp+356]
-    add eax, [rsp+352]
-    add eax, 0x6ED9EBA1
-    add eax, dword ptr [rsp+92]
-    mov [rsp+360], eax
-    mov eax, [rsp+348]
-    mov [rsp+352], eax
-    mov eax, [rsp+344]
-    mov [rsp+348], eax
-    mov eax, [rsp+340]
-    rol eax, 30
-    mov [rsp+344], eax
-    mov eax, [rsp+336]
-    mov [rsp+340], eax
-    mov eax, [rsp+360]
-    mov [rsp+336], eax"#;
+	mov rcx, [rsp+328]
+	mov eax, [rcx]
+	mov [rsp+336], eax
+	mov eax, [rcx+4]
+	mov [rsp+340], eax
+	mov eax, [rcx+8]
+	mov [rsp+344], eax
+	mov eax, [rcx+12]
+	mov [rsp+348], eax
+	mov eax, [rcx+16]
+	mov [rsp+352], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+0]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+4]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+8]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+12]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+16]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+20]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+24]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+28]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+32]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+36]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+40]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+44]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+48]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+52]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+56]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+60]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+64]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+68]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+72]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	mov ecx, [rsp+344]
+	and ecx, eax
+	mov edx, [rsp+340]
+	not edx
+	and edx, [rsp+348]
+	or ecx, edx
+	mov [rsp+356], ecx
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x5A827999
+	add eax, dword ptr [rsp+76]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	xor eax, [rsp+344]
+	xor eax, [rsp+348]
+	mov [rsp+356], eax
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x6ED9EBA1
+	add eax, dword ptr [rsp+80]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	xor eax, [rsp+344]
+	xor eax, [rsp+348]
+	mov [rsp+356], eax
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x6ED9EBA1
+	add eax, dword ptr [rsp+84]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	xor eax, [rsp+344]
+	xor eax, [rsp+348]
+	mov [rsp+356], eax
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x6ED9EBA1
+	add eax, dword ptr [rsp+88]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax
+	mov eax, [rsp+340]
+	xor eax, [rsp+344]
+	xor eax, [rsp+348]
+	mov [rsp+356], eax
+	mov eax, [rsp+336]
+	rol eax, 5
+	add eax, [rsp+356]
+	add eax, [rsp+352]
+	add eax, 0x6ED9EBA1
+	add eax, dword ptr [rsp+92]
+	mov [rsp+360], eax
+	mov eax, [rsp+348]
+	mov [rsp+352], eax
+	mov eax, [rsp+344]
+	mov [rsp+348], eax
+	mov eax, [rsp+340]
+	rol eax, 30
+	mov [rsp+344], eax
+	mov eax, [rsp+336]
+	mov [rsp+340], eax
+	mov eax, [rsp+360]
+	mov [rsp+336], eax"#;

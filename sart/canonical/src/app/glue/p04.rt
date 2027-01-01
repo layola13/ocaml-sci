@@ -1,4 +1,4 @@
-// sart round17 line5 regen: app::glue piece 4/46
+// sart round21 line3: app piece 4/6 (item-level move from app::glue)
 use super::*;
 use std::collections::HashMap;
 use sa_base::{capability, release_prov,
@@ -33,12 +33,12 @@ pub fn main_impl() -> u8 {
     let mut rest: Vec<String> = Vec::new();
     let mut i: usize = 0;
     while i < args.len() {
-        if args[i] == sa_base::__INTERN_2151 { json = true; }
-        else if args[i] == sa_base::__INTERN_2324 {
+        if args[i] == sa_base::__INTERN_2171 { json = true; }
+        else if args[i] == sa_base::__INTERN_2349 {
             // main.ml 3531-3536: strip anywhere, timing on, and
             // SA_PROFILE=1 if unset (setenv extern, spliced r10t7).
             *TIMING_MODE.lock() = true;
-            set_env_if_unset(sa_base::__INTERN_675, "1");
+            set_env_if_unset(sa_base::__INTERN_678, "1");
         }
         else { rest.push(args[i].clone()); }
         i += 1;
@@ -52,7 +52,7 @@ pub fn main_impl() -> u8 {
         println!("sa {}", VERSION_STRING);
         return 0;
     }
-    if cmd == "help" || cmd == sa_base::__INTERN_1685 || cmd == sa_base::__INTERN_2326 {
+    if cmd == "help" || cmd == sa_base::__INTERN_1694 || cmd == sa_base::__INTERN_2351 {
         print!("{}", USAGE_TEXT);
         return 0;
     }
@@ -61,13 +61,13 @@ pub fn main_impl() -> u8 {
     // (original --emit-obj is a flag writing .o to -o/replaced ext;
     // a following *.o that is not an existing file is taken as the
     // object path and the .s is still written to -o if given)
-    if cmd == sa_base::__INTERN_2283 {
+    if cmd == sa_base::__INTERN_2308 {
         let mut legacy_obj: Option<String> = None;
         let mut cleaned: Vec<String> = Vec::new();
         let mut j: usize = 0;
         while j < tail.len() {
-            if tail[j] == sa_base::__INTERN_2241 && j + 1 < tail.len()
-                && tail[j + 1].ends_with(sa_base::__INTERN_1993) {
+            if tail[j] == sa_base::__INTERN_2265 && j + 1 < tail.len()
+                && tail[j + 1].ends_with(sa_base::__INTERN_2011) {
                 legacy_obj = Some(tail[j + 1].clone());
                 cleaned.push(tail[j].clone());
                 j += 2;
@@ -83,7 +83,7 @@ pub fn main_impl() -> u8 {
                 let mut flags2: Vec<String> = Vec::new();
                 let mut k: usize = 0;
                 while k < flags.len() {
-                    if flags[k] != sa_base::__INTERN_592 {
+                    if flags[k] != sa_base::__INTERN_595 {
                         flags2.push(flags[k].clone());
                     }
                     k += 1;
@@ -119,15 +119,15 @@ pub fn main_impl() -> u8 {
         dataflow2::me_stats_dump();
         return c as u8;
     }
-    if cmd == sa_base::__INTERN_1443 || cmd == sa_base::__INTERN_1191 || cmd == sa_base::__INTERN_1821 {
+    if cmd == sa_base::__INTERN_1452 || cmd == sa_base::__INTERN_1197 || cmd == sa_base::__INTERN_1833 {
         // main.ml 3564-3577: .sa input (and no .sla) -> host
         // backend; otherwise SLA target routing.
         let mut has_sa = false;
         let mut has_sla = false;
         let mut j: usize = 0;
         while j < tail.len() {
-            if tail[j].ends_with(sa_base::__INTERN_1617) { has_sa = true; }
-            if tail[j].ends_with(sa_base::__INTERN_1576) { has_sla = true; }
+            if tail[j].ends_with(sa_base::__INTERN_1626) { has_sa = true; }
+            if tail[j].ends_with(sa_base::__INTERN_1584) { has_sla = true; }
             j += 1;
         }
         if !(has_sa && !has_sla) {
@@ -138,15 +138,15 @@ pub fn main_impl() -> u8 {
     }
     let (opts, flags, pos) = split_options(&tail);
     let code = match cmd.as_str() {
-        sa_base::__INTERN_2059 => do_check(&opts, &flags, &pos, json),
-        sa_base::__INTERN_2349 => do_dump_cap(&opts, &pos, json),
+        sa_base::__INTERN_2078 => do_check(&opts, &flags, &pos, json),
+        sa_base::__INTERN_2375 => do_dump_cap(&opts, &pos, json),
         "emit-runtime" => do_emit_runtime(&opts, &pos),
         "layout" => do_layout(&opts),
         "explain" => do_explain(&pos),
-        sa_base::__INTERN_800 => do_test(&opts, &flags, &pos),
+        sa_base::__INTERN_804 => do_test(&opts, &flags, &pos),
         "run" => do_run(&opts, &pos, json),
-        sa_base::__INTERN_2266 | sa_base::__INTERN_2304 => {
-            let path = file_arg(&pos, sa_base::__INTERN_2266);
+        sa_base::__INTERN_2291 | sa_base::__INTERN_2329 => {
+            let path = file_arg(&pos, sa_base::__INTERN_2291);
             match std::fs::read(&path) {
                 Ok(_) => {
                     eprintln!("error: SAB support is deferred in ocaml-sci (see docs/MIGRATION.md phase 3)");
@@ -157,12 +157,12 @@ pub fn main_impl() -> u8 {
                 }
             }
         }
-        sa_base::__INTERN_1351 => do_build_cmd(&opts, &flags, &pos),
-        sa_base::__INTERN_2284 => do_build_sla_cmd(&opts, &flags, &pos),
-        sa_base::__INTERN_1443 => do_build_js_cmd(&opts, &pos),
-        sa_base::__INTERN_1191 => do_build_wasm_cmd(&opts, &pos),
-        sa_base::__INTERN_1821 => do_build_c_cmd(&opts, &flags, &pos),
-        sa_base::__INTERN_2342 | "emit-llvm" => do_build_ll_cmd(&pos),
+        sa_base::__INTERN_1358 => do_build_cmd(&opts, &flags, &pos),
+        sa_base::__INTERN_2309 => do_build_sla_cmd(&opts, &flags, &pos),
+        sa_base::__INTERN_1452 => do_build_js_cmd(&opts, &pos),
+        sa_base::__INTERN_1197 => do_build_wasm_cmd(&opts, &pos),
+        sa_base::__INTERN_1833 => do_build_c_cmd(&opts, &flags, &pos),
+        sa_base::__INTERN_2367 | "emit-llvm" => do_build_ll_cmd(&pos),
         _ => {
             eprintln!("error: unknown command '{}'", cmd);
             eprint!("{}", USAGE_TEXT);
@@ -190,9 +190,12 @@ unsafe extern "C" {
     pub fn execve(path: *const u8, argv: *const *const u8,
               envp: *const *const u8) -> i32;
 }
+
 pub static TIMING_MODE: std::sync::Mutex<bool> =
     std::sync::Mutex::new(false);
+
 pub fn timing_on() -> bool { *TIMING_MODE.lock() }
+
 pub fn cstr(s: &str) -> Vec<u8> {
     let mut v: Vec<u8> = Vec::new();
     let b = s.as_bytes();
@@ -201,6 +204,7 @@ pub fn cstr(s: &str) -> Vec<u8> {
     v.push(0);
     v
 }
+
 pub fn set_env_if_unset(name: &str, value: &str) {
     match std::env::var(name) {
         Ok(_) => {}
@@ -211,6 +215,7 @@ pub fn set_env_if_unset(name: &str, value: &str) {
         }
     }
 }
+
 pub fn shell_quote(s: &str) -> String {
     let mut out = String::from("'");
     for c in s.chars() {
@@ -219,6 +224,7 @@ pub fn shell_quote(s: &str) -> String {
     out.push('\'');
     out
 }
+
 // Run argv through /bin/sh with each word quoted; return exit code
 // in OCaml Unix.WEXITED terms, or -signal. Tool stderr/stdout are
 // inherited exactly like Unix.create_process in the original.
@@ -236,6 +242,7 @@ pub fn run_tool(argv: &Vec<String>) -> i64 {
     if (rc & 0x7f) == 0 { ((rc >> 8) & 0xff) as i64 }
     else { -((rc & 0x7f) as i64) }
 }
+
 pub fn tool_error(argv: &Vec<String>, rc: i64) -> String {
     if rc >= 0 {
         let mut joined = String::from("");
@@ -250,6 +257,7 @@ pub fn tool_error(argv: &Vec<String>, rc: i64) -> String {
         format!("{} killed by signal {}", argv[0], -rc)
     }
 }
+
 // strip_density_reexec + --timing putenv: rattle std env is a
 // startup snapshot (std/src/env.rt: read-only block), so setenv
 // cannot steer env::var readers. The original re-execs for
@@ -263,9 +271,9 @@ pub fn maybe_reexec(argv: &Vec<String>) -> Vec<String> {
     let mut whole = true;
     let mut i: usize = 0;
     while i < argv.len() {
-        if argv[i] == sa_base::__INTERN_2088 { has_strip = true; }
-        if argv[i] == sa_base::__INTERN_2324 { has_timing = true; }
-        if argv[i] == sa_base::__INTERN_2323 || argv[i] == sa_base::__INTERN_2275
+        if argv[i] == sa_base::__INTERN_2109 { has_strip = true; }
+        if argv[i] == sa_base::__INTERN_2349 { has_timing = true; }
+        if argv[i] == sa_base::__INTERN_2348 || argv[i] == sa_base::__INTERN_2300
             || argv[i] == "--link=dynamic" { whole = false; }
         i += 1;
     }
@@ -273,34 +281,34 @@ pub fn maybe_reexec(argv: &Vec<String>) -> Vec<String> {
         match std::env::var(name) { Ok(_) => true, Err(_) => false }
     };
     let mut out_argv = argv.clone();
-    if has_strip && !env_has(sa_base::__INTERN_1997) {
-        for (k, v) in [(sa_base::__INTERN_1997, "1"),
-                       (sa_base::__INTERN_392, "1"),
-                       (sa_base::__INTERN_2128, "1"),
-                       (sa_base::__INTERN_1688, "1"),
-                       (sa_base::__INTERN_2159, "1"),
-                       (sa_base::__INTERN_2096, "1"),
-                       (sa_base::__INTERN_1852, "1"),
-                       (sa_base::__INTERN_1915, "32")] {
+    if has_strip && !env_has(sa_base::__INTERN_2017) {
+        for (k, v) in [(sa_base::__INTERN_2017, "1"),
+                       (sa_base::__INTERN_393, "1"),
+                       (sa_base::__INTERN_2149, "1"),
+                       (sa_base::__INTERN_1697, "1"),
+                       (sa_base::__INTERN_2181, "1"),
+                       (sa_base::__INTERN_2118, "1"),
+                       (sa_base::__INTERN_1864, "1"),
+                       (sa_base::__INTERN_1934, "32")] {
             if !env_has(k) {
                 additions.push((String::from(k), String::from(v)));
             }
         }
-        if whole && !env_has(sa_base::__INTERN_1232) {
-            additions.push((String::from(sa_base::__INTERN_1232),
+        if whole && !env_has(sa_base::__INTERN_1239) {
+            additions.push((String::from(sa_base::__INTERN_1239),
                             String::from("1")));
         }
         out_argv = Vec::new();
         i = 0;
         while i < argv.len() {
-            if argv[i] != sa_base::__INTERN_2088 {
+            if argv[i] != sa_base::__INTERN_2109 {
                 out_argv.push(argv[i].clone());
             }
             i += 1;
         }
     }
-    if has_timing && !env_has(sa_base::__INTERN_675) {
-        additions.push((String::from(sa_base::__INTERN_675),
+    if has_timing && !env_has(sa_base::__INTERN_678) {
+        additions.push((String::from(sa_base::__INTERN_678),
                         String::from("1")));
     }
     if additions.is_empty() { return out_argv; }
@@ -308,9 +316,9 @@ pub fn maybe_reexec(argv: &Vec<String>) -> Vec<String> {
     let exe = match std::env::current_exe() {
         Ok(p) => match p.to_str() {
             Some(s) => String::from(s),
-            None => String::from(sa_base::__INTERN_2091),
+            None => String::from(sa_base::__INTERN_2112),
         },
-        Err(_) => String::from(sa_base::__INTERN_2091),
+        Err(_) => String::from(sa_base::__INTERN_2112),
     };
     let mut arg_strs: Vec<Vec<u8>> = Vec::new();
     arg_strs.push(cstr(&exe));
@@ -351,6 +359,7 @@ pub fn maybe_reexec(argv: &Vec<String>) -> Vec<String> {
     // switches then only apply where already in env)
     out_argv
 }
+
 // ---- MD5 (RFC 1321), for cache keys (OCaml Digest = MD5) ----
 pub fn md5_hex(data: &Vec<u8>) -> String {
     let k: [u32; 64] = [
@@ -437,7 +446,9 @@ pub fn md5_hex(data: &Vec<u8>) -> String {
     }
     out
 }
+
 pub fn md5_hex_str(s: &str) -> String { md5_hex(&s.as_bytes().to_vec()) }
+
 // ---- batch cache (--cache-dir) ----
 // Key shape mirrors cache_key finish(): fingerprint + version
 // labels + link + flags + fnsize + normalized root + crate +
@@ -448,16 +459,17 @@ pub fn md5_hex_str(s: &str) -> String { md5_hex(&s.as_bytes().to_vec()) }
 pub fn exe_fingerprint() -> String {
     let exe = match std::env::args().next() {
         Some(a) => a,
-        None => String::from(sa_base::__INTERN_2196),
+        None => String::from(sa_base::__INTERN_2219),
     };
     match std::fs::metadata(&exe) {
         Ok(md) => format!("{}|exe={}", VERSION_STRING, md.len()),
         Err(_) => format!("{}|exe=?", VERSION_STRING),
     }
 }
+
 pub fn cache_key(opts: &Vec<String>, flags: &Vec<String>,
              path: &str) -> Option<String> {
-    let dir = match opt_value(opts, sa_base::__INTERN_811) {
+    let dir = match opt_value(opts, sa_base::__INTERN_815) {
         Some(d) => d,
         None => return None,
     };
@@ -499,8 +511,8 @@ pub fn cache_key(opts: &Vec<String>, flags: &Vec<String>,
     }
     let mut sa_env: Vec<String> = Vec::new();
     for (k, v) in std::env::vars() {
-        if k.starts_with("SA_") && k != sa_base::__INTERN_2097
-            && k != sa_base::__INTERN_1770 {
+        if k.starts_with("SA_") && k != sa_base::__INTERN_2119
+            && k != sa_base::__INTERN_1781 {
             sa_env.push(format!("{}={}:{}", k, v.len(), v));
         }
     }
@@ -516,13 +528,13 @@ pub fn cache_key(opts: &Vec<String>, flags: &Vec<String>,
     let tag = format!(
         "{}|sa_version=0.1.0|sa_epoch=16|{}|{}|fnsize={}/{}|root={}|crate={}|saenv={}",
         exe_fingerprint(),
-        match opt_value(opts, sa_base::__INTERN_1299) {
-            Some(v) => v, None => String::from(sa_base::__INTERN_1020) },
+        match opt_value(opts, sa_base::__INTERN_1306) {
+            Some(v) => v, None => String::from(sa_base::__INTERN_1024) },
         flag_join,
         *referee::FN_SIZE_WARN.lock(),
         *referee::FN_SIZE_LIMIT.lock(),
         flattener::normalize_path(path),
-        match opt_value(opts, sa_base::__INTERN_1854) {
+        match opt_value(opts, sa_base::__INTERN_1868) {
             Some(v) => v, None => String::from("") },
         sa_join);
     let mut joined = tag;
@@ -532,59 +544,64 @@ pub fn cache_key(opts: &Vec<String>, flags: &Vec<String>,
         joined.push_str(&parts[fi]);
         fi += 1;
     }
-    let ext = if str_contains(flags, sa_base::__INTERN_592) { sa_base::__INTERN_1993 } else { sa_base::__INTERN_2090 };
+    let ext = if str_contains(flags, sa_base::__INTERN_595) { sa_base::__INTERN_2011 } else { sa_base::__INTERN_2111 };
     Some(format!("{}/{}{}", dir, md5_hex_str(&joined), ext))
 }
+
 pub fn out_path_for(opts: &Vec<String>, flags: &Vec<String>,
                 path: &str) -> String {
-    let emit_obj = str_contains(flags, sa_base::__INTERN_592);
-    match (opt_value(opts, "o"), opt_value(opts, sa_base::__INTERN_1355)) {
+    let emit_obj = str_contains(flags, sa_base::__INTERN_595);
+    match (opt_value(opts, "o"), opt_value(opts, sa_base::__INTERN_1362)) {
         (Some(o), _) => o,
         (None, Some(dir)) => format!("{}/{}", dir,
             basename(&replace_extension(path,
-                if emit_obj { sa_base::__INTERN_1993 } else { sa_base::__INTERN_2090 }))),
+                if emit_obj { sa_base::__INTERN_2011 } else { sa_base::__INTERN_2111 }))),
         (None, None) => replace_extension(path,
-            if emit_obj { sa_base::__INTERN_1993 } else { sa_base::__INTERN_2090 }),
+            if emit_obj { sa_base::__INTERN_2011 } else { sa_base::__INTERN_2111 }),
     }
 }
+
 // ---- float offload drivers ----
 pub fn float_platform(env_name: &str) -> String {
     match std::env::var(env_name) {
         Ok(p) => p,
-        Err(_) => String::from(sa_base::__INTERN_2157),
+        Err(_) => String::from(sa_base::__INTERN_2179),
     }
 }
+
 pub fn float_validate(opts: &Vec<String>, flags: &Vec<String>,
                   which: &str) {
-    let p = float_platform(if which == sa_base::__INTERN_2108 {
+    let p = float_platform(if which == sa_base::__INTERN_2130 {
         "SA_C_FLOAT_PLATFORM" } else { "SA_RATTLE_FLOAT_PLATFORM" });
-    if p != sa_base::__INTERN_2157 {
+    if p != sa_base::__INTERN_2179 {
         err2(format!(
             "--{}=on is Linux x86_64 only (this platform: {})",
             which, p));
     }
-    for flag in [sa_base::__INTERN_1513, sa_base::__INTERN_1587, sa_base::__INTERN_592] {
+    for flag in [sa_base::__INTERN_1522, sa_base::__INTERN_1596, sa_base::__INTERN_595] {
         if str_contains(flags, flag) {
             err2(format!("--{}=on conflicts with --{}", which, flag));
         }
     }
-    match opt_value(opts, sa_base::__INTERN_1299) {
+    match opt_value(opts, sa_base::__INTERN_1306) {
         None => {}
-        Some(v) if v == sa_base::__INTERN_1020 => {}
+        Some(v) if v == sa_base::__INTERN_1024 => {}
         Some(other) => err2(format!(
             "--{}=on is static-only (--link={} unsupported)",
             which, other)),
     }
 }
+
 pub fn float_tmpdir(tag: &str) -> String {
-    let base = match std::env::var(sa_base::__INTERN_1917) {
+    let base = match std::env::var(sa_base::__INTERN_1936) {
         Ok(v) => v,
-        Err(_) => String::from(sa_base::__INTERN_2329),
+        Err(_) => String::from(sa_base::__INTERN_2354),
     };
     let dir = format!("{}/sa_{}_{}", base, tag, std::process::id());
     let _ = std::fs::create_dir(&dir);
     dir
 }
+
 pub fn float_cleanup(dir: &str) {
     match std::fs::read_dir(dir) {
         Ok(rd) => {
@@ -605,6 +622,7 @@ pub fn float_cleanup(dir: &str) {
     }
     let _ = std::fs::remove_dir(dir);
 }
+
 pub fn float_emit(opts: &Vec<String>, flags: &Vec<String>, path: &str)
     -> (String, String, String) {
     let _ = (opts, flags);
@@ -625,9 +643,10 @@ pub fn float_emit(opts: &Vec<String>, flags: &Vec<String>, path: &str)
     };
     (obj, runtime, out)
 }
+
 pub fn do_c_float(opts: &Vec<String>, flags: &Vec<String>,
               path: &str) -> i64 {
-    float_validate(opts, flags, sa_base::__INTERN_2108);
+    float_validate(opts, flags, sa_base::__INTERN_2130);
     let (obj_asm, runtime_asm, out) = float_emit(opts, flags, path);
     let cc = match std::env::var("SA_CC_BIN") {
         Ok(v) if v != "" => v,
@@ -636,21 +655,21 @@ pub fn do_c_float(opts: &Vec<String>, flags: &Vec<String>,
     let kernel = "double sa_c_f64_dot(const double *a, const double *b,\n                    long n, long reps) {\n  double s = 0.0;\n  for (long r = 0; r < reps; r++)\n    for (long i = 0; i < n; i++)\n      s += a[i] * b[i];\n  return s;\n}\n/* Same signature as the rattle-float kernel, so one SA\n   source links under either offload. */\ndouble sa_rattle_f64_dot(const double *a, const double *b,\n                         long n, long reps) {\n  return sa_c_f64_dot(a, b, n, reps);\n}\n";
     let tmp = float_tmpdir("c_float");
     let at = |n: &str| format!("{}/{}", tmp, n);
-    let _ = std::fs::write(at(sa_base::__INTERN_2357), kernel);
-    let _ = std::fs::write(at(sa_base::__INTERN_1722), &obj_asm);
-    let _ = std::fs::write(at(sa_base::__INTERN_1329), &runtime_asm);
+    let _ = std::fs::write(at(sa_base::__INTERN_2380), kernel);
+    let _ = std::fs::write(at(sa_base::__INTERN_1733), &obj_asm);
+    let _ = std::fs::write(at(sa_base::__INTERN_1336), &runtime_asm);
     let steps: Vec<Vec<String>> = vec![
-        vec![String::from(sa_base::__INTERN_1920), String::from(sa_base::__INTERN_1646),
-             at(sa_base::__INTERN_1721), at(sa_base::__INTERN_1722)],
-        vec![String::from(sa_base::__INTERN_1920), String::from(sa_base::__INTERN_1646),
-             at(sa_base::__INTERN_1328), at(sa_base::__INTERN_1329)],
+        vec![String::from(sa_base::__INTERN_1940), String::from(sa_base::__INTERN_1654),
+             at(sa_base::__INTERN_1732), at(sa_base::__INTERN_1733)],
+        vec![String::from(sa_base::__INTERN_1940), String::from(sa_base::__INTERN_1654),
+             at(sa_base::__INTERN_1335), at(sa_base::__INTERN_1336)],
         vec![cc, String::from("-O3"), String::from("-fno-fast-math"),
              String::from("-ffp-contract=off"),
              String::from("-fno-stack-protector"),
-             String::from("-c"), at(sa_base::__INTERN_2357),
-             String::from(sa_base::__INTERN_1646), at(sa_base::__INTERN_2358)],
-        vec![String::from("ld"), String::from(sa_base::__INTERN_1646), out.clone(),
-             at(sa_base::__INTERN_1721), at(sa_base::__INTERN_1328), at(sa_base::__INTERN_2358)],
+             String::from("-c"), at(sa_base::__INTERN_2380),
+             String::from(sa_base::__INTERN_1654), at(sa_base::__INTERN_2381)],
+        vec![String::from("ld"), String::from(sa_base::__INTERN_1654), out.clone(),
+             at(sa_base::__INTERN_1732), at(sa_base::__INTERN_1335), at(sa_base::__INTERN_2381)],
     ];
     let mut si: usize = 0;
     while si < steps.len() {
@@ -667,9 +686,10 @@ pub fn do_c_float(opts: &Vec<String>, flags: &Vec<String>,
     float_cleanup(&tmp);
     0
 }
+
 pub fn do_rattle_float(opts: &Vec<String>, flags: &Vec<String>,
                    path: &str) -> i64 {
-    float_validate(opts, flags, sa_base::__INTERN_2195);
+    float_validate(opts, flags, sa_base::__INTERN_2218);
     let (obj_asm, runtime_asm, out) = float_emit(opts, flags, path);
     let rattle = match std::env::var("SA_RATTLE_BIN") {
         Ok(v) if v != "" => v,
@@ -692,14 +712,14 @@ pub fn do_rattle_float(opts: &Vec<String>, flags: &Vec<String>,
     let shim = "extern long sa_argc; extern char **sa_argv; extern char **sa_envp;\nlong sa_f_main(void);\nint foreign_main(int argc,char**argv){sa_argc=argc;sa_argv=argv;sa_envp=argv+argc+1;return (int)sa_f_main();}\n";
     let tmp = float_tmpdir("rattle_float");
     let at = |n: &str| format!("{}/{}", tmp, n);
-    let _ = std::fs::write(at(sa_base::__INTERN_2116), plug);
+    let _ = std::fs::write(at(sa_base::__INTERN_2136), plug);
     let _ = std::fs::write(at("shim.c"), shim);
-    let _ = std::fs::write(at(sa_base::__INTERN_1722), &obj_asm);
-    let _ = std::fs::write(at(sa_base::__INTERN_1329), &runtime_asm);
+    let _ = std::fs::write(at(sa_base::__INTERN_1733), &obj_asm);
+    let _ = std::fs::write(at(sa_base::__INTERN_1336), &runtime_asm);
     let lib = vec![String::from("--library-crates"),
-                   String::from(sa_base::__INTERN_2006)];
-    let dep = vec![String::from("--interface"), at(sa_base::__INTERN_2346),
-                   String::from("--codegen-interface"), at(sa_base::__INTERN_2345)];
+                   String::from(sa_base::__INTERN_2023)];
+    let dep = vec![String::from("--interface"), at(sa_base::__INTERN_2372),
+                   String::from("--codegen-interface"), at(sa_base::__INTERN_2371)];
     let mut steps: Vec<Vec<String>> = Vec::new();
     let mut step = |args: Vec<String>, with_dep: bool,
                     steps: &mut Vec<Vec<String>>| {
@@ -709,61 +729,61 @@ pub fn do_rattle_float(opts: &Vec<String>, flags: &Vec<String>,
         v.extend(lib.clone());
         steps.push(v);
     };
-    step(vec![String::from(sa_base::__INTERN_2291), core_root.clone(),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_2006),
-              String::from(sa_base::__INTERN_455), at(sa_base::__INTERN_2346),
-              String::from(sa_base::__INTERN_1990), at(sa_base::__INTERN_2345)],
+    step(vec![String::from(sa_base::__INTERN_2316), core_root.clone(),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_2023),
+              String::from(sa_base::__INTERN_456), at(sa_base::__INTERN_2372),
+              String::from(sa_base::__INTERN_2008), at(sa_base::__INTERN_2371)],
          false, &mut steps);
     step(vec![String::from("bodies"), core_root.clone(),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_2006),
-              String::from(sa_base::__INTERN_455), at(sa_base::__INTERN_1774)],
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_2023),
+              String::from(sa_base::__INTERN_456), at(sa_base::__INTERN_1785)],
          false, &mut steps);
-    step(vec![String::from(sa_base::__INTERN_2177), at(sa_base::__INTERN_1774),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_2006),
-              String::from(sa_base::__INTERN_455), at(sa_base::__INTERN_2225)],
+    step(vec![String::from(sa_base::__INTERN_2199), at(sa_base::__INTERN_1785),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_2023),
+              String::from(sa_base::__INTERN_456), at(sa_base::__INTERN_2249)],
          false, &mut steps);
-    step(vec![String::from(sa_base::__INTERN_1513), at(sa_base::__INTERN_1774),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_2006),
-              String::from(sa_base::__INTERN_455), at("core.o")],
+    step(vec![String::from(sa_base::__INTERN_1522), at(sa_base::__INTERN_1785),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_2023),
+              String::from(sa_base::__INTERN_456), at("core.o")],
          false, &mut steps);
-    step(vec![String::from(sa_base::__INTERN_2291), at(sa_base::__INTERN_2116),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1866),
-              String::from(sa_base::__INTERN_455), at("plug.rti"),
-              String::from(sa_base::__INTERN_1990), at("plug.rtc")],
+    step(vec![String::from(sa_base::__INTERN_2316), at(sa_base::__INTERN_2136),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1882),
+              String::from(sa_base::__INTERN_456), at("plug.rti"),
+              String::from(sa_base::__INTERN_2008), at("plug.rtc")],
          true, &mut steps);
-    step(vec![String::from("bodies"), at(sa_base::__INTERN_2116),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1866),
-              String::from(sa_base::__INTERN_455), at(sa_base::__INTERN_1778)],
+    step(vec![String::from("bodies"), at(sa_base::__INTERN_2136),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1882),
+              String::from(sa_base::__INTERN_456), at(sa_base::__INTERN_1789)],
          true, &mut steps);
-    step(vec![String::from(sa_base::__INTERN_2177), at(sa_base::__INTERN_1778),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1866),
-              String::from(sa_base::__INTERN_455), at("plug.export")],
+    step(vec![String::from(sa_base::__INTERN_2199), at(sa_base::__INTERN_1789),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1882),
+              String::from(sa_base::__INTERN_456), at("plug.export")],
          true, &mut steps);
-    step(vec![String::from(sa_base::__INTERN_1513), at(sa_base::__INTERN_1778),
-              at(sa_base::__INTERN_2225),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1866),
-              String::from(sa_base::__INTERN_455), at(sa_base::__INTERN_2191)],
+    step(vec![String::from(sa_base::__INTERN_1522), at(sa_base::__INTERN_1789),
+              at(sa_base::__INTERN_2249),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1882),
+              String::from(sa_base::__INTERN_456), at(sa_base::__INTERN_2215)],
          true, &mut steps);
-    step(vec![String::from("imports"), at(sa_base::__INTERN_2191),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1866),
-              String::from(sa_base::__INTERN_455), at(sa_base::__INTERN_2290)],
+    step(vec![String::from("imports"), at(sa_base::__INTERN_2215),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1882),
+              String::from(sa_base::__INTERN_456), at(sa_base::__INTERN_2315)],
          false, &mut steps);
-    steps.push(vec![String::from(sa_base::__INTERN_1920), String::from(sa_base::__INTERN_1646),
-                    at(sa_base::__INTERN_1721), at(sa_base::__INTERN_1722)]);
-    steps.push(vec![String::from(sa_base::__INTERN_1920), String::from(sa_base::__INTERN_1646),
-                    at(sa_base::__INTERN_1328), at(sa_base::__INTERN_1329)]);
+    steps.push(vec![String::from(sa_base::__INTERN_1940), String::from(sa_base::__INTERN_1654),
+                    at(sa_base::__INTERN_1732), at(sa_base::__INTERN_1733)]);
+    steps.push(vec![String::from(sa_base::__INTERN_1940), String::from(sa_base::__INTERN_1654),
+                    at(sa_base::__INTERN_1335), at(sa_base::__INTERN_1336)]);
     steps.push(vec![String::from("objcopy"),
                     String::from("--redefine-sym"),
                     String::from("_start=sa_rattle_unused_start"),
-                    at(sa_base::__INTERN_1328), at(sa_base::__INTERN_2145)]);
+                    at(sa_base::__INTERN_1335), at(sa_base::__INTERN_2165)]);
     steps.push(vec![String::from("cc"), String::from("-c"),
-                    at("shim.c"), String::from(sa_base::__INTERN_1646), at("shim.o")]);
-    steps.push(vec![String::from("cc"), String::from(sa_base::__INTERN_1646),
-                    at("image"), at("shim.o"), at(sa_base::__INTERN_1721),
-                    at(sa_base::__INTERN_2145), at(sa_base::__INTERN_2290)]);
-    step(vec![String::from(sa_base::__INTERN_1299), at("core.o"), at(sa_base::__INTERN_2191),
-              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1866),
-              String::from(sa_base::__INTERN_455), at("prog"),
+                    at("shim.c"), String::from(sa_base::__INTERN_1654), at("shim.o")]);
+    steps.push(vec![String::from("cc"), String::from(sa_base::__INTERN_1654),
+                    at("image"), at("shim.o"), at(sa_base::__INTERN_1732),
+                    at(sa_base::__INTERN_2165), at(sa_base::__INTERN_2315)]);
+    step(vec![String::from(sa_base::__INTERN_1306), at("core.o"), at(sa_base::__INTERN_2215),
+              String::from(sa_base::__INTERN_155), String::from(sa_base::__INTERN_1882),
+              String::from(sa_base::__INTERN_456), at("prog"),
               String::from("--unproved"),
               String::from("--image"), at("image")],
          false, &mut steps);
@@ -803,6 +823,7 @@ pub fn do_rattle_float(opts: &Vec<String>, flags: &Vec<String>,
     float_cleanup(&tmp);
     0
 }
+
 // ---- SA_REGALLOC peephole subset ----
 // Applied per user-function chunk when SA_REGALLOC=1 (the
 // --strip density tier). Only locally provable rewrites that
@@ -824,7 +845,7 @@ pub fn regalloc_subset(txt: &str) -> String {
         let l = lines[i].trim();
         if l.contains("[rbp") || l.contains("[rbp +")
             || l.contains(", rbp") && !l.starts_with("mov rbp")
-            || l.starts_with(sa_base::__INTERN_1406) && l.contains(sa_base::__INTERN_1064) {
+            || l.starts_with(sa_base::__INTERN_1415) && l.contains(sa_base::__INTERN_1068) {
             slot_use = true;
         }
         i += 1;
@@ -833,14 +854,14 @@ pub fn regalloc_subset(txt: &str) -> String {
     i = 0;
     while i < lines.len() {
         let l = lines[i].trim().to_string();
-        if !slot_use && (l == sa_base::__INTERN_1701
+        if !slot_use && (l == sa_base::__INTERN_1712
             || (l.starts_with("sub rsp, ")
-                && i > 0 && lines[i - 1].trim() == sa_base::__INTERN_1701)) {
+                && i > 0 && lines[i - 1].trim() == sa_base::__INTERN_1712)) {
             i += 1;
             continue;
         }
-        if !slot_use && l == sa_base::__INTERN_1062 {
-            out.push(String::from(sa_base::__INTERN_2214));
+        if !slot_use && l == sa_base::__INTERN_1066 {
+            out.push(String::from(sa_base::__INTERN_2238));
             i += 1;
             continue;
         }
@@ -858,7 +879,7 @@ pub fn regalloc_subset(txt: &str) -> String {
             let next = if i + 1 < lines.len() {
                 lines[i + 1].trim().to_string()
             } else { String::from("") };
-            if next.starts_with("jmp ") || next == sa_base::__INTERN_1515
+            if next.starts_with("jmp ") || next == sa_base::__INTERN_1524
                 || next.ends_with(":") {
                 out.push(String::from(sa_base::__INTERN_6));
                 i += 1;
@@ -890,48 +911,4 @@ pub fn regalloc_subset(txt: &str) -> String {
         i += 1;
     }
     joined
-}
-pub fn parse_mov_imm(l: &str) -> Option<(String, i64)> {
-    if !l.starts_with("mov ") { return None; }
-    let rest = &l[4..];
-    let comma = match rest.find(',') {
-        Some(c) => c,
-        None => return None,
-    };
-    let reg = rest[0..comma].trim();
-    let regs = [(sa_base::__INTERN_17, sa_base::__INTERN_17), (sa_base::__INTERN_1934, sa_base::__INTERN_1934), (sa_base::__INTERN_69, sa_base::__INTERN_69),
-                (sa_base::__INTERN_680, sa_base::__INTERN_680), (sa_base::__INTERN_1407, sa_base::__INTERN_1407), (sa_base::__INTERN_891, sa_base::__INTERN_891),
-                (sa_base::__INTERN_1867, sa_base::__INTERN_1867), (sa_base::__INTERN_1933, sa_base::__INTERN_1933), (sa_base::__INTERN_2066, sa_base::__INTERN_2066),
-                (sa_base::__INTERN_2194, sa_base::__INTERN_2194), (sa_base::__INTERN_2288, sa_base::__INTERN_17), ("ebx", sa_base::__INTERN_1934),
-                (sa_base::__INTERN_2174, sa_base::__INTERN_69), (sa_base::__INTERN_2289, sa_base::__INTERN_680), ("esi", sa_base::__INTERN_1407),
-                ("edi", sa_base::__INTERN_891), ("r8d", sa_base::__INTERN_1867), ("r9d", sa_base::__INTERN_1933),
-                (sa_base::__INTERN_2368, sa_base::__INTERN_2066), (sa_base::__INTERN_2369, sa_base::__INTERN_2194)];
-    let mut full = "";
-    for (r, f) in regs { if reg == r { full = f; } }
-    if full == "" { return None; }
-    let imm_s = rest[comma + 1..].trim();
-    match parse_ocaml_int(imm_s) {
-        Some(n) => Some((String::from(full), n)),
-        None => None,
-    }
-}
-
-// sart round10 thread7: unspliced-command surface.
-// init/lint/sla-help mirror lib/sla/sla_cli.ml run_init/run_lint
-// (2849-3345) and main.ml do_sla (3368-3398). build-js/build-ll
-// mirror the deferred backends (emit_js.ml/emit_llvm.ml raise
-// Emit_error unconditionally after load+verify). build/build-sla
-// mirror main.ml front validation; the SLA frontend itself
-// (lib/sla/*, xiaomao's line) is not spliced and stays loud.
-// build-wasm/build-c mirror front validation + env gates; the
-// emit_wasm/emit_c backends (ruili/xiaohuoche lines, ~29k+
-// OCaml lines) are not spliced and stay loud.
-pub fn elf_u16(b: &Vec<u8>, o: usize) -> i64 {
-    (b[o] as i64) | ((b[o + 1] as i64) << 8)
-}
-pub fn elf_u32(b: &Vec<u8>, o: usize) -> i64 {
-    elf_u16(b, o) | (elf_u16(b, o + 2) << 16)
-}
-pub fn elf_u64(b: &Vec<u8>, o: usize) -> i64 {
-    elf_u32(b, o) | (elf_u32(b, o + 4) << 32)
 }

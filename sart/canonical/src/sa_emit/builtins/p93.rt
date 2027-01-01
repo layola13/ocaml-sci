@@ -1,605 +1,605 @@
 // sart round17 line5 regen: sa_emit::builtins piece 93/197
 use super::*;
     pub const T5_0083: &str = r#".Lsa_proc_decode_code:
-    mov rcx, rax
-    and ecx, 127
-    cmp ecx, 0
-    je .Lpdc_exited
-    cmp ecx, 127
-    jne .Lpdc_sig
-    mov edx, eax
-    and edx, 255
-    cmp edx, 127
-    je .Lpdc_130
-    mov eax, 127
-    ret
+	mov rcx, rax
+	and ecx, 127
+	cmp ecx, 0
+	je .Lpdc_exited
+	cmp ecx, 127
+	jne .Lpdc_sig
+	mov edx, eax
+	and edx, 255
+	cmp edx, 127
+	je .Lpdc_130
+	mov eax, 127
+	ret
 .Lpdc_130:
-    mov eax, 130
-    ret
+	mov eax, 130
+	ret
 .Lpdc_sig:
-    mov ecx, eax
-    and ecx, 127
-    mov eax, ecx
-    add eax, 128
-    ret
+	mov ecx, eax
+	and ecx, 127
+	mov eax, ecx
+	add eax, 128
+	ret
 .Lpdc_exited:
-    shr rax, 8
-    and eax, 255
-    ret"#;
+	shr rax, 8
+	and eax, 255
+	ret"#;
     pub const T5_0084: &str = sa_base::__INTERN_185;
-    pub const T5_0085: &str = r#"    neg rdx
-    mov rax, rdx
-    call .Lsa_proc_map_err
-    add rsp, 64
-    ret"#;
-    pub const T5_0086: &str = r#"    mov rdi, [rdi]
-    mov esi, 9
-    mov eax, 62
-    syscall
-    cmp rax, -3"#;
-    pub const T5_0087: &str = r#"    mov rdi, [rsp]
-    xor esi, esi
-    call .Lsa_proc_wait_cached
-    xor eax, eax
-    add rsp, 48"#;
-    pub const T5_0088: &str = r#"    mov rdi, [rdi]
-    mov rsi, [rsp+8]
-    mov eax, 62
-    syscall
-    cmp rax, 0"#;
-    pub const T5_0089: &str = r#"    neg rax
-    mov rdi, rax
-    mov rsi, [rsp+8]
-    mov eax, 62
-    syscall
-    cmp rax, 0"#;
-    pub const T5_0090: &str = r#"    neg rax
-    mov rdi, rax
-    mov esi, 9
-    mov eax, 62
-    syscall
-    cmp rax, -3"#;
-    pub const T5_0091: &str = r#"    mov rdi, [rsp]
-    xor esi, esi
-    call .Lsa_proc_wait_cached
-    xor eax, eax
-    add rsp, 48
-    ret"#;
+    pub const T5_0085: &str = r#"	neg rdx
+	mov rax, rdx
+	call .Lsa_proc_map_err
+	add rsp, 64
+	ret"#;
+    pub const T5_0086: &str = r#"	mov rdi, [rdi]
+	mov esi, 9
+	mov eax, 62
+	syscall
+	cmp rax, -3"#;
+    pub const T5_0087: &str = r#"	mov rdi, [rsp]
+	xor esi, esi
+	call .Lsa_proc_wait_cached
+	xor eax, eax
+	add rsp, 48"#;
+    pub const T5_0088: &str = r#"	mov rdi, [rdi]
+	mov rsi, [rsp+8]
+	mov eax, 62
+	syscall
+	cmp rax, 0"#;
+    pub const T5_0089: &str = r#"	neg rax
+	mov rdi, rax
+	mov rsi, [rsp+8]
+	mov eax, 62
+	syscall
+	cmp rax, 0"#;
+    pub const T5_0090: &str = r#"	neg rax
+	mov rdi, rax
+	mov esi, 9
+	mov eax, 62
+	syscall
+	cmp rax, -3"#;
+    pub const T5_0091: &str = r#"	mov rdi, [rsp]
+	xor esi, esi
+	call .Lsa_proc_wait_cached
+	xor eax, eax
+	add rsp, 48
+	ret"#;
     pub const T5_0092: &str = r#"sa_std_process_child_id:
-    test rdi, rdi
-    jz .Lcid_bad
-    mov rax, [rdi]
-    mov [rsi], eax
-    xor eax, eax
-    ret
+	test rdi, rdi
+	jz .Lcid_bad
+	mov rax, [rdi]
+	mov [rsi], eax
+	xor eax, eax
+	ret
 .Lcid_bad:
-    mov eax, 2
-    ret"#;
-    pub const T5_0093: &str = r#"    sub rsp, 40
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov rax, rcx
-    mov qword ptr [rax], 0
-    test rdi, rdi"#;
-    pub const T5_0094: &str = r#"    mov rdi, rax
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+16]
-    mov eax, 0
-    syscall
-    cmp rax, 0"#;
+	mov eax, 2
+	ret"#;
+    pub const T5_0093: &str = r#"	sub rsp, 40
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov rax, rcx
+	mov qword ptr [rax], 0
+	test rdi, rdi"#;
+    pub const T5_0094: &str = r#"	mov rdi, rax
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+16]
+	mov eax, 0
+	syscall
+	cmp rax, 0"#;
     pub const T5_0095: &str = sa_base::__INTERN_332;
     pub const T5_0096: &str = r#"sa_std_process_close:
-    test rdi, rdi
-    jz .Lpclose_bad
-    cmp rdi, 1100000
-    jb .Lpclose_generic
-    cmp rdi, 34000000
-    jae .Lpclose_generic
-    cmp dword ptr [rdi+120], 1177966160
-    je .Lpclose_pidfd
-    cmp qword ptr [rdi+56], 0
-    jne .Lpclose_ext
-    sub rsp, 24
-    mov [rsp], rdi
-    cmp qword ptr [rdi+16], 0
-    jl .Lpclose_c1
-    mov rdi, [rdi+16]
-    mov eax, 3
-    syscall
+	test rdi, rdi
+	jz .Lpclose_bad
+	cmp rdi, 1100000
+	jb .Lpclose_generic
+	cmp rdi, 34000000
+	jae .Lpclose_generic
+	cmp dword ptr [rdi+120], 1177966160
+	je .Lpclose_pidfd
+	cmp qword ptr [rdi+56], 0
+	jne .Lpclose_ext
+	sub rsp, 24
+	mov [rsp], rdi
+	cmp qword ptr [rdi+16], 0
+	jl .Lpclose_c1
+	mov rdi, [rdi+16]
+	mov eax, 3
+	syscall
 .Lpclose_c1:
-    mov rax, [rsp]
-    cmp qword ptr [rax+24], 0
-    jl .Lpclose_c2
-    mov rdi, [rax+24]
-    mov eax, 3
-    syscall
+	mov rax, [rsp]
+	cmp qword ptr [rax+24], 0
+	jl .Lpclose_c2
+	mov rdi, [rax+24]
+	mov eax, 3
+	syscall
 .Lpclose_c2:
-    mov rax, [rsp]
-    cmp qword ptr [rax+32], 0
-    jl .Lpclose_c3
-    mov rdi, [rax+32]
-    mov eax, 3
-    syscall
+	mov rax, [rsp]
+	cmp qword ptr [rax+32], 0
+	jl .Lpclose_c3
+	mov rdi, [rax+32]
+	mov eax, 3
+	syscall
 .Lpclose_c3:
-    mov rax, [rsp]
-    mov rax, [rax+8]
-    test rax, rax
-    jz .Lpclose_done
-    mov rdi, [rax]
-    mov eax, 3
-    syscall
+	mov rax, [rsp]
+	mov rax, [rax+8]
+	test rax, rax
+	jz .Lpclose_done
+	mov rdi, [rax]
+	mov eax, 3
+	syscall
 .Lpclose_done:
-    xor eax, eax
-    add rsp, 24
-    ret
+	xor eax, eax
+	add rsp, 24
+	ret
 .Lpclose_pidfd:
-    mov rdi, [rdi]
-    mov eax, 3
-    syscall
-    xor eax, eax
-    ret
+	mov rdi, [rdi]
+	mov eax, 3
+	syscall
+	xor eax, eax
+	ret
 .Lpclose_ext:
-    mov rax, [rdi+8]
-    test rax, rax
-    jz .Lpclose_ext_done
-    mov rdi, [rax]
-    mov eax, 3
-    syscall
+	mov rax, [rdi+8]
+	test rax, rax
+	jz .Lpclose_ext_done
+	mov rdi, [rax]
+	mov eax, 3
+	syscall
 .Lpclose_ext_done:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 .Lpclose_generic:
-    cmp rdi, 1000000
-    jb .Lpclose_bad
-    sub rdi, 1000000
-    mov eax, 3
-    syscall
-    cmp rax, 0
-    jl .Lpclose_bad
-    xor eax, eax
-    ret
+	cmp rdi, 1000000
+	jb .Lpclose_bad
+	sub rdi, 1000000
+	mov eax, 3
+	syscall
+	cmp rax, 0
+	jl .Lpclose_bad
+	xor eax, eax
+	ret
 .Lpclose_bad:
-    mov eax, 2
-    ret"#;
+	mov eax, 2
+	ret"#;
     pub const T5_0097: &str = r#"sa_std_process_abort:
-    mov eax, 39
-    syscall
-    mov rdi, rax
-    mov esi, 6
-    mov eax, 62
-    syscall
-    mov edi, 131
-    mov eax, 231
-    syscall
-    ud2"#;
-    pub const T5_0098: &str = r#"    mov ecx, edi
-    and ecx, 127
-    cmp ecx, 0
-    je .Lesc_exited
-    cmp ecx, 127
-    jne .Lesc_sig
-    mov edx, edi
-    and edx, 255
-    cmp edx, 127
-    je .Lesc_130
-    mov eax, 127
-    ret
+	mov eax, 39
+	syscall
+	mov rdi, rax
+	mov esi, 6
+	mov eax, 62
+	syscall
+	mov edi, 131
+	mov eax, 231
+	syscall
+	ud2"#;
+    pub const T5_0098: &str = r#"	mov ecx, edi
+	and ecx, 127
+	cmp ecx, 0
+	je .Lesc_exited
+	cmp ecx, 127
+	jne .Lesc_sig
+	mov edx, edi
+	and edx, 255
+	cmp edx, 127
+	je .Lesc_130
+	mov eax, 127
+	ret
 .Lesc_130:
-    mov eax, 130
-    ret
+	mov eax, 130
+	ret
 .Lesc_sig:
-    mov ecx, edi
-    and ecx, 127
-    lea eax, [rcx+128]
-    ret
+	mov ecx, edi
+	and ecx, 127
+	lea eax, [rcx+128]
+	ret
 .Lesc_exited:
-    mov eax, edi
-    shr eax, 8
-    and eax, 255
-    ret"#;
-    pub const T5_0099: &str = r#"    mov eax, edi
-    and eax, 127
-    cmp eax, 0
-    je .Less_m1
-    cmp eax, 127
-    je .Less_m1
-    ret
+	mov eax, edi
+	shr eax, 8
+	and eax, 255
+	ret"#;
+    pub const T5_0099: &str = r#"	mov eax, edi
+	and eax, 127
+	cmp eax, 0
+	je .Less_m1
+	cmp eax, 127
+	je .Less_m1
+	ret
 .Less_m1:
-    mov rax, -1
-    ret"#;
-    pub const T5_0100: &str = r#"    mov eax, edi
-    and eax, 127
-    cmp eax, 0
-    je .Lescd_zero
-    cmp eax, 127
-    je .Lescd_zero
-    test edi, 128
-    je .Lescd_zero
-    mov eax, 1
-    ret
+	mov rax, -1
+	ret"#;
+    pub const T5_0100: &str = r#"	mov eax, edi
+	and eax, 127
+	cmp eax, 0
+	je .Lescd_zero
+	cmp eax, 127
+	je .Lescd_zero
+	test edi, 128
+	je .Lescd_zero
+	mov eax, 1
+	ret
 .Lescd_zero:
-    xor eax, eax
-    ret"#;
-    pub const T5_0101: &str = r#"    mov eax, edi
-    and eax, 255
-    cmp eax, 127
-    jne .Lesst_m1
-    mov eax, edi
-    shr eax, 8
-    and eax, 255
-    ret
+	xor eax, eax
+	ret"#;
+    pub const T5_0101: &str = r#"	mov eax, edi
+	and eax, 255
+	cmp eax, 127
+	jne .Lesst_m1
+	mov eax, edi
+	shr eax, 8
+	and eax, 255
+	ret
 .Lesst_m1:
-    mov rax, -1
-    ret"#;
-    pub const T5_0102: &str = r#"    cmp edi, 65535
-    jne .Lesco_zero
-    mov eax, 1
-    ret
+	mov rax, -1
+	ret"#;
+    pub const T5_0102: &str = r#"	cmp edi, 65535
+	jne .Lesco_zero
+	mov eax, 1
+	ret
 .Lesco_zero:
-    xor eax, eax"#;
-    pub const T5_0103: &str = sa_base::__INTERN_84;
-    pub const T5_0104: &str = r#"    mov qword ptr [rax], 0
-    lea rax, [rsp+128]
-    mov [rsp+48], rax
-    mov rcx, rax"#;
-    pub const T5_0105: &str = r#"    mov qword ptr [rcx+160], 1
-    mov rax, [rsp]
-    mov [rcx], rax
-    mov rax, [rsp+8]
-    mov [rcx+8], rax"#;
-    pub const T5_0106: &str = r#"    mov rcx, [rsp+48]
-    mov rax, [rsp+16]
-    mov [rcx+16], rax
-    mov rax, [rsp+24]"#;
-    pub const T5_0107: &str = r#"    mov [rsp+56], rax
-    mov r11, 65536
-    call .Lsa_proc_alloc_fmt
-    test rax, rax"#;
-    pub const T5_0108: &str = r#"    mov [rsp+64], rax
-    mov qword ptr [rsp+72], 0
-    mov rax, [rsp+56]
-    mov rdi, [rax+24]"#;
-    pub const T5_0109: &str = r#"    mov rcx, [rsp+64]
-    lea rsi, [rcx+rax+16]
-    mov rdx, 65512
-    sub rdx, rax
-    mov eax, 0
-    syscall
-    cmp rax, 0"#;
-    pub const T5_0110: &str = r#"    mov rcx, [rsp+64]
-    mov rax, [rsp+72]
-    mov byte ptr [rcx+rax+16], 0
-    mov [rcx], rax
-    mov r11, 65536
-    call .Lsa_proc_alloc_fmt"#;
-    pub const T5_0111: &str = r#"    mov [rsp+80], rax
-    mov qword ptr [rsp+88], 0
-    mov rax, [rsp+56]
-    mov rdi, [rax+32]"#;
-    pub const T5_0112: &str = r#"    mov rcx, [rsp+80]
-    lea rsi, [rcx+rax+16]
-    mov rdx, 65512
-    sub rdx, rax
-    mov eax, 0
-    syscall
-    cmp rax, 0"#;
-    pub const T5_0113: &str = r#"    mov rcx, [rsp+80]
-    mov rax, [rsp+88]
-    mov byte ptr [rcx+rax+16], 0
-    mov [rcx], rax
-    mov rdi, [rsp+56]
-    xor esi, esi
-    call .Lsa_proc_wait_cached
-    mov [rsp+96], rax"#;
-    pub const T5_0114: &str = r#"    mov rax, [rsp+80]
-    mov [rcx], rax
-    xor eax, eax
-    add rsp, 512
-    ret"#;
+	xor eax, eax"#;
+    pub const T5_0103: &str = sa_base::__INTERN_86;
+    pub const T5_0104: &str = r#"	mov qword ptr [rax], 0
+	lea rax, [rsp+128]
+	mov [rsp+48], rax
+	mov rcx, rax"#;
+    pub const T5_0105: &str = r#"	mov qword ptr [rcx+160], 1
+	mov rax, [rsp]
+	mov [rcx], rax
+	mov rax, [rsp+8]
+	mov [rcx+8], rax"#;
+    pub const T5_0106: &str = r#"	mov rcx, [rsp+48]
+	mov rax, [rsp+16]
+	mov [rcx+16], rax
+	mov rax, [rsp+24]"#;
+    pub const T5_0107: &str = r#"	mov [rsp+56], rax
+	mov r11, 65536
+	call .Lsa_proc_alloc_fmt
+	test rax, rax"#;
+    pub const T5_0108: &str = r#"	mov [rsp+64], rax
+	mov qword ptr [rsp+72], 0
+	mov rax, [rsp+56]
+	mov rdi, [rax+24]"#;
+    pub const T5_0109: &str = r#"	mov rcx, [rsp+64]
+	lea rsi, [rcx+rax+16]
+	mov rdx, 65512
+	sub rdx, rax
+	mov eax, 0
+	syscall
+	cmp rax, 0"#;
+    pub const T5_0110: &str = r#"	mov rcx, [rsp+64]
+	mov rax, [rsp+72]
+	mov byte ptr [rcx+rax+16], 0
+	mov [rcx], rax
+	mov r11, 65536
+	call .Lsa_proc_alloc_fmt"#;
+    pub const T5_0111: &str = r#"	mov [rsp+80], rax
+	mov qword ptr [rsp+88], 0
+	mov rax, [rsp+56]
+	mov rdi, [rax+32]"#;
+    pub const T5_0112: &str = r#"	mov rcx, [rsp+80]
+	lea rsi, [rcx+rax+16]
+	mov rdx, 65512
+	sub rdx, rax
+	mov eax, 0
+	syscall
+	cmp rax, 0"#;
+    pub const T5_0113: &str = r#"	mov rcx, [rsp+80]
+	mov rax, [rsp+88]
+	mov byte ptr [rcx+rax+16], 0
+	mov [rcx], rax
+	mov rdi, [rsp+56]
+	xor esi, esi
+	call .Lsa_proc_wait_cached
+	mov [rsp+96], rax"#;
+    pub const T5_0114: &str = r#"	mov rax, [rsp+80]
+	mov [rcx], rax
+	xor eax, eax
+	add rsp, 512
+	ret"#;
     pub const T5_0115: &str = sa_base::__INTERN_38;
-    pub const T5_0116: &str = r#"    mov rdi, rax
-    mov rsi, [rsp+8]
-    xor edx, edx
-    xor r10d, r10d
-    mov eax, 424
-    syscall
-    cmp rax, 0"#;
+    pub const T5_0116: &str = r#"	mov rdi, rax
+	mov rsi, [rsp+8]
+	xor edx, edx
+	xor r10d, r10d
+	mov eax, 424
+	syscall
+	cmp rax, 0"#;
     pub const T5_0117: &str = sa_base::__INTERN_185;
-    pub const T5_0118: &str = r#"    mov [rsp+32], rax
-    mov eax, [rsp+32]
-    mov [rsp+128], eax
-    mov word ptr [rsp+132], 1
-    mov word ptr [rsp+134], 0"#;
-    pub const T5_0119: &str = r#"    xor r10d, r10d
-    mov eax, 61
-    syscall
-    cmp rax, 0"#;
-    pub const T5_0120: &str = r#"    neg rdx
-    mov rax, rdx
-    call .Lsa_proc_map_err
-    add rsp, 512
-    ret"#;
+    pub const T5_0118: &str = r#"	mov [rsp+32], rax
+	mov eax, [rsp+32]
+	mov [rsp+128], eax
+	mov word ptr [rsp+132], 1
+	mov word ptr [rsp+134], 0"#;
+    pub const T5_0119: &str = r#"	xor r10d, r10d
+	mov eax, 61
+	syscall
+	cmp rax, 0"#;
+    pub const T5_0120: &str = r#"	neg rdx
+	mov rax, rdx
+	call .Lsa_proc_map_err
+	add rsp, 512
+	ret"#;
     pub const T5_0121: &str = r#".Lsa_proc_exec_ext:
-    sub rsp, 20000
-    mov [rsp], rdi
-    lea rax, [rsp+8192]
-    mov [rsp+88], rax
-    lea rax, [rsp+256]
-    mov [rsp+96], rax
-    mov rax, [rdi+40]
-    test rax, rax
-    jz .Lpe_noarg0
-    mov rcx, [rdi+40]
-    mov rsi, [rdi+32]
-    mov rdi, [rsp+96]
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, [rsp+96]
-    mov [rsp+104], rax
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    jmp .Lpe_argvloop
+	sub rsp, 20000
+	mov [rsp], rdi
+	lea rax, [rsp+8192]
+	mov [rsp+88], rax
+	lea rax, [rsp+256]
+	mov [rsp+96], rax
+	mov rax, [rdi+40]
+	test rax, rax
+	jz .Lpe_noarg0
+	mov rcx, [rdi+40]
+	mov rsi, [rdi+32]
+	mov rdi, [rsp+96]
+	cld
+	rep movsb
+	mov byte ptr [rdi], 0
+	mov rax, [rsp+96]
+	mov [rsp+104], rax
+	mov rax, rdi
+	inc rax
+	mov [rsp+96], rax
+	jmp .Lpe_argvloop
 .Lpe_noarg0:
-    mov qword ptr [rsp+104], 0
+	mov qword ptr [rsp+104], 0
 .Lpe_argvloop:
-    mov qword ptr [rsp+64], 0
+	mov qword ptr [rsp+64], 0
 .Lpe_loop:
-    mov rax, [rsp]
-    mov rcx, [rsp+64]
-    cmp rcx, [rax+8]
-    jae .Lpe_argvdone
-    mov rax, [rsp]
-    mov rax, [rax]
-    mov rdx, [rsp+64]
-    shl rdx, 4
-    mov rsi, [rax+rdx]
-    mov rcx, [rax+rdx+8]
-    mov r8, [rsp+96]
-    mov rdi, r8
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rdx, [rsp+88]
-    mov rcx, [rsp+64]
-    cmp rcx, 0
-    jne .Lpe_store_r8
-    mov [rsp+112], r8
-    mov rax, [rsp+104]
-    test rax, rax
-    jz .Lpe_store_r8
-    mov [rdx+rcx*8], rax
-    jmp .Lpe_next
+	mov rax, [rsp]
+	mov rcx, [rsp+64]
+	cmp rcx, [rax+8]
+	jae .Lpe_argvdone
+	mov rax, [rsp]
+	mov rax, [rax]
+	mov rdx, [rsp+64]
+	shl rdx, 4
+	mov rsi, [rax+rdx]
+	mov rcx, [rax+rdx+8]
+	mov r8, [rsp+96]
+	mov rdi, r8
+	cld
+	rep movsb
+	mov byte ptr [rdi], 0
+	mov rdx, [rsp+88]
+	mov rcx, [rsp+64]
+	cmp rcx, 0
+	jne .Lpe_store_r8
+	mov [rsp+112], r8
+	mov rax, [rsp+104]
+	test rax, rax
+	jz .Lpe_store_r8
+	mov [rdx+rcx*8], rax
+	jmp .Lpe_next
 .Lpe_store_r8:
-    mov [rdx+rcx*8], r8
+	mov [rdx+rcx*8], r8
 .Lpe_next:
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    inc qword ptr [rsp+64]
-    jmp .Lpe_loop
+	mov rax, rdi
+	inc rax
+	mov [rsp+96], rax
+	inc qword ptr [rsp+64]
+	jmp .Lpe_loop
 .Lpe_argvdone:
-    mov rax, [rsp+88]
-    mov rcx, [rsp]
-    mov rcx, [rcx+8]
-    mov qword ptr [rax+rcx*8], 0
-    mov rax, [rsp]
-    cmp qword ptr [rax+16], 0
-    je .Lpe_nocwd
-    mov rcx, [rax+24]
-    mov rsi, [rax+16]
-    mov rdi, [rsp+96]
-    mov [rsp+72], rdi
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    jmp .Lpe_setup
+	mov rax, [rsp+88]
+	mov rcx, [rsp]
+	mov rcx, [rcx+8]
+	mov qword ptr [rax+rcx*8], 0
+	mov rax, [rsp]
+	cmp qword ptr [rax+16], 0
+	je .Lpe_nocwd
+	mov rcx, [rax+24]
+	mov rsi, [rax+16]
+	mov rdi, [rsp+96]
+	mov [rsp+72], rdi
+	cld
+	rep movsb
+	mov byte ptr [rdi], 0
+	mov rax, rdi
+	inc rax
+	mov [rsp+96], rax
+	jmp .Lpe_setup
 .Lpe_nocwd:
-    mov qword ptr [rsp+72], 0
+	mov qword ptr [rsp+72], 0
 .Lpe_setup:
-    mov rax, [rsp]
-    mov rax, [rsp]
-    cmp qword ptr [rax+64], 0
-    je .Lpe_c1
-    mov eax, 112
-    syscall
-    cmp rax, 0
-    jl .Lpe_setupfail
-    jmp .Lpe_c2
+	mov rax, [rsp]
+	mov rax, [rsp]
+	cmp qword ptr [rax+64], 0
+	je .Lpe_c1
+	mov eax, 112
+	syscall
+	cmp rax, 0
+	jl .Lpe_setupfail
+	jmp .Lpe_c2
 .Lpe_c1:
-    mov rax, [rsp]
-    cmp qword ptr [rax+56], 0
-    je .Lpe_c2
-    xor edi, edi
-    mov rsi, [rax+48]
-    mov eax, 109
-    syscall
-    cmp rax, 0
-    jl .Lpe_setupfail
+	mov rax, [rsp]
+	cmp qword ptr [rax+56], 0
+	je .Lpe_c2
+	xor edi, edi
+	mov rsi, [rax+48]
+	mov eax, 109
+	syscall
+	cmp rax, 0
+	jl .Lpe_setupfail
 .Lpe_c2:
-    mov rax, [rsp]
-    cmp qword ptr [rax+120], 0
-    je .Lpe_c3
-    mov rdi, [rax+112]
-    mov rsi, [rax+104]
-    mov eax, 116
-    syscall
-    cmp rax, 0
-    jl .Lpe_setupfail
+	mov rax, [rsp]
+	cmp qword ptr [rax+120], 0
+	je .Lpe_c3
+	mov rdi, [rax+112]
+	mov rsi, [rax+104]
+	mov eax, 116
+	syscall
+	cmp rax, 0
+	jl .Lpe_setupfail
 .Lpe_c3:
-    mov rax, [rsp]
-    cmp qword ptr [rax+96], 0
-    je .Lpe_c4
-    mov rdi, [rax+88]
-    mov eax, 106
-    syscall
-    cmp rax, 0
-    jl .Lpe_setupfail
+	mov rax, [rsp]
+	cmp qword ptr [rax+96], 0
+	je .Lpe_c4
+	mov rdi, [rax+88]
+	mov eax, 106
+	syscall
+	cmp rax, 0
+	jl .Lpe_setupfail
 .Lpe_c4:
-    mov rax, [rsp]
-    cmp qword ptr [rax+80], 0
-    je .Lpe_c5
-    mov rdi, [rax+72]
-    mov eax, 105
-    syscall
-    cmp rax, 0
-    jl .Lpe_setupfail
+	mov rax, [rsp]
+	cmp qword ptr [rax+80], 0
+	je .Lpe_c5
+	mov rdi, [rax+72]
+	mov eax, 105
+	syscall
+	cmp rax, 0
+	jl .Lpe_setupfail
 .Lpe_c5:
-    mov rax, [rsp]
-    cmp qword ptr [rax+144], 0
-    je .Lpe_c6
-    mov rsi, [rax+128]
-    mov rcx, [rax+136]
-    mov rdi, [rsp+96]
-    mov [rsp+176], rdi
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rdi, [rsp+176]
-    mov eax, 161
-    syscall
-    cmp rax, 0
-    jl .Lpe_setupfail
-    lea rdi, [rsp+200]
-    mov byte ptr [rdi], 47
-    mov byte ptr [rdi+1], 0
-    mov eax, 80
-    syscall
-    cmp rax, 0
-    jl .Lpe_setupfail
+	mov rax, [rsp]
+	cmp qword ptr [rax+144], 0
+	je .Lpe_c6
+	mov rsi, [rax+128]
+	mov rcx, [rax+136]
+	mov rdi, [rsp+96]
+	mov [rsp+176], rdi
+	cld
+	rep movsb
+	mov byte ptr [rdi], 0
+	mov rdi, [rsp+176]
+	mov eax, 161
+	syscall
+	cmp rax, 0
+	jl .Lpe_setupfail
+	lea rdi, [rsp+200]
+	mov byte ptr [rdi], 47
+	mov byte ptr [rdi+1], 0
+	mov eax, 80
+	syscall
+	cmp rax, 0
+	jl .Lpe_setupfail
 .Lpe_c6:
-    cmp qword ptr [rsp+72], 0
-    je .Lpe_exec
-    mov rdi, [rsp+72]
-    mov eax, 80
-    syscall
-    cmp rax, 0
-    jl .Lpe_setupfail
+	cmp qword ptr [rsp+72], 0
+	je .Lpe_exec
+	mov rdi, [rsp+72]
+	mov eax, 80
+	syscall
+	cmp rax, 0
+	jl .Lpe_setupfail
 .Lpe_exec:"#;
-    pub const T5_0122: &str = r#"    mov rdi, [rsp+112]
-    mov rsi, [rsp+88]
-    mov rdx, [rip + sa_envp]
-    call .Lsa_proc_execvp
-    mov eax, 127
-    add rsp, 20000
-    ret
+    pub const T5_0122: &str = r#"	mov rdi, [rsp+112]
+	mov rsi, [rsp+88]
+	mov rdx, [rip + sa_envp]
+	call .Lsa_proc_execvp
+	mov eax, 127
+	add rsp, 20000
+	ret
 .Lpe_setupfail:
-    call .Lsa_proc_map_err
-    add rsp, 20000
-    ret
+	call .Lsa_proc_map_err
+	add rsp, 20000
+	ret
 sa_std_process_exec_command_ext:
-    sub rsp, 512
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov [rsp+24], rcx
-    mov [rsp+32], r8
-    mov [rsp+40], r9
-    mov rax, [rsp+520]
-    mov [rsp+48], rax
-    mov rax, [rsp+528]
-    mov [rsp+56], rax
-    mov rax, [rsp+536]
-    mov [rsp+64], rax
-    mov rax, [rsp+544]
-    mov [rsp+72], rax
-    mov rax, [rsp+552]
-    mov [rsp+80], rax
-    mov rax, [rsp+560]
-    mov [rsp+88], rax
-    mov rax, [rsp+568]
-    mov [rsp+96], rax
-    mov rax, [rsp+576]
-    mov [rsp+104], rax
-    mov rax, [rsp+584]
-    mov [rsp+112], rax
-    mov rax, [rsp+592]
-    mov [rsp+120], rax
-    mov rax, [rsp+600]
-    mov [rsp+128], rax
-    mov rax, [rsp+608]
-    mov [rsp+136], rax
-    mov rax, [rsp+616]
-    mov [rsp+144], rax
-    mov rax, [rsp+624]
-    mov [rsp+152], rax
-    mov rax, [rsp+632]
-    mov [rsp+160], rax
-    lea rax, [rsp+256]
-    mov [rsp+248], rax
-    mov rcx, rax
-    mov qword ptr [rcx+16], 0
-    mov qword ptr [rcx+24], 0
-    mov qword ptr [rcx+32], 0
-    mov qword ptr [rcx+40], 0
-    mov qword ptr [rcx+48], 0
-    mov qword ptr [rcx+56], 0
-    mov qword ptr [rcx+64], 0
-    mov qword ptr [rcx+72], 0
-    mov qword ptr [rcx+80], 0
-    mov qword ptr [rcx+88], 0
-    mov qword ptr [rcx+96], 0
-    mov qword ptr [rcx+104], 0
-    mov qword ptr [rcx+112], 0
-    mov qword ptr [rcx+120], 0
-    mov qword ptr [rcx+128], 0
-    mov qword ptr [rcx+136], 0
-    mov qword ptr [rcx+144], 0
-    mov qword ptr [rcx+152], 0
-    mov qword ptr [rcx+160], 0
-    mov rax, [rsp]
-    mov [rcx], rax
-    mov rax, [rsp+8]
-    mov [rcx+8], rax
-    cmp qword ptr [rsp+32], 0
-    je .Lpe_w_nocwd
-    mov rax, [rsp+16]
-    mov [rcx+16], rax
-    mov rax, [rsp+24]
-    mov [rcx+24], rax
+	sub rsp, 512
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov [rsp+24], rcx
+	mov [rsp+32], r8
+	mov [rsp+40], r9
+	mov rax, [rsp+520]
+	mov [rsp+48], rax
+	mov rax, [rsp+528]
+	mov [rsp+56], rax
+	mov rax, [rsp+536]
+	mov [rsp+64], rax
+	mov rax, [rsp+544]
+	mov [rsp+72], rax
+	mov rax, [rsp+552]
+	mov [rsp+80], rax
+	mov rax, [rsp+560]
+	mov [rsp+88], rax
+	mov rax, [rsp+568]
+	mov [rsp+96], rax
+	mov rax, [rsp+576]
+	mov [rsp+104], rax
+	mov rax, [rsp+584]
+	mov [rsp+112], rax
+	mov rax, [rsp+592]
+	mov [rsp+120], rax
+	mov rax, [rsp+600]
+	mov [rsp+128], rax
+	mov rax, [rsp+608]
+	mov [rsp+136], rax
+	mov rax, [rsp+616]
+	mov [rsp+144], rax
+	mov rax, [rsp+624]
+	mov [rsp+152], rax
+	mov rax, [rsp+632]
+	mov [rsp+160], rax
+	lea rax, [rsp+256]
+	mov [rsp+248], rax
+	mov rcx, rax
+	mov qword ptr [rcx+16], 0
+	mov qword ptr [rcx+24], 0
+	mov qword ptr [rcx+32], 0
+	mov qword ptr [rcx+40], 0
+	mov qword ptr [rcx+48], 0
+	mov qword ptr [rcx+56], 0
+	mov qword ptr [rcx+64], 0
+	mov qword ptr [rcx+72], 0
+	mov qword ptr [rcx+80], 0
+	mov qword ptr [rcx+88], 0
+	mov qword ptr [rcx+96], 0
+	mov qword ptr [rcx+104], 0
+	mov qword ptr [rcx+112], 0
+	mov qword ptr [rcx+120], 0
+	mov qword ptr [rcx+128], 0
+	mov qword ptr [rcx+136], 0
+	mov qword ptr [rcx+144], 0
+	mov qword ptr [rcx+152], 0
+	mov qword ptr [rcx+160], 0
+	mov rax, [rsp]
+	mov [rcx], rax
+	mov rax, [rsp+8]
+	mov [rcx+8], rax
+	cmp qword ptr [rsp+32], 0
+	je .Lpe_w_nocwd
+	mov rax, [rsp+16]
+	mov [rcx+16], rax
+	mov rax, [rsp+24]
+	mov [rcx+24], rax
 .Lpe_w_nocwd:
-    cmp qword ptr [rsp+56], 0
-    je .Lpe_w_noarg0
-    mov rax, [rsp+40]
-    mov [rcx+32], rax
-    mov rax, [rsp+48]
-    mov [rcx+40], rax
+	cmp qword ptr [rsp+56], 0
+	je .Lpe_w_noarg0
+	mov rax, [rsp+40]
+	mov [rcx+32], rax
+	mov rax, [rsp+48]
+	mov [rcx+40], rax
 .Lpe_w_noarg0:
-    mov rax, [rsp+64]
-    mov [rcx+48], rax
-    mov rax, [rsp+72]
-    mov [rcx+56], rax
-    mov rax, [rsp+80]
-    mov [rcx+64], rax
-    mov rax, [rsp+88]
-    mov [rcx+72], rax
-    mov rax, [rsp+96]
-    mov [rcx+80], rax
-    mov rax, [rsp+104]
-    mov [rcx+88], rax
-    mov rax, [rsp+112]
-    mov [rcx+96], rax
-    mov rax, [rsp+120]
-    mov [rcx+104], rax
-    mov rax, [rsp+128]
-    mov [rcx+112], rax
-    mov rax, [rsp+136]
-    mov [rcx+120], rax
-    mov rax, [rsp+144]
-    mov [rcx+128], rax
-    mov rax, [rsp+152]
-    mov [rcx+136], rax
-    mov rax, [rsp+160]
-    mov [rcx+144], rax
-    mov rdi, [rsp+248]
-    call .Lsa_proc_exec_ext
-    mov r12d, eax
-    add rsp, 512
-    mov eax, r12d
-    ret"#;
+	mov rax, [rsp+64]
+	mov [rcx+48], rax
+	mov rax, [rsp+72]
+	mov [rcx+56], rax
+	mov rax, [rsp+80]
+	mov [rcx+64], rax
+	mov rax, [rsp+88]
+	mov [rcx+72], rax
+	mov rax, [rsp+96]
+	mov [rcx+80], rax
+	mov rax, [rsp+104]
+	mov [rcx+88], rax
+	mov rax, [rsp+112]
+	mov [rcx+96], rax
+	mov rax, [rsp+120]
+	mov [rcx+104], rax
+	mov rax, [rsp+128]
+	mov [rcx+112], rax
+	mov rax, [rsp+136]
+	mov [rcx+120], rax
+	mov rax, [rsp+144]
+	mov [rcx+128], rax
+	mov rax, [rsp+152]
+	mov [rcx+136], rax
+	mov rax, [rsp+160]
+	mov [rcx+144], rax
+	mov rdi, [rsp+248]
+	call .Lsa_proc_exec_ext
+	mov r12d, eax
+	add rsp, 512
+	mov eax, r12d
+	ret"#;

@@ -1,0 +1,877 @@
+// sart round21 line3: sa_ec_d piece 1/7 (item-level move from app::glue)
+use super::*;
+use sa_base::{sa_types, syntax};
+
+pub fn ec_helpers_t() -> String {
+    sa_base::util::expand_t(r#"/* emit_c helpers T (round14 line3) */
+/* ---- generic byte buffer handles ---- */
+typedef struct sa_cx2_buf {
+  uint64_t h;
+  unsigned char *data;
+  uint64_t len;
+  struct sa_cx2_buf *next;
+} sa_cx2_buf;
+static sa_cx2_buf *sa_cx2_bufs = 0;
+static uint64_t sa_cx2_buf_next = 700000;
+static SA_UNUSED uint64_t sa_cx2_buf_new(unsigned char *data,
+										 uint64_t len) {
+  sa_cx2_buf *t = calloc(1, sizeof *t);
+  t->h = sa_cx2_buf_next++;
+  t->data = data;
+  t->len = len;
+  t->next = sa_cx2_bufs;
+  sa_cx2_bufs = t;
+  return t->h;
+}
+static SA_UNUSED sa_cx2_buf *sa_cx2_buf_find(uint64_t h) {
+  sa_cx2_buf *t = sa_cx2_bufs;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_buf_free(uint64_t h) {
+  sa_cx2_buf **pp = &sa_cx2_bufs;
+  while (*pp) {
+	if ((*pp)->h == h) {
+	  sa_cx2_buf *t = *pp;
+	  *pp = t->next;
+	  free(t->data);
+	  free(t);
+	  return 0;
+	}
+	pp = &(*pp)->next;
+  }
+  return 2;
+}
+/* ---- multipart ---- */
+typedef struct {
+  unsigned char *name; uint64_t name_len;
+  unsigned char *filename; uint64_t filename_len; int has_filename;
+  unsigned char *ctype; uint64_t ctype_len; int has_ctype;
+  unsigned char *headers; uint64_t headers_len;
+  unsigned char *body; uint64_t body_len;
+} sa_cx2_part;
+typedef struct sa_cx2_mp {
+  uint64_t h;
+  sa_cx2_part *parts;
+  uint64_t n;
+  struct sa_cx2_mp *next;
+} sa_cx2_mp;
+static sa_cx2_mp *sa_cx2_mps = 0;
+static uint64_t sa_cx2_mp_next = 800000;
+static SA_UNUSED sa_cx2_mp *sa_cx2_mp_find(uint64_t h) {
+  sa_cx2_mp *t = sa_cx2_mps;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED unsigned char *sa_cx2_dup_range(
+	const unsigned char *p, uint64_t n) {
+  unsigned char *r = malloc((size_t)n + 1);
+  if (n) memcpy(r, p, (size_t)n);
+  r[n] = 0;
+  return r;
+}
+static SA_UNUSED int sa_cx2_ci_equal(const unsigned char *a,
+	uint64_t an, const char *b) {
+  uint64_t bn = strlen(b);
+  if (an != bn) return 0;
+  for (uint64_t i = 0; i < an; i++) {
+	int x = a[i], y = (unsigned char)b[i];
+	if (x >= 'A' && x <= 'Z') x += 32;
+	if (y >= 'A' && y <= 'Z') y += 32;
+	if (x != y) return 0;
+  }
+  return 1;
+}
+static SA_UNUSED int sa_cx2_find_sub(const unsigned char *hay,
+	uint64_t hlen, const unsigned char *needle, uint64_t nlen,
+	uint64_t from, uint64_t *out_pos) {
+  if (nlen == 0 || hlen < nlen || from + nlen > hlen) return 0;
+  /* memchr skip on first byte (round15: seq484 parse loop) */
+  uint64_t i = from;
+  while (i + nlen <= hlen) {
+	const unsigned char *hit = (const unsigned char *)memchr(
+		hay + i, needle[0], (size_t)(hlen - nlen + 1 - i));
+	if (!hit) return 0;
+	i = (uint64_t)(hit - hay);
+	if (memcmp(hay + i, needle, (size_t)nlen) == 0) {
+	  *out_pos = i;
+	  return 1;
+	}
+	i++;
+  }
+  return 0;
+}
+/* extract boundary from content-type or bare boundary text */
+static SA_UNUSED int sa_cx2_mp_boundary(const unsigned char *ct,
+	uint64_t ct_len, unsigned char *out, uint64_t *out_len) {
+  static const char key[] = "boundary=";
+  uint64_t pos;
+  if (sa_cx2_find_sub(ct, ct_len, (const unsigned char *)key,
+					  9, 0, &pos)) {
+	uint64_t i = pos + 9;
+	while (i < ct_len && (ct[i] == ' ' || ct[i] == '\t')) i++;
+	if (i < ct_len && ct[i] == '"') {
+	  uint64_t start = ++i;
+	  while (i < ct_len && ct[i] != '"') i++;
+	  if (i >= ct_len || i == start) return 0;
+	  if (i - start > 200) return 0;
+	  memcpy(out, ct + start, (size_t)(i - start));
+	  *out_len = i - start;
+	  return 1;
+	}
+	uint64_t start = i;
+	while (i < ct_len && ct[i] != ';' && ct[i] != ' ' &&
+		   ct[i] != '\t' && ct[i] != '\r' && ct[i] != '\n') i++;
+	if (i == start || i - start > 200) return 0;
+	memcpy(out, ct + start, (size_t)(i - start));
+	*out_len = i - start;
+	return 1;
+  }
+  /* bare boundary: trim whitespace; reject if it looks like a
+	 media type (contains '/') */
+  uint64_t start = 0, end = ct_len;
+  while (start < end &&
+		 (ct[start] == ' ' || ct[start] == '\t' ||
+		  ct[start] == '\r' || ct[start] == '\n')) start++;
+  while (end > start &&
+		 (ct[end-1] == ' ' || ct[end-1] == '\t' ||
+		  ct[end-1] == '\r' || ct[end-1] == '\n')) end--;
+  if (end <= start || end - start > 200) return 0;
+  for (uint64_t i = start; i < end; i++)
+	if (ct[i] == '/' || ct[i] == ';' || ct[i] == ' ' ||
+		ct[i] == '\t') return 0;
+  memcpy(out, ct + start, (size_t)(end - start));
+  *out_len = end - start;
+  return 1;
+}
+static SA_UNUSED void sa_cx2_part_parse_headers(sa_cx2_part *part) {
+  const unsigned char *h = part->headers;
+  uint64_t len = part->headers_len;
+  uint64_t pos = 0;
+  while (pos < len) {
+	uint64_t line_end = pos;
+	while (line_end < len && h[line_end] != '\n') line_end++;
+	uint64_t lend = line_end;
+	if (lend > pos && h[lend-1] == '\r') lend--;
+	uint64_t colon = pos;
+	while (colon < lend && h[colon] != ':') colon++;
+	if (colon < lend) {
+	  uint64_t vstart = colon + 1;
+	  while (vstart < lend &&
+			 (h[vstart] == ' ' || h[vstart] == '\t')) vstart++;
+	  if (sa_cx2_ci_equal(h + pos, colon - pos,
+						  "content-disposition")) {
+		/* scan name= / filename= params */
+		uint64_t i = vstart;
+		while (i < lend) {
+		  while (i < lend &&
+				 (h[i] == ';' || h[i] == ' ' || h[i] == '\t'))
+			i++;
+		  uint64_t kstart = i;
+		  while (i < lend && h[i] != '=' && h[i] != ';') i++;
+		  if (i >= lend) break;
+		  if (h[i] != '=') {
+			while (i < lend && h[i] != ';') i++;
+			continue;
+		  }
+		  uint64_t kend = i;
+		  while (kend > kstart &&
+				 (h[kend-1] == ' ' || h[kend-1] == '\t')) kend--;
+		  i++;
+		  while (i < lend && (h[i] == ' ' || h[i] == '\t')) i++;
+		  const unsigned char *val;
+		  uint64_t vlen;
+		  if (i < lend && h[i] == '"') {
+			uint64_t vs = ++i;
+			while (i < lend && h[i] != '"') i++;
+			val = h + vs;
+			vlen = i - vs;
+			if (i < lend) i++;
+		  } else {
+			uint64_t vs = i;
+			while (i < lend && h[i] != ';') i++;
+			uint64_t ve = i;
+			while (ve > vs &&
+				   (h[ve-1] == ' ' || h[ve-1] == '\t')) ve--;
+			val = h + vs;
+			vlen = ve - vs;
+		  }
+		  if (sa_cx2_ci_equal(h + kstart, kend - kstart, "name")) {
+			part->name = sa_cx2_dup_range(val, vlen);
+			part->name_len = vlen;
+		  } else if (sa_cx2_ci_equal(h + kstart, kend - kstart,
+									 "filename")) {
+			part->filename = sa_cx2_dup_range(val, vlen);
+			part->filename_len = vlen;
+			part->has_filename = 1;
+		  }
+		}
+	  } else if (sa_cx2_ci_equal(h + pos, colon - pos,
+								 "content-type")) {
+		part->ctype = sa_cx2_dup_range(h + vstart, lend - vstart);
+		part->ctype_len = lend - vstart;
+		part->has_ctype = 1;
+	  }
+	}
+	pos = line_end + 1;
+  }
+}
+static SA_UNUSED int32_t sa_cx2_mp_parse(void *body,
+	uint64_t body_len, void *ct, uint64_t ct_len, void *out) {
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  if (!body || !ct || body_len == 0) return 1;
+  unsigned char boundary[201];
+  uint64_t blen;
+  if (!sa_cx2_mp_boundary((const unsigned char *)ct, ct_len,
+						  boundary, &blen)) return 1;
+  const unsigned char *b = (const unsigned char *)body;
+  unsigned char delim[205];
+  delim[0] = '-';
+  delim[1] = '-';
+  memcpy(delim + 2, boundary, (size_t)blen);
+  uint64_t dlen = blen + 2;
+  uint64_t pos;
+  if (!sa_cx2_find_sub(b, body_len, delim, dlen, 0, &pos))
+	return 1;
+  sa_cx2_mp *mp = calloc(1, sizeof *mp);
+  mp->h = sa_cx2_mp_next++;
+  pos += dlen;
+  for (;;) {
+	/* after delimiter: "--" ends, CRLF starts a part */
+	if (pos + 2 <= body_len && b[pos] == '-' && b[pos+1] == '-')
+	  break;
+	if (pos + 2 <= body_len && b[pos] == '\r' && b[pos+1] == '\n')
+	  pos += 2;
+	else if (pos < body_len && b[pos] == '\n') pos += 1;
+	else { /* malformed */
+	  return 1;
+	}
+	uint64_t hdr_end;
+	static const unsigned char blank[4] = {'\r','\n','\r','\n'};
+	uint64_t hdr_len;
+	if (sa_cx2_find_sub(b, body_len, blank, 4, pos, &hdr_end)) {
+	  hdr_len = hdr_end - pos;
+	  pos = hdr_end + 4;
+	} else {
+	  return 1;
+	}
+	/* body until CRLF + delim */
+	unsigned char term[207];
+	term[0] = '\r';
+	term[1] = '\n';
+	memcpy(term + 2, delim, (size_t)dlen);
+	uint64_t body_end;
+	if (!sa_cx2_find_sub(b, body_len, term, dlen + 2, pos,
+						 &body_end)) return 1;
+	mp->parts = realloc(mp->parts,
+						(size_t)(mp->n + 1) * sizeof(sa_cx2_part));
+	sa_cx2_part *part = &mp->parts[mp->n];
+	memset(part, 0, sizeof *part);
+	part->headers = sa_cx2_dup_range(b + (hdr_end - hdr_len),
+									 hdr_len);
+	part->headers_len = hdr_len;
+	part->body = sa_cx2_dup_range(b + pos, body_end - pos);
+	part->body_len = body_end - pos;
+	sa_cx2_part_parse_headers(part);
+	mp->n++;
+	pos = body_end + 2 + dlen;
+  }
+  mp->next = sa_cx2_mps;
+  sa_cx2_mps = mp;
+  sa_cx_slot64(out, mp->h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_mp_free(uint64_t h) {
+  sa_cx2_mp **pp = &sa_cx2_mps;
+  while (*pp) {
+	if ((*pp)->h == h) {
+	  sa_cx2_mp *t = *pp;
+	  *pp = t->next;
+	  for (uint64_t i = 0; i < t->n; i++) {
+		free(t->parts[i].name);
+		free(t->parts[i].filename);
+		free(t->parts[i].ctype);
+		free(t->parts[i].headers);
+		free(t->parts[i].body);
+	  }
+	  free(t->parts);
+	  free(t);
+	  return 0;
+	}
+	pp = &(*pp)->next;
+  }
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx2_mp_part_field(uint64_t h,
+	uint64_t idx, int which, void *out, uint64_t cap,
+	void *out_len) {
+  sa_cx2_mp *mp = sa_cx2_mp_find(h);
+  if (!mp || idx >= mp->n) return 3;
+  sa_cx2_part *part = &mp->parts[idx];
+  const unsigned char *src;
+  uint64_t need;
+  if (which == 0) {
+	src = part->name;
+	need = part->name_len;
+	if (!src) { src = (const unsigned char *)""; need = 0; }
+  } else if (which == 1) {
+	if (!part->has_filename) {
+	  if (out_len) sa_cx_slot64(out_len, 0);
+	  return 100;
+	}
+	src = part->filename;
+	need = part->filename_len;
+  } else {
+	if (!part->has_ctype) {
+	  if (out_len) sa_cx_slot64(out_len, 0);
+	  return 100;
+	}
+	src = part->ctype;
+	need = part->ctype_len;
+  }
+  return sa_cx2_copy_out(src, need, out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx2_mp_part_header(uint64_t h,
+	uint64_t idx, void *name, uint64_t name_len, void *out,
+	uint64_t cap, void *out_len) {
+  sa_cx2_mp *mp = sa_cx2_mp_find(h);
+  if (!mp || idx >= mp->n) return 3;
+  if (!name) return 1;
+  sa_cx2_part *part = &mp->parts[idx];
+  const unsigned char *hdr = part->headers;
+  uint64_t len = part->headers_len;
+  uint64_t pos = 0;
+  while (pos < len) {
+	uint64_t line_end = pos;
+	while (line_end < len && hdr[line_end] != '\n') line_end++;
+	uint64_t lend = line_end;
+	if (lend > pos && hdr[lend-1] == '\r') lend--;
+	uint64_t colon = pos;
+	while (colon < lend && hdr[colon] != ':') colon++;
+	if (colon < lend &&
+		colon - pos == name_len &&
+		sa_cx2_ci_equal(hdr + pos, colon - pos,
+						(const char *)sa_cx2_dup_range(
+						  (const unsigned char *)name, name_len))) {
+	  uint64_t vstart = colon + 1;
+	  while (vstart < lend &&
+			 (hdr[vstart] == ' ' || hdr[vstart] == '\t')) vstart++;
+	  return sa_cx2_copy_out(hdr + vstart, lend - vstart, out,
+							 cap, out_len);
+	}
+	pos = line_end + 1;
+  }
+  return 3;
+}
+static SA_UNUSED int32_t sa_cx2_mp_part_body(uint64_t h,
+	uint64_t idx, void *out_ptr, void *out_len) {
+  sa_cx2_mp *mp = sa_cx2_mp_find(h);
+  if (!mp || idx >= mp->n) return 3;
+  sa_cx2_part *part = &mp->parts[idx];
+  if (out_ptr) sa_cx_slot64(out_ptr, (uint64_t)(uintptr_t)part->body);
+  if (out_len) sa_cx_slot64(out_len, part->body_len);
+  return 0;
+}
+/* ---- multipart builder ---- */
+typedef struct sa_cx2_mpb {
+  uint64_t h;
+  unsigned char *data;
+  uint64_t len;
+  uint64_t cap;
+  int finished;
+  struct sa_cx2_mpb *next;
+} sa_cx2_mpb;
+static sa_cx2_mpb *sa_cx2_mpbs = 0;
+static uint64_t sa_cx2_mpb_next = 900000;
+static const char sa_cx2_mp_boundary_str[] =
+  "----sa-multipart-boundary";
+static SA_UNUSED sa_cx2_mpb *sa_cx2_mpb_find(uint64_t h) {
+  sa_cx2_mpb *t = sa_cx2_mpbs;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED void sa_cx2_mpb_append(sa_cx2_mpb *t,
+	const void *p, uint64_t n) {
+  if (t->len + n > t->cap) {
+	uint64_t ncap = (t->len + n) * 2 + 256;
+	t->data = realloc(t->data, (size_t)ncap);
+	t->cap = ncap;
+  }
+  memcpy(t->data + t->len, p, (size_t)n);
+  t->len += n;
+}
+static SA_UNUSED void sa_cx2_mpb_append_str(sa_cx2_mpb *t,
+											const char *s) {
+  sa_cx2_mpb_append(t, s, strlen(s));
+}
+static SA_UNUSED int32_t sa_cx2_mpb_new(void *out) {
+  if (!out) return 1;
+  sa_cx2_mpb *t = calloc(1, sizeof *t);
+  t->h = sa_cx2_mpb_next++;
+  t->next = sa_cx2_mpbs;
+  sa_cx2_mpbs = t;
+  sa_cx_slot64(out, t->h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_mpb_free(uint64_t h) {
+  sa_cx2_mpb **pp = &sa_cx2_mpbs;
+  while (*pp) {
+	if ((*pp)->h == h) {
+	  sa_cx2_mpb *t = *pp;
+	  *pp = t->next;
+	  free(t->data);
+	  free(t);
+	  return 0;
+	}
+	pp = &(*pp)->next;
+  }
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx2_mpb_add(uint64_t h, void *name,
+	uint64_t nlen, void *filename, uint64_t flen, void *ct,
+	uint64_t ct_len, void *data, uint64_t dlen, int is_file) {
+  sa_cx2_mpb *t = sa_cx2_mpb_find(h);
+  if (!t) return 2;
+  if (t->finished) return 1;
+  sa_cx2_mpb_append_str(t, "--");
+  sa_cx2_mpb_append_str(t, sa_cx2_mp_boundary_str);
+  sa_cx2_mpb_append_str(t, "\r\nContent-Disposition: form-data; name=\"");
+  sa_cx2_mpb_append(t, name, nlen);
+  sa_cx2_mpb_append_str(t, "\"");
+  if (is_file) {
+	sa_cx2_mpb_append_str(t, "; filename=\"");
+	sa_cx2_mpb_append(t, filename, flen);
+	sa_cx2_mpb_append_str(t, "\"\r\nContent-Type: ");
+	sa_cx2_mpb_append(t, ct, ct_len);
+  }
+  sa_cx2_mpb_append_str(t, "\r\n\r\n");
+  sa_cx2_mpb_append(t, data, dlen);
+  sa_cx2_mpb_append_str(t, "\r\n");
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_mpb_boundary(uint64_t h, void *out,
+	uint64_t cap, void *out_len) {
+  sa_cx2_mpb *t = sa_cx2_mpb_find(h);
+  if (!t) return 2;
+  return sa_cx2_copy_out(
+	(const unsigned char *)sa_cx2_mp_boundary_str,
+	strlen(sa_cx2_mp_boundary_str), out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx2_mpb_content_type(uint64_t h,
+	void *out, uint64_t cap, void *out_len) {
+  sa_cx2_mpb *t = sa_cx2_mpb_find(h);
+  if (!t) return 2;
+  char buf[128];
+  int n = snprintf(buf, sizeof buf,
+				   "multipart/form-data; boundary=%s",
+				   sa_cx2_mp_boundary_str);
+  return sa_cx2_copy_out((const unsigned char *)buf,
+						 (uint64_t)n, out, cap, out_len);
+}
+static SA_UNUSED int32_t sa_cx2_mpb_finish(uint64_t h, void *out) {
+  sa_cx2_mpb *t = sa_cx2_mpb_find(h);
+  if (!t) return 2;
+  if (t->finished) return 1;
+  if (!out) return 1;
+  t->finished = 1;
+  sa_cx2_mpb_append_str(t, "--");
+  sa_cx2_mpb_append_str(t, sa_cx2_mp_boundary_str);
+  sa_cx2_mpb_append_str(t, "--\r\n");
+  unsigned char *copy = sa_cx2_dup_range(t->data, t->len);
+  sa_cx_slot64(out, sa_cx2_buf_new(copy, t->len));
+  return 0;
+}
+/* ---- compress ---- */
+static SA_UNUSED uint32_t sa_cx2_crc32(const unsigned char *d,
+									   uint64_t len) {
+  uint32_t crc = 0xffffffff;
+  for (uint64_t i = 0; i < len; i++) {
+	crc ^= d[i];
+	for (int j = 0; j < 8; j++)
+	  crc = (crc >> 1) ^ (0xedb88320 & (uint32_t)-(int32_t)(crc & 1));
+  }
+  return crc ^ 0xffffffff;
+}
+static SA_UNUSED uint32_t sa_cx2_adler32(const unsigned char *d,
+										 uint64_t len) {
+  uint32_t a = 1, b = 0;
+  for (uint64_t i = 0; i < len; i++) {
+	a = (a + d[i]) % 65521;
+	b = (b + a) % 65521;
+  }
+  return (b << 16) | a;
+}
+static SA_UNUSED uint64_t sa_cx2_deflate_stored_len(uint64_t len) {
+  uint64_t blocks = len == 0 ? 1 : (len + 65534) / 65535;
+  return len + blocks * 5;
+}
+static SA_UNUSED void sa_cx2_deflate_stored(const unsigned char *d,
+	uint64_t len, unsigned char *out) {
+  uint64_t pos = 0, o = 0;
+  if (len == 0) {
+	out[o++] = 1;
+	out[o++] = 0; out[o++] = 0;
+	out[o++] = 0xff; out[o++] = 0xff;
+	return;
+  }
+  while (pos < len) {
+	uint64_t take = len - pos < 65535 ? len - pos : 65535;
+	int final = pos + take == len;
+	out[o++] = final ? 1 : 0;
+	out[o++] = (unsigned char)take;
+	out[o++] = (unsigned char)(take >> 8);
+	uint64_t nlen = ~take & 0xffff;
+	out[o++] = (unsigned char)nlen;
+	out[o++] = (unsigned char)(nlen >> 8);
+	memcpy(out + o, d + pos, (size_t)take);
+	o += take;
+	pos += take;
+  }
+}
+static SA_UNUSED int32_t sa_cx2_compress_encode(uint64_t format,
+	void *data, uint64_t len, void *out_handle) {
+  if (!out_handle) return 1;
+  sa_cx_slot64(out_handle, 0);
+  if (len > 0 && !data) return 1;
+  const unsigned char *d = (const unsigned char *)data;
+  uint64_t dlen = sa_cx2_deflate_stored_len(len);
+  unsigned char *out;
+  uint64_t total;
+  if (format == 1) { /* gzip */
+	total = 10 + dlen + 8;
+	out = malloc((size_t)total);
+	unsigned char hdr[10] = {0x1f,0x8b,8,0,0,0,0,0,0,255};
+	memcpy(out, hdr, 10);
+	sa_cx2_deflate_stored(d, len, out + 10);
+	uint32_t crc = sa_cx2_crc32(d, len);
+	for (int i = 0; i < 4; i++)
+	  out[10 + dlen + i] = (unsigned char)(crc >> (8 * i));
+	for (int i = 0; i < 4; i++)
+	  out[10 + dlen + 4 + i] =
+		(unsigned char)((uint32_t)len >> (8 * i));
+  } else if (format == 2) { /* zlib */
+	total = 2 + dlen + 4;
+	out = malloc((size_t)total);
+	out[0] = 0x78;
+	out[1] = 0x01;
+	sa_cx2_deflate_stored(d, len, out + 2);
+	uint32_t adler = sa_cx2_adler32(d, len);
+	for (int i = 0; i < 4; i++)
+	  out[2 + dlen + i] = (unsigned char)(adler >> (24 - 8 * i));
+  } else if (format == 0) { /* raw deflate */
+	total = dlen;
+	out = malloc((size_t)total);
+	sa_cx2_deflate_stored(d, len, out);
+  } else {
+	return 1;
+  }
+  sa_cx_slot64(out_handle, sa_cx2_buf_new(out, total));
+  return 0;
+}
+/* inflate */
+typedef struct {
+  const unsigned char *d;
+  uint64_t len;
+  uint64_t pos;
+  uint32_t bitbuf;
+  int bitcnt;
+} sa_cx2_bits;
+static SA_UNUSED int sa_cx2_bits_get(sa_cx2_bits *b, int n) {
+  while (b->bitcnt < n) {
+	if (b->pos >= b->len) return -1;
+	b->bitbuf |= (uint32_t)b->d[b->pos++] << b->bitcnt;
+	b->bitcnt += 8;
+  }
+  int v = (int)(b->bitbuf & ((1u << n) - 1));
+  b->bitbuf >>= n;
+  b->bitcnt -= n;
+  return v;
+}
+typedef struct {
+  uint16_t counts[16];
+  uint16_t symbols[288];
+} sa_cx2_huff;
+static SA_UNUSED int sa_cx2_huff_build(sa_cx2_huff *h,
+	const unsigned char *lengths, int n) {
+  memset(h->counts, 0, sizeof h->counts);
+  for (int i = 0; i < n; i++) h->counts[lengths[i]]++;
+  if (h->counts[0] == n) return 0;
+  int left = 1;
+  for (int i = 1; i < 16; i++) {
+	left <<= 1;
+	left -= h->counts[i];
+	if (left < 0) return 0;
+  }
+  uint16_t offs[16] = {0};
+  for (int i = 1; i < 15; i++)
+	offs[i + 1] = offs[i] + h->counts[i];
+  for (int i = 0; i < n; i++)
+	if (lengths[i]) h->symbols[offs[lengths[i]]++] = (uint16_t)i;
+  return 1;
+}
+static SA_UNUSED int sa_cx2_huff_decode(sa_cx2_bits *b,
+										const sa_cx2_huff *h) {
+  int code = 0, first = 0, index = 0;
+  for (int len = 1; len < 16; len++) {
+	int bit = sa_cx2_bits_get(b, 1);
+	if (bit < 0) return -1;
+	code |= bit;
+	int count = h->counts[len];
+	if (code - first < count) return h->symbols[index + code - first];
+	index += count;
+	first = (first + count) << 1;
+	code <<= 1;
+  }
+  return -1;
+}
+static SA_UNUSED int sa_cx2_inflate(const unsigned char *d,
+	uint64_t len, unsigned char **out, uint64_t *out_len) {
+  static const int len_base[29] = {
+	3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,
+	99,115,131,163,195,227,258};
+  static const int len_ext[29] = {
+	0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
+  static const int dist_base[30] = {
+	1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,
+	1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
+  static const int dist_ext[30] = {
+	0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,
+	12,12,13,13};
+  sa_cx2_bits b;
+  b.d = d; b.len = len; b.pos = 0; b.bitbuf = 0; b.bitcnt = 0;
+  uint64_t cap = len * 4 + 1024;
+  unsigned char *buf = malloc((size_t)cap);
+  uint64_t n = 0;
+  for (;;) {
+	int final = sa_cx2_bits_get(&b, 1);
+	int type = sa_cx2_bits_get(&b, 2);
+	if (final < 0 || type < 0 || type == 3) { free(buf); return 0; }
+	if (type == 0) {
+	  b.bitbuf = 0;
+	  b.bitcnt = 0;
+	  if (b.pos + 4 > len) { free(buf); return 0; }
+	  uint64_t slen = d[b.pos] | (d[b.pos+1] << 8);
+	  uint64_t nlen = d[b.pos+2] | (d[b.pos+3] << 8);
+	  b.pos += 4;
+	  if (slen != (~nlen & 0xffff) || b.pos + slen > len) {
+		free(buf);
+		return 0;
+	  }
+	  if (n + slen > cap) {
+		cap = (n + slen) * 2;
+		buf = realloc(buf, (size_t)cap);
+	  }
+	  memcpy(buf + n, d + b.pos, (size_t)slen);
+	  n += slen;
+	  b.pos += slen;
+	} else {
+	  sa_cx2_huff lit, dist;
+	  unsigned char lengths[320];
+	  if (type == 1) {
+		for (int i = 0; i < 144; i++) lengths[i] = 8;
+		for (int i = 144; i < 256; i++) lengths[i] = 9;
+		for (int i = 256; i < 280; i++) lengths[i] = 7;
+		for (int i = 280; i < 288; i++) lengths[i] = 8;
+		if (!sa_cx2_huff_build(&lit, lengths, 288)) {
+		  free(buf); return 0;
+		}
+		for (int i = 0; i < 30; i++) lengths[i] = 5;
+		if (!sa_cx2_huff_build(&dist, lengths, 30)) {
+		  free(buf); return 0;
+		}
+	  } else {
+		int hlit = sa_cx2_bits_get(&b, 5);
+		int hdist = sa_cx2_bits_get(&b, 5);
+		int hclen = sa_cx2_bits_get(&b, 4);
+		if (hlit < 0 || hdist < 0 || hclen < 0) {
+		  free(buf); return 0;
+		}
+		hlit += 257;
+		hdist += 1;
+		hclen += 4;
+		static const int order[19] = {
+		  16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
+		unsigned char clen[19] = {0};
+		for (int i = 0; i < hclen; i++) {
+		  int v = sa_cx2_bits_get(&b, 3);
+		  if (v < 0) { free(buf); return 0; }
+		  clen[order[i]] = (unsigned char)v;
+		}
+		sa_cx2_huff chuff;
+		if (!sa_cx2_huff_build(&chuff, clen, 19)) {
+		  free(buf); return 0;
+		}
+		int total = hlit + hdist;
+		int i = 0;
+		while (i < total) {
+		  int sym = sa_cx2_huff_decode(&b, &chuff);
+		  if (sym < 0) { free(buf); return 0; }
+		  if (sym < 16) {
+			lengths[i++] = (unsigned char)sym;
+		  } else if (sym == 16) {
+			if (i == 0) { free(buf); return 0; }
+			int rep = sa_cx2_bits_get(&b, 2);
+			if (rep < 0) { free(buf); return 0; }
+			rep += 3;
+			unsigned char prev = lengths[i - 1];
+			while (rep-- > 0 && i < total) lengths[i++] = prev;
+		  } else if (sym == 17) {
+			int rep = sa_cx2_bits_get(&b, 3);
+			if (rep < 0) { free(buf); return 0; }
+			rep += 3;
+			while (rep-- > 0 && i < total) lengths[i++] = 0;
+		  } else {
+			int rep = sa_cx2_bits_get(&b, 7);
+			if (rep < 0) { free(buf); return 0; }
+			rep += 11;
+			while (rep-- > 0 && i < total) lengths[i++] = 0;
+		  }
+		}
+		if (!sa_cx2_huff_build(&lit, lengths, hlit) ||
+			!sa_cx2_huff_build(&dist, lengths + hlit, hdist)) {
+		  free(buf); return 0;
+		}
+	  }
+	  for (;;) {
+		int sym = sa_cx2_huff_decode(&b, &lit);
+		if (sym < 0) { free(buf); return 0; }
+		if (sym == 256) break;
+		if (n + 258 > cap) {
+		  cap = (n + 258) * 2 + 1024;
+		  buf = realloc(buf, (size_t)cap);
+		}
+		if (sym < 256) {
+		  buf[n++] = (unsigned char)sym;
+		} else {
+		  int li = sym - 257;
+		  if (li >= 29) { free(buf); return 0; }
+		  int length = len_base[li];
+		  if (len_ext[li]) {
+			int e = sa_cx2_bits_get(&b, len_ext[li]);
+			if (e < 0) { free(buf); return 0; }
+			length += e;
+		  }
+		  int dsym = sa_cx2_huff_decode(&b, &dist);
+		  if (dsym < 0 || dsym >= 30) { free(buf); return 0; }
+		  int distance = dist_base[dsym];
+		  if (dist_ext[dsym]) {
+			int e = sa_cx2_bits_get(&b, dist_ext[dsym]);
+			if (e < 0) { free(buf); return 0; }
+			distance += e;
+		  }
+		  if ((uint64_t)distance > n) { free(buf); return 0; }
+		  for (int i = 0; i < length; i++) {
+			buf[n] = buf[n - (uint64_t)distance];
+			n++;
+		  }
+		}
+	  }
+	}
+	if (final) break;
+  }
+  *out = buf;
+  *out_len = n;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx2_compress_decode(uint64_t format,
+	void *data, uint64_t len, void *out_handle) {
+  if (!out_handle) return 1;
+  sa_cx_slot64(out_handle, 0);
+  if (!data) return 1;
+  const unsigned char *d = (const unsigned char *)data;
+  const unsigned char *payload = d;
+  uint64_t plen = len;
+  if (format == 1) {
+	if (len < 18 || d[0] != 0x1f || d[1] != 0x8b || d[2] != 8)
+	  return 1;
+	int flg = d[3];
+	uint64_t pos = 10;
+	if (flg & 4) {
+	  if (pos + 2 > len) return 1;
+	  uint64_t xlen = d[pos] | (d[pos+1] << 8);
+	  pos += 2 + xlen;
+	}
+	if (flg & 8) {
+	  while (pos < len && d[pos]) pos++;
+	  pos++;
+	}
+	if (flg & 16) {
+	  while (pos < len && d[pos]) pos++;
+	  pos++;
+	}
+	if (flg & 2) pos += 2;
+	if (pos + 8 > len) return 1;
+	payload = d + pos;
+	plen = len - pos - 8;
+  } else if (format == 2) {
+	if (len < 6) return 1;
+	payload = d + 2;
+	plen = len - 6;
+  } else if (format != 0) {
+	return 1;
+  }
+  unsigned char *out;
+  uint64_t out_len;
+  if (!sa_cx2_inflate(payload, plen, &out, &out_len)) return 1;
+  sa_cx_slot64(out_handle, sa_cx2_buf_new(out, out_len));
+  return 0;
+}
+"#)
+}
+
+pub fn ec_body_s(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_154 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_parse(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_325 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_free(sa_p0);",
+        sa_base::__INTERN_290 if n >= 1 =>
+            "  { sa_cx2_mp *sa_m = sa_cx2_mp_find(sa_p0); return sa_m ? sa_m->n : 0; }",
+        sa_base::__INTERN_104 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_field(sa_p0, sa_p1, 0, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_75 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_field(sa_p0, sa_p1, 1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_95 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_field(sa_p0, sa_p1, 2, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_146 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_header(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_181 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mp_part_body(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_145 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_new(sa_p0);",
+        sa_base::__INTERN_126 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_free(sa_p0);",
+        sa_base::__INTERN_94 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_add(sa_p0, sa_p1, sa_p2, 0, 0, 0, 0, sa_p3, sa_p4, 0);",
+        sa_base::__INTERN_60 if n >= 9 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_add(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7, sa_p8, 1);",
+        sa_base::__INTERN_61 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_boundary(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_76 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_content_type(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_119 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mpb_finish(sa_p0, sa_p1);",
+        sa_base::__INTERN_323 | sa_base::__INTERN_340 if n >= 1 =>
+            "  { sa_cx2_buf *sa_b = sa_cx2_buf_find(sa_p0); return sa_b ? (uint64_t)(uintptr_t)sa_b->data : 0; }",
+        sa_base::__INTERN_343 | sa_base::__INTERN_379 if n >= 1 =>
+            "  { sa_cx2_buf *sa_b = sa_cx2_buf_find(sa_p0); return sa_b ? sa_b->len : 0; }",
+        sa_base::__INTERN_324 | sa_base::__INTERN_341 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_buf_free(sa_p0);",
+        sa_base::__INTERN_100 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_compress_encode(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_153 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_compress_decode(sa_p0, sa_p1, sa_p2, sa_p3);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}

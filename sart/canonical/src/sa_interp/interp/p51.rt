@@ -19,33 +19,33 @@ impl Interp {
         -> Result<TValue, Flow> {
         let iid = self.nhc_id;
         match name {
-            sa_base::__INTERN_699
-            | sa_base::__INTERN_783
-            | sa_base::__INTERN_917
-            | sa_base::__INTERN_1108
-            | sa_base::__INTERN_1030
-            | sa_base::__INTERN_1718 => {
+            sa_base::__INTERN_702
+            | sa_base::__INTERN_787
+            | sa_base::__INTERN_920
+            | sa_base::__INTERN_1112
+            | sa_base::__INTERN_1034
+            | sa_base::__INTERN_1729 => {
                 let rh = self.dsc_ai(name, args, 0)?;
                 let g = DSC.lock();
                 match g.my_results.get(&(iid, rh)) {
                     Some(r) => Ok(TValue::VInt(match name {
-                        sa_base::__INTERN_699 => {
+                        sa_base::__INTERN_702 => {
                             if r.has_set { 1 } else { 0 }
                         }
-                        sa_base::__INTERN_783 => {
+                        sa_base::__INTERN_787 => {
                             r.cols.len() as i64
                         }
-                        sa_base::__INTERN_917 => {
+                        sa_base::__INTERN_920 => {
                             r.rows.len() as i64
                         }
-                        sa_base::__INTERN_1108 => r.affected,
-                        sa_base::__INTERN_1030 => r.insert_id,
+                        sa_base::__INTERN_1112 => r.affected,
+                        sa_base::__INTERN_1034 => r.insert_id,
                         _ => r.warnings,
                     })),
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_1625
+            sa_base::__INTERN_1633
             | sa_base::__INTERN_337 => {
                 let rh = self.dsc_ai(name, args, 0)?;
                 let idx = self.dsc_ai(name, args, 1)?;
@@ -86,7 +86,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1874 => {
+            sa_base::__INTERN_1890 => {
                 let rh = self.dsc_ai(name, args, 0)?;
                 let mut g = DSC.lock();
                 let r = match g.my_results.get_mut(&(iid, rh)) {
@@ -106,7 +106,7 @@ impl Interp {
                                cursor)?;
                 Ok(TValue::VInt(1))
             }
-            sa_base::__INTERN_1830 => {
+            sa_base::__INTERN_1842 => {
                 let rh = self.dsc_ai(name, args, 0)?;
                 let row = self.dsc_ai(name, args, 1)?;
                 let col = self.dsc_ai(name, args, 2)?;
@@ -167,7 +167,7 @@ impl Interp {
         -> Result<TValue, Flow> {
         let iid = self.nhc_id;
         match name {
-            sa_base::__INTERN_1120 => {
+            sa_base::__INTERN_1124 => {
                 let h64 = self.dsc_ai(name, args, 0)?;
                 let h = if h64 < 0 { -1 } else { h64 };
                 let data = {
@@ -182,7 +182,7 @@ impl Interp {
                     None => Ok(TValue::VPtr(0, 0)),
                 }
             }
-            sa_base::__INTERN_1176 => {
+            sa_base::__INTERN_1182 => {
                 let h64 = self.dsc_ai(name, args, 0)?;
                 let h = if h64 < 0 { -1 } else { h64 };
                 let g = DSC.lock();
@@ -193,7 +193,7 @@ impl Interp {
                     None => Ok(TValue::VInt(0)),
                 }
             }
-            sa_base::__INTERN_1121 => {
+            sa_base::__INTERN_1125 => {
                 let h64 = self.dsc_ai(name, args, 0)?;
                 let h = if h64 < 0 { -1 } else { h64 };
                 let mut g = DSC.lock();
@@ -203,14 +203,14 @@ impl Interp {
                     Ok(TValue::VInt(2))
                 }
             }
-            sa_base::__INTERN_1219 => {
+            sa_base::__INTERN_1225 => {
                 if self.dsc_null(name, args, 0)? {
                     return Ok(TValue::VInt(1));
                 }
                 self.dsc_store(name, args, 0, PrimType::U32, 3)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_927 => {
+            sa_base::__INTERN_930 => {
                 if self.dsc_null(name, args, 3)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -240,7 +240,7 @@ impl Interp {
                 drop(stream);
                 Ok(TValue::VInt(7))
             }
-            sa_base::__INTERN_999 => {
+            sa_base::__INTERN_1003 => {
                 if self.dsc_null(name, args, 5)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -300,7 +300,7 @@ impl Interp {
                 self.dsc_store(name, args, 5, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_998 => {
+            sa_base::__INTERN_1002 => {
                 if self.dsc_null(name, args, 1)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -341,7 +341,7 @@ impl Interp {
                     Err(_) => Ok(TValue::VInt(7)),
                 }
             }
-            sa_base::__INTERN_616 => {
+            sa_base::__INTERN_619 => {
                 if self.dsc_null(name, args, 1)? {
                     return Ok(TValue::VInt(1));
                 }
@@ -349,7 +349,7 @@ impl Interp {
                 // No server session can exist in this subset.
                 Ok(TValue::VInt(2))
             }
-            sa_base::__INTERN_794 => {
+            sa_base::__INTERN_798 => {
                 let h = self.dsc_ai(name, args, 0)?;
                 let mut g = DSC.lock();
                 if g.ssh_binds.remove(&(iid, h)).is_some() {
@@ -361,23 +361,23 @@ impl Interp {
             // Session/channel surface: no session can exist in
             // this subset, so every handle is bad (2), matching
             // the original guard order (handle lookup first).
-            sa_base::__INTERN_715
-            | sa_base::__INTERN_995
+            sa_base::__INTERN_718
+            | sa_base::__INTERN_999
             | sa_base::__INTERN_260
-            | sa_base::__INTERN_1538
-            | sa_base::__INTERN_1217
-            | sa_base::__INTERN_1177
-            | sa_base::__INTERN_1218
-            | sa_base::__INTERN_1000
-            | sa_base::__INTERN_849
-            | sa_base::__INTERN_741
-            | sa_base::__INTERN_848
-            | sa_base::__INTERN_716
-            | sa_base::__INTERN_665
-            | sa_base::__INTERN_997
-            | sa_base::__INTERN_1041
-            | sa_base::__INTERN_793
-            | sa_base::__INTERN_996 => {
+            | sa_base::__INTERN_1547
+            | sa_base::__INTERN_1223
+            | sa_base::__INTERN_1183
+            | sa_base::__INTERN_1224
+            | sa_base::__INTERN_1004
+            | sa_base::__INTERN_852
+            | sa_base::__INTERN_744
+            | sa_base::__INTERN_851
+            | sa_base::__INTERN_719
+            | sa_base::__INTERN_668
+            | sa_base::__INTERN_1001
+            | sa_base::__INTERN_1045
+            | sa_base::__INTERN_797
+            | sa_base::__INTERN_1000 => {
                 let _h = self.dsc_ai(name, args, 0)?;
                 Ok(TValue::VInt(2))
             }
@@ -391,97 +391,97 @@ impl Interp {
                         args: &Vec<TValue>)
         -> Option<Result<TValue, Flow>> {
         let r = match name {
-            sa_base::__INTERN_1652 | sa_base::__INTERN_2235
-            | sa_base::__INTERN_1875 | sa_base::__INTERN_2020
-            | sa_base::__INTERN_1894 | sa_base::__INTERN_1462
-            | sa_base::__INTERN_1750 | sa_base::__INTERN_2264
-            | sa_base::__INTERN_2144 | sa_base::__INTERN_1785
-            | sa_base::__INTERN_2070 | sa_base::__INTERN_1532
-            | sa_base::__INTERN_1533 | sa_base::__INTERN_1594
-            | sa_base::__INTERN_1163 | sa_base::__INTERN_2068
-            | sa_base::__INTERN_2143 | sa_base::__INTERN_1375
-            | sa_base::__INTERN_1963 | sa_base::__INTERN_1597
-            | sa_base::__INTERN_1944 | sa_base::__INTERN_834
-            | sa_base::__INTERN_1596 | sa_base::__INTERN_1534
-            | sa_base::__INTERN_1595 | sa_base::__INTERN_1164
-            | sa_base::__INTERN_2069 | sa_base::__INTERN_1895 => {
+            sa_base::__INTERN_1661 | sa_base::__INTERN_2257
+            | sa_base::__INTERN_1891 | sa_base::__INTERN_2039
+            | sa_base::__INTERN_1913 | sa_base::__INTERN_1471
+            | sa_base::__INTERN_1761 | sa_base::__INTERN_2289
+            | sa_base::__INTERN_2164 | sa_base::__INTERN_1797
+            | sa_base::__INTERN_2090 | sa_base::__INTERN_1541
+            | sa_base::__INTERN_1542 | sa_base::__INTERN_1603
+            | sa_base::__INTERN_1169 | sa_base::__INTERN_2088
+            | sa_base::__INTERN_2163 | sa_base::__INTERN_1382
+            | sa_base::__INTERN_1981 | sa_base::__INTERN_1606
+            | sa_base::__INTERN_1961 | sa_base::__INTERN_837
+            | sa_base::__INTERN_1605 | sa_base::__INTERN_1543
+            | sa_base::__INTERN_1604 | sa_base::__INTERN_1170
+            | sa_base::__INTERN_2089 | sa_base::__INTERN_1914 => {
                 self.dsc_pg_arm(name, args)
             }
-            sa_base::__INTERN_1942 | sa_base::__INTERN_1461
-            | sa_base::__INTERN_2121 | sa_base::__INTERN_2142
-            | sa_base::__INTERN_2122 | sa_base::__INTERN_2018
-            | sa_base::__INTERN_1031
-            | sa_base::__INTERN_1111
-            | sa_base::__INTERN_1112
-            | sa_base::__INTERN_1110
-            | sa_base::__INTERN_1719
-            | sa_base::__INTERN_1667
-            | sa_base::__INTERN_1831
-            | sa_base::__INTERN_1892 | sa_base::__INTERN_1593
-            | sa_base::__INTERN_1374 | sa_base::__INTERN_1109
-            | sa_base::__INTERN_1749
-            | sa_base::__INTERN_1784
-            | sa_base::__INTERN_1873
-            | sa_base::__INTERN_699
-            | sa_base::__INTERN_783
-            | sa_base::__INTERN_1625
+            sa_base::__INTERN_1959 | sa_base::__INTERN_1470
+            | sa_base::__INTERN_2141 | sa_base::__INTERN_2162
+            | sa_base::__INTERN_2142 | sa_base::__INTERN_2037
+            | sa_base::__INTERN_1035
+            | sa_base::__INTERN_1115
+            | sa_base::__INTERN_1116
+            | sa_base::__INTERN_1114
+            | sa_base::__INTERN_1730
+            | sa_base::__INTERN_1676
+            | sa_base::__INTERN_1843
+            | sa_base::__INTERN_1911 | sa_base::__INTERN_1602
+            | sa_base::__INTERN_1381 | sa_base::__INTERN_1113
+            | sa_base::__INTERN_1760
+            | sa_base::__INTERN_1796
+            | sa_base::__INTERN_1889
+            | sa_base::__INTERN_702
+            | sa_base::__INTERN_787
+            | sa_base::__INTERN_1633
             | sa_base::__INTERN_337
-            | sa_base::__INTERN_917
-            | sa_base::__INTERN_1874
-            | sa_base::__INTERN_1830
-            | sa_base::__INTERN_1108
-            | sa_base::__INTERN_1030
-            | sa_base::__INTERN_1718 => {
+            | sa_base::__INTERN_920
+            | sa_base::__INTERN_1890
+            | sa_base::__INTERN_1842
+            | sa_base::__INTERN_1112
+            | sa_base::__INTERN_1034
+            | sa_base::__INTERN_1729 => {
                 self.dsc_mysql_arm(name, args)
             }
-            sa_base::__INTERN_1120 | sa_base::__INTERN_1176
-            | sa_base::__INTERN_1121 | sa_base::__INTERN_1219
-            | sa_base::__INTERN_927
+            sa_base::__INTERN_1124 | sa_base::__INTERN_1182
+            | sa_base::__INTERN_1125 | sa_base::__INTERN_1225
+            | sa_base::__INTERN_930
+            | sa_base::__INTERN_1003
+            | sa_base::__INTERN_1002
+            | sa_base::__INTERN_619
+            | sa_base::__INTERN_798
+            | sa_base::__INTERN_718
             | sa_base::__INTERN_999
-            | sa_base::__INTERN_998
-            | sa_base::__INTERN_616
-            | sa_base::__INTERN_794
-            | sa_base::__INTERN_715
-            | sa_base::__INTERN_995
-            | sa_base::__INTERN_260 | sa_base::__INTERN_1538
-            | sa_base::__INTERN_1217 | sa_base::__INTERN_1177
-            | sa_base::__INTERN_1218
-            | sa_base::__INTERN_1000
-            | sa_base::__INTERN_849
-            | sa_base::__INTERN_741
-            | sa_base::__INTERN_848
-            | sa_base::__INTERN_716
-            | sa_base::__INTERN_665
-            | sa_base::__INTERN_997
-            | sa_base::__INTERN_1041
-            | sa_base::__INTERN_793
-            | sa_base::__INTERN_996 => {
+            | sa_base::__INTERN_260 | sa_base::__INTERN_1547
+            | sa_base::__INTERN_1223 | sa_base::__INTERN_1183
+            | sa_base::__INTERN_1224
+            | sa_base::__INTERN_1004
+            | sa_base::__INTERN_852
+            | sa_base::__INTERN_744
+            | sa_base::__INTERN_851
+            | sa_base::__INTERN_719
+            | sa_base::__INTERN_668
+            | sa_base::__INTERN_1001
+            | sa_base::__INTERN_1045
+            | sa_base::__INTERN_797
+            | sa_base::__INTERN_1000 => {
                 self.dsc_ssh_arm(name, args)
             }
-            sa_base::__INTERN_814 | sa_base::__INTERN_1303
+            sa_base::__INTERN_817 | sa_base::__INTERN_1310
             | sa_base::__INTERN_349
             | sa_base::__INTERN_73
             | sa_base::__INTERN_123
             | sa_base::__INTERN_41
             | sa_base::__INTERN_157
-            | sa_base::__INTERN_522
-            | sa_base::__INTERN_729
-            | sa_base::__INTERN_730
-            | sa_base::__INTERN_1149 | sa_base::__INTERN_1517
-            | sa_base::__INTERN_1370
-            | sa_base::__INTERN_653
-            | sa_base::__INTERN_868
-            | sa_base::__INTERN_404 | sa_base::__INTERN_189
+            | sa_base::__INTERN_523
+            | sa_base::__INTERN_732
+            | sa_base::__INTERN_733
+            | sa_base::__INTERN_1155 | sa_base::__INTERN_1526
+            | sa_base::__INTERN_1377
+            | sa_base::__INTERN_656
+            | sa_base::__INTERN_872
+            | sa_base::__INTERN_405 | sa_base::__INTERN_189
             | sa_base::__INTERN_54
             | sa_base::__INTERN_89
             | sa_base::__INTERN_166 | sa_base::__INTERN_167
-            | sa_base::__INTERN_1635 | sa_base::__INTERN_1345 | sa_base::__INTERN_1086
-            | sa_base::__INTERN_1346 | sa_base::__INTERN_1344
-            | sa_base::__INTERN_1478 | sa_base::__INTERN_1144
-            | sa_base::__INTERN_945 | sa_base::__INTERN_1940
-            | sa_base::__INTERN_1939 | sa_base::__INTERN_1938
-            | sa_base::__INTERN_698 | sa_base::__INTERN_1157
-            | sa_base::__INTERN_1156 | sa_base::__INTERN_897 => {
+            | sa_base::__INTERN_1643 | sa_base::__INTERN_1352 | sa_base::__INTERN_1090
+            | sa_base::__INTERN_1353 | sa_base::__INTERN_1351
+            | sa_base::__INTERN_1487 | sa_base::__INTERN_1150
+            | sa_base::__INTERN_949 | sa_base::__INTERN_1957
+            | sa_base::__INTERN_1956 | sa_base::__INTERN_1955
+            | sa_base::__INTERN_701 | sa_base::__INTERN_1163
+            | sa_base::__INTERN_1162 | sa_base::__INTERN_901 => {
                 self.dsc_crypto_arm(name, args)
             }
             _ => return None,

@@ -1,0 +1,677 @@
+// sart round17 line5 regen: app::sla_front piece 4/17
+use super::*;
+use std::collections::HashMap;
+
+
+    impl Lower {
+        pub fn gen_expr(&mut self, nd: i64) -> Val {
+            if nd < 0 {
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let node = self.nodes[nd as usize].clone();
+            match node.kind {
+                K_INT => {
+                    let mut o = val(String::new(), TY_I64);
+                    o.imm = format!("{}", node.n);
+                    o.owned = false;
+                    o
+                }
+                K_BOOL => {
+                    let mut o = val(String::new(), TY_BOOL);
+                    o.imm = format!("{}", node.n);
+                    o.owned = false;
+                    o
+                }
+                K_FLOAT => {
+                    let r = self.fresh();
+                    let mut s = String::new();
+                    for ch in node.s.chars() {
+                        if ch != '_' { s.push(ch); }
+                    }
+                    if s.ends_with(sa_base::__INTERN_1706) || s.ends_with(sa_base::__INTERN_1412) {
+                        let keep = s.len() - 3;
+                        s = String::from(&s[0..keep]);
+                    }
+                    let _ = r;
+                    let mut o = val(String::new(), TY_F64);
+                    o.imm = s;
+                    o.owned = false;
+                    o
+                }
+                K_STR => {
+                    let (cname, len) = self.str_const(&node.s);
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add &{}, 0", r,
+                                       cname));
+                    let r2 = self.fresh();
+                    self.emit(&format!("{} = add {}, 0", r2, len));
+                    let mut o = val(r, TY_STR);
+                    o.reg2 = r2;
+                    o
+                }
+                K_VAR => self.gen_var(nd, &node.s),
+                K_UN => self.gen_unary(nd, &node),
+                K_BIN => self.gen_binary(nd, &node),
+                K_CALL => self.gen_call(nd, &node),
+                K_FIELD => self.gen_field(nd, &node),
+                K_INDEX => self.gen_index(nd, &node),
+                K_STRUCTLIT => self.gen_structlit(nd, &node),
+                K_ARRAYLIT => self.gen_arraylit(nd, &node),
+                K_TUPLE => self.gen_tuple(nd, &node),
+                K_CAST => {
+                    let v = self.gen_expr(node.a);
+                    let sname = if node.c >= 0 {
+                        self.nodes[node.c as usize].s.clone()
+                    } else { String::new() };
+                    self.coerce(nd, v, node.ty, &sname)
+                }
+                K_IF => self.gen_if_expr(nd, &node),
+                K_MATCH => self.gen_match(nd, &node),
+                K_METHOD => self.gen_method(nd, &node),
+                K_PATH => self.gen_path(nd, &node),
+                K_REF => self.gen_ref(nd, &node),
+                K_DEREF => self.gen_deref(nd, &node),
+                K_APPLY => self.gen_apply(nd, &node),
+                K_AWAIT => self.gen_await_expr(nd, &node),
+                K_LAMBDA => {
+                    self.fail(nd, String::from(
+                        "closure literal may only appear as \
+                         a let binding or an immediate call"));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+                _ => {
+                    self.fail(nd, String::from(
+                        "expression form outside the sart \
+                         build-sla core subset"));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+            }
+        }
+        pub fn gen_var(&mut self, nd: i64, name: &str) -> Val {
+            if name == sa_base::__INTERN_1303 && self.lookup_var(name) < 0 {
+                return self.gen_enum_ctor(nd, "Option<i64>",
+                                          sa_base::__INTERN_1303, Vec::new());
+            }
+            if self.lookup_closure(name) >= 0
+                && self.lookup_var(name) < 0 {
+                self.fail(nd, format!(
+                    "closure '{}' used as a value; closures \
+                     may only be called or bound with a \
+                     plain let alias", name));
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let si = self.lookup_var(name);
+            if si >= 0 {
+                let slot = self.slots[si as usize].clone();
+                return self.load_val(&slot.reg, 0, slot.ty,
+                                     &slot.sname, slot.elem,
+                                     slot.len);
+            }
+            match self.consts.get(name) {
+                Some(cn) => {
+                    let cnode = self.nodes[*cn as usize].clone();
+                    let v = self.gen_expr(cnode.a);
+                    if cnode.ty != TY_UNKNOWN {
+                        return self.coerce(nd, v, cnode.ty, "");
+                    }
+                    return v;
+                }
+                None => {}
+            }
+            self.fail(nd, format!("undefined variable '{}'", name));
+            let r = self.fresh();
+            self.emit(&format!("{} = add 0, 0", r));
+            val(r, TY_I64)
+        }
+        pub fn gen_unary(&mut self, nd: i64, node: &Node) -> Val {
+            // -2147483648 style: fold neg of int literal
+            if node.s == "-" {
+                let inner = self.nodes[node.a as usize].clone();
+                if inner.kind == K_INT {
+                    let mut o = val(String::new(), TY_I64);
+                    o.imm = format!("{}", inner.n.wrapping_neg());
+                    o.owned = false;
+                    return o;
+                }
+            }
+            let v = self.gen_expr(node.a);
+            let v = self.materialize(v);
+            let r = self.fresh();
+            if node.s == "-" {
+                if ty_is_float(v.ty) {
+                    self.emit(&format!("{} = fneg {}", r, v.reg));
+                    let ty = v.ty;
+                    self.release_val(&v);
+                    return val(r, ty);
+                }
+                self.emit(&format!("{} = neg {}", r, v.reg));
+                let ty = if ty_is_int(v.ty) { v.ty } else { TY_I64 };
+                self.release_val(&v);
+                return self.wrap(val(r, TY_I64), ty);
+            }
+            if node.s == "!" {
+                if v.ty == TY_BOOL {
+                    self.emit(&format!("{} = xor {}, 1", r, v.reg));
+                    self.release_val(&v);
+                    return val(r, TY_BOOL);
+                }
+                self.emit(&format!("{} = xor {}, -1", r, v.reg));
+                let ty = v.ty;
+                self.release_val(&v);
+                return self.wrap(val(r, TY_I64), ty);
+            }
+            // ~
+            self.emit(&format!("{} = xor {}, -1", r, v.reg));
+            let ty = v.ty;
+            self.release_val(&v);
+            let _ = nd;
+            self.wrap(val(r, TY_I64), ty)
+        }
+        pub fn gen_binary(&mut self, nd: i64, node: &Node) -> Val {
+            let op = node.s.as_str();
+            if op == sa_base::__INTERN_2263 || op == sa_base::__INTERN_2145 {
+                return self.gen_logic(nd, node);
+            }
+            let a0 = self.gen_expr(node.a);
+            let a = self.deref_str(a0);
+            let b0 = self.gen_expr(node.b);
+            let b = self.deref_str(b0);
+            if (op == sa_base::__INTERN_1863 || op == sa_base::__INTERN_1929)
+                && (is_agg(a.ty) || is_agg(b.ty)) {
+                return self.gen_agg_eq(nd, op, a, b);
+            }
+            if is_agg(a.ty) || is_agg(b.ty) || a.ty == TY_VEC
+                || b.ty == TY_VEC {
+                self.fail(nd, format!(
+                    "values of type {} cannot be used in binary                      operations; consume them with match",
+                    tstr_of(a.ty, &a.sname, a.elem, a.len)));
+                self.release_val(&a);
+                self.release_val(&b);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            // string concat / equality
+            if a.ty == TY_STR || b.ty == TY_STR {
+                if op == "+" && a.ty == TY_STR && b.ty == TY_STR {
+                    self.need_concat = true;
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = call @sla_str_concat(&{}, {}, &{}, {})",
+                        r, a.reg, a.reg2, b.reg, b.reg2));
+                    let r2 = self.fresh();
+                    self.emit(&format!("{} = add {}, {}", r2,
+                                       a.reg2, b.reg2));
+                    self.release_val(&a);
+                    self.release_val(&b);
+                    let mut o = val(r, TY_STR);
+                    o.reg2 = r2;
+                    return o;
+                }
+                self.fail(nd, format!(
+                    "operator '{}' on strings is outside the \
+                     sart build-sla core subset (use str_eq)",
+                    op));
+                self.release_val(&a);
+                self.release_val(&b);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let is_cmp = matches!(op, sa_base::__INTERN_1863 | sa_base::__INTERN_1929 | "<" | sa_base::__INTERN_1932
+                                  | ">" | sa_base::__INTERN_2014);
+            let floaty = ty_is_float(a.ty) || ty_is_float(b.ty);
+            let a = if floaty && !ty_is_float(a.ty) {
+                self.coerce(nd, a, TY_F64, "")
+            } else { a };
+            let b = if floaty && !ty_is_float(b.ty) {
+                self.coerce(nd, b, TY_F64, "")
+            } else { b };
+            // result type: wider / annotated side wins for ints
+            // int literal adopts the other side's type
+            let a_lit = self.nodes[node.a as usize].kind == K_INT
+                || self.nodes[node.a as usize].kind == K_UN;
+            let b_lit = self.nodes[node.b as usize].kind == K_INT
+                || self.nodes[node.b as usize].kind == K_UN;
+            let rty = if floaty { TY_F64 }
+                else if a_lit && ty_is_int(b.ty) { b.ty }
+                else if b_lit && ty_is_int(a.ty) { a.ty }
+                else if a.ty == TY_I64 || b.ty == TY_I64
+                    || a.ty == TY_U64 || b.ty == TY_U64 {
+                    if a.ty == TY_U64 || b.ty == TY_U64 {
+                        TY_U64
+                    } else { TY_I64 }
+                } else if a.ty != TY_UNKNOWN && a.ty != TY_BOOL {
+                    a.ty
+                } else if b.ty != TY_UNKNOWN && b.ty != TY_BOOL {
+                    b.ty
+                } else { TY_I64 };
+            let signed = ty_is_signed(rty)
+                || (rty == TY_I64 && !ty_is_signed(a.ty)
+                    && a.ty != TY_U64 && b.ty != TY_U64);
+            let sa_op = if floaty {
+                match op {
+                    "+" => sa_base::__INTERN_1870, "-" => sa_base::__INTERN_2207, "*" => sa_base::__INTERN_2203,
+                    "/" => sa_base::__INTERN_2202, "%" => "frem",
+                    sa_base::__INTERN_1863 => "fcmp_eq", sa_base::__INTERN_1929 => "fcmp_ne",
+                    "<" => "fcmp_lt", sa_base::__INTERN_1932 => "fcmp_le",
+                    ">" => "fcmp_gt", sa_base::__INTERN_2014 => "fcmp_ge",
+                    _ => "",
+                }
+            } else {
+                match op {
+                    "+" => sa_base::__INTERN_944, "-" => sa_base::__INTERN_863, "*" => sa_base::__INTERN_2083,
+                    "/" => if signed { sa_base::__INTERN_1894 } else { sa_base::__INTERN_2230 },
+                    "%" => if signed { sa_base::__INTERN_1895 } else { sa_base::__INTERN_2231 },
+                    "&" => sa_base::__INTERN_1146, "|" => sa_base::__INTERN_1879, "^" => sa_base::__INTERN_1439,
+                    sa_base::__INTERN_2113 => sa_base::__INTERN_2091,
+                    sa_base::__INTERN_2356 => if signed { "ashr" } else { "lshr" },
+                    sa_base::__INTERN_1863 => sa_base::__INTERN_1705, sa_base::__INTERN_1929 => sa_base::__INTERN_1877,
+                    "<" => if signed { sa_base::__INTERN_2228 } else { sa_base::__INTERN_2338 },
+                    sa_base::__INTERN_1932 => if signed { sa_base::__INTERN_2334 } else { "ule" },
+                    ">" => if signed { sa_base::__INTERN_2333 } else { "ugt" },
+                    sa_base::__INTERN_2014 => if signed { sa_base::__INTERN_2332 } else { "uge" },
+                    _ => "",
+                }
+            };
+            if sa_op == "" {
+                self.fail(nd, format!(
+                    "operator '{}' is outside the sart \
+                     build-sla core subset", op));
+                self.release_val(&a);
+                self.release_val(&b);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let r = self.fresh();
+            self.emit(&format!("{} = {} {}, {}", r, sa_op,
+                               self.operand(&a),
+                               self.operand(&b)));
+            self.release_val(&a);
+            self.release_val(&b);
+            if is_cmp {
+                return val(r, TY_BOOL);
+            }
+            if floaty {
+                return val(r, TY_F64);
+            }
+            if op == "&" || op == "|" || op == "^"
+                || op == sa_base::__INTERN_2113 || op == sa_base::__INTERN_2356 {
+                if a.ty == TY_BOOL && b.ty == TY_BOOL {
+                    return val(r, TY_BOOL);
+                }
+            }
+            self.wrap(val(r, TY_I64), rty)
+        }
+        pub fn gen_logic(&mut self, nd: i64, node: &Node) -> Val {
+            let is_and = node.s == sa_base::__INTERN_2263;
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc 8", slot));
+            let a = self.gen_expr(node.a);
+            let a = self.coerce(nd, a, TY_BOOL, "");
+            let l_rhs = self.fresh_label("LOGIC_RHS");
+            let l_short = self.fresh_label("LOGIC_SHORT");
+            let l_join = self.fresh_label("LOGIC_JOIN");
+            if is_and {
+                self.emit(&format!("br {} -> {}, {}", a.reg,
+                                   l_rhs, l_short));
+            } else {
+                self.emit(&format!("br {} -> {}, {}", a.reg,
+                                   l_short, l_rhs));
+            }
+            self.emit_label(&l_short);
+            self.emit(&format!("!{}", a.reg));
+            self.emit(&format!("store {}+0, {} as i64", slot,
+                               if is_and { 0 } else { 1 }));
+            self.emit(&format!("jmp {}", l_join));
+            self.terminated = true;
+            self.emit_label(&l_rhs);
+            self.emit(&format!("!{}", a.reg));
+            let lmark = self.live_temps.len();
+            let b = self.gen_expr(node.b);
+            let b = self.coerce(nd, b, TY_BOOL, "");
+            self.emit(&format!("store {}+0, {} as i64", slot,
+                               b.reg));
+            self.release_val(&b);
+            self.release_temps_from(lmark);
+            self.emit(&format!("jmp {}", l_join));
+            self.terminated = true;
+            self.emit_label(&l_join);
+            let o = self.load_word(&slot, 0, TY_BOOL);
+            self.emit(&format!("!{}", slot));
+            o
+        }
+        pub fn gen_if_expr(&mut self, nd: i64,
+                           node: &Node) -> Val {
+            // value if: result slot; branches may be blocks
+            // (trailing expr = value) or expressions (ternary)
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc 256", slot));
+            let cond = self.gen_expr(node.a);
+            let cond = self.coerce(nd, cond, TY_BOOL, "");
+            let l_then = self.fresh_label("IF_THEN");
+            let l_else = self.fresh_label("IF_ELSE");
+            let l_join = self.fresh_label("IF_JOIN");
+            self.emit(&format!("br {} -> {}, {}", cond.reg,
+                               l_then, l_else));
+            self.emit_label(&l_then);
+            self.emit(&format!("!{}", cond.reg));
+            let tmark = self.live_temps.len();
+            let tv = self.gen_branch_value(node.b);
+            let rty = tv.ty;
+            let rsname = tv.sname.clone();
+            let relem = tv.elem;
+            let rlen = tv.len;
+            let then_term = self.terminated;
+            if !then_term {
+                self.store_val(nd, &slot, 0, tv, rty, &rsname,
+                               relem, rlen);
+            }
+            if !then_term {
+                self.release_temps_from(tmark);
+                self.emit(&format!("jmp {}", l_join));
+                self.terminated = true;
+            } else {
+                self.live_temps.truncate(tmark);
+            }
+            self.emit_label(&l_else);
+            self.emit(&format!("!{}", cond.reg));
+            let emark = self.live_temps.len();
+            if node.c >= 0 {
+                let ev = self.gen_branch_value(node.c);
+                if !self.terminated {
+                    self.store_val(nd, &slot, 0, ev, rty,
+                                   &rsname, relem, rlen);
+                }
+            } else {
+                self.emit(&format!("store {}+0, 0 as i64", slot));
+            }
+            let else_term = self.terminated;
+            if !else_term {
+                self.release_temps_from(emark);
+                self.emit(&format!("jmp {}", l_join));
+                self.terminated = true;
+            } else {
+                self.live_temps.truncate(emark);
+            }
+            if then_term && else_term {
+                self.terminated = true;
+                let mut o = val(String::new(), rty);
+                o.sname = rsname;
+                o.owned = false;
+                return o;
+            }
+            self.emit_label(&l_join);
+            if is_agg(rty) {
+                let o = self.copy_agg_out(&slot, rty, &rsname,
+                                          relem, rlen);
+                self.emit(&format!("!{}", slot));
+                return o;
+            }
+            let o = self.load_val(&slot, 0, rty, &rsname,
+                                  relem, rlen);
+            self.emit(&format!("!{}", slot));
+            o
+        }
+        pub fn gen_branch_value(&mut self, nd: i64) -> Val {
+            let node = self.nodes[nd as usize].clone();
+            if node.kind == K_BLOCK {
+                return self.gen_block_value(nd);
+            }
+            if node.kind == K_IF {
+                // else-if chain as value
+                return self.gen_if_expr(nd, &node);
+            }
+            self.gen_expr(nd)
+        }
+        pub fn gen_block_value(&mut self, nd: i64) -> Val {
+            let node = self.nodes[nd as usize].clone();
+            self.depth += 1;
+            let mark = self.vars.len();
+            let cmark = self.closures.len();
+            let mut result: Option<Val> = None;
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                let kid = node.kids[i];
+                let kn = self.nodes[kid as usize].clone();
+                let last = i + 1 == node.kids.len();
+                if last && kn.kind == K_EXPRSTMT && kn.n == 1
+                    && !self.terminated {
+                    result = Some(self.gen_expr(kn.a));
+                } else {
+                    self.gen_stmt(kid);
+                }
+                i += 1;
+            }
+            self.vars.truncate(mark);
+            self.closures.truncate(cmark);
+            self.depth -= 1;
+            match result {
+                Some(v) => v,
+                None => {
+                    if self.terminated {
+                        let mut o = val(String::new(), TY_VOID);
+                        o.owned = false;
+                        return o;
+                    }
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_VOID)
+                }
+            }
+        }
+        pub fn field_offset(&mut self, nd: i64, sname: &str,
+                            fname: &str) -> (i64, ParamInfo) {
+            match self.struct_fields(sname) {
+                Some(fields) => {
+                    let mut off: i64 = 0;
+                    let mut i: usize = 0;
+                    while i < fields.len() {
+                        if fields[i].name == fname {
+                            return (off, fields[i].clone());
+                        }
+                        off += self.words_of(fields[i].ty,
+                                             &fields[i].sname,
+                                             fields[i].elem,
+                                             fields[i].len);
+                        i += 1;
+                    }
+                    self.fail(nd, format!(
+                        "struct '{}' has no field '{}'",
+                        sname, fname));
+                }
+                None => {
+                    self.fail(nd, format!(
+                        "type '{}' is not declared in this \
+                         program", sname));
+                }
+            }
+            (0, ParamInfo { name: String::new(), ty: TY_I64,
+                            sname: String::new(),
+                            elem: TY_UNKNOWN, len: 0 })
+        }
+        pub fn gen_field(&mut self, nd: i64, node: &Node) -> Val {
+            let base0 = self.gen_expr(node.a);
+            let base = if base0.ty == TY_REF {
+                let inner = elem_tstr(&base0.sname);
+                let mut o = val(base0.reg.clone(),
+                                ty_of_tstr(&inner));
+                o.sname = inner;
+                o.owned = false;
+                o
+            } else { base0 };
+            if base.ty == TY_TUPLE {
+                let (off, f) = self.tuple_field(nd,
+                    &base.sname.clone(), &node.s);
+                return self.load_val(&base.reg, off, f.ty,
+                                     &f.sname, f.elem, f.len);
+            }
+            if base.ty != TY_STRUCT {
+                self.fail(nd, format!(
+                    "field access on a value of type {}; only \
+                     structs have fields in the sart build-sla \
+                     core subset", ty_name(base.ty)));
+                self.release_val(&base);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let (off, f) = self.field_offset(nd, &base.sname,
+                                             &node.s);
+            let o = self.load_val(&base.reg, off, f.ty,
+                                  &f.sname, f.elem, f.len);
+            if base.owned {
+                // aggregate temp copy in live_temps; scalar
+                // load already copied out
+            }
+            o
+        }
+        pub fn gen_index(&mut self, nd: i64, node: &Node) -> Val {
+            let base0 = self.gen_expr(node.a);
+            let base = if base0.ty == TY_REF {
+                let inner = elem_tstr(&base0.sname);
+                let ity = ty_of_tstr(&inner);
+                if is_agg(ity) {
+                    let mut o = val(base0.reg.clone(), ity);
+                    o.sname = inner;
+                    o.owned = false;
+                    o
+                } else {
+                    let o = self.load_val(&base0.reg, 0, ity,
+                                          &inner, TY_UNKNOWN, 0);
+                    self.release_val(&base0);
+                    o
+                }
+            } else { base0 };
+            if base.ty == TY_VEC {
+                let et = elem_tstr(&base.sname);
+                let ety = self.resolve_ty(ty_of_tstr(&et), &et);
+                let ew = self.words_of(ety, &et, TY_UNKNOWN, 0);
+                let idx = self.gen_expr(node.b);
+                let idx = self.materialize(idx);
+                self.vec_bounds(&base.reg, &idx.reg);
+                let p = self.vec_elem_ptr(&base.reg, &idx.reg,
+                                          ew);
+                self.release_val(&idx);
+                let o = self.load_val(&p, 0, ety, &et,
+                                      TY_UNKNOWN, 0);
+                self.release_val(&base);
+                return o;
+            }
+            if base.ty != TY_ARRAY {
+                self.fail(nd, format!(
+                    "indexing a value of type {} is outside \
+                     the sart build-sla core subset",
+                    ty_name(base.ty)));
+                self.release_val(&base);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let idx = self.gen_expr(node.b);
+            let idx = self.materialize(idx);
+            let ew = self.words_of(base.elem, "", 0, 0);
+            let off = self.fresh();
+            self.emit(&format!("{} = mul {}, {}", off, idx.reg,
+                               ew * 8));
+            self.release_val(&idx);
+            let p = self.fresh();
+            self.emit(&format!("{} = ptr_add {}, {}", p,
+                               base.reg, off));
+            self.emit(&format!("!{}", off));
+            let et = if base.sname.starts_with('[') {
+                elem_tstr(&base.sname)
+            } else { String::new() };
+            let o = self.load_val(&p, 0, base.elem, &et,
+                                  TY_UNKNOWN, 0);
+            self.emit(&format!("!{}", p));
+            o
+        }
+        pub fn gen_structlit(&mut self, nd: i64,
+                             node: &Node) -> Val {
+            self.ensure_type(&node.s);
+            if tstr_args(&node.s).is_empty() {
+                if let Some(ti) =
+                    self.struct_idx.get(&node.s).cloned() {
+                    if !self.structs[ti as usize]
+                        .tparams.is_empty() {
+                        self.fail(nd, format!(
+                            "generic struct '{}' needs type \
+                             arguments (write {}<T> {{ ... }})",
+                            node.s, node.s));
+                    }
+                }
+            }
+            let fields = match self.struct_fields(&node.s) {
+                Some(f) => f,
+                None => {
+                    // could be a variable then block; oracle
+                    // would reject too
+                    self.fail(nd, format!(
+                        "undefined variable '{}'", node.s));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    return val(r, TY_I64);
+                }
+            };
+            let w = self.words_of(TY_STRUCT, &node.s, 0, 0);
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc {}", slot,
+                               w * 8));
+            self.live_temps.push(slot.clone());
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                let fi = self.nodes[node.kids[i] as usize].clone();
+                let (off, f) = self.field_offset(nd, &node.s,
+                                                 &fi.s);
+                let v = self.gen_expr(fi.a);
+                self.store_val(nd, &slot, off, v, f.ty,
+                               &f.sname, f.elem, f.len);
+                i += 1;
+            }
+            if node.kids.len() != fields.len() {
+                self.fail(nd, format!(
+                    "struct literal for '{}' must set all {} \
+                     fields", node.s, fields.len()));
+            }
+            self.need_noop = true;
+            self.emit(sa_base::__INTERN_593);
+            let mut o = val(slot, TY_STRUCT);
+            o.sname = node.s.clone();
+            o.owned = false;
+            o
+        }
+        pub fn gen_arraylit(&mut self, nd: i64,
+                            node: &Node) -> Val {
+            let n = node.kids.len() as i64;
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc {}", slot,
+                               n * 8));
+            self.live_temps.push(slot.clone());
+            let mut elem = TY_I64;
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                let v = self.gen_expr(node.kids[i]);
+                if i == 0 { elem = v.ty; }
+                self.store_val(nd, &slot, i as i64, v, elem,
+                               "", TY_UNKNOWN, 0);
+                i += 1;
+            }
+            self.need_noop = true;
+            self.emit(sa_base::__INTERN_593);
+            let mut o = val(slot, TY_ARRAY);
+            o.elem = elem;
+            o.len = n;
+            o.owned = false;
+            o
+        }
+    }

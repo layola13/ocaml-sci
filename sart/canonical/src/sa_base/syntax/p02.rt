@@ -2,6 +2,57 @@
 use super::*;
 use crate::sa_types::*;
 
+pub fn find_sig(m: &Module, name: &str) -> Option<FuncSig> {
+    match find_sig_pos(m, name) {
+        Some(i) => Some(m.sigs[i].clone()),
+        None => None,
+    }
+}
+
+// round11 thread7: flags without cloning the FuncSig.
+pub fn find_sig_flags(m: &Module, name: &str)
+    -> Option<(bool, bool, PrimType)> {
+    match find_sig_pos(m, name) {
+        Some(i) => {
+            let s = &m.sigs[i];
+            Some((has_body(s), s.return_fallible, s.return_ty))
+        }
+        None => None,
+    }
+}
+
+// Lookup in the already-primed cache (referee do_call fallback:
+// precheck_calls primes with the same module before verify_func).
+pub fn find_sig_cached(name: &str) -> Option<FuncSig> {
+    // mem-slope: snapshot dropped; do_call resolves via
+    // Fctx.sigs. Kept for API compat, always None.
+    let _ = name;
+    None
+}
+
+pub fn find_const(m: &Module, name: &str) -> Option<ConstDecl> {
+    ensure_module_indexes(m);
+    let cache = sig_index_cache.lock();
+    match &*cache {
+        Some(idx) => match idx.consts.get(name) {
+            Some(i) => Some(m.consts[*i as usize].clone()),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+pub fn const_pos_cached(name: &str) -> Option<i64> {
+    let cache = sig_index_cache.lock();
+    match &*cache {
+        Some(idx) => match idx.consts_last.get(name) {
+            Some(i) => Some(*i),
+            None => None,
+        },
+        None => None,
+    }
+}
+
 pub fn range_from_entries(entries: &Vec<i64>, m: &Module,
                       s: &FuncSig) -> (i64, i64) {
     // First entry strictly greater than s.entry (upper bound).
@@ -58,9 +109,9 @@ pub fn func_range(m: &Module, s: &FuncSig) -> (i64, i64) {
 pub fn string_of_float(f: f64) -> String {
     let s = format!("{}", f);
     if s == "NaN" {
-        return String::from(crate::__INTERN_1928);
+        return String::from(crate::__INTERN_1946);
     }
-    if s == crate::__INTERN_2063 || s == crate::__INTERN_1992 {
+    if s == crate::__INTERN_2082 || s == crate::__INTERN_2010 {
         return s;
     }
     let bs = s.as_bytes();

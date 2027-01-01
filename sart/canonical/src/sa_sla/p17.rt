@@ -1,0 +1,908 @@
+// sart round17 line5 regen: app::sla_front piece 17/17
+use super::*;
+use std::collections::HashMap;
+
+    impl Lower {
+        // &string/&mut string -> string value (ptr+len words
+        // loaded through the reference); other values pass
+        pub fn deref_str(&mut self, v: Val) -> Val {
+            if !is_ref_str(&v) { return v; }
+            let o = self.load_val(&v.reg, 0, TY_STR, "",
+                                  TY_UNKNOWN, 0);
+            self.release_val(&v);
+            o
+        }
+        pub fn gen_tuple(&mut self, nd: i64,
+                         node: &Node) -> Val {
+            let mut vals: Vec<Val> = Vec::new();
+            let mut parts: Vec<String> = Vec::new();
+            let mut words: i64 = 0;
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                let v0 = self.gen_expr(node.kids[i]);
+                let v = self.deref_str(v0);
+                if v.ty == TY_VOID {
+                    self.fail(nd, String::from(
+                        "tuple element has type void"));
+                }
+                let et = tstr_of(v.ty, &v.sname, v.elem,
+                                 v.len);
+                words += self.words_of(v.ty, &et,
+                                       TY_UNKNOWN, 0);
+                parts.push(et);
+                vals.push(v);
+                i += 1;
+            }
+            let alloc_w = if words < 1 { 1 } else { words };
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc {}", slot,
+                               alloc_w * 8));
+            self.live_temps.push(slot.clone());
+            let mut off: i64 = 0;
+            let mut j: usize = 0;
+            while j < vals.len() {
+                let et = parts[j].clone();
+                let ety = self.resolve_ty(ty_of_tstr(&et),
+                                          &et);
+                let ew = self.words_of(ety, &et,
+                                       TY_UNKNOWN, 0);
+                self.store_val(nd, &slot, off, vals[j].clone(),
+                               ety, &et, TY_UNKNOWN, 0);
+                off += ew;
+                j += 1;
+            }
+            self.need_noop = true;
+            self.emit(sa_base::__INTERN_593);
+            let mut o = val(slot, TY_TUPLE);
+            o.sname = format!("({})", parts.join(","));
+            o.owned = false;
+            o
+        }
+        pub fn tuple_field(&mut self, nd: i64, sname: &str,
+                           fname: &str) -> (i64, ParamInfo) {
+            let elems = tuple_elems(sname);
+            let idx = parse_int_lit(fname).unwrap_or(-1);
+            if idx < 0 || idx as usize >= elems.len() {
+                self.fail(nd, format!(
+                    "tuple {} has no element .{}",
+                    sname, fname));
+                return (0, ParamInfo {
+                    name: String::new(), ty: TY_I64,
+                    sname: String::new(),
+                    elem: TY_UNKNOWN, len: 0 });
+            }
+            let mut off: i64 = 0;
+            let mut i: i64 = 0;
+            while i < idx {
+                let et = elems[i as usize].clone();
+                off += self.words_of(ty_of_tstr(&et), &et,
+                                     TY_UNKNOWN, 0);
+                i += 1;
+            }
+            let et = elems[idx as usize].clone();
+            (off, ParamInfo {
+                name: String::from(fname),
+                ty: ty_of_tstr(&et), sname: et,
+                elem: TY_UNKNOWN, len: 0 })
+        }
+        // receiver place chain: var/deref root, field/index
+        // steps; method receivers that are places mutate
+        // the place itself (field Vec/Map header writeback)
+        pub fn is_place(&self, nd: i64) -> bool {
+            let node = self.nodes[nd as usize].clone();
+            match node.kind {
+                K_VAR => self.lookup_var(&node.s) >= 0,
+                K_DEREF => true,
+                K_FIELD | K_INDEX => self.is_place(node.a),
+                _ => false,
+            }
+        }
+        pub fn gen_map_new(&mut self, nd: i64,
+                           is_set: bool) -> Val {
+            let _ = nd;
+            self.need_map = true;
+            self.need_vec = true;
+            self.need_streq = true;
+            let r = self.fresh();
+            self.emit(&format!("{} = stack_alloc 24", r));
+            self.live_temps.push(r.clone());
+            self.emit(&format!("store {}+0, 0 as i64", r));
+            self.emit(&format!("store {}+8, 0 as i64", r));
+            self.emit(&format!("store {}+16, 0 as i64", r));
+            let mut o = val(r, if is_set { TY_SET }
+                            else { TY_MAP });
+            o.sname = String::from(if is_set { sa_base::__INTERN_2269
+                                   } else { sa_base::__INTERN_2178 });
+            o.owned = false;
+            o
+        }
+        // (key tstr, value tstr) with ? resolved from the
+        // argument values when present; defaults i64 for
+        // read-only ops on a never-inserted map. The slot
+        // sname is locked only when both sides are concrete
+        // (declared or inferred from insert arguments).
+        pub fn map_resolve(&mut self, nd: i64, recv: &mut Val,
+                           recv_node: i64,
+                           karg: Option<&Val>,
+                           varg: Option<&Val>)
+            -> (String, String) {
+            let is_set = recv.ty == TY_SET;
+            let args = tstr_args(&recv.sname);
+            let mut kt = if args.is_empty() {
+                String::from("?")
+            } else { args[0].clone() };
+            let mut vt = if is_set {
+                String::new()
+            } else if args.len() < 2 {
+                String::from("?")
+            } else { args[1].clone() };
+            let mut concrete = kt != "?"
+                && (is_set || vt != "?");
+            if kt == "?" {
+                if let Some(k) = karg {
+                    if k.ty == TY_STR {
+                        kt = String::from(sa_base::__INTERN_2093);
+                    } else if ty_is_int(k.ty)
+                        || k.ty == TY_BOOL {
+                        kt = ty_name(k.ty);
+                    } else {
+                        self.fail(nd, format!(
+                            "map/set keys must be str or \
+                             integer, got {}",
+                            tstr_of(k.ty, &k.sname, k.elem,
+                                    k.len)));
+                        kt = String::from(sa_base::__INTERN_547);
+                    }
+                }
+            }
+            if !is_set && vt == "?" {
+                if let Some(v) = varg {
+                    if ty_is_float(v.ty) {
+                        self.fail(nd, String::from(
+                            "map values of float type are \
+                             outside the sart build-sla subset"));
+                    }
+                    vt = tstr_of(v.ty, &v.sname, v.elem,
+                                 v.len);
+                }
+            }
+            if karg.is_some() && (is_set || varg.is_some()) {
+                concrete = true;
+            }
+            if let Some(k) = karg {
+                let kty = ty_of_tstr(&kt);
+                let ok = (kty == TY_STR && k.ty == TY_STR)
+                    || (ty_is_int(kty) && ty_is_int(k.ty))
+                    || (kty == TY_BOOL && k.ty == TY_BOOL);
+                if kt != "?" && !ok {
+                    self.fail(nd, format!(
+                        "map/set key type mismatch: expected \
+                         {}, got {}", kt,
+                        tstr_of(k.ty, &k.sname, k.elem,
+                                k.len)));
+                }
+            }
+            if kt == "?" { kt = String::from(sa_base::__INTERN_547); }
+            if !is_set && vt == "?" {
+                vt = String::from(sa_base::__INTERN_547);
+            }
+            recv.sname = if is_set {
+                format!("HashSet<{}>", kt)
+            } else {
+                format!("HashMap<{},{}>", kt, vt)
+            };
+            if concrete {
+                let rn = self.nodes[recv_node as usize]
+                    .clone();
+                if rn.kind == K_VAR {
+                    let si = self.lookup_var(&rn.s);
+                    if si >= 0 {
+                        let sl = &mut self.slots[si as usize];
+                        if sl.ty == TY_MAP || sl.ty == TY_SET {
+                            sl.sname = recv.sname.clone();
+                        }
+                    }
+                }
+            }
+            (kt, vt)
+        }
+        pub fn map_entry_words(&mut self, kt: &str,
+                               vt: &str) -> (i64, i64) {
+            let kw = self.words_of(ty_of_tstr(kt), kt,
+                                   TY_UNKNOWN, 0);
+            let vw = if vt.is_empty() { 0 } else {
+                self.words_of(ty_of_tstr(vt), vt,
+                              TY_UNKNOWN, 0)
+            };
+            (kw, vw)
+        }
+        // linear-scan find; borrows key regs, returns idx
+        // Val (-1 when absent), caller releases it
+        pub fn map_find(&mut self, hdr: &str, key: &Val,
+                        kt: &str, ew: i64) -> Val {
+            let r = self.fresh();
+            if kt == sa_base::__INTERN_2093 || kt == sa_base::__INTERN_1965 {
+                self.emit(&format!(
+                    "{} = call @sla_map_find_str({}, &{}, {}, {})",
+                    r, hdr, key.reg, key.reg2, ew * 8));
+            } else {
+                self.emit(&format!(
+                    "{} = call @sla_map_find_int({}, {}, {})",
+                    r, hdr, self.operand(key), ew * 8));
+            }
+            val(r, TY_I64)
+        }
+        pub fn map_entry_ptr(&mut self, hdr: &str,
+                             idx: &str, ew: i64) -> String {
+            let buf = self.load_word(hdr, 0, TY_PTR);
+            let off = self.fresh();
+            self.emit(&format!("{} = mul {}, {}", off, idx,
+                               ew * 8));
+            let p = self.fresh();
+            self.emit(&format!("{} = ptr_add {}, {}", p,
+                               buf.reg, off));
+            self.emit(&format!("!{}", off));
+            self.release_val(&buf);
+            p
+        }
+        pub fn option_slot(&mut self, vw: i64) -> String {
+            let alloc_w = if vw + 1 < 16 { 16 } else { vw + 1 };
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc {}", slot,
+                               alloc_w * 8));
+            self.live_temps.push(slot.clone());
+            let mut z: i64 = 0;
+            while z < alloc_w {
+                self.emit(&format!(
+                    "store {}+{}, 0 as i64", slot, z * 8));
+                z += 1;
+            }
+            slot
+        }
+        pub fn void_val(&mut self) -> Val {
+            let r = self.fresh();
+            self.emit(&format!("{} = add 0, 0", r));
+            val(r, TY_VOID)
+        }
+        pub fn gen_map_method(&mut self, nd: i64,
+                              node: &Node, recv0: Val,
+                              recv_node: i64) -> Val {
+            self.need_map = true;
+            self.need_vec = true;
+            self.need_streq = true;
+            let mut recv = recv0;
+            let is_set = recv.ty == TY_SET;
+            let hdr = recv.reg.clone();
+            match node.s.as_str() {
+                sa_base::__INTERN_2210 => {
+                    let o = self.load_word(&hdr, 1, TY_I64);
+                    self.release_val(&recv);
+                    o
+                }
+                "clear" => {
+                    self.emit(&format!(
+                        "store {}+8, 0 as i64", hdr));
+                    self.release_val(&recv);
+                    self.void_val()
+                }
+                sa_base::__INTERN_2279 => {
+                    let (kt, vt) = self.map_resolve(
+                        nd, &mut recv, recv_node, None, None);
+                    let (kw, vw) = self.map_entry_words(
+                        &kt, &vt);
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = stack_alloc 24", r));
+                    self.live_temps.push(r.clone());
+                    self.emit(&format!(
+                        "call @sla_vec_clone({}, {}, {})",
+                        r, hdr, (kw + vw) * 8));
+                    let mut o = val(r, recv.ty);
+                    o.sname = recv.sname.clone();
+                    o.owned = false;
+                    self.release_val(&recv);
+                    o
+                }
+                sa_base::__INTERN_2209 => {
+                    self.fail(nd, String::from(
+                        "keys() is not a value in the sla \
+                         subset; iterate it with \
+                         'for k in m.keys()'"));
+                    self.release_val(&recv);
+                    self.void_val()
+                }
+                "insert" => {
+                    let want = if is_set { 1 } else { 2 };
+                    if node.kids.len() != want {
+                        self.fail(nd, format!(
+                            "{}::insert expects {} argument(s)",
+                            if is_set { sa_base::__INTERN_1144 }
+                            else { sa_base::__INTERN_1143 }, want));
+                        self.release_val(&recv);
+                        return self.void_val();
+                    }
+                    let k00 = self.gen_expr(node.kids[0]);
+                    let k0 = self.deref_str(k00);
+                    let k = if k0.ty == TY_STR { k0 }
+                        else { self.materialize(k0) };
+                    let v = if is_set { None } else {
+                        let v0 = self.gen_expr(node.kids[1]);
+                        Some(self.deref_str(v0))
+                    };
+                    let (kt, vt) = self.map_resolve(
+                        nd, &mut recv, recv_node, Some(&k),
+                        v.as_ref());
+                    let (kw, vw) = self.map_entry_words(
+                        &kt, &vt);
+                    let ew = kw + vw;
+                    let entry = self.fresh();
+                    self.emit(&format!(
+                        "{} = stack_alloc {}", entry, ew * 8));
+                    self.live_temps.push(entry.clone());
+                    let idx = self.map_find(&hdr, &k, &kt, ew);
+                    let c = self.fresh();
+                    self.emit(&format!(
+                        "{} = sge {}, 0", c, idx.reg));
+                    let l_hit = self.fresh_label(sa_base::__INTERN_2116);
+                    let l_miss = self.fresh_label(sa_base::__INTERN_2016);
+                    let l_join = self.fresh_label(sa_base::__INTERN_2015);
+                    self.emit(&format!(
+                        "br {} -> {}, {}", c, l_hit, l_miss));
+                    self.emit_label(&l_hit);
+                    self.emit(&format!("!{}", c));
+                    self.release_val(&k);
+                    if let Some(vv) = v.clone() {
+                        let p = self.map_entry_ptr(
+                            &hdr, &idx.reg, ew);
+                        let vty = self.resolve_ty(
+                            ty_of_tstr(&vt), &vt);
+                        self.store_val(nd, &p, kw, vv, vty,
+                                       &vt, TY_UNKNOWN, 0);
+                        self.emit(&format!("!{}", p));
+                    }
+                    self.emit(&format!("jmp {}", l_join));
+                    self.terminated = true;
+                    self.emit_label(&l_miss);
+                    self.emit(&format!("!{}", c));
+                    let kty = self.resolve_ty(
+                        ty_of_tstr(&kt), &kt);
+                    self.store_val(nd, &entry, 0, k, kty, &kt,
+                                   TY_UNKNOWN, 0);
+                    if let Some(vv) = v {
+                        let vty = self.resolve_ty(
+                            ty_of_tstr(&vt), &vt);
+                        self.store_val(nd, &entry, kw, vv,
+                                       vty, &vt,
+                                       TY_UNKNOWN, 0);
+                    }
+                    self.emit(&format!(
+                        "call @sla_vec_push({}, {}, {})",
+                        hdr, entry, ew * 8));
+                    self.emit(&format!("jmp {}", l_join));
+                    self.terminated = true;
+                    self.emit_label(&l_join);
+                    self.release_val(&idx);
+                    self.release_val(&recv);
+                    self.void_val()
+                }
+                "get" if !is_set => {
+                    if node.kids.len() != 1 {
+                        self.fail(nd, String::from(
+                            "HashMap::get expects one \
+                             argument"));
+                        self.release_val(&recv);
+                        return self.void_val();
+                    }
+                    let k00 = self.gen_expr(node.kids[0]);
+                    let k0 = self.deref_str(k00);
+                    let k = if k0.ty == TY_STR { k0 }
+                        else { self.materialize(k0) };
+                    let (kt, vt) = self.map_resolve(
+                        nd, &mut recv, recv_node, Some(&k),
+                        None);
+                    let (kw, vw) = self.map_entry_words(
+                        &kt, &vt);
+                    let ew = kw + vw;
+                    let slot = self.option_slot(vw);
+                    let idx = self.map_find(&hdr, &k, &kt, ew);
+                    let c = self.fresh();
+                    self.emit(&format!(
+                        "{} = sge {}, 0", c, idx.reg));
+                    let l_hit = self.fresh_label(sa_base::__INTERN_2116);
+                    let l_miss = self.fresh_label(sa_base::__INTERN_2016);
+                    let l_join = self.fresh_label(sa_base::__INTERN_2015);
+                    self.emit(&format!(
+                        "br {} -> {}, {}", c, l_hit, l_miss));
+                    self.emit_label(&l_hit);
+                    self.emit(&format!("!{}", c));
+                    self.emit(&format!(
+                        "store {}+0, 0 as i64", slot));
+                    let p = self.map_entry_ptr(
+                        &hdr, &idx.reg, ew);
+                    let mut w: i64 = 0;
+                    while w < vw {
+                        let t = self.load_word(
+                            &p, kw + w, TY_I64);
+                        self.store_word(&slot, 1 + w, &t);
+                        self.release_val(&t);
+                        w += 1;
+                    }
+                    self.emit(&format!("!{}", p));
+                    self.emit(&format!("jmp {}", l_join));
+                    self.terminated = true;
+                    self.emit_label(&l_miss);
+                    self.emit(&format!("!{}", c));
+                    self.emit(&format!(
+                        "store {}+0, 1 as i64", slot));
+                    self.emit(&format!("jmp {}", l_join));
+                    self.terminated = true;
+                    self.emit_label(&l_join);
+                    self.release_val(&idx);
+                    self.release_val(&k);
+                    self.release_val(&recv);
+                    let mut o = val(slot, TY_OPTION);
+                    o.sname = format!("Option<{}>", vt);
+                    o.owned = false;
+                    o
+                }
+                sa_base::__INTERN_2193 | sa_base::__INTERN_2369 => {
+                    if (is_set && node.s == sa_base::__INTERN_2193)
+                        || (!is_set && node.s == sa_base::__INTERN_2369) {
+                        self.fail(nd, format!(
+                            "{} has no method '{}' in the \
+                             sart build-sla subset",
+                            if is_set { sa_base::__INTERN_1144 }
+                            else { sa_base::__INTERN_1143 }, node.s));
+                    }
+                    if node.kids.len() != 1 {
+                        self.fail(nd, String::from(
+                            "contains expects one argument"));
+                        self.release_val(&recv);
+                        return self.void_val();
+                    }
+                    let k00 = self.gen_expr(node.kids[0]);
+                    let k0 = self.deref_str(k00);
+                    let k = if k0.ty == TY_STR { k0 }
+                        else { self.materialize(k0) };
+                    let (kt, vt) = self.map_resolve(
+                        nd, &mut recv, recv_node, Some(&k),
+                        None);
+                    let (kw, vw) = self.map_entry_words(
+                        &kt, &vt);
+                    let idx = self.map_find(
+                        &hdr, &k, &kt, kw + vw);
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = sge {}, 0", r, idx.reg));
+                    self.release_val(&idx);
+                    self.release_val(&k);
+                    self.release_val(&recv);
+                    val(r, TY_BOOL)
+                }
+                "remove" => {
+                    if node.kids.len() != 1 {
+                        self.fail(nd, String::from(
+                            "remove expects one argument"));
+                        self.release_val(&recv);
+                        return self.void_val();
+                    }
+                    let k00 = self.gen_expr(node.kids[0]);
+                    let k0 = self.deref_str(k00);
+                    let k = if k0.ty == TY_STR { k0 }
+                        else { self.materialize(k0) };
+                    let (kt, vt) = self.map_resolve(
+                        nd, &mut recv, recv_node, Some(&k),
+                        None);
+                    let (kw, vw) = self.map_entry_words(
+                        &kt, &vt);
+                    let ew = kw + vw;
+                    let slot = if is_set {
+                        let s = self.fresh();
+                        self.emit(&format!(
+                            "{} = stack_alloc 8", s));
+                        self.live_temps.push(s.clone());
+                        self.emit(&format!(
+                            "store {}+0, 0 as i64", s));
+                        s
+                    } else { self.option_slot(vw) };
+                    let scratch = self.fresh();
+                    self.emit(&format!(
+                        "{} = stack_alloc {}", scratch,
+                        ew * 8));
+                    self.live_temps.push(scratch.clone());
+                    let idx = self.map_find(&hdr, &k, &kt, ew);
+                    let c = self.fresh();
+                    self.emit(&format!(
+                        "{} = sge {}, 0", c, idx.reg));
+                    let l_hit = self.fresh_label(sa_base::__INTERN_2116);
+                    let l_miss = self.fresh_label(sa_base::__INTERN_2016);
+                    let l_join = self.fresh_label(sa_base::__INTERN_2015);
+                    self.emit(&format!(
+                        "br {} -> {}, {}", c, l_hit, l_miss));
+                    self.emit_label(&l_hit);
+                    self.emit(&format!("!{}", c));
+                    if is_set {
+                        self.emit(&format!(
+                            "store {}+0, 1 as i64", slot));
+                    } else {
+                        self.emit(&format!(
+                            "store {}+0, 0 as i64", slot));
+                        let p = self.map_entry_ptr(
+                            &hdr, &idx.reg, ew);
+                        let mut w: i64 = 0;
+                        while w < vw {
+                            let t = self.load_word(
+                                &p, kw + w, TY_I64);
+                            self.store_word(
+                                &slot, 1 + w, &t);
+                            self.release_val(&t);
+                            w += 1;
+                        }
+                        self.emit(&format!("!{}", p));
+                    }
+                    self.emit(&format!(
+                        "call @sla_vec_remove({}, {}, {}, {})",
+                        hdr, idx.reg, ew * 8, scratch));
+                    self.emit(&format!("jmp {}", l_join));
+                    self.terminated = true;
+                    self.emit_label(&l_miss);
+                    self.emit(&format!("!{}", c));
+                    if !is_set {
+                        self.emit(&format!(
+                            "store {}+0, 1 as i64", slot));
+                    }
+                    self.emit(&format!("jmp {}", l_join));
+                    self.terminated = true;
+                    self.emit_label(&l_join);
+                    self.release_val(&idx);
+                    self.release_val(&k);
+                    self.release_val(&recv);
+                    if is_set {
+                        self.load_word(&slot, 0, TY_BOOL)
+                    } else {
+                        let mut o = val(slot, TY_OPTION);
+                        o.sname = format!("Option<{}>", vt);
+                        o.owned = false;
+                        o
+                    }
+                }
+                _ => {
+                    self.fail(nd, format!(
+                        "{} has no method '{}' in the sart \
+                         build-sla subset (the map/set \
+                         method surface is insert, \
+                         get(k).copied().unwrap_or(v), \
+                         contains_key/contains, remove, \
+                         len, clear, clone and \
+                         for k in m.keys())",
+                        if is_set { sa_base::__INTERN_1144 }
+                        else { sa_base::__INTERN_1143 }, node.s));
+                    self.release_val(&recv);
+                    self.void_val()
+                }
+            }
+        }
+        // for-loop shape: (elem tstr, stride words, copy
+        // words); empty elem tstr = not iterable this way
+        pub fn for_iter_shape(&mut self, v: &Val,
+                              keys: bool)
+            -> (String, i64, i64) {
+            if v.ty == TY_VEC && !keys {
+                let et = elem_tstr(&v.sname);
+                let ety = self.resolve_ty(ty_of_tstr(&et),
+                                          &et);
+                let ew = self.words_of(ety, &et,
+                                       TY_UNKNOWN, 0);
+                return (et, ew, ew);
+            }
+            if (v.ty == TY_MAP || v.ty == TY_SET) && keys {
+                let args = tstr_args(&v.sname);
+                let kt = if args.is_empty()
+                    || args[0] == "?" {
+                    String::from(sa_base::__INTERN_547)
+                } else { args[0].clone() };
+                let vt = if v.ty == TY_SET || args.len() < 2
+                    || args[1] == "?" {
+                    String::new()
+                } else { args[1].clone() };
+                let (kw, vw) = self.map_entry_words(&kt, &vt);
+                // entry stride needs the value width even
+                // when only keys are copied; a map whose
+                // value type was never inferred has no
+                // entries yet, so the default is inert
+                let vw2 = if v.ty == TY_MAP && vw == 0 {
+                    1
+                } else { vw };
+                return (kt, kw + vw2, kw);
+            }
+            (String::new(), 0, 0)
+        }
+    }
+
+    pub const MAP_SA: &str = "\
+@sla_map_find_int(hdr: ptr, key: i64, ew: i64) -> i64:
+L_ENTRY:
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    buf = load hdr+0 as ptr
+    len = load hdr+8 as i64
+    jmp L_COND
+L_COND:
+    i = load slot+0 as i64
+    c = slt i, len
+    br c -> L_BODY, L_MISS
+L_BODY:
+    !c
+    off = mul i, ew
+    p = ptr_add buf, off
+    !off
+    k = load p+0 as i64
+    !p
+    e = eq k, key
+    !k
+    br e -> L_HIT, L_NEXT
+L_HIT:
+    !e
+    !slot
+    !buf
+    !len
+    !hdr
+    !key
+    !ew
+    return i
+L_NEXT:
+    !e
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_COND
+L_MISS:
+    !c
+    !i
+    !slot
+    !buf
+    !len
+    !hdr
+    !key
+    !ew
+    return -1
+
+@sla_map_find_str(hdr: ptr, kp: ptr, kl: u64, ew: i64) -> i64:
+L_ENTRY:
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    buf = load hdr+0 as ptr
+    len = load hdr+8 as i64
+    jmp L_COND
+L_COND:
+    i = load slot+0 as i64
+    c = slt i, len
+    br c -> L_BODY, L_MISS
+L_BODY:
+    !c
+    off = mul i, ew
+    p = ptr_add buf, off
+    !off
+    ekp = load p+0 as ptr
+    ekl = load p+8 as i64
+    !p
+    e = call @sla_str_eq(&ekp, ekl, &kp, kl)
+    !ekp
+    !ekl
+    c2 = ne e, 0
+    !e
+    br c2 -> L_HIT, L_NEXT
+L_HIT:
+    !c2
+    !slot
+    !buf
+    !len
+    !hdr
+    !kp
+    !kl
+    !ew
+    return i
+L_NEXT:
+    !c2
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_COND
+L_MISS:
+    !c
+    !i
+    !slot
+    !buf
+    !len
+    !hdr
+    !kp
+    !kl
+    !ew
+    return -1
+
+";
+
+
+    // ---- round15: i64->string SA helpers ----
+    pub const DBG_SA: &str = "\
+@sla_str_len(p: ptr) -> i64:
+L_ENTRY:
+    slot = stack_alloc 8
+    store slot+0, 0 as i64
+    jmp L_LOOP
+L_LOOP:
+    i = load slot+0 as i64
+    q = ptr_add p, i
+    ch = load q+0 as u8
+    !q
+    c = eq ch, 0
+    !ch
+    br c -> L_DONE, L_BODY
+L_BODY:
+    !c
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_LOOP
+L_DONE:
+    !c
+    !slot
+    !p
+    return i
+
+@sla_i64_str(v: i64) -> ptr:
+L_ENTRY:
+    buf = alloc 32
+    tmp = stack_alloc 32
+    slot = stack_alloc 24
+    cneg = slt v, 0
+    br cneg -> L_NEG, L_POS
+L_NEG:
+    !cneg
+    u0 = neg v
+    !v
+    store slot+0, u0 as i64
+    !u0
+    store slot+16, 1 as i64
+    jmp L_INIT
+L_POS:
+    !cneg
+    store slot+0, v as i64
+    !v
+    store slot+16, 0 as i64
+    jmp L_INIT
+L_INIT:
+    store slot+8, 0 as i64
+    jmp L_LOOP
+L_LOOP:
+    u = load slot+0 as i64
+    c = eq u, 0
+    br c -> L_DONECHK, L_BODY
+L_BODY:
+    !c
+    d = urem u, 10
+    ch = add d, 48
+    !d
+    cnt = load slot+8 as i64
+    p = ptr_add tmp, cnt
+    store p+0, ch as u8
+    !ch
+    !p
+    cnt2 = add cnt, 1
+    !cnt
+    store slot+8, cnt2 as i64
+    !cnt2
+    u2 = udiv u, 10
+    !u
+    store slot+0, u2 as i64
+    !u2
+    jmp L_LOOP
+L_DONECHK:
+    !c
+    !u
+    cnt = load slot+8 as i64
+    cz = eq cnt, 0
+    br cz -> L_ZERO, L_COPY0
+L_ZERO:
+    !cz
+    !cnt
+    store tmp+0, 48 as u8
+    store slot+8, 1 as i64
+    jmp L_COPY
+L_COPY0:
+    !cz
+    !cnt
+    jmp L_COPY
+L_COPY:
+    neg = load slot+16 as i64
+    store slot+0, neg as i64
+    cn = eq neg, 0
+    br cn -> L_NOSIGN, L_SIGN
+L_SIGN:
+    !cn
+    store buf+0, 45 as u8
+    jmp L_CINIT
+L_NOSIGN:
+    !cn
+    jmp L_CINIT
+L_CINIT:
+    !neg
+    cnt = load slot+8 as i64
+    i0 = sub cnt, 1
+    !cnt
+    store slot+16, i0 as i64
+    !i0
+    jmp L_CLOOP
+L_CLOOP:
+    i = load slot+16 as i64
+    c = slt i, 0
+    br c -> L_FIN, L_CBODY
+L_CBODY:
+    !c
+    src = ptr_add tmp, i
+    ch = load src+0 as u8
+    !src
+    out = load slot+0 as i64
+    dst = ptr_add buf, out
+    store dst+0, ch as u8
+    !ch
+    !dst
+    out2 = add out, 1
+    !out
+    store slot+0, out2 as i64
+    !out2
+    i2 = sub i, 1
+    !i
+    store slot+16, i2 as i64
+    !i2
+    jmp L_CLOOP
+L_FIN:
+    !c
+    !i
+    out = load slot+0 as i64
+    dst = ptr_add buf, out
+    store dst+0, 0 as u8
+    !dst
+    !out
+    !tmp
+    !slot
+    return buf
+
+";
+    pub const NOOP_SA: &str = "@sla_noop() -> void:\nL_ENTRY:\n    return\n\n";
+    // round16: f64 fmt via backend shortest runtime (same
+    // core the oracle uses, incl. its large/inf/nan quirks)
+    pub const F64_SA: &str = "\
+@sla_print_f64(v: f64) -> void:
+L_ENTRY:
+    buf = stack_alloc 64
+    lenp = stack_alloc 8
+    store lenp+0, 0 as i64
+    call @sa_fmt_f64_shortest_into(v, &buf, 64, &lenp)
+    !v
+    len = load lenp+0 as i64
+    call @sa_print_bytes(&buf, len)
+    !len
+    !lenp
+    !buf
+    return
+
+@sla_f64_str(v: f64) -> ptr:
+L_ENTRY:
+    buf = alloc 64
+    lenp = stack_alloc 8
+    store lenp+0, 0 as i64
+    call @sa_fmt_f64_shortest_into(v, &buf, 64, &lenp)
+    !v
+    len = load lenp+0 as i64
+    p = ptr_add buf, len
+    store p+0, 0 as u8
+    !p
+    !len
+    !lenp
+    return buf
+
+";

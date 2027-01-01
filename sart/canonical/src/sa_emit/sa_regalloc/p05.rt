@@ -63,7 +63,7 @@ pub fn optimize(text: &str) -> String {
         if timing() { t_record("dse", now_s() - t0); }
         let t0 = if timing() { now_s() } else { 0.0 };
         a = retarget_pass(&mut a);
-        if timing() { t_record(sa_base::__INTERN_2370, now_s() - t0); }
+        if timing() { t_record(sa_base::__INTERN_2393, now_s() - t0); }
         changed = !same_lines(&before, &a);
         if changed { incr(&LOOP1_CHANGED); }
     }
@@ -84,7 +84,7 @@ pub fn optimize(text: &str) -> String {
         if timing() { t_record("reg", now_s() - t0); }
         let t0 = if timing() { now_s() } else { 0.0 };
         a = retarget_pass(&mut a);
-        if timing() { t_record(sa_base::__INTERN_2370, now_s() - t0); }
+        if timing() { t_record(sa_base::__INTERN_2393, now_s() - t0); }
         changed = !same_lines(&before, &a);
         if changed { incr(&LOOP2_CHANGED); }
     }
@@ -93,7 +93,7 @@ pub fn optimize(text: &str) -> String {
         let fwd = fwd_pass(&mut cand, &labels, &mut a);
         a = dse_pass(&mut cand, &mut fwd.clone());
         a = reg_pass(&labels, &mut a);
-        if !env_is(sa_base::__INTERN_2336, "0") { a = retarget_pass(&mut a); }
+        if !env_is(sa_base::__INTERN_2361, "0") { a = retarget_pass(&mut a); }
         a = frame_pass(&a);
         a = dead_pass(&a);
         a = peep_pass(&mut a);
@@ -112,34 +112,34 @@ pub fn optimize(text: &str) -> String {
 }
 pub fn rbp_ok(l: &Line) -> bool {
     if l.tag != 1 { return true; }
-    if (l.op == sa_base::__INTERN_459 || l.op == sa_base::__INTERN_1142) && l.ops.len() == 1
-        && l.ops[0] == sa_base::__INTERN_1064 { return true; }
-    if l.op == sa_base::__INTERN_217 && l.ops.len() == 2 && l.ops[0] == sa_base::__INTERN_1064
-        && l.ops[1] == sa_base::__INTERN_1408 { return true; }
+    if (l.op == sa_base::__INTERN_460 || l.op == sa_base::__INTERN_1149) && l.ops.len() == 1
+        && l.ops[0] == sa_base::__INTERN_1068 { return true; }
+    if l.op == sa_base::__INTERN_217 && l.ops.len() == 2 && l.ops[0] == sa_base::__INTERN_1068
+        && l.ops[1] == sa_base::__INTERN_1417 { return true; }
     let info = info_of(l);
     let mut ok = true;
     let mut k: usize = 0;
     while k < l.ops.len() {
         let o = &l.ops[k];
-        let good = match find_sub(o, sa_base::__INTERN_2169) {
+        let good = match find_sub(o, sa_base::__INTERN_2191) {
             None => true,
             Some(_) => {
-                let fast = match find_sub(o, sa_base::__INTERN_1503) {
+                let fast = match find_sub(o, sa_base::__INTERN_1512) {
                     Some(i) => {
                         let b = o.as_bytes();
                         let mut j = i + 5;
                         while j < b.len() && b[j] >= b'0'
                             && b[j] <= b'9' { j += 1; }
                         j < b.len() && b[j] == b']' && j > i + 5
-                            && find_sub(&sub(o, 0, i), sa_base::__INTERN_2169).is_none()
+                            && find_sub(&sub(o, 0, i), sa_base::__INTERN_2191).is_none()
                             && find_sub(&sub(o, j + 1, o.len()),
-                                        sa_base::__INTERN_2169).is_none()
+                                        sa_base::__INTERN_2191).is_none()
                     }
                     None => false,
                 };
                 fast || (info[k].o_regs & bit(F_RBP) == 0
                     || (info[k].o_slot >= 0 && {
-                        let i = match find_sub(o, sa_base::__INTERN_1503) {
+                        let i = match find_sub(o, sa_base::__INTERN_1512) {
                             Some(v) => v, None => 0,
                         };
                         let j = match index_from(o, i, b']') {

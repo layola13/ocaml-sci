@@ -1,0 +1,132 @@
+// sart round21 line3: sa_ej_b piece 5/7 (item-level move from app::glue)
+use super::*;
+use sa_base::{sa_types, syntax};
+
+pub const EJ_EXTERN_RUNTIME_H_2: &str = r#"  return sa_x_copy_out(a, 4, 5, 6, sa_x_rsa_spki_der(n, e));
+});
+function sa_x_rsa_key_parts(b) {
+  // SPKI or PKCS1
+  const seq = sa_x_der_read(b, 0);
+  if (!seq || seq.tag !== 0x30) return null;
+  const kids = sa_x_der_kids(b, seq);
+  if (!kids) return null;
+  if (kids.length === 2 && kids[0].tag === 0x02 &&
+      kids[1].tag === 0x02)
+    return { n: kids[0].content, e: kids[1].content };
+  const p = sa_x_spki_parts(b);
+  if (!p || p.oid !== "1.2.840.113549.1.1.1" ||
+      p.bits.tag !== 0x03 || p.bits.content[0] !== 0)
+    return null;
+  const inner = p.bits.content.subarray(1);
+  const iseq = sa_x_der_read(inner, 0);
+  if (!iseq || iseq.tag !== 0x30) return null;
+  const ikids = sa_x_der_kids(inner, iseq);
+  if (!ikids || ikids.length !== 2) return null;
+  return { n: ikids[0].content, e: ikids[1].content };
+}
+sa_x_def(["sa_rsa_spki_to_jwk"], (a) => {
+  const b = sa_x_bytes(a[0], a[1]);
+  const parts = sa_x_rsa_key_parts(b);
+  if (!parts) return 1n;
+  const strip = (x) => {
+    let c = x;
+    while (c.length > 1 && c[0] === 0) c = c.subarray(1);
+    return c;
+  };
+  const json = "{\"kty\":\"RSA\",\"n\":\"" +
+    sa_x_b64url_enc2(strip(parts.n)) + "\",\"e\":\"" +
+    sa_x_b64url_enc2(strip(parts.e)) + "\"}";
+  return sa_x_copy_out(a, 2, 3, 4,
+    new TextEncoder().encode(json));
+});
+sa_x_def(["sa_rsa_pkcs1_verify"], (a) => {
+  const b = sa_x_bytes(a[0], a[1]);
+  const algo = sa_x_n(a[2]);
+  if (algo !== 0) return 1n;
+  const parts = sa_x_rsa_key_parts(b);
+  if (!parts) return 1n;
+  const digest = sa_x_bytes(a[3], a[4]);
+  const sig = sa_x_bytes(a[5], a[6]);
+  let nBytes = parts.n;
+  while (nBytes.length > 1 && nBytes[0] === 0)
+    nBytes = nBytes.subarray(1);
+  const k = nBytes.length;
+  let valid = 0;
+  if (digest.length === 32 && sig.length === k) {
+    const n = sa_x_bytes_bigint(nBytes);
+    const e = sa_x_bytes_bigint(parts.e);
+    const s = sa_x_bytes_bigint(sig);
+    if (s < n) {
+      const em = sa_x_bigint_bytes(sa_x_modpow(s, e, n), k);
+      const prefix = [0x30, 0x31, 0x30, 0x0d, 0x06, 0x09,
+        0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+        0x01, 0x05, 0x00, 0x04, 0x20];
+      const tLen = prefix.length + 32;
+      if (k >= tLen + 11 && em[0] === 0 && em[1] === 1) {
+        let i = 2;
+        while (i < k && em[i] === 0xff) i++;
+        if (i >= 10 && em[i] === 0 && k - i - 1 === tLen) {
+          const t = em.subarray(i + 1);
+          let ok = true;
+          for (let j = 0; j < prefix.length; j++)
+            if (t[j] !== prefix[j]) ok = false;
+          for (let j = 0; j < 32; j++)
+            if (t[prefix.length + j] !== digest[j]) ok = false;
+          if (ok) valid = 1;
+        }
+      }
+    }
+  }
+  if (a[7] !== 0n) sa_x_out(a[7], BigInt(valid));
+  return 0n;
+});
+
+
+sa_x_def(["sa_task_yield", "sa_thr_yield"], () => {
+  sa_x_sleep_ms(1);
+  return 0n;
+});
+
+// fs handles are 1000000+fd (interp fs_alloc_file contract)
+function sa_x_file_handle(fd, path) {
+  const h = BigInt(1000000 + fd);
+  sa_x_handles.set(h.toString(),
+    { kind: "file", fd: fd, path: path, live: true });
+  return h;
+}
+function sa_x_fs_open2(p, plen, flags) {
+  const fs = sa_x_mod("fs");
+  if (!fs) return 6n;
+  const path = sa_x_str(p, plen);
+  if (!path || path.includes("\0")) return 1n;
+  try {
+    const fd = fs.openSync(path,
+      sa_x_fs_oflags(sa_x_n(flags)), 0o666);
+    return sa_x_file_handle(fd, path);
+  } catch (e) {
+    const code = sa_x_fs_err(e);
+    sa_x_errno = [0n, 22n, 9n, 2n, 13n, 12n, 5n][code] || 5n;
+    return BigInt(code);
+  }
+}
+sa_x_def(["sa_fs_file_open"], (a) =>
+  sa_x_fs_open2(a[0], a[1], a[2]));
+sa_x_def(["sa_std_fs_open_read"], (a) => {
+  if (a[2] === 0n) return 6n;
+  sa_x_out(a[2], 0n);
+  const h = sa_x_fs_open2(a[0], a[1], 1n);
+  if (h < 1000000n) return h;
+  sa_x_out(a[2], h);
+  return 0n;
+});
+sa_x_def(["sa_std_fs_open_write"], (a) => {
+  if (a[3] === 0n) return 6n;
+  sa_x_out(a[3], 0n);
+  const h = sa_x_fs_open2(a[0], a[1],
+    a[2] !== 0n ? 6n : 14n);
+  if (h < 1000000n) return h;
+  sa_x_out(a[3], h);
+  return 0n;
+});
+
+"#;

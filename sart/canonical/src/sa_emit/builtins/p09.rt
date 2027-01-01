@@ -4,799 +4,799 @@ use super::*;
 # writer: [magic][ws][esc][nonport][str_arr][stack][depth][counts]
 #         [started][complete][pending][result][buf ptr][buf len][buf cap]
 .Ljw_unwrap:
-    test rdi, rdi
-    jz .Ljw_unwrap_bad
-    mov rax, 0x4a534f4e57524954
-    cmp [rdi], rax
-    jne .Ljw_unwrap_bad
-    cmp qword ptr [rdi+88], 0
-    jne .Ljw_unwrap_bad
-    mov rax, rdi
-    ret
+	test rdi, rdi
+	jz .Ljw_unwrap_bad
+	mov rax, 0x4a534f4e57524954
+	cmp [rdi], rax
+	jne .Ljw_unwrap_bad
+	cmp qword ptr [rdi+88], 0
+	jne .Ljw_unwrap_bad
+	mov rax, rdi
+	ret
 .Ljw_unwrap_bad:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 .Ljw_reserve:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, [rbx+104]
-    add r12, rsi
-    cmp r12, SA_HEAP_BYTES
-    ja .Ljw_res_fail
-    cmp r12, [rbx+112]
-    jbe .Ljw_res_done
-    mov r13, [rbx+112]
-    test r13, r13
-    jnz .Ljw_res_double
-    mov r13, 128
+	push rbx
+	push r12
+	push r13
+	mov rbx, rdi
+	mov r12, [rbx+104]
+	add r12, rsi
+	cmp r12, SA_HEAP_BYTES
+	ja .Ljw_res_fail
+	cmp r12, [rbx+112]
+	jbe .Ljw_res_done
+	mov r13, [rbx+112]
+	test r13, r13
+	jnz .Ljw_res_double
+	mov r13, 128
 .Ljw_res_double:
-    cmp r13, r12
-    jae .Ljw_res_alloc
-    add r13, r13
-    jmp .Ljw_res_double
+	cmp r13, r12
+	jae .Ljw_res_alloc
+	add r13, r13
+	jmp .Ljw_res_double
 .Ljw_res_alloc:
-    mov rdi, r13
-    call .Ljson_alloc
-    test rax, rax
-    jz .Ljw_res_fail
-    push rax
-    xor ecx, ecx
+	mov rdi, r13
+	call .Ljson_alloc
+	test rax, rax
+	jz .Ljw_res_fail
+	push rax
+	xor ecx, ecx
 .Ljw_res_copy:
-    cmp rcx, [rbx+104]
-    jae .Ljw_res_store
-    mov rdx, [rbx+96]
-    movzx edx, byte ptr [rdx+rcx]
-    mov rax, [rsp]
-    mov [rax+rcx], dl
-    inc rcx
-    jmp .Ljw_res_copy
+	cmp rcx, [rbx+104]
+	jae .Ljw_res_store
+	mov rdx, [rbx+96]
+	movzx edx, byte ptr [rdx+rcx]
+	mov rax, [rsp]
+	mov [rax+rcx], dl
+	inc rcx
+	jmp .Ljw_res_copy
 .Ljw_res_store:
-    pop rax
-    mov rdi, [rbx+96]
-    mov [rbx+96], rax
-    mov [rbx+112], r13
-    call .Lsa_heap_free
-    jmp .Ljw_res_done
+	pop rax
+	mov rdi, [rbx+96]
+	mov [rbx+96], rax
+	mov [rbx+112], r13
+	call .Lsa_heap_free
+	jmp .Ljw_res_done
 .Ljw_res_fail:
-    mov qword ptr [rip + sa_json_out_err], 1
+	mov qword ptr [rip + sa_json_out_err], 1
 .Ljw_res_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ljw_bytes:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov rsi, rdx
-    call .Ljw_reserve
-    cmp qword ptr [rip + sa_json_out_err], 0
-    jne .Ljw_bytes_done
-    xor ecx, ecx
-    mov rdx, [rbx+96]
-    add rdx, [rbx+104]
+	push rbx
+	push r12
+	push r13
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov rsi, rdx
+	call .Ljw_reserve
+	cmp qword ptr [rip + sa_json_out_err], 0
+	jne .Ljw_bytes_done
+	xor ecx, ecx
+	mov rdx, [rbx+96]
+	add rdx, [rbx+104]
 .Ljw_bytes_loop:
-    cmp rcx, r13
-    jae .Ljw_bytes_store
-    movzx eax, byte ptr [r12+rcx]
-    mov [rdx+rcx], al
-    inc rcx
-    jmp .Ljw_bytes_loop
+	cmp rcx, r13
+	jae .Ljw_bytes_store
+	movzx eax, byte ptr [r12+rcx]
+	mov [rdx+rcx], al
+	inc rcx
+	jmp .Ljw_bytes_loop
 .Ljw_bytes_store:
-    add [rbx+104], r13
+	add [rbx+104], r13
 .Ljw_bytes_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ljw_char:
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12d, esi
-    mov esi, 1
-    call .Ljw_reserve
-    cmp qword ptr [rip + sa_json_out_err], 0
-    jne .Ljw_char_done
-    mov rax, [rbx+96]
-    add rax, [rbx+104]
-    mov [rax], r12b
-    inc qword ptr [rbx+104]
+	push rbx
+	push r12
+	mov rbx, rdi
+	mov r12d, esi
+	mov esi, 1
+	call .Ljw_reserve
+	cmp qword ptr [rip + sa_json_out_err], 0
+	jne .Ljw_char_done
+	mov rax, [rbx+96]
+	add rax, [rbx+104]
+	mov [rax], r12b
+	inc qword ptr [rbx+104]
 .Ljw_char_done:
-    pop r12
-    pop rbx
-    ret
+	pop r12
+	pop rbx
+	ret
 .Ljw_i64:
-    push rbx
-    push r12
-    sub rsp, 40
-    mov rbx, rdi
-    mov rax, rsi
-    lea r12, [rsp+32]
-    xor ecx, ecx
-    test rax, rax
-    jns .Ljw_i64_digits
-    mov ecx, 1
-    neg rax
+	push rbx
+	push r12
+	sub rsp, 40
+	mov rbx, rdi
+	mov rax, rsi
+	lea r12, [rsp+32]
+	xor ecx, ecx
+	test rax, rax
+	jns .Ljw_i64_digits
+	mov ecx, 1
+	neg rax
 .Ljw_i64_digits:
-    mov r8, 10
+	mov r8, 10
 .Ljw_i64_loop:
-    xor edx, edx
-    div r8
-    add edx, 48
-    dec r12
-    mov [r12], dl
-    test rax, rax
-    jnz .Ljw_i64_loop
-    test ecx, ecx
-    jz .Ljw_i64_emit
-    dec r12
-    mov byte ptr [r12], 45
+	xor edx, edx
+	div r8
+	add edx, 48
+	dec r12
+	mov [r12], dl
+	test rax, rax
+	jnz .Ljw_i64_loop
+	test ecx, ecx
+	jz .Ljw_i64_emit
+	dec r12
+	mov byte ptr [r12], 45
 .Ljw_i64_emit:
-    lea rdx, [rsp+32]
-    sub rdx, r12
-    mov rdi, rbx
-    mov rsi, r12
-    call .Ljw_bytes
-    add rsp, 40
-    pop r12
-    pop rbx
-    ret
+	lea rdx, [rsp+32]
+	sub rdx, r12
+	mov rdi, rbx
+	mov rsi, r12
+	call .Ljw_bytes
+	add rsp, 40
+	pop r12
+	pop rbx
+	ret
 .Ljw_f64:
-    push rbx
-    push r12
-    sub rsp, 144
-    mov rbx, rdi
-    mov r12, rsi
-    mov rax, rsi
-    mov rcx, 0x7ff0000000000000
-    and rax, rcx
-    cmp rax, rcx
-    je .Ljw_f64_nonport
-    mov rdi, r12
-    lea r10, [rsp+8]
-    call .Lsa_f64_shortest_core
-    cmp r11, 2
-    jb .Ljw_f64_emit
-    lea rax, [r10+r11]
-    cmp byte ptr [rax-2], 46
-    jne .Ljw_f64_emit
-    cmp byte ptr [rax-1], 48
-    jne .Ljw_f64_emit
-    sub r11, 2
+	push rbx
+	push r12
+	sub rsp, 144
+	mov rbx, rdi
+	mov r12, rsi
+	mov rax, rsi
+	mov rcx, 0x7ff0000000000000
+	and rax, rcx
+	cmp rax, rcx
+	je .Ljw_f64_nonport
+	mov rdi, r12
+	lea r10, [rsp+8]
+	call .Lsa_f64_shortest_core
+	cmp r11, 2
+	jb .Ljw_f64_emit
+	lea rax, [r10+r11]
+	cmp byte ptr [rax-2], 46
+	jne .Ljw_f64_emit
+	cmp byte ptr [rax-1], 48
+	jne .Ljw_f64_emit
+	sub r11, 2
 .Ljw_f64_emit:
-    mov rdi, rbx
-    mov rsi, r10
-    mov rdx, r11
-    call .Ljw_bytes
-    jmp .Ljw_f64_done
+	mov rdi, rbx
+	mov rsi, r10
+	mov rdx, r11
+	call .Ljw_bytes
+	jmp .Ljw_f64_done
 .Ljw_f64_nonport:
-    cmp qword ptr [rbx+24], 0
-    je .Ljw_f64_err
-    mov rdi, rbx
-    mov esi, 34
-    call .Ljw_char
-    mov rax, r12
-    mov rcx, 0x000fffffffffffff
-    and rax, rcx
-    jnz .Ljw_f64_nan
-    test r12, r12
-    js .Ljw_f64_neginf
-    sub rsp, 16
-    mov dword ptr [rsp], 0x00666e69
-    mov rdi, rbx
-    mov rsi, rsp
-    mov edx, 3
-    call .Ljw_bytes
-    add rsp, 16
-    jmp .Ljw_f64_quote
+	cmp qword ptr [rbx+24], 0
+	je .Ljw_f64_err
+	mov rdi, rbx
+	mov esi, 34
+	call .Ljw_char
+	mov rax, r12
+	mov rcx, 0x000fffffffffffff
+	and rax, rcx
+	jnz .Ljw_f64_nan
+	test r12, r12
+	js .Ljw_f64_neginf
+	sub rsp, 16
+	mov dword ptr [rsp], 0x00666e69
+	mov rdi, rbx
+	mov rsi, rsp
+	mov edx, 3
+	call .Ljw_bytes
+	add rsp, 16
+	jmp .Ljw_f64_quote
 .Ljw_f64_neginf:
-    sub rsp, 16
-    mov dword ptr [rsp], 0x666e692d
-    mov rdi, rbx
-    mov rsi, rsp
-    mov edx, 4
-    call .Ljw_bytes
-    add rsp, 16
-    jmp .Ljw_f64_quote
+	sub rsp, 16
+	mov dword ptr [rsp], 0x666e692d
+	mov rdi, rbx
+	mov rsi, rsp
+	mov edx, 4
+	call .Ljw_bytes
+	add rsp, 16
+	jmp .Ljw_f64_quote
 .Ljw_f64_nan:
-    sub rsp, 16
-    mov dword ptr [rsp], 0x006e616e
-    mov rdi, rbx
-    mov rsi, rsp
-    mov edx, 3
-    call .Ljw_bytes
-    add rsp, 16
+	sub rsp, 16
+	mov dword ptr [rsp], 0x006e616e
+	mov rdi, rbx
+	mov rsi, rsp
+	mov edx, 3
+	call .Ljw_bytes
+	add rsp, 16
 .Ljw_f64_quote:
-    mov rdi, rbx
-    mov esi, 34
-    call .Ljw_char
-    jmp .Ljw_f64_done
+	mov rdi, rbx
+	mov esi, 34
+	call .Ljw_char
+	jmp .Ljw_f64_done
 .Ljw_f64_err:
-    mov qword ptr [rip + sa_json_out_err], 1
+	mov qword ptr [rip + sa_json_out_err], 1
 .Ljw_f64_done:
-    add rsp, 144
-    pop r12
-    pop rbx
-    ret
+	add rsp, 144
+	pop r12
+	pop rbx
+	ret
 .Ljw_hex4:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    mov rdi, rbx
-    mov esi, 117
-    call .Ljw_char
-    mov r13, 12
+	push rbx
+	push r12
+	push r13
+	mov rbx, rdi
+	mov r12, rsi
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	mov rdi, rbx
+	mov esi, 117
+	call .Ljw_char
+	mov r13, 12
 .Ljw_hex_loop:
-    mov rax, r12
-    mov rcx, r13
-    shr rax, cl
-    and eax, 15
-    cmp eax, 9
-    jbe .Ljw_hex_digit
-    add eax, 87
-    jmp .Ljw_hex_put
+	mov rax, r12
+	mov rcx, r13
+	shr rax, cl
+	and eax, 15
+	cmp eax, 9
+	jbe .Ljw_hex_digit
+	add eax, 87
+	jmp .Ljw_hex_put
 .Ljw_hex_digit:
-    add eax, 48
+	add eax, 48
 .Ljw_hex_put:
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_char
-    sub r13, 4
-    jns .Ljw_hex_loop
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_char
+	sub r13, 4
+	jns .Ljw_hex_loop
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ljw_escape:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov esi, 34
-    call .Ljw_char
-    xor r14d, r14d
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov esi, 34
+	call .Ljw_char
+	xor r14d, r14d
 .Ljw_esc_loop:
-    cmp r14, r13
-    jae .Ljw_esc_end
-    movzx eax, byte ptr [r12+r14]
-    cmp al, 34
-    je .Ljw_esc_quote
-    cmp al, 92
-    je .Ljw_esc_back
-    cmp al, 10
-    je .Ljw_esc_n
-    cmp al, 13
-    je .Ljw_esc_r
-    cmp al, 9
-    je .Ljw_esc_t
-    cmp al, 8
-    je .Ljw_esc_b
-    cmp al, 12
-    je .Ljw_esc_f
-    cmp al, 32
-    jb .Ljw_esc_u
-    cmp al, 128
-    jae .Ljw_esc_unicode
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	cmp r14, r13
+	jae .Ljw_esc_end
+	movzx eax, byte ptr [r12+r14]
+	cmp al, 34
+	je .Ljw_esc_quote
+	cmp al, 92
+	je .Ljw_esc_back
+	cmp al, 10
+	je .Ljw_esc_n
+	cmp al, 13
+	je .Ljw_esc_r
+	cmp al, 9
+	je .Ljw_esc_t
+	cmp al, 8
+	je .Ljw_esc_b
+	cmp al, 12
+	je .Ljw_esc_f
+	cmp al, 32
+	jb .Ljw_esc_u
+	cmp al, 128
+	jae .Ljw_esc_unicode
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_quote:
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    mov rdi, rbx
-    mov esi, 34
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	mov rdi, rbx
+	mov esi, 34
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_back:
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_n:
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    mov rdi, rbx
-    mov esi, 110
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	mov rdi, rbx
+	mov esi, 110
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_r:
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    mov rdi, rbx
-    mov esi, 114
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	mov rdi, rbx
+	mov esi, 114
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_t:
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    mov rdi, rbx
-    mov esi, 116
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	mov rdi, rbx
+	mov esi, 116
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_b:
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    mov rdi, rbx
-    mov esi, 98
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	mov rdi, rbx
+	mov esi, 98
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_f:
-    mov rdi, rbx
-    mov esi, 92
-    call .Ljw_char
-    mov rdi, rbx
-    mov esi, 102
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, 92
+	call .Ljw_char
+	mov rdi, rbx
+	mov esi, 102
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_u:
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_hex4
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_hex4
+	jmp .Ljw_esc_next
 .Ljw_esc_unicode:
-    cmp qword ptr [rbx+16], 0
-    je .Ljw_esc_raw
-    cmp al, 240
-    jae .Ljw_esc_u4
-    cmp al, 224
-    jae .Ljw_esc_u3
-    cmp al, 192
-    jae .Ljw_esc_u2
-    jmp .Ljw_esc_bad
+	cmp qword ptr [rbx+16], 0
+	je .Ljw_esc_raw
+	cmp al, 240
+	jae .Ljw_esc_u4
+	cmp al, 224
+	jae .Ljw_esc_u3
+	cmp al, 192
+	jae .Ljw_esc_u2
+	jmp .Ljw_esc_bad
 .Ljw_esc_raw:
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_char
-    jmp .Ljw_esc_next
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_char
+	jmp .Ljw_esc_next
 .Ljw_esc_u2:
-    lea rcx, [r14+1]
-    cmp rcx, r13
-    jae .Ljw_esc_bad
-    movzx edx, byte ptr [r12+rcx]
-    mov r8, rdx
-    and r8, 192
-    cmp r8, 128
-    jne .Ljw_esc_bad
-    and eax, 31
-    shl eax, 6
-    and edx, 63
-    or eax, edx
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_hex4
-    add r14, 2
-    jmp .Ljw_esc_loop
+	lea rcx, [r14+1]
+	cmp rcx, r13
+	jae .Ljw_esc_bad
+	movzx edx, byte ptr [r12+rcx]
+	mov r8, rdx
+	and r8, 192
+	cmp r8, 128
+	jne .Ljw_esc_bad
+	and eax, 31
+	shl eax, 6
+	and edx, 63
+	or eax, edx
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_hex4
+	add r14, 2
+	jmp .Ljw_esc_loop
 .Ljw_esc_u3:
-    lea rcx, [r14+2]
-    cmp rcx, r13
-    jae .Ljw_esc_bad
-    movzx edx, byte ptr [r12+r14+1]
-    mov r8, rdx
-    and r8, 192
-    cmp r8, 128
-    jne .Ljw_esc_bad
-    movzx r9d, byte ptr [r12+r14+2]
-    mov r8, r9
-    and r8, 192
-    cmp r8, 128
-    jne .Ljw_esc_bad
-    and eax, 15
-    shl eax, 12
-    and edx, 63
-    shl edx, 6
-    or eax, edx
-    and r9d, 63
-    or eax, r9d
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_hex4
-    add r14, 3
-    jmp .Ljw_esc_loop
+	lea rcx, [r14+2]
+	cmp rcx, r13
+	jae .Ljw_esc_bad
+	movzx edx, byte ptr [r12+r14+1]
+	mov r8, rdx
+	and r8, 192
+	cmp r8, 128
+	jne .Ljw_esc_bad
+	movzx r9d, byte ptr [r12+r14+2]
+	mov r8, r9
+	and r8, 192
+	cmp r8, 128
+	jne .Ljw_esc_bad
+	and eax, 15
+	shl eax, 12
+	and edx, 63
+	shl edx, 6
+	or eax, edx
+	and r9d, 63
+	or eax, r9d
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_hex4
+	add r14, 3
+	jmp .Ljw_esc_loop
 .Ljw_esc_u4:
-    lea rcx, [r14+3]
-    cmp rcx, r13
-    jae .Ljw_esc_bad
-    movzx edx, byte ptr [r12+r14+1]
-    mov r8, rdx
-    and r8, 192
-    cmp r8, 128
-    jne .Ljw_esc_bad
-    movzx r9d, byte ptr [r12+r14+2]
-    mov r8, r9
-    and r8, 192
-    cmp r8, 128
-    jne .Ljw_esc_bad
-    movzx r10d, byte ptr [r12+r14+3]
-    mov r8, r10
-    and r8, 192
-    cmp r8, 128
-    jne .Ljw_esc_bad
-    and eax, 7
-    shl eax, 18
-    and edx, 63
-    shl edx, 12
-    or eax, edx
-    and r9d, 63
-    shl r9d, 6
-    or eax, r9d
-    and r10d, 63
-    or eax, r10d
-    cmp eax, 65535
-    jbe .Ljw_esc_u4_one
-    sub eax, 65536
-    push rax
-    shr eax, 10
-    or eax, 55296
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_hex4
-    pop rax
-    and eax, 1023
-    or eax, 56320
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_hex4
-    add r14, 4
-    jmp .Ljw_esc_loop
+	lea rcx, [r14+3]
+	cmp rcx, r13
+	jae .Ljw_esc_bad
+	movzx edx, byte ptr [r12+r14+1]
+	mov r8, rdx
+	and r8, 192
+	cmp r8, 128
+	jne .Ljw_esc_bad
+	movzx r9d, byte ptr [r12+r14+2]
+	mov r8, r9
+	and r8, 192
+	cmp r8, 128
+	jne .Ljw_esc_bad
+	movzx r10d, byte ptr [r12+r14+3]
+	mov r8, r10
+	and r8, 192
+	cmp r8, 128
+	jne .Ljw_esc_bad
+	and eax, 7
+	shl eax, 18
+	and edx, 63
+	shl edx, 12
+	or eax, edx
+	and r9d, 63
+	shl r9d, 6
+	or eax, r9d
+	and r10d, 63
+	or eax, r10d
+	cmp eax, 65535
+	jbe .Ljw_esc_u4_one
+	sub eax, 65536
+	push rax
+	shr eax, 10
+	or eax, 55296
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_hex4
+	pop rax
+	and eax, 1023
+	or eax, 56320
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_hex4
+	add r14, 4
+	jmp .Ljw_esc_loop
 .Ljw_esc_u4_one:
-    mov rdi, rbx
-    mov esi, eax
-    call .Ljw_hex4
-    add r14, 4
-    jmp .Ljw_esc_loop
+	mov rdi, rbx
+	mov esi, eax
+	call .Ljw_hex4
+	add r14, 4
+	jmp .Ljw_esc_loop
 .Ljw_esc_bad:
-    mov qword ptr [rip + sa_json_out_err], 1
-    jmp .Ljw_esc_done
+	mov qword ptr [rip + sa_json_out_err], 1
+	jmp .Ljw_esc_done
 .Ljw_esc_next:
-    inc r14
-    jmp .Ljw_esc_loop
+	inc r14
+	jmp .Ljw_esc_loop
 .Ljw_esc_end:
-    mov rdi, rbx
-    mov esi, 34
-    call .Ljw_char
+	mov rdi, rbx
+	mov esi, 34
+	call .Ljw_char
 .Ljw_esc_done:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ljw_string_text:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    cmp qword ptr [rbx+32], 0
-    je .Ljw_st_escape
-    mov rdi, rbx
-    mov esi, 91
-    call .Ljw_char
-    xor r14d, r14d
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	cmp qword ptr [rbx+32], 0
+	je .Ljw_st_escape
+	mov rdi, rbx
+	mov esi, 91
+	call .Ljw_char
+	xor r14d, r14d
 .Ljw_st_loop:
-    cmp r14, r13
-    jae .Ljw_st_end
-    test r14, r14
-    jz .Ljw_st_elem
-    mov rdi, rbx
-    mov esi, 44
-    call .Ljw_char
+	cmp r14, r13
+	jae .Ljw_st_end
+	test r14, r14
+	jz .Ljw_st_elem
+	mov rdi, rbx
+	mov esi, 44
+	call .Ljw_char
 .Ljw_st_elem:
-    movzx esi, byte ptr [r12+r14]
-    mov rdi, rbx
-    call .Ljw_i64
-    inc r14
-    jmp .Ljw_st_loop
+	movzx esi, byte ptr [r12+r14]
+	mov rdi, rbx
+	call .Ljw_i64
+	inc r14
+	jmp .Ljw_st_loop
 .Ljw_st_end:
-    mov rdi, rbx
-    mov esi, 93
-    call .Ljw_char
-    jmp .Ljw_st_done
+	mov rdi, rbx
+	mov esi, 93
+	call .Ljw_char
+	jmp .Ljw_st_done
 .Ljw_st_escape:
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call .Ljw_escape
+	mov rdi, rbx
+	mov rsi, r12
+	mov rdx, r13
+	call .Ljw_escape
 .Ljw_st_done:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ljw_indent:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    cmp qword ptr [rbx+8], 0
-    je .Ljw_ind_done
-    xor r13d, r13d
+	push rbx
+	push r12
+	push r13
+	mov rbx, rdi
+	mov r12, rsi
+	cmp qword ptr [rbx+8], 0
+	je .Ljw_ind_done
+	xor r13d, r13d
 .Ljw_ind_loop:
-    cmp r13, r12
-    jae .Ljw_ind_done
-    mov rax, [rbx+8]
-    cmp rax, 6
-    je .Ljw_ind_tab
-    mov rcx, rax
-    cmp rax, 5
-    jne .Ljw_ind_spaces
-    mov rcx, 8
+	cmp r13, r12
+	jae .Ljw_ind_done
+	mov rax, [rbx+8]
+	cmp rax, 6
+	je .Ljw_ind_tab
+	mov rcx, rax
+	cmp rax, 5
+	jne .Ljw_ind_spaces
+	mov rcx, 8
 .Ljw_ind_spaces:
-    test rcx, rcx
-    jz .Ljw_ind_next
-    push rcx
-    mov rdi, rbx
-    mov esi, 32
-    call .Ljw_char
-    pop rcx
-    dec rcx
-    jmp .Ljw_ind_spaces
+	test rcx, rcx
+	jz .Ljw_ind_next
+	push rcx
+	mov rdi, rbx
+	mov esi, 32
+	call .Ljw_char
+	pop rcx
+	dec rcx
+	jmp .Ljw_ind_spaces
 .Ljw_ind_tab:
-    mov rdi, rbx
-    mov esi, 9
-    call .Ljw_char
+	mov rdi, rbx
+	mov esi, 9
+	call .Ljw_char
 .Ljw_ind_next:
-    inc r13
-    jmp .Ljw_ind_loop
+	inc r13
+	jmp .Ljw_ind_loop
 .Ljw_ind_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Ljw_sep:
-    push rbx
-    mov rbx, rdi
-    cmp qword ptr [rbx+48], 0
-    je .Ljw_sep_true
-    mov rax, [rbx+48]
-    dec rax
-    mov rcx, [rbx+40]
-    cmp qword ptr [rcx+rax*8], 7
-    jne .Ljw_sep_count
-    cmp qword ptr [rbx+80], 0
-    je .Ljw_sep_count
-    mov qword ptr [rbx+80], 0
-    xor eax, eax
-    pop rbx
-    ret
+	push rbx
+	mov rbx, rdi
+	cmp qword ptr [rbx+48], 0
+	je .Ljw_sep_true
+	mov rax, [rbx+48]
+	dec rax
+	mov rcx, [rbx+40]
+	cmp qword ptr [rcx+rax*8], 7
+	jne .Ljw_sep_count
+	cmp qword ptr [rbx+80], 0
+	je .Ljw_sep_count
+	mov qword ptr [rbx+80], 0
+	xor eax, eax
+	pop rbx
+	ret
 .Ljw_sep_count:
-    mov rax, [rbx+48]
-    dec rax
-    mov rcx, [rbx+56]
-    cmp qword ptr [rcx+rax*8], 0
-    je .Ljw_sep_ws
-    mov rdi, rbx
-    mov esi, 44
-    call .Ljw_char
+	mov rax, [rbx+48]
+	dec rax
+	mov rcx, [rbx+56]
+	cmp qword ptr [rcx+rax*8], 0
+	je .Ljw_sep_ws
+	mov rdi, rbx
+	mov esi, 44
+	call .Ljw_char
 .Ljw_sep_ws:
-    cmp qword ptr [rbx+8], 0
-    je .Ljw_sep_true
-    mov rdi, rbx
-    mov esi, 10
-    call .Ljw_char
-    mov rdi, rbx
-    mov rsi, [rbx+48]
-    call .Ljw_indent
+	cmp qword ptr [rbx+8], 0
+	je .Ljw_sep_true
+	mov rdi, rbx
+	mov esi, 10
+	call .Ljw_char
+	mov rdi, rbx
+	mov rsi, [rbx+48]
+	call .Ljw_indent
 .Ljw_sep_true:
-    mov eax, 1
-    pop rbx
-    ret
+	mov eax, 1
+	pop rbx
+	ret
 .Ljw_after:
-    mov qword ptr [rdi+64], 1
-    cmp qword ptr [rdi+48], 0
-    jne .Ljw_after_count
-    mov qword ptr [rdi+72], 1
-    ret
+	mov qword ptr [rdi+64], 1
+	cmp qword ptr [rdi+48], 0
+	jne .Ljw_after_count
+	mov qword ptr [rdi+72], 1
+	ret
 .Ljw_after_count:
-    test rsi, rsi
-    jz .Ljw_after_done
-    mov rax, [rdi+48]
-    dec rax
-    mov rcx, [rdi+56]
-    inc qword ptr [rcx+rax*8]
+	test rsi, rsi
+	jz .Ljw_after_done
+	mov rax, [rdi+48]
+	dec rax
+	mov rcx, [rdi+56]
+	inc qword ptr [rcx+rax*8]
 .Ljw_after_done:
-    ret
+	ret
 .Ljw_pretty:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov rax, [r12]
-    cmp rax, 0
-    je .Ljw_pr_null
-    cmp rax, 1
-    je .Ljw_pr_bool
-    cmp rax, 2
-    je .Ljw_pr_i64
-    cmp rax, 3
-    je .Ljw_pr_f64
-    cmp rax, 4
-    je .Ljw_pr_raw
-    cmp rax, 5
-    je .Ljw_pr_string
-    cmp rax, 6
-    je .Ljw_pr_array
-    cmp rax, 7
-    je .Ljw_pr_object
-    mov qword ptr [rip + sa_json_out_err], 1
-    jmp .Ljw_pr_done
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov rax, [r12]
+	cmp rax, 0
+	je .Ljw_pr_null
+	cmp rax, 1
+	je .Ljw_pr_bool
+	cmp rax, 2
+	je .Ljw_pr_i64
+	cmp rax, 3
+	je .Ljw_pr_f64
+	cmp rax, 4
+	je .Ljw_pr_raw
+	cmp rax, 5
+	je .Ljw_pr_string
+	cmp rax, 6
+	je .Ljw_pr_array
+	cmp rax, 7
+	je .Ljw_pr_object
+	mov qword ptr [rip + sa_json_out_err], 1
+	jmp .Ljw_pr_done
 .Ljw_pr_null:
-    sub rsp, 16
-    mov dword ptr [rsp], 0x6c6c756e
-    mov rdi, rbx
-    mov rsi, rsp
-    mov edx, 4
-    call .Ljw_bytes
-    add rsp, 16
-    jmp .Ljw_pr_done
+	sub rsp, 16
+	mov dword ptr [rsp], 0x6c6c756e
+	mov rdi, rbx
+	mov rsi, rsp
+	mov edx, 4
+	call .Ljw_bytes
+	add rsp, 16
+	jmp .Ljw_pr_done
 .Ljw_pr_bool:
-    sub rsp, 16
-    cmp qword ptr [r12+8], 0
-    je .Ljw_pr_false
-    mov dword ptr [rsp], 0x65757274
-    mov rdi, rbx
-    mov rsi, rsp
-    mov edx, 4
-    call .Ljw_bytes
-    add rsp, 16
-    jmp .Ljw_pr_done
+	sub rsp, 16
+	cmp qword ptr [r12+8], 0
+	je .Ljw_pr_false
+	mov dword ptr [rsp], 0x65757274
+	mov rdi, rbx
+	mov rsi, rsp
+	mov edx, 4
+	call .Ljw_bytes
+	add rsp, 16
+	jmp .Ljw_pr_done
 .Ljw_pr_false:
-    mov dword ptr [rsp], 0x736c6166
-    mov byte ptr [rsp+4], 101
-    mov rdi, rbx
-    mov rsi, rsp
-    mov edx, 5
-    call .Ljw_bytes
-    add rsp, 16
-    jmp .Ljw_pr_done
+	mov dword ptr [rsp], 0x736c6166
+	mov byte ptr [rsp+4], 101
+	mov rdi, rbx
+	mov rsi, rsp
+	mov edx, 5
+	call .Ljw_bytes
+	add rsp, 16
+	jmp .Ljw_pr_done
 .Ljw_pr_i64:
-    mov rdi, rbx
-    mov rsi, [r12+8]
-    call .Ljw_i64
-    jmp .Ljw_pr_done
+	mov rdi, rbx
+	mov rsi, [r12+8]
+	call .Ljw_i64
+	jmp .Ljw_pr_done
 .Ljw_pr_f64:
-    mov rdi, rbx
-    mov rsi, [r12+8]
-    call .Ljw_f64
-    jmp .Ljw_pr_done
+	mov rdi, rbx
+	mov rsi, [r12+8]
+	call .Ljw_f64
+	jmp .Ljw_pr_done
 .Ljw_pr_raw:
-    mov rdi, rbx
-    mov rsi, [r12+16]
-    mov rdx, [r12+24]
-    call .Ljw_bytes
-    jmp .Ljw_pr_done
+	mov rdi, rbx
+	mov rsi, [r12+16]
+	mov rdx, [r12+24]
+	call .Ljw_bytes
+	jmp .Ljw_pr_done
 .Ljw_pr_string:
-    mov rdi, rbx
-    mov rsi, [r12+16]
-    mov rdx, [r12+24]
-    call .Ljw_escape
-    jmp .Ljw_pr_done
+	mov rdi, rbx
+	mov rsi, [r12+16]
+	mov rdx, [r12+24]
+	call .Ljw_escape
+	jmp .Ljw_pr_done
 .Ljw_pr_array:
-    mov rdi, rbx
-    mov esi, 91
-    call .Ljw_char
-    xor r14d, r14d
+	mov rdi, rbx
+	mov esi, 91
+	call .Ljw_char
+	xor r14d, r14d
 .Ljw_pr_arr_loop:
-    cmp r14, [r12+40]
-    jae .Ljw_pr_arr_end
-    cmp qword ptr [rbx+8], 0
-    je .Ljw_pr_arr_comma
-    test r14, r14
-    jz .Ljw_pr_arr_nl
-    mov rdi, rbx
-    mov esi, 44
-    call .Ljw_char
+	cmp r14, [r12+40]
+	jae .Ljw_pr_arr_end
+	cmp qword ptr [rbx+8], 0
+	je .Ljw_pr_arr_comma
+	test r14, r14
+	jz .Ljw_pr_arr_nl
+	mov rdi, rbx
+	mov esi, 44
+	call .Ljw_char
 .Ljw_pr_arr_nl:
-    mov rdi, rbx
-    mov esi, 10
-    call .Ljw_char
-    mov rdi, rbx
-    lea rsi, [r13+1]
-    call .Ljw_indent
-    jmp .Ljw_pr_arr_elem
+	mov rdi, rbx
+	mov esi, 10
+	call .Ljw_char
+	mov rdi, rbx
+	lea rsi, [r13+1]
+	call .Ljw_indent
+	jmp .Ljw_pr_arr_elem
 .Ljw_pr_arr_comma:
-    test r14, r14
-    jz .Ljw_pr_arr_elem
-    mov rdi, rbx
-    mov esi, 44
-    call .Ljw_char
+	test r14, r14
+	jz .Ljw_pr_arr_elem
+	mov rdi, rbx
+	mov esi, 44
+	call .Ljw_char
 .Ljw_pr_arr_elem:
-    mov rax, [r12+32]
-    mov rsi, [rax+r14*8]
-    mov rdi, rbx
-    lea rdx, [r13+1]
-    call .Ljw_pretty
-    inc r14
-    jmp .Ljw_pr_arr_loop
+	mov rax, [r12+32]
+	mov rsi, [rax+r14*8]
+	mov rdi, rbx
+	lea rdx, [r13+1]
+	call .Ljw_pretty
+	inc r14
+	jmp .Ljw_pr_arr_loop
 .Ljw_pr_arr_end:
-    cmp qword ptr [rbx+8], 0
-    je .Ljw_pr_arr_close
-    test r14, r14
-    jz .Ljw_pr_arr_close
-    mov rdi, rbx
-    mov esi, 10
-    call .Ljw_char
-    mov rdi, rbx
-    mov rsi, r13
-    call .Ljw_indent
+	cmp qword ptr [rbx+8], 0
+	je .Ljw_pr_arr_close
+	test r14, r14
+	jz .Ljw_pr_arr_close
+	mov rdi, rbx
+	mov esi, 10
+	call .Ljw_char
+	mov rdi, rbx
+	mov rsi, r13
+	call .Ljw_indent
 .Ljw_pr_arr_close:
-    mov rdi, rbx
-    mov esi, 93
-    call .Ljw_char
-    jmp .Ljw_pr_done
+	mov rdi, rbx
+	mov esi, 93
+	call .Ljw_char
+	jmp .Ljw_pr_done
 .Ljw_pr_object:
-    mov rdi, rbx
-    mov esi, 123
-    call .Ljw_char
-    xor r14d, r14d
+	mov rdi, rbx
+	mov esi, 123
+	call .Ljw_char
+	xor r14d, r14d
 .Ljw_pr_obj_loop:
-    cmp r14, [r12+40]
-    jae .Ljw_pr_obj_end
-    cmp qword ptr [rbx+8], 0
-    je .Ljw_pr_obj_comma
-    test r14, r14
-    jz .Ljw_pr_obj_nl
-    mov rdi, rbx
-    mov esi, 44
-    call .Ljw_char
+	cmp r14, [r12+40]
+	jae .Ljw_pr_obj_end
+	cmp qword ptr [rbx+8], 0
+	je .Ljw_pr_obj_comma
+	test r14, r14
+	jz .Ljw_pr_obj_nl
+	mov rdi, rbx
+	mov esi, 44
+	call .Ljw_char
 .Ljw_pr_obj_nl:
-    mov rdi, rbx
-    mov esi, 10
-    call .Ljw_char
-    mov rdi, rbx
-    lea rsi, [r13+1]
-    call .Ljw_indent
-    jmp .Ljw_pr_obj_elem
+	mov rdi, rbx
+	mov esi, 10
+	call .Ljw_char
+	mov rdi, rbx
+	lea rsi, [r13+1]
+	call .Ljw_indent
+	jmp .Ljw_pr_obj_elem
 .Ljw_pr_obj_comma:
-    test r14, r14
-    jz .Ljw_pr_obj_elem
-    mov rdi, rbx
-    mov esi, 44
-    call .Ljw_char
+	test r14, r14
+	jz .Ljw_pr_obj_elem
+	mov rdi, rbx
+	mov esi, 44
+	call .Ljw_char
 .Ljw_pr_obj_elem:
-    mov rax, [r12+32]
-    mov rax, [rax+r14*8]
-    push rax
-    mov rdi, rbx
-    mov rsi, [rax]
-    mov rdx, [rax+8]
-    call .Ljw_escape
-    pop rax
-    push rax
-    mov rdi, rbx
-    mov esi, 58
-    call .Ljw_char
-    cmp qword ptr [rbx+8], 0
-    je .Ljw_pr_obj_value
-    mov rdi, rbx
-    mov esi, 32
-    call .Ljw_char
+	mov rax, [r12+32]
+	mov rax, [rax+r14*8]
+	push rax
+	mov rdi, rbx
+	mov rsi, [rax]
+	mov rdx, [rax+8]
+	call .Ljw_escape
+	pop rax
+	push rax
+	mov rdi, rbx
+	mov esi, 58
+	call .Ljw_char
+	cmp qword ptr [rbx+8], 0
+	je .Ljw_pr_obj_value
+	mov rdi, rbx
+	mov esi, 32
+	call .Ljw_char
 .Ljw_pr_obj_value:"#;

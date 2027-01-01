@@ -192,21 +192,23 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
         pub reg_id: HashMap<String, i64>,
         pub released_anywhere: Vec<bool>,
         pub loop_locals: Vec<bool>,
-        pub callees: &'a [Option<(FuncSig, i64)>],
+        pub callees: &'a [i64],
+        pub sigs_all: &'a [FuncSig],
+        pub synth_all: &'a [(FuncSig, i64)],
     }
 
     // OCaml fail ?reg ?hint ?expected ?actual -> explicit Options.
     pub fn fail(fctx: &Fctx<'_>, inst: &Instruction, t: Trap, msg: String,
                 reg: Option<&str>, hint: Option<&str>,
                 expected: Option<i64>, actual: Option<i64>) -> ! {
-        let (up_file, up_line, up_col) = match &inst.upstream {
+        let (up_file, up_line, up_col) = match &sa_base::syntax::mem_upstream_of(inst.upstream) {
             Some(u) => (Some(u.ufile.clone()), u.uline, u.ucol),
             None => (None, 0, 0),
         };
         let mut r = sa_base::trap::make(t, &msg);
-        r.file = Some(inst.origin_file.clone());
-        r.line = inst.expanded_line;
-        r.source_line = inst.source_line;
+        r.file = Some(sa_base::syntax::mem_file_of(inst.origin_file));
+        r.line = inst.lines & 0x7fffffff;
+        r.source_line = (inst.lines >> 32) & 0x7fffffff;
         r.register = match reg { Some(s) => Some(String::from(s)), None => None };
         r.func = Some(write_header(fctx.sig_));
         r.is_ffi_wrapper = Some(is_ffi_wrapper(fctx.sig_));
@@ -367,7 +369,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             fail(fctx, inst, Trap::Borrow_conflict,
                  format!("register '{}' is mutably borrowed", name),
                  Some(name),
-                 Some(sa_base::__INTERN_1285),
+                 Some(sa_base::__INTERN_1291),
                  Some(cap::MASK_ACTIVE), Some(m));
         }
         r0
@@ -548,7 +550,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
             fail(fctx, inst, Trap::Borrow_conflict,
                  format!("cannot move '{}' while it is borrowed", name),
                  Some(&name),
-                 Some(sa_base::__INTERN_1285),
+                 Some(sa_base::__INTERN_1291),
                  Some(cap::MASK_ACTIVE), Some(m));
         }
         if escape_stack && r0.flags & F_STACK != 0 {
@@ -617,7 +619,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
                 // OCaml consed ascending then reversed: same order.
                 let first = leaked[leaked.len() - 1].clone(); // OCaml List.hd of consed list
                 fail(fctx, inst, trap,
-                     format!("live register(s) at exit: {}", leaked.join(sa_base::__INTERN_85)),
+                     format!("live register(s) at exit: {}", leaked.join(sa_base::__INTERN_79)),
                      Some(&first),
                      Some("release every owned register with !r before returning (SA has no implicit drops)"),
                      None, None);

@@ -4,7 +4,7 @@ use super::*;
 # node 80B: 0 kind, 8 union, 16 str_ptr, 24 str_len, 32 children,
 # 40 count, 48 cap. entry 32B: 0 key_ptr, 8 key_len, 16 value.
 # doc slot 64B: 0 handle, 8 root.
-    jmp .Ly_code
+	jmp .Ly_code
 .Ly_msg_tab_indent: .ascii "tab character used for indentation"
 .Ly_msg_tab_indent_end:
 .Ly_msg_dup_anchor: .ascii "duplicate anchor on the same node"
@@ -81,260 +81,260 @@ use super::*;
 .Ly_msg_unknown_esc_end:
 .Ly_code:
 .Ly_alloc:
-    cmp rdi, SA_HEAP_BYTES
-    ja .Ly_alloc_fail
-    push rdi
-    lea rdi, [rdi+16]
-    call .Lsa_alloc_preserve
-    pop rdi
-    ret
+	cmp rdi, SA_HEAP_BYTES
+	ja .Ly_alloc_fail
+	push rdi
+	lea rdi, [rdi+16]
+	call .Lsa_alloc_preserve
+	pop rdi
+	ret
 .Ly_alloc_fail:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 # rdi ptr, rsi len -> rax dup ptr
 .Ly_dup:
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
-    lea rdi, [rsi+1]
-    call .Ly_alloc
-    test rax, rax
-    jz .Ly_dup_done
-    xor ecx, ecx
+	push rbx
+	push r12
+	mov rbx, rdi
+	mov r12, rsi
+	lea rdi, [rsi+1]
+	call .Ly_alloc
+	test rax, rax
+	jz .Ly_dup_done
+	xor ecx, ecx
 .Ly_dup_loop:
-    cmp rcx, r12
-    jae .Ly_dup_done
-    movzx edx, byte ptr [rbx+rcx]
-    mov [rax+rcx], dl
-    inc rcx
-    jmp .Ly_dup_loop
+	cmp rcx, r12
+	jae .Ly_dup_done
+	movzx edx, byte ptr [rbx+rcx]
+	mov [rax+rcx], dl
+	inc rcx
+	jmp .Ly_dup_loop
 .Ly_dup_done:
-    pop r12
-    pop rbx
-    ret
+	pop r12
+	pop rbx
+	ret
 # rdi kind -> rax node
 .Ly_new_node:
-    push rbx
-    mov rbx, rdi
-    mov edi, 80
-    call .Ly_alloc
-    test rax, rax
-    jz .Ly_node_done
-    mov [rax], rbx
+	push rbx
+	mov rbx, rdi
+	mov edi, 80
+	call .Ly_alloc
+	test rax, rax
+	jz .Ly_node_done
+	mov [rax], rbx
 .Ly_node_done:
-    pop rbx
-    ret
+	pop rbx
+	ret
 # rdi node: ensure children capacity
 .Ly_grow:
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov rax, [rbx+40]
-    cmp rax, [rbx+48]
-    jb .Ly_grow_done
-    mov r12, [rbx+48]
-    test r12, r12
-    jnz .Ly_grow_double
-    mov r12, 4
-    jmp .Ly_grow_alloc
+	push rbx
+	push r12
+	push r13
+	mov rbx, rdi
+	mov rax, [rbx+40]
+	cmp rax, [rbx+48]
+	jb .Ly_grow_done
+	mov r12, [rbx+48]
+	test r12, r12
+	jnz .Ly_grow_double
+	mov r12, 4
+	jmp .Ly_grow_alloc
 .Ly_grow_double:
-    add r12, r12
+	add r12, r12
 .Ly_grow_alloc:
-    lea rdi, [r12*8]
-    call .Ly_alloc
-    test rax, rax
-    jz .Ly_grow_done
-    mov r13, rax
-    xor ecx, ecx
+	lea rdi, [r12*8]
+	call .Ly_alloc
+	test rax, rax
+	jz .Ly_grow_done
+	mov r13, rax
+	xor ecx, ecx
 .Ly_grow_copy:
-    cmp rcx, [rbx+40]
-    jae .Ly_grow_store
-    mov rdx, [rbx+32]
-    mov rdx, [rdx+rcx*8]
-    mov [r13+rcx*8], rdx
-    inc rcx
-    jmp .Ly_grow_copy
+	cmp rcx, [rbx+40]
+	jae .Ly_grow_store
+	mov rdx, [rbx+32]
+	mov rdx, [rdx+rcx*8]
+	mov [r13+rcx*8], rdx
+	inc rcx
+	jmp .Ly_grow_copy
 .Ly_grow_store:
-    mov [rbx+32], r13
-    mov [rbx+48], r12
+	mov [rbx+32], r13
+	mov [rbx+48], r12
 .Ly_grow_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # rdi node, rsi child ptr
 .Ly_append:
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
-    call .Ly_grow
-    mov rax, [rbx+40]
-    mov rcx, [rbx+32]
-    mov [rcx+rax*8], r12
-    inc rax
-    mov [rbx+40], rax
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	mov rbx, rdi
+	mov r12, rsi
+	call .Ly_grow
+	mov rax, [rbx+40]
+	mov rcx, [rbx+32]
+	mov [rcx+rax*8], r12
+	inc rax
+	mov [rbx+40], rax
+	pop r12
+	pop rbx
+	ret
 # rdi table, rsi key, rdx len -> rax entry or 0
 .Ly_find_entry:
-    xor r8d, r8d
+	xor r8d, r8d
 .Ly_find_loop:
-    cmp r8, [rdi+40]
-    jae .Ly_find_none
-    mov rax, [rdi+32]
-    mov rax, [rax+r8*8]
-    cmp [rax+8], rdx
-    jne .Ly_find_next
-    mov r9, [rax]
-    xor r10d, r10d
+	cmp r8, [rdi+40]
+	jae .Ly_find_none
+	mov rax, [rdi+32]
+	mov rax, [rax+r8*8]
+	cmp [rax+8], rdx
+	jne .Ly_find_next
+	mov r9, [rax]
+	xor r10d, r10d
 .Ly_find_cmp:
-    cmp r10, rdx
-    jae .Ly_find_ret
-    movzx ecx, byte ptr [r9+r10]
-    movzx r11d, byte ptr [rsi+r10]
-    cmp rcx, r11
-    jne .Ly_find_next
-    inc r10
-    jmp .Ly_find_cmp
+	cmp r10, rdx
+	jae .Ly_find_ret
+	movzx ecx, byte ptr [r9+r10]
+	movzx r11d, byte ptr [rsi+r10]
+	cmp rcx, r11
+	jne .Ly_find_next
+	inc r10
+	jmp .Ly_find_cmp
 .Ly_find_next:
-    inc r8
-    jmp .Ly_find_loop
+	inc r8
+	jmp .Ly_find_loop
 .Ly_find_none:
-    xor eax, eax
+	xor eax, eax
 .Ly_find_ret:
-    ret
+	ret
 # rdi a, rsi b, rdx len -> rax 1/0
 .Ly_mem_eq:
-    xor ecx, ecx
+	xor ecx, ecx
 .Ly_me_loop:
-    cmp rcx, rdx
-    jae .Ly_me_yes
-    movzx eax, byte ptr [rdi+rcx]
-    cmp al, [rsi+rcx]
-    jne .Ly_me_no
-    inc rcx
-    jmp .Ly_me_loop
+	cmp rcx, rdx
+	jae .Ly_me_yes
+	movzx eax, byte ptr [rdi+rcx]
+	cmp al, [rsi+rcx]
+	jne .Ly_me_no
+	inc rcx
+	jmp .Ly_me_loop
 .Ly_me_yes:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Ly_me_no:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 # rdi ptr, rsi len, rdx lit, rcx litlen -> rax 1/0
 .Ly_str_eq_lit:
-    cmp rsi, rcx
-    jne .Ly_me_no
-    mov rsi, rdx
-    mov rdx, rcx
-    jmp .Ly_mem_eq
+	cmp rsi, rcx
+	jne .Ly_me_no
+	mov rsi, rdx
+	mov rdx, rcx
+	jmp .Ly_mem_eq
 # rdi node -> rax deep clone
 .Ly_clone:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov rdi, [rbx]
-    call .Ly_new_node
-    mov r12, rax
-    test rax, rax
-    jz .Ly_clone_done
-    mov rax, [rbx+8]
-    mov [r12+8], rax
-    cmp qword ptr [rbx], 5
-    jne .Ly_clone_children
-    mov rdi, [rbx+16]
-    mov rsi, [rbx+24]
-    mov [r12+24], rsi
-    call .Ly_dup
-    mov [r12+16], rax
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov rdi, [rbx]
+	call .Ly_new_node
+	mov r12, rax
+	test rax, rax
+	jz .Ly_clone_done
+	mov rax, [rbx+8]
+	mov [r12+8], rax
+	cmp qword ptr [rbx], 5
+	jne .Ly_clone_children
+	mov rdi, [rbx+16]
+	mov rsi, [rbx+24]
+	mov [r12+24], rsi
+	call .Ly_dup
+	mov [r12+16], rax
 .Ly_clone_children:
-    xor r13d, r13d
+	xor r13d, r13d
 .Ly_clone_loop:
-    cmp r13, [rbx+40]
-    jae .Ly_clone_done
-    mov rax, [rbx+32]
-    mov r14, [rax+r13*8]
-    cmp qword ptr [rbx], 7
-    je .Ly_clone_entry
-    mov rdi, r14
-    call .Ly_clone
-    mov rdi, r12
-    mov rsi, rax
-    call .Ly_append
-    jmp .Ly_clone_next
+	cmp r13, [rbx+40]
+	jae .Ly_clone_done
+	mov rax, [rbx+32]
+	mov r14, [rax+r13*8]
+	cmp qword ptr [rbx], 7
+	je .Ly_clone_entry
+	mov rdi, r14
+	call .Ly_clone
+	mov rdi, r12
+	mov rsi, rax
+	call .Ly_append
+	jmp .Ly_clone_next
 .Ly_clone_entry:
-    mov edi, 32
-    call .Ly_alloc
-    push rax
-    mov rdi, [r14]
-    mov rsi, [r14+8]
-    call .Ly_dup
-    pop rcx
-    mov [rcx], rax
-    mov rax, [r14+8]
-    mov [rcx+8], rax
-    push rcx
-    mov rdi, [r14+16]
-    call .Ly_clone
-    pop rcx
-    mov [rcx+16], rax
-    mov rdi, r12
-    mov rsi, rcx
-    call .Ly_append
+	mov edi, 32
+	call .Ly_alloc
+	push rax
+	mov rdi, [r14]
+	mov rsi, [r14+8]
+	call .Ly_dup
+	pop rcx
+	mov [rcx], rax
+	mov rax, [r14+8]
+	mov [rcx+8], rax
+	push rcx
+	mov rdi, [r14+16]
+	call .Ly_clone
+	pop rcx
+	mov [rcx+16], rax
+	mov rdi, r12
+	mov rsi, rcx
+	call .Ly_append
 .Ly_clone_next:
-    inc r13
-    jmp .Ly_clone_loop
+	inc r13
+	jmp .Ly_clone_loop
 .Ly_clone_done:
-    mov rax, r12
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov rax, r12
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # error buffer append: rsi ptr, rdx len
 .Ly_err_cat:
-    lea r8, [rip + sa_yaml_err_buf]
-    mov rcx, [rip + sa_yaml_err_len]
-    xor r9d, r9d
+	lea r8, [rip + sa_yaml_err_buf]
+	mov rcx, [rip + sa_yaml_err_len]
+	xor r9d, r9d
 .Ly_ec_loop:
-    cmp r9, rdx
-    jae .Ly_ec_done
-    cmp rcx, 1000
-    jae .Ly_ec_done
-    movzx eax, byte ptr [rsi+r9]
-    mov [r8+rcx], al
-    inc rcx
-    inc r9
-    jmp .Ly_ec_loop
+	cmp r9, rdx
+	jae .Ly_ec_done
+	cmp rcx, 1000
+	jae .Ly_ec_done
+	movzx eax, byte ptr [rsi+r9]
+	mov [r8+rcx], al
+	inc rcx
+	inc r9
+	jmp .Ly_ec_loop
 .Ly_ec_done:
-    mov [rip + sa_yaml_err_len], rcx
-    ret
+	mov [rip + sa_yaml_err_len], rcx
+	ret
 # rdi value: append decimal to err buf
 .Ly_err_u64:
-    sub rsp, 40
-    lea rcx, [rsp+32]
-    mov rax, rdi
-    mov r8, 10
+	sub rsp, 40
+	lea rcx, [rsp+32]
+	mov rax, rdi
+	mov r8, 10
 .Ly_eu_loop:
-    xor edx, edx
-    div r8
-    add edx, 48
-    dec rcx
-    mov [rcx], dl
-    test rax, rax
-    jnz .Ly_eu_loop
-    lea rdx, [rsp+32]
-    sub rdx, rcx
-    mov rsi, rcx
-    call .Ly_err_cat
-    add rsp, 40
-    ret
-    jmp .Ly_err_data_skip
+	xor edx, edx
+	div r8
+	add edx, 48
+	dec rcx
+	mov [rcx], dl
+	test rax, rax
+	jnz .Ly_eu_loop
+	lea rdx, [rsp+32]
+	sub rdx, rcx
+	mov rsi, rcx
+	call .Ly_err_cat
+	add rsp, 40
+	ret
+	jmp .Ly_err_data_skip
 .Ly_err_pre: .ascii "yaml: "
 .Ly_err_pre_end:
 .Ly_err_syntax: .ascii "syntax error ("
@@ -353,450 +353,450 @@ use super::*;
 # rdi kind(0 syntax 1 unsupported 2 dup 3 alias), rsi msg, rdx len,
 # rcx line, r8 col -> rax 0, failed=1
 .Ly_fail:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov r15, r8
-    mov qword ptr [rip + sa_yaml_err_len], 0
-    lea rsi, [rip + .Ly_err_pre]
-    mov edx, .Ly_err_pre_end - .Ly_err_pre
-    call .Ly_err_cat
-    cmp rbx, 1
-    je .Ly_fail_unsup
-    cmp rbx, 2
-    je .Ly_fail_dup
-    cmp rbx, 3
-    je .Ly_fail_alias
-    lea rsi, [rip + .Ly_err_syntax]
-    mov edx, .Ly_err_syntax_end - .Ly_err_syntax
-    jmp .Ly_fail_kind_go
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov r15, r8
+	mov qword ptr [rip + sa_yaml_err_len], 0
+	lea rsi, [rip + .Ly_err_pre]
+	mov edx, .Ly_err_pre_end - .Ly_err_pre
+	call .Ly_err_cat
+	cmp rbx, 1
+	je .Ly_fail_unsup
+	cmp rbx, 2
+	je .Ly_fail_dup
+	cmp rbx, 3
+	je .Ly_fail_alias
+	lea rsi, [rip + .Ly_err_syntax]
+	mov edx, .Ly_err_syntax_end - .Ly_err_syntax
+	jmp .Ly_fail_kind_go
 .Ly_fail_unsup:
-    lea rsi, [rip + .Ly_err_unsup]
-    mov edx, .Ly_err_unsup_end - .Ly_err_unsup
-    jmp .Ly_fail_kind_go
+	lea rsi, [rip + .Ly_err_unsup]
+	mov edx, .Ly_err_unsup_end - .Ly_err_unsup
+	jmp .Ly_fail_kind_go
 .Ly_fail_dup:
-    lea rsi, [rip + .Ly_err_dup]
-    mov edx, .Ly_err_dup_end - .Ly_err_dup
-    jmp .Ly_fail_kind_go
+	lea rsi, [rip + .Ly_err_dup]
+	mov edx, .Ly_err_dup_end - .Ly_err_dup
+	jmp .Ly_fail_kind_go
 .Ly_fail_alias:
-    lea rsi, [rip + .Ly_err_alias]
-    mov edx, .Ly_err_alias_end - .Ly_err_alias
+	lea rsi, [rip + .Ly_err_alias]
+	mov edx, .Ly_err_alias_end - .Ly_err_alias
 .Ly_fail_kind_go:
-    call .Ly_err_cat
-    mov rsi, r12
-    mov rdx, r13
-    call .Ly_err_cat
-    lea rsi, [rip + .Ly_err_close]
-    mov edx, .Ly_err_close_end - .Ly_err_close
-    call .Ly_err_cat
-    mov rdi, r14
-    call .Ly_err_u64
-    lea rsi, [rip + .Ly_err_col]
-    mov edx, .Ly_err_col_end - .Ly_err_col
-    call .Ly_err_cat
-    mov rdi, r15
-    call .Ly_err_u64
-    mov qword ptr [rip + sa_yaml_failed], 1
-    xor eax, eax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	call .Ly_err_cat
+	mov rsi, r12
+	mov rdx, r13
+	call .Ly_err_cat
+	lea rsi, [rip + .Ly_err_close]
+	mov edx, .Ly_err_close_end - .Ly_err_close
+	call .Ly_err_cat
+	mov rdi, r14
+	call .Ly_err_u64
+	lea rsi, [rip + .Ly_err_col]
+	mov edx, .Ly_err_col_end - .Ly_err_col
+	call .Ly_err_cat
+	mov rdi, r15
+	call .Ly_err_u64
+	mov qword ptr [rip + sa_yaml_failed], 1
+	xor eax, eax
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # builders: which 0,1,2 at sa_yaml_bld1 + which*24 (ptr,len,cap)
 .Ly_bld_base:
-    lea rax, [rip + sa_yaml_bld1]
-    lea rax, [rax+rdi*8]
-    lea rax, [rax+rdi*8]
-    lea rax, [rax+rdi*8]
-    ret
+	lea rax, [rip + sa_yaml_bld1]
+	lea rax, [rax+rdi*8]
+	lea rax, [rax+rdi*8]
+	lea rax, [rax+rdi*8]
+	ret
 .Ly_bld_reset:
-    call .Ly_bld_base
-    mov qword ptr [rax+8], 0
-    ret
+	call .Ly_bld_base
+	mov qword ptr [rax+8], 0
+	ret
 # rdi which, rsi char
 .Ly_bld_char:
-    push rbx
-    push r12
-    push r13
-    mov r12, rsi
-    call .Ly_bld_base
-    mov rbx, rax
-    mov rax, [rbx+8]
-    cmp rax, [rbx+16]
-    jb .Ly_bc_store
-    mov r13, [rbx+16]
-    test r13, r13
-    jnz .Ly_bc_double
-    mov r13, 64
-    jmp .Ly_bc_alloc
+	push rbx
+	push r12
+	push r13
+	mov r12, rsi
+	call .Ly_bld_base
+	mov rbx, rax
+	mov rax, [rbx+8]
+	cmp rax, [rbx+16]
+	jb .Ly_bc_store
+	mov r13, [rbx+16]
+	test r13, r13
+	jnz .Ly_bc_double
+	mov r13, 64
+	jmp .Ly_bc_alloc
 .Ly_bc_double:
-    add r13, r13
+	add r13, r13
 .Ly_bc_alloc:
-    mov rdi, r13
-    call .Ly_alloc
-    test rax, rax
-    jz .Ly_bc_done
-    xor ecx, ecx
+	mov rdi, r13
+	call .Ly_alloc
+	test rax, rax
+	jz .Ly_bc_done
+	xor ecx, ecx
 .Ly_bc_copy:
-    cmp rcx, [rbx+8]
-    jae .Ly_bc_swap
-    mov rdx, [rbx]
-    movzx edx, byte ptr [rdx+rcx]
-    mov [rax+rcx], dl
-    inc rcx
-    jmp .Ly_bc_copy
+	cmp rcx, [rbx+8]
+	jae .Ly_bc_swap
+	mov rdx, [rbx]
+	movzx edx, byte ptr [rdx+rcx]
+	mov [rax+rcx], dl
+	inc rcx
+	jmp .Ly_bc_copy
 .Ly_bc_swap:
-    mov [rbx], rax
-    mov [rbx+16], r13
+	mov [rbx], rax
+	mov [rbx+16], r13
 .Ly_bc_store:
-    mov rax, [rbx+8]
-    mov rcx, [rbx]
-    mov [rcx+rax], r12b
-    inc rax
-    mov [rbx+8], rax
+	mov rax, [rbx+8]
+	mov rcx, [rbx]
+	mov [rcx+rax], r12b
+	inc rax
+	mov [rbx+8], rax
 .Ly_bc_done:
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # rdi which, rsi ptr, rdx len
 .Ly_bld_slice:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    xor r14d, r14d
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	xor r14d, r14d
 .Ly_bs_loop:
-    cmp r14, r13
-    jae .Ly_bs_done
-    mov rdi, rbx
-    movzx esi, byte ptr [r12+r14]
-    call .Ly_bld_char
-    inc r14
-    jmp .Ly_bs_loop
+	cmp r14, r13
+	jae .Ly_bs_done
+	mov rdi, rbx
+	movzx esi, byte ptr [r12+r14]
+	call .Ly_bld_char
+	inc r14
+	jmp .Ly_bs_loop
 .Ly_bs_done:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # generic dynamic array push: rdi base addr (ptr,count,cap),
 # rsi elem size, rdx src ptr
 .Ly_arr_push:
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov rax, [rbx+8]
-    cmp rax, [rbx+16]
-    jb .Ly_ap_store
-    mov r14, [rbx+16]
-    test r14, r14
-    jnz .Ly_ap_double
-    mov r14, 8
-    jmp .Ly_ap_alloc
+	push rbx
+	push r12
+	push r13
+	push r14
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov rax, [rbx+8]
+	cmp rax, [rbx+16]
+	jb .Ly_ap_store
+	mov r14, [rbx+16]
+	test r14, r14
+	jnz .Ly_ap_double
+	mov r14, 8
+	jmp .Ly_ap_alloc
 .Ly_ap_double:
-    add r14, r14
+	add r14, r14
 .Ly_ap_alloc:
-    mov rdi, r14
-    imul rdi, r12
-    call .Ly_alloc
-    test rax, rax
-    jz .Ly_ap_done
-    xor ecx, ecx
-    mov rdx, [rbx+8]
-    imul rdx, r12
+	mov rdi, r14
+	imul rdi, r12
+	call .Ly_alloc
+	test rax, rax
+	jz .Ly_ap_done
+	xor ecx, ecx
+	mov rdx, [rbx+8]
+	imul rdx, r12
 .Ly_ap_copy:
-    cmp rcx, rdx
-    jae .Ly_ap_swap
-    mov r8, [rbx]
-    movzx r8d, byte ptr [r8+rcx]
-    mov [rax+rcx], r8b
-    inc rcx
-    jmp .Ly_ap_copy
+	cmp rcx, rdx
+	jae .Ly_ap_swap
+	mov r8, [rbx]
+	movzx r8d, byte ptr [r8+rcx]
+	mov [rax+rcx], r8b
+	inc rcx
+	jmp .Ly_ap_copy
 .Ly_ap_swap:
-    mov [rbx], rax
-    mov [rbx+16], r14
+	mov [rbx], rax
+	mov [rbx+16], r14
 .Ly_ap_store:
-    mov rax, [rbx+8]
-    imul rax, r12
-    add rax, [rbx]
-    xor ecx, ecx
+	mov rax, [rbx+8]
+	imul rax, r12
+	add rax, [rbx]
+	xor ecx, ecx
 .Ly_ap_elem:
-    cmp rcx, r12
-    jae .Ly_ap_inc
-    movzx edx, byte ptr [r13+rcx]
-    mov [rax+rcx], dl
-    inc rcx
-    jmp .Ly_ap_elem
+	cmp rcx, r12
+	jae .Ly_ap_inc
+	movzx edx, byte ptr [r13+rcx]
+	mov [rax+rcx], dl
+	inc rcx
+	jmp .Ly_ap_elem
 .Ly_ap_inc:
-    inc qword ptr [rbx+8]
+	inc qword ptr [rbx+8]
 .Ly_ap_done:
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # builder: struct ptr,count,cap of 40B parts
 .Ly_builder_new:
-    mov edi, 24
-    call .Ly_alloc
-    ret
+	mov edi, 24
+	call .Ly_alloc
+	ret
 # rdi builder, rsi key, rdx keylen, rcx value, r8 line, r9 col -> rax 0/1 fail
 .Ly_builder_add:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 56
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov [rsp+40], r8
-    mov [rsp+48], r9
-    xor r15d, r15d
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 56
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov [rsp+40], r8
+	mov [rsp+48], r9
+	xor r15d, r15d
 .Ly_ba_scan:
-    cmp r15, [rbx+8]
-    jae .Ly_ba_append
-    mov rax, [rbx]
-    lea rax, [rax+r15*8]
-    lea rax, [rax+r15*8]
-    lea rax, [rax+r15*8]
-    lea rax, [rax+r15*8]
-    lea rax, [rax+r15*8]
-    cmp qword ptr [rax], 0
-    jne .Ly_ba_next
-    cmp [rax+16], r13
-    jne .Ly_ba_next
-    mov rdi, [rax+8]
-    mov rsi, r12
-    mov rdx, r13
-    call .Ly_mem_eq
-    test rax, rax
-    jnz .Ly_ba_dup
+	cmp r15, [rbx+8]
+	jae .Ly_ba_append
+	mov rax, [rbx]
+	lea rax, [rax+r15*8]
+	lea rax, [rax+r15*8]
+	lea rax, [rax+r15*8]
+	lea rax, [rax+r15*8]
+	lea rax, [rax+r15*8]
+	cmp qword ptr [rax], 0
+	jne .Ly_ba_next
+	cmp [rax+16], r13
+	jne .Ly_ba_next
+	mov rdi, [rax+8]
+	mov rsi, r12
+	mov rdx, r13
+	call .Ly_mem_eq
+	test rax, rax
+	jnz .Ly_ba_dup
 .Ly_ba_next:
-    inc r15
-    jmp .Ly_ba_scan
+	inc r15
+	jmp .Ly_ba_scan
 .Ly_ba_dup:
-    mov edi, 2
-    mov rsi, r12
-    mov rdx, r13
-    mov rcx, [rsp+40]
-    mov r8, [rsp+48]
-    call .Ly_fail
-    mov eax, 1
-    jmp .Ly_ba_ret
+	mov edi, 2
+	mov rsi, r12
+	mov rdx, r13
+	mov rcx, [rsp+40]
+	mov r8, [rsp+48]
+	call .Ly_fail
+	mov eax, 1
+	jmp .Ly_ba_ret
 .Ly_ba_append:
-    mov qword ptr [rsp], 0
-    mov [rsp+8], r12
-    mov [rsp+16], r13
-    mov [rsp+24], r14
-    mov qword ptr [rsp+32], 0
-    mov rdi, rbx
-    mov esi, 40
-    lea rdx, [rsp]
-    call .Ly_arr_push
-    xor eax, eax
+	mov qword ptr [rsp], 0
+	mov [rsp+8], r12
+	mov [rsp+16], r13
+	mov [rsp+24], r14
+	mov qword ptr [rsp+32], 0
+	mov rdi, rbx
+	mov esi, 40
+	lea rdx, [rsp]
+	call .Ly_arr_push
+	xor eax, eax
 .Ly_ba_ret:
-    add rsp, 56
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 56
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # rdi builder, rsi value, rdx line, rcx col -> rax 0/1
 .Ly_builder_merge:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 56
-    mov rbx, rdi
-    mov r12, rsi
-    mov [rsp+40], rdx
-    mov [rsp+48], rcx
-    cmp qword ptr [r12], 7
-    je .Ly_bm_one
-    cmp qword ptr [r12], 6
-    jne .Ly_bm_bad
-    xor r13d, r13d
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 56
+	mov rbx, rdi
+	mov r12, rsi
+	mov [rsp+40], rdx
+	mov [rsp+48], rcx
+	cmp qword ptr [r12], 7
+	je .Ly_bm_one
+	cmp qword ptr [r12], 6
+	jne .Ly_bm_bad
+	xor r13d, r13d
 .Ly_bm_loop:
-    cmp r13, [r12+40]
-    jae .Ly_bm_ok
-    mov rax, [r12+32]
-    mov r14, [rax+r13*8]
-    cmp qword ptr [r14], 7
-    jne .Ly_bm_bad
-    mov qword ptr [rsp], 1
-    mov qword ptr [rsp+8], 0
-    mov qword ptr [rsp+16], 0
-    mov [rsp+24], r14
-    mov qword ptr [rsp+32], 0
-    mov rdi, rbx
-    mov esi, 40
-    lea rdx, [rsp]
-    call .Ly_arr_push
-    inc r13
-    jmp .Ly_bm_loop
+	cmp r13, [r12+40]
+	jae .Ly_bm_ok
+	mov rax, [r12+32]
+	mov r14, [rax+r13*8]
+	cmp qword ptr [r14], 7
+	jne .Ly_bm_bad
+	mov qword ptr [rsp], 1
+	mov qword ptr [rsp+8], 0
+	mov qword ptr [rsp+16], 0
+	mov [rsp+24], r14
+	mov qword ptr [rsp+32], 0
+	mov rdi, rbx
+	mov esi, 40
+	lea rdx, [rsp]
+	call .Ly_arr_push
+	inc r13
+	jmp .Ly_bm_loop
 .Ly_bm_one:
-    mov qword ptr [rsp], 1
-    mov qword ptr [rsp+8], 0
-    mov qword ptr [rsp+16], 0
-    mov [rsp+24], r12
-    mov qword ptr [rsp+32], 0
-    mov rdi, rbx
-    mov esi, 40
-    lea rdx, [rsp]
-    call .Ly_arr_push
+	mov qword ptr [rsp], 1
+	mov qword ptr [rsp+8], 0
+	mov qword ptr [rsp+16], 0
+	mov [rsp+24], r12
+	mov qword ptr [rsp+32], 0
+	mov rdi, rbx
+	mov esi, 40
+	lea rdx, [rsp]
+	call .Ly_arr_push
 .Ly_bm_ok:
-    xor eax, eax
-    jmp .Ly_bm_ret
+	xor eax, eax
+	jmp .Ly_bm_ret
 .Ly_bm_bad:
-    xor edi, edi
-    lea rsi, [rip + .Ly_msg_merge]
-    mov edx, .Ly_msg_merge_end - .Ly_msg_merge
-    mov rcx, [rsp+40]
-    mov r8, [rsp+48]
-    call .Ly_fail
-    mov eax, 1
+	xor edi, edi
+	lea rsi, [rip + .Ly_msg_merge]
+	mov edx, .Ly_msg_merge_end - .Ly_msg_merge
+	mov rcx, [rsp+40]
+	mov r8, [rsp+48]
+	call .Ly_fail
+	mov eax, 1
 .Ly_bm_ret:
-    add rsp, 56
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 56
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # rdi builder -> rax table node
 .Ly_builder_finish:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rbx, rdi
-    mov edi, 7
-    call .Ly_new_node
-    mov r12, rax
-    xor r13d, r13d
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov rbx, rdi
+	mov edi, 7
+	call .Ly_new_node
+	mov r12, rax
+	xor r13d, r13d
 .Ly_bf_loop:
-    cmp r13, [rbx+8]
-    jae .Ly_bf_done
-    mov rax, [rbx]
-    lea r14, [rax+r13*8]
-    lea r14, [r14+r13*8]
-    lea r14, [r14+r13*8]
-    lea r14, [r14+r13*8]
-    lea r14, [r14+r13*8]
-    cmp qword ptr [r14], 0
-    je .Ly_bf_entry
-    # merge: iterate source entries
-    mov r15, [r14+24]
-    xor ecx, ecx
-    push rcx
+	cmp r13, [rbx+8]
+	jae .Ly_bf_done
+	mov rax, [rbx]
+	lea r14, [rax+r13*8]
+	lea r14, [r14+r13*8]
+	lea r14, [r14+r13*8]
+	lea r14, [r14+r13*8]
+	lea r14, [r14+r13*8]
+	cmp qword ptr [r14], 0
+	je .Ly_bf_entry
+	# merge: iterate source entries
+	mov r15, [r14+24]
+	xor ecx, ecx
+	push rcx
 .Ly_bf_merge_loop:
-    pop rcx
-    cmp rcx, [r15+40]
-    jae .Ly_bf_next
-    push rcx
-    mov rax, [r15+32]
-    mov rax, [rax+rcx*8]
-    push rax
-    mov rdi, r12
-    mov rsi, [rax]
-    mov rdx, [rax+8]
-    call .Ly_find_entry
-    test rax, rax
-    jnz .Ly_bf_merge_skip
-    # explicit check
-    pop rax
-    push rax
-    xor edx, edx
+	pop rcx
+	cmp rcx, [r15+40]
+	jae .Ly_bf_next
+	push rcx
+	mov rax, [r15+32]
+	mov rax, [rax+rcx*8]
+	push rax
+	mov rdi, r12
+	mov rsi, [rax]
+	mov rdx, [rax+8]
+	call .Ly_find_entry
+	test rax, rax
+	jnz .Ly_bf_merge_skip
+	# explicit check
+	pop rax
+	push rax
+	xor edx, edx
 .Ly_bf_expl:
-    cmp rdx, [rbx+8]
-    jae .Ly_bf_merge_add
-    mov rcx, [rbx]
-    lea rcx, [rcx+rdx*8]
-    lea rcx, [rcx+rdx*8]
-    lea rcx, [rcx+rdx*8]
-    lea rcx, [rcx+rdx*8]
-    lea rcx, [rcx+rdx*8]
-    cmp qword ptr [rcx], 0
-    jne .Ly_bf_expl_next
-    mov r8, [rsp]
-    mov r9, [r8+8]
-    cmp [rcx+16], r9
-    jne .Ly_bf_expl_next
-    push rdx
-    mov rdi, [rcx+8]
-    mov rsi, [r8]
-    mov rdx, r9
-    call .Ly_mem_eq
-    pop rdx
-    test rax, rax
-    jnz .Ly_bf_merge_skip
+	cmp rdx, [rbx+8]
+	jae .Ly_bf_merge_add
+	mov rcx, [rbx]
+	lea rcx, [rcx+rdx*8]
+	lea rcx, [rcx+rdx*8]
+	lea rcx, [rcx+rdx*8]
+	lea rcx, [rcx+rdx*8]
+	lea rcx, [rcx+rdx*8]
+	cmp qword ptr [rcx], 0
+	jne .Ly_bf_expl_next
+	mov r8, [rsp]
+	mov r9, [r8+8]
+	cmp [rcx+16], r9
+	jne .Ly_bf_expl_next
+	push rdx
+	mov rdi, [rcx+8]
+	mov rsi, [r8]
+	mov rdx, r9
+	call .Ly_mem_eq
+	pop rdx
+	test rax, rax
+	jnz .Ly_bf_merge_skip
 .Ly_bf_expl_next:
-    inc rdx
-    jmp .Ly_bf_expl
+	inc rdx
+	jmp .Ly_bf_expl
 .Ly_bf_merge_add:
-    pop rax
-    mov rdi, r12
-    mov rsi, rax
-    call .Ly_append
-    jmp .Ly_bf_merge_next
+	pop rax
+	mov rdi, r12
+	mov rsi, rax
+	call .Ly_append
+	jmp .Ly_bf_merge_next
 .Ly_bf_merge_skip:
-    pop rax
+	pop rax
 .Ly_bf_merge_next:
-    pop rcx
-    inc rcx
-    push rcx
-    jmp .Ly_bf_merge_loop
+	pop rcx
+	inc rcx
+	push rcx
+	jmp .Ly_bf_merge_loop
 .Ly_bf_entry:
-    mov edi, 32
-    call .Ly_alloc
-    mov rcx, [r14+8]
-    mov [rax], rcx
-    mov rcx, [r14+16]
-    mov [rax+8], rcx
-    mov rcx, [r14+24]
-    mov [rax+16], rcx
-    mov rdi, r12
-    mov rsi, rax
-    call .Ly_append
+	mov edi, 32
+	call .Ly_alloc
+	mov rcx, [r14+8]
+	mov [rax], rcx
+	mov rcx, [r14+16]
+	mov [rax+8], rcx
+	mov rcx, [r14+24]
+	mov [rax+16], rcx
+	mov rdi, r12
+	mov rsi, rax
+	call .Ly_append
 .Ly_bf_next:
-    inc r13
-    jmp .Ly_bf_loop
+	inc r13
+	jmp .Ly_bf_loop
 .Ly_bf_done:
-    mov rax, r12
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov rax, r12
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 # ---- text helpers ----
 # rdi ptr, rsi len -> rax trimmed len (rtrim space/tab/cr)
 .Ly_rtrim_len:
-    mov rax, rsi
+	mov rax, rsi
 .Ly_rt_loop:
-    test rax, rax
-    jz .Ly_rt_done
-    movzx ecx, byte ptr [rdi+rax-1]"#;
+	test rax, rax
+	jz .Ly_rt_done
+	movzx ecx, byte ptr [rdi+rax-1]"#;

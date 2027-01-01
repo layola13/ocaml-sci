@@ -1,0 +1,193 @@
+// sart round21 line3: sa_ec_a piece 7/7 (item-level move from app::glue)
+use super::*;
+use sa_base::{sa_types, syntax};
+
+pub const EC_HELPERS_E_2: &str = r#"	sa_cx_jbuf_puts(b, v->kind == 6 ? "[]" : "{}");
+	return 1;
+  }
+  const char *unit = sa_cx_json_indent_unit(ws);
+  sa_cx_jbuf_put(b, v->kind == 6 ? '[' : '{');
+  for (uint64_t i = 0; i < v->n; i++) {
+	if (i) sa_cx_jbuf_put(b, ',');
+	if (ws != 0) {
+	  sa_cx_jbuf_put(b, '\n');
+	  for (uint64_t d = 0; d < depth + 1; d++)
+		sa_cx_jbuf_puts(b, unit);
+	}
+	if (v->kind == 7) {
+	  if (!sa_cx_json_escape(b, v->keys[i], v->klens[i], 0)) return 0;
+	  sa_cx_jbuf_puts(b, ws != 0 ? ": " : ":");
+	}
+	if (!sa_cx_djson_pretty(b, v->kids[i], ws, depth + 1)) return 0;
+  }
+  if (ws != 0) {
+	sa_cx_jbuf_put(b, '\n');
+	for (uint64_t d = 0; d < depth; d++) sa_cx_jbuf_puts(b, unit);
+  }
+  sa_cx_jbuf_put(b, v->kind == 6 ? ']' : '}');
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_json_writer_field_node(uint64_t h,
+	void *key, int64_t klen, uint64_t node_h) {
+  sa_cx_jwriter *w = sa_cx_json_writer_of(h);
+  if (!w) return 2;
+  if (w->complete && w->stack_n == 0) return 1;
+  if (!sa_cx_json_bytes_ok(key, klen)) return 1;
+  sa_cx_dnode *v = sa_cx_json_node(node_h);
+  if (!v) return 2;
+  sa_cx_jbuf text;
+  text.buf = 0; text.len = 0; text.cap = 0;
+  if (!sa_cx_djson_pretty(&text, v, w->ws, w->stack_n)) {
+	free(text.buf);
+	return 1;
+  }
+  if (!sa_cx_jw_object_field(w, key, (uint64_t)sa_cx_i63(klen))) {
+	free(text.buf);
+	return 1;
+  }
+  sa_cx_jbuf_putn(&w->buf, text.buf ? text.buf : "", text.len);
+  free(text.buf);
+  w->pending = 0;
+  w->started = 1;
+  if (w->stack_n == 0) w->complete = 1;
+  return 0;
+}
+/* ---- JSON scanner / stream ---- */
+typedef struct {
+  uint64_t h; int live; int is_scanner; char *text; uint64_t len;
+  uint64_t pos; int ended; char *slice; uint64_t slice_len;
+  int has_slice;
+} sa_cx_jsent;
+static sa_cx_jsent *sa_cx_jsents SA_UNUSED;
+static uint64_t sa_cx_jsents_n SA_UNUSED;
+static SA_UNUSED sa_cx_jsent *sa_cx_js_find(int is_scanner, uint64_t h) {
+  for (uint64_t i = 0; i < sa_cx_jsents_n; i++)
+	if (sa_cx_jsents[i].h == h && sa_cx_jsents[i].live &&
+		sa_cx_jsents[i].is_scanner == is_scanner)
+	  return &sa_cx_jsents[i];
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_js_new(int is_scanner, const void *data,
+									   uint64_t len, int ended) {
+  uint64_t h = sa_nh_alloc();
+  sa_cx_jsents = realloc(sa_cx_jsents,
+	  (sa_cx_jsents_n + 1) * sizeof(sa_cx_jsent));
+  sa_cx_jsent *e = &sa_cx_jsents[sa_cx_jsents_n++];
+  memset(e, 0, sizeof *e);
+  e->h = h;
+  e->live = 1;
+  e->is_scanner = is_scanner;
+  e->text = sa_cx_dup(data, len);
+  e->len = len;
+  e->ended = ended;
+  return h;
+}
+/* Scan one token. status: 0 ok 1 need-more 2 error.
+   kinds: 0{ 1} 2[ 3] 4true 5false 6null 7number 9string 15eof */
+static SA_UNUSED int sa_cx_js_scan(sa_cx_jsent *e, uint32_t *kind) {
+  const unsigned char *s = (const unsigned char *)e->text;
+  uint64_t pos = e->pos;
+  while (pos < e->len) {
+	unsigned char c = s[pos];
+	if (c == 32 || c == 9 || c == 10 || c == 13 || c == 44 || c == 58)
+	  pos++;
+	else break;
+  }
+  e->has_slice = 0;
+  e->slice_len = 0;
+  if (pos >= e->len) {
+	if (!e->ended) return 1;
+	e->pos = pos;
+	*kind = 15;
+	return 0;
+  }
+  unsigned char c = s[pos];
+  if (c == 123 || c == 125 || c == 91 || c == 93) {
+	e->pos = pos + 1;
+	*kind = c == 123 ? 0 : c == 125 ? 1 : c == 91 ? 2 : 3;
+	return 0;
+  }
+  if (c == 34) {
+	sa_cx_jparse p;
+	p.s = s; p.len = e->len; p.pos = pos;
+	sa_cx_jbuf b;
+	b.buf = 0; b.len = 0; b.cap = 0;
+	if (!sa_cx_jstring(&p, &b)) {
+	  free(b.buf);
+	  /* Unterminated at buffer end may complete with more input;
+		 a bad escape/control is a hard error. */
+	  uint64_t i = pos + 1;
+	  int bad = 0;
+	  while (i < e->len) {
+		if (s[i] == 92) { i += 2; continue; }
+		if (s[i] == 34 || s[i] < 32) { bad = 1; break; }
+		i++;
+	  }
+	  if (!bad && !e->ended) return 1;
+	  return 2;
+	}
+	e->pos = p.pos;
+	free(e->slice);
+	e->slice = b.buf ? b.buf : sa_cx_dup("", 0);
+	e->slice_len = b.len;
+	e->has_slice = 1;
+	*kind = 9;
+	return 0;
+  }
+  if (c == 116 || c == 102 || c == 110) {
+	const char *word = c == 116 ? "true" : c == 102 ? "false" : "null";
+	uint64_t wl = strlen(word);
+	uint64_t avail = e->len - pos;
+	uint64_t cmp = avail < wl ? avail : wl;
+	if (memcmp(s + pos, word, (size_t)cmp) != 0) return 2;
+	if (avail < wl) return e->ended ? 2 : 1;
+	e->pos = pos + wl;
+	*kind = c == 116 ? 4 : c == 102 ? 5 : 6;
+	return 0;
+  }
+  if (c == 45 || (c >= 48 && c <= 57)) {
+	sa_cx_jparse p;
+	p.s = s; p.len = e->len; p.pos = pos;
+	sa_cx_dnode *v = sa_cx_jnumber(&p);
+	if (!v) {
+	  if (!e->ended) {
+		/* Could a longer suffix fix it? Only if the rest is a
+		   number-ish prefix reaching the buffer end. */
+		uint64_t i = pos;
+		while (i < e->len &&
+			   (isdigit(s[i]) || s[i] == 45 || s[i] == 43 ||
+				s[i] == 46 || s[i] == 101 || s[i] == 69)) i++;
+		if (i == e->len) return 1;
+	  }
+	  return 2;
+	}
+	if (p.pos == e->len && !e->ended) return 1;
+	free(e->slice);
+	e->slice = sa_cx_dup(s + pos, p.pos - pos);
+	e->slice_len = p.pos - pos;
+	e->has_slice = 1;
+	e->pos = p.pos;
+	*kind = 7;
+	return 0;
+  }
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx_js_scanner_next(uint64_t h, void *tok) {
+  if (!tok) return 1;
+  sa_cx_slot32(tok, 4294967295u);
+  sa_cx_slot64((char *)tok + 8, 0);
+  sa_cx_slot64((char *)tok + 16, 0);
+  sa_cx_jsent *e = sa_cx_js_find(1, h);
+  if (!e) return 2;
+  uint32_t kind = 0;
+  int status = sa_cx_js_scan(e, &kind);
+  if (status == 1) return 9;
+  if (status == 2) return 1;
+  sa_cx_slot32(tok, kind);
+  if (e->has_slice) {
+	sa_cx_slot64((char *)tok + 8, (uint64_t)(uintptr_t)e->slice);
+	sa_cx_slot64((char *)tok + 16, e->slice_len);
+  }
+  return 0;
+}
+"#;

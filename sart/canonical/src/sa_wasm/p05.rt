@@ -1,0 +1,917 @@
+// sart round17 line5 regen: app::emit_wasm piece 5/5
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+
+    // Provenance roots for one function (oracle
+    // alloc_roots_of): defs counted with params as defs,
+    // roots = single-def heap Alloc, then the shared
+    // release_prov home-slot extension + multi-release
+    // prune. Empty when the function has no heap Alloc or
+    // no Release (nothing can be freed either way).
+    pub fn wasm_alloc_roots(m: &Module, s: &FuncSig,
+                            lo: i64, hi: i64)
+        -> HashMap<String, bool> {
+        let mut roots: HashMap<String, bool> = HashMap::new();
+        let mut has_alloc = false;
+        let mut has_release = false;
+        let mut i = lo;
+        while i < hi {
+            match &m.insts[i as usize].body {
+                Body::Alloc { stack, arena, .. }
+                    if !*stack && !*arena => { has_alloc = true; }
+                Body::Release(_) => { has_release = true; }
+                _ => {}
+            }
+            i += 1;
+        }
+        if !has_alloc || !has_release { return roots; }
+        let mut defs: HashMap<String, i64> = HashMap::new();
+        let mut qi: usize = 0;
+        while qi < s.params.len() {
+            let n = s.params[qi].pname.clone();
+            let cur = match defs.get(&n) { Some(x) => *x, None => 0 };
+            defs.insert(n, cur + 1);
+            qi += 1;
+        }
+        let mut j = lo;
+        while j < hi {
+            let mut bump: Vec<String> = Vec::new();
+            match &m.insts[j as usize].body {
+                Body::Alloc { dst, .. } | Body::Load { dst, .. }
+                | Body::Atomic_load { dst, .. }
+                | Body::Atomic_rmw { dst, .. }
+                | Body::Borrow { dst, .. }
+                | Body::Assign { dst, .. }
+                | Body::Op { dst, .. }
+                | Body::Ptr_add { dst, .. }
+                | Body::Try_op { dst, .. }
+                | Body::Raw_cast { dst, .. }
+                | Body::Assume_safe { dst, .. }
+                | Body::Assume_borrow { dst, .. }
+                | Body::Rdtsc(dst) => bump.push(dst.clone()),
+                Body::Cmpxchg { dst, ok, .. } => {
+                    bump.push(dst.clone());
+                    match ok {
+                        Some(o) => bump.push(o.clone()),
+                        None => {}
+                    }
+                }
+                Body::Call { dst: Some(d), .. }
+                | Body::Call_indirect { dst: Some(d), .. } => {
+                    bump.push(d.clone());
+                }
+                _ => {}
+            }
+            let mut bi: usize = 0;
+            while bi < bump.len() {
+                let n = bump[bi].clone();
+                let cur = match defs.get(&n) {
+                    Some(x) => *x, None => 0 };
+                defs.insert(n, cur + 1);
+                bi += 1;
+            }
+            j += 1;
+        }
+        let mut k = lo;
+        while k < hi {
+            match &m.insts[k as usize].body {
+                Body::Alloc { dst, stack, arena, .. }
+                    if !*stack && !*arena => {
+                    if defs.get(dst) == Some(&1) {
+                        roots.insert(dst.clone(), true);
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        let mut single: HashMap<String, bool> = HashMap::new();
+        for (name, n) in defs.iter() {
+            single.insert(name.clone(), *n == 1);
+        }
+        sa_base::release_prov::extend(&m.insts, lo, hi,
+                                    &single, &mut roots);
+        roots
+    }
+
+    // Helper bodies. kind: 0 sa_wasm_mem_alloc(size,nozero)
+    // -> ptr, 1 sa_wasm_mem_give(ptr), 2 arena_restore(ptr),
+    // 3 mem_push(ptr,cap) internal, 4 mem_take(size)->ptr
+    // internal, 5 bucket_get(b)->head, 6 bucket_set(b,head),
+    // 7 class(cap)->bucket, 8 malloc, 9 free, 10 realloc,
+    // 11 calloc (r21 line7, renumbered r22).
+    // base = index of helper 0.
+    // round21 line4: 14 size-class buckets, heads in
+    // globals 5..18, nonempty mask global 19 (maintained
+    // by bucket_set). bucket(cap) = clamp(59-clz(cap-1),
+    // 0, 13): bucket k<13 holds caps (2^(k+4), 2^(k+5)]
+    // (bucket 0 also cap<=32), bucket 13 holds >128KiB.
+    // take scans bucket(eff)..13, <=64 nodes per bucket
+    // (higher buckets' caps all fit eff except bucket 13,
+    // whose caps vary); push coalesce scans <=16 nodes
+    // per nonempty bucket, merging in place. Missed
+    // fit/neighbour past a bound or already-scanned bucket
+    // only costs reuse (bump / unmerged), never safety.
+    pub fn helper_body(kind: i64, base: i64) -> Vec<u8> {
+        let mut code: Vec<u8> = Vec::new();
+        if kind == 0 {
+            // locals 2 eff,3 q,4 total,5 hdr,6 exact,7 delta
+            uleb(&mut code, 1); uleb(&mut code, 6);
+            code.push(TY_I64);
+            w_eff(&mut code, 0, 2);
+            w_get(&mut code, 2);
+            code.push(0x10); uleb(&mut code, (base + 4) as u64);
+            w_set(&mut code, 3);
+            w_get(&mut code, 3); code.push(0x50); // q==0
+            code.push(0x04); code.push(0x40); // if bump
+            w_get(&mut code, 2); w_const(&mut code, 8);
+            code.push(0x7c); w_set(&mut code, 4); // total
+            code.push(0x23); uleb(&mut code, 0);
+            code.push(0xad); w_set(&mut code, 5); // hdr=heap
+            // if hdr+total > mem: grow capped (round19:
+            // delta=max(exact,min(cur,256p)), retry exact)
+            w_get(&mut code, 5); w_get(&mut code, 4);
+            code.push(0x7c);
+            code.push(0x3f); code.push(0x00); code.push(0xad);
+            w_const(&mut code, 16); code.push(0x86); // mem
+            code.push(0x56); // gt_u
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 5); w_get(&mut code, 4);
+            code.push(0x7c);
+            code.push(0x3f); code.push(0x00); code.push(0xad);
+            w_const(&mut code, 16); code.push(0x86);
+            code.push(0x7d); // need-mem
+            w_const(&mut code, 65535); code.push(0x7c);
+            w_const(&mut code, 16); code.push(0x88); // shr_u
+            w_set(&mut code, 6); // exact
+            w_const(&mut code, 256);
+            code.push(0x3f); code.push(0x00); code.push(0xad);
+            code.push(0x3f); code.push(0x00); code.push(0xad);
+            w_const(&mut code, 256); code.push(0x56);
+            code.push(0x1c); uleb(&mut code, 1);
+            code.push(TY_I64); // capped=min(cur,256)
+            w_set(&mut code, 7); // delta=capped
+            w_get(&mut code, 6); w_get(&mut code, 7);
+            code.push(0x54); // exact<capped
+            code.push(0x04); code.push(TY_I64); // if -> i64
+            w_get(&mut code, 7); // delta stays capped
+            code.push(0x05);
+            w_get(&mut code, 6); // delta=exact
+            code.push(0x0b);
+            w_set(&mut code, 7);
+            w_get(&mut code, 7); code.push(0xa7);
+            code.push(0x40); code.push(0x00); // memory.grow
+            code.push(0x41); sleb(&mut code, -1);
+            code.push(0x46); // i32.eq -1
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 6); code.push(0xa7);
+            code.push(0x40); code.push(0x00);
+            code.push(0x41); sleb(&mut code, -1);
+            code.push(0x46);
+            code.push(0x04); code.push(0x40);
+            code.push(0x00); // unreachable: OOM
+            code.push(0x0b);
+            code.push(0x0b);
+            code.push(0x0b); // end grow-if
+            w_get(&mut code, 5); code.push(0xa7);
+            w_get(&mut code, 2);
+            w_const(&mut code, 6485183463413514240); code.push(0x84);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // hdr = eff|magic
+            w_get(&mut code, 5); w_get(&mut code, 4);
+            code.push(0x7c); code.push(0xa7);
+            code.push(0x24); uleb(&mut code, 0); // heap=hdr+total
+            w_get(&mut code, 5); w_const(&mut code, 8);
+            code.push(0x7c); w_set(&mut code, 3); // q=hdr+8
+            code.push(0x0b); // end bump-if
+            w_get(&mut code, 1); code.push(0x50); // nozero==0
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 3); code.push(0xa7);
+            code.push(0x41); sleb(&mut code, 0);
+            w_get(&mut code, 2); code.push(0xa7);
+            code.push(0xfc); uleb(&mut code, 11);
+            code.push(0x00); // memory.fill q,0,eff
+            code.push(0x0b);
+            w_get(&mut code, 3);
+        } else if kind == 1 {
+            // give(ptr): validate header, then push
+            uleb(&mut code, 1); uleb(&mut code, 1);
+            code.push(TY_I64); // local1 cap
+            w_get(&mut code, 0); code.push(0x50);
+            code.push(0x04); code.push(0x40);
+            code.push(0x0f); // return on null
+            code.push(0x0b);
+            w_get(&mut code, 0); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0); uleb(&mut code, 0);
+            w_set(&mut code, 1); // cap|magic|freebit
+            w_get(&mut code, 1);
+            w_const(&mut code, 9151314442816847872); code.push(0x83);
+            w_const(&mut code, 6485183463413514240);
+            code.push(0x52); // ne: foreign/forged header
+            code.push(0x04); code.push(0x40);
+            code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 1); w_const(&mut code, 0);
+            code.push(0x53); // lt_s: already free
+            code.push(0x04); code.push(0x40);
+            code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 1);
+            w_const(&mut code, 72057594037927935); code.push(0x83);
+            w_set(&mut code, 1); // cap
+            w_get(&mut code, 1); w_const(&mut code, 16);
+            code.push(0x54); // lt_u: too small / foreign
+            code.push(0x04); code.push(0x40);
+            code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 0); w_get(&mut code, 1);
+            code.push(0x10); uleb(&mut code, (base + 3) as u64);
+        } else if kind == 2 {
+            // arena_restore(ptr): filter every bucket list,
+            // then rewind heap. locals 1 prev,2 node,3 nxt,
+            // 4 cap,5 bb,6 mask snapshot
+            uleb(&mut code, 1); uleb(&mut code, 6);
+            code.push(TY_I64);
+            code.push(0x23); uleb(&mut code, 19);
+            w_set(&mut code, 6);
+            code.push(0x02); code.push(0x40); // block done
+            code.push(0x03); code.push(0x40); // loop buckets
+            w_get(&mut code, 6); code.push(0x50); // mask==0
+            code.push(0x0d); uleb(&mut code, 1); // br_if done
+            w_get(&mut code, 6); code.push(0x7a); // ctz
+            w_set(&mut code, 5); // bb
+            w_get(&mut code, 6);
+            w_get(&mut code, 6); w_const(&mut code, 1);
+            code.push(0x7d); code.push(0x83); // mask&=mask-1
+            w_set(&mut code, 6);
+            w_const(&mut code, 0); w_set(&mut code, 1);
+            w_get(&mut code, 5);
+            code.push(0x10); uleb(&mut code, (base + 5) as u64);
+            w_set(&mut code, 2);
+            code.push(0x02); code.push(0x40); // block scan_done
+            code.push(0x03); code.push(0x40); // loop inner
+            w_get(&mut code, 2); code.push(0x50);
+            code.push(0x0d); uleb(&mut code, 1);
+            w_load(&mut code, 2, 8); w_set(&mut code, 4);
+            w_load(&mut code, 2, 0); w_set(&mut code, 3);
+            w_get(&mut code, 0);
+            w_get(&mut code, 2); w_get(&mut code, 4);
+            code.push(0x7c);
+            code.push(0x54); // ptr < node+cap: drop
+            code.push(0x04); code.push(0x40);
+            w_unlink(&mut code, 1, 3, 5, base);
+            w_get(&mut code, 3); w_set(&mut code, 2);
+            code.push(0x05);
+            w_get(&mut code, 2); w_set(&mut code, 1);
+            w_get(&mut code, 3); w_set(&mut code, 2);
+            code.push(0x0b);
+            code.push(0x0c); uleb(&mut code, 0); // br inner
+            code.push(0x0b); code.push(0x0b); // inner/scan_done
+            code.push(0x0c); uleb(&mut code, 0); // br buckets
+            code.push(0x0b); code.push(0x0b); // buckets/done
+            w_get(&mut code, 0); code.push(0xa7);
+            code.push(0x24); uleb(&mut code, 0); // heap=ptr
+        } else if kind == 3 {
+            // push(ptr,cap): single-pass bounded coalesce
+            // (<=16 nodes per nonempty bucket; adjacent
+            // nodes merged in place as found, scan then
+            // continues -- a neighbour made adjacent only
+            // by a later merge in an already-scanned bucket
+            // is missed, best-effort like the bound) +
+            // bucket insert. locals 2 cur,3 curcap,4 prev,
+            // 5 node,6 ncap,7 nxt,8 merged-flags,9 bb,
+            // 11 mask,12 spare
+            uleb(&mut code, 1); uleb(&mut code, 11);
+            code.push(TY_I64);
+            w_get(&mut code, 0); w_set(&mut code, 2);
+            w_get(&mut code, 1); w_set(&mut code, 3);
+            w_const(&mut code, 0); w_set(&mut code, 8);
+            code.push(0x23); uleb(&mut code, 19);
+            w_set(&mut code, 11); // nonempty mask snapshot
+            code.push(0x02); code.push(0x40); // block buckets_done
+            code.push(0x03); code.push(0x40); // loop buckets
+            w_get(&mut code, 11); code.push(0x50); // mask==0
+            code.push(0x0d); uleb(&mut code, 1); // scan done
+            w_get(&mut code, 11); code.push(0x7a); // ctz
+            w_set(&mut code, 9); // bb
+            w_get(&mut code, 11);
+            w_get(&mut code, 11); w_const(&mut code, 1);
+            code.push(0x7d); code.push(0x83);
+            w_set(&mut code, 11); // mask&=mask-1
+            w_const(&mut code, 0); w_set(&mut code, 4);
+            w_get(&mut code, 9);
+            code.push(0x10); uleb(&mut code, (base + 5) as u64);
+            w_set(&mut code, 5);
+            w_const(&mut code, 0); w_set(&mut code, 10);
+            code.push(0x02); code.push(0x40); // block scan_done
+            code.push(0x03); code.push(0x40); // loop inner
+            w_get(&mut code, 5); code.push(0x50);
+            code.push(0x0d); uleb(&mut code, 1);
+            w_get(&mut code, 10); w_const(&mut code, 16);
+            code.push(0x5a); // scanned>=16: bound
+            code.push(0x0d); uleb(&mut code, 1);
+            w_get(&mut code, 10); w_const(&mut code, 1);
+            code.push(0x7c); w_set(&mut code, 10);
+            // node sanity (r21 line7 seq648 UAF-clobbered
+            // next): insane node ends this bucket scan
+            w_get(&mut code, 5); w_const(&mut code, 1024);
+            code.push(0x54); // lt_u
+            w_get(&mut code, 5);
+            code.push(0x23); uleb(&mut code, 0);
+            code.push(0xad);
+            code.push(0x5a); // ge_u heap_top
+            code.push(0x72);
+            code.push(0x0d); uleb(&mut code, 1); // br_if scan_done
+            w_load(&mut code, 5, 8); w_set(&mut code, 6);
+            // cur+curcap==node-8 || node+ncap==cur-8
+            w_get(&mut code, 2); w_get(&mut code, 3);
+            code.push(0x7c);
+            w_get(&mut code, 5); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0x51); // eq
+            w_get(&mut code, 5); w_get(&mut code, 6);
+            code.push(0x7c);
+            w_get(&mut code, 2); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0x51);
+            code.push(0x72); // i32.or
+            code.push(0x04); code.push(0x40); // if adjacent
+            w_load(&mut code, 5, 0); w_set(&mut code, 7);
+            w_unlink(&mut code, 4, 7, 9, base);
+            w_get(&mut code, 5); w_get(&mut code, 2);
+            code.push(0x54); // node<cur: below neighbour
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 5); w_set(&mut code, 2);
+            w_get(&mut code, 8); w_const(&mut code, 1);
+            code.push(0x84); w_set(&mut code, 8);
+            code.push(0x05);
+            w_get(&mut code, 8); w_const(&mut code, 2);
+            code.push(0x84); w_set(&mut code, 8);
+            code.push(0x0b);
+            w_get(&mut code, 3); w_get(&mut code, 6);
+            code.push(0x7c); w_const(&mut code, 8);
+            code.push(0x7c); w_set(&mut code, 3);
+            w_get(&mut code, 7); w_set(&mut code, 5);
+            w_get(&mut code, 8); w_const(&mut code, 3);
+            code.push(0x51); // both sides merged: stop scan
+            code.push(0x04); code.push(0x40);
+            code.push(0x0c); uleb(&mut code, 5); // br buckets_done
+            code.push(0x0b);
+            code.push(0x0c); uleb(&mut code, 1); // br inner
+            code.push(0x0b); // end if adjacent
+            w_get(&mut code, 5); w_set(&mut code, 4);
+            w_load(&mut code, 5, 0); w_set(&mut code, 5);
+            code.push(0x0c); uleb(&mut code, 0); // br inner
+            code.push(0x0b); code.push(0x0b); // inner/scan_done
+            code.push(0x0c); uleb(&mut code, 0); // br buckets
+            code.push(0x0b); code.push(0x0b); // buckets/bd
+            // insert head of bucket(curcap)
+            w_get(&mut code, 3);
+            code.push(0x10); uleb(&mut code, (base + 7) as u64);
+            w_set(&mut code, 9);
+            w_get(&mut code, 9);
+            code.push(0x10); uleb(&mut code, (base + 5) as u64);
+            w_set(&mut code, 7);
+            w_store(&mut code, 2, 0, 7);
+            w_store(&mut code, 2, 8, 3);
+            w_get(&mut code, 2); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 3);
+            w_const(&mut code, -2738188573441261568);
+            code.push(0x84); // cap|magic|freebit
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0);
+            w_get(&mut code, 9); w_get(&mut code, 2);
+            code.push(0x10); uleb(&mut code, (base + 6) as u64);
+        } else if kind == 4 {
+            // take(size) -> ptr or 0: bucket scan + split
+            // locals 1 eff,2 prev,3 node,4 cap,5 nxt,
+            // 6 rem,7 rptr,8 rcap,9 bb,10 scanned
+            uleb(&mut code, 1); uleb(&mut code, 10);
+            code.push(TY_I64);
+            w_eff(&mut code, 0, 1);
+            w_get(&mut code, 1);
+            code.push(0x10); uleb(&mut code, (base + 7) as u64);
+            w_set(&mut code, 9); // bb=class(eff)
+            code.push(0x02); code.push(0x40); // block done
+            code.push(0x03); code.push(0x40); // loop buckets
+            w_get(&mut code, 9); w_const(&mut code, 14);
+            code.push(0x5a);
+            code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0); code.push(0x0f); // return 0
+            code.push(0x0b);
+            code.push(0x23); uleb(&mut code, 19); // mask
+            w_const(&mut code, 1); w_get(&mut code, 9);
+            code.push(0x86); code.push(0x83); // mask&(1<<bb)
+            code.push(0x50); // empty bucket: skip
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 9); w_const(&mut code, 1);
+            code.push(0x7c); w_set(&mut code, 9);
+            code.push(0x0c); uleb(&mut code, 1); // br buckets
+            code.push(0x0b);
+            w_const(&mut code, 0); w_set(&mut code, 2);
+            w_get(&mut code, 9);
+            code.push(0x10); uleb(&mut code, (base + 5) as u64);
+            w_set(&mut code, 3);
+            w_const(&mut code, 0); w_set(&mut code, 10);
+            code.push(0x02); code.push(0x40); // block scan_done
+            code.push(0x03); code.push(0x40); // loop inner
+            w_get(&mut code, 3); code.push(0x50);
+            code.push(0x0d); uleb(&mut code, 1);
+            w_get(&mut code, 10); w_const(&mut code, 64);
+            code.push(0x5a); // scanned>=64: bound
+            code.push(0x0d); uleb(&mut code, 1);
+            w_get(&mut code, 10); w_const(&mut code, 1);
+            code.push(0x7c); w_set(&mut code, 10);
+            // node sanity (r21 line7 seq648): in-heap,
+            // aligned; insane ends this bucket scan, the
+            // node is never handed out
+            w_get(&mut code, 3); w_const(&mut code, 1024);
+            code.push(0x54); // lt_u
+            w_get(&mut code, 3);
+            code.push(0x23); uleb(&mut code, 0);
+            code.push(0xad);
+            code.push(0x5a); // ge_u heap_top
+            code.push(0x72);
+            w_get(&mut code, 3); w_const(&mut code, 7);
+            code.push(0x83); w_const(&mut code, 0);
+            code.push(0x52); // ne: misaligned
+            code.push(0x72);
+            code.push(0x0d); uleb(&mut code, 1); // br_if scan_done
+            w_load(&mut code, 3, 8); w_set(&mut code, 4);
+            w_get(&mut code, 4); w_const(&mut code, 16);
+            code.push(0x54); // cap<16
+            w_get(&mut code, 4);
+            w_const(&mut code, 1073741824);
+            code.push(0x56); // cap>1GiB
+            code.push(0x72);
+            code.push(0x0d); uleb(&mut code, 1); // br_if scan_done
+            w_get(&mut code, 4); w_get(&mut code, 1);
+            code.push(0x5a); // cap>=eff
+            code.push(0x04); code.push(0x40); // if fits
+            w_load(&mut code, 3, 0); w_set(&mut code, 5);
+            w_unlink(&mut code, 2, 5, 9, base);
+            w_get(&mut code, 4); w_get(&mut code, 1);
+            code.push(0x7d); w_set(&mut code, 6); // rem
+            w_get(&mut code, 6); w_const(&mut code, 24);
+            code.push(0x5a); // rem>=24 split
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 3); w_get(&mut code, 1);
+            code.push(0x7c); w_const(&mut code, 8);
+            code.push(0x7c); w_set(&mut code, 7); // rptr
+            w_get(&mut code, 6); w_const(&mut code, 8);
+            code.push(0x7d); w_set(&mut code, 8); // rcap
+            w_get(&mut code, 3); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 1);
+            w_const(&mut code, 6485183463413514240); code.push(0x84);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // hdr(node-8)=eff|magic
+            w_get(&mut code, 7); w_get(&mut code, 8);
+            code.push(0x10); uleb(&mut code, (base + 3) as u64);
+            w_get(&mut code, 3); code.push(0x0f); // return node
+            code.push(0x05); // else whole block
+            w_get(&mut code, 3); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 4);
+            w_const(&mut code, 6485183463413514240); code.push(0x84);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // hdr(node-8)=cap|magic
+            w_get(&mut code, 3); code.push(0x0f);
+            code.push(0x0b); // end split-if
+            code.push(0x0b); // end fits-if
+            w_get(&mut code, 3); w_set(&mut code, 2);
+            w_load(&mut code, 3, 0); w_set(&mut code, 3);
+            code.push(0x0c); uleb(&mut code, 0); // br inner
+            code.push(0x0b); code.push(0x0b); // inner/scan_done
+            w_get(&mut code, 9); w_const(&mut code, 1);
+            code.push(0x7c); w_set(&mut code, 9);
+            code.push(0x0c); uleb(&mut code, 0); // br buckets
+            code.push(0x0b); code.push(0x0b); // buckets/done
+            w_const(&mut code, 0);
+        } else if kind == 5 {
+            // bucket_get(b) -> head (global 5+b), br_table
+            uleb(&mut code, 0);
+            code.push(0x02); code.push(TY_I64); // block exit
+            let mut k: i64 = 0;
+            while k < 14 {
+                code.push(0x02); code.push(0x40); k += 1;
+            }
+            w_get(&mut code, 0); code.push(0xa7);
+            code.push(0x0e); uleb(&mut code, 14);
+            let mut t: i64 = 0;
+            while t < 14 { uleb(&mut code, t as u64); t += 1; }
+            uleb(&mut code, 13); // default
+            let mut c: i64 = 0;
+            while c < 14 {
+                code.push(0x0b); // end block bc
+                code.push(0x23); uleb(&mut code, (5 + c) as u64);
+                if c < 13 {
+                    code.push(0x0c); uleb(&mut code, (13 - c) as u64);
+                }
+                c += 1;
+            }
+            code.push(0x0b); // end exit, head on stack
+        } else if kind == 6 {
+            // bucket_set(b, head): global 5+b = head and
+            // nonempty mask global 19 bit b tracks head!=0
+            uleb(&mut code, 1); uleb(&mut code, 1);
+            code.push(TY_I64); // local2 bit
+            code.push(0x02); code.push(0x40); // block exit
+            let mut k: i64 = 0;
+            while k < 14 {
+                code.push(0x02); code.push(0x40); k += 1;
+            }
+            w_get(&mut code, 0); code.push(0xa7);
+            code.push(0x0e); uleb(&mut code, 14);
+            let mut t: i64 = 0;
+            while t < 14 { uleb(&mut code, t as u64); t += 1; }
+            uleb(&mut code, 13);
+            let mut c: i64 = 0;
+            while c < 14 {
+                code.push(0x0b);
+                w_get(&mut code, 1);
+                code.push(0x24); uleb(&mut code, (5 + c) as u64);
+                if c < 13 {
+                    code.push(0x0c); uleb(&mut code, (13 - c) as u64);
+                }
+                c += 1;
+            }
+            code.push(0x0b); // end exit
+            w_const(&mut code, 1); w_get(&mut code, 0);
+            code.push(0x86); w_set(&mut code, 2); // bit=1<<b
+            code.push(0x23); uleb(&mut code, 19);
+            w_get(&mut code, 2); w_const(&mut code, -1);
+            code.push(0x85); code.push(0x83); // mask&~bit
+            code.push(0x23); uleb(&mut code, 19);
+            w_get(&mut code, 2); code.push(0x84); // mask|bit
+            w_get(&mut code, 1); code.push(0x50); // head==0
+            code.push(0x1c); uleb(&mut code, 1);
+            code.push(TY_I64); // select cleared/set
+            code.push(0x24); uleb(&mut code, 19);
+        } else if kind == 7 {
+            // class(cap) -> clamp(59-clz(cap-1), 0, 13)
+            uleb(&mut code, 1); uleb(&mut code, 1);
+            code.push(TY_I64); // local1 b
+            w_const(&mut code, 59);
+            w_get(&mut code, 0); w_const(&mut code, 1);
+            code.push(0x7d); // cap-1
+            code.push(0x79); // i64.clz
+            code.push(0x7d); w_set(&mut code, 1);
+            w_get(&mut code, 1); w_const(&mut code, 0);
+            code.push(0x53); // b<0
+            code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0); w_set(&mut code, 1);
+            code.push(0x0b);
+            w_get(&mut code, 1); w_const(&mut code, 13);
+            code.push(0x55); // gt_s b>13
+            code.push(0x04); code.push(0x40);
+            w_const(&mut code, 13); w_set(&mut code, 1);
+            code.push(0x0b);
+            w_get(&mut code, 1);
+        } else if kind == 8 {
+            // malloc(size): >1GiB -> NULL (JS sa_x_malloc
+            // caliber, seq693/694). r23l7 exact-size LIFO
+            // reuse list (global20 head, global21 retained
+            // bytes; next at p+cap-16, req at p+cap-8, so
+            // a UAF store at p+0 cannot corrupt the list,
+            // seq648) mirroring JS/C identity; miss =
+            // mem_alloc(size+64 slack), tail req recorded.
+            // locals 1 p,2 cap,3 prev,4 node,5 nxt,6 req,
+            // 7 prevcap,8 scanned
+            uleb(&mut code, 1); uleb(&mut code, 8);
+            code.push(TY_I64);
+            w_get(&mut code, 0);
+            w_const(&mut code, 1073741824);
+            code.push(0x56); // gt_u
+            code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0); code.push(0x0f);
+            code.push(0x0b);
+            w_const(&mut code, 0); w_set(&mut code, 3);
+            w_const(&mut code, 0); w_set(&mut code, 8);
+            code.push(0x23); uleb(&mut code, 20);
+            w_set(&mut code, 4); // node=head
+            code.push(0x02); code.push(0x40); // block done
+            code.push(0x03); code.push(0x40); // loop scan
+            w_get(&mut code, 4); code.push(0x50);
+            code.push(0x0d); uleb(&mut code, 1); // node==0
+            w_get(&mut code, 8); w_const(&mut code, 8192);
+            code.push(0x5a); // scanned>=8192: bound
+            code.push(0x0d); uleb(&mut code, 1);
+            w_get(&mut code, 8); w_const(&mut code, 1);
+            code.push(0x7c); w_set(&mut code, 8);
+            // node sanity: in-heap, aligned; insane
+            // truncates the list at prev and ends scan
+            w_get(&mut code, 4); w_const(&mut code, 1024);
+            code.push(0x54); // lt_u
+            w_get(&mut code, 4);
+            code.push(0x23); uleb(&mut code, 0);
+            code.push(0xad);
+            code.push(0x5a); // ge_u heap_top
+            code.push(0x72);
+            w_get(&mut code, 4); w_const(&mut code, 7);
+            code.push(0x83); w_const(&mut code, 0);
+            code.push(0x52); // ne: misaligned
+            code.push(0x72);
+            code.push(0x04); code.push(0x40); // if insane
+            w_get(&mut code, 3); code.push(0x50);
+            code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0);
+            code.push(0x24); uleb(&mut code, 20); // head=0
+            code.push(0x05);
+            w_get(&mut code, 3); w_get(&mut code, 7);
+            code.push(0x7c); w_const(&mut code, 16);
+            code.push(0x7d); code.push(0xa7);
+            w_const(&mut code, 0);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // prev next = 0
+            code.push(0x0b);
+            code.push(0x0c); uleb(&mut code, 2); // br done
+            code.push(0x0b); // end insane
+            w_get(&mut code, 4); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0);
+            uleb(&mut code, 0);
+            w_const(&mut code, 72057594037927935);
+            code.push(0x83); w_set(&mut code, 2); // cap
+            w_get(&mut code, 2); w_const(&mut code, 64);
+            code.push(0x54); // cap<64
+            w_get(&mut code, 2);
+            w_const(&mut code, 1073741888);
+            code.push(0x56); // cap>1GiB+64
+            code.push(0x72);
+            code.push(0x0d); uleb(&mut code, 1); // br done
+            w_get(&mut code, 4); w_get(&mut code, 2);
+            code.push(0x7c); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0);
+            uleb(&mut code, 0); w_set(&mut code, 6); // req
+            w_get(&mut code, 4); w_get(&mut code, 2);
+            code.push(0x7c); w_const(&mut code, 16);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0);
+            uleb(&mut code, 0); w_set(&mut code, 5); // nxt
+            w_get(&mut code, 6); w_get(&mut code, 0);
+            code.push(0x51); // req==size: reuse
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 3); code.push(0x50);
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 5);
+            code.push(0x24); uleb(&mut code, 20); // head=nxt
+            code.push(0x05);
+            w_get(&mut code, 3); w_get(&mut code, 7);
+            code.push(0x7c); w_const(&mut code, 16);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 5);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // prev next = nxt
+            code.push(0x0b);
+            code.push(0x23); uleb(&mut code, 21);
+            w_get(&mut code, 2); code.push(0x7d);
+            code.push(0x24); uleb(&mut code, 21); // retained-=cap
+            w_get(&mut code, 4); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 2);
+            w_const(&mut code, 6485183463413514240);
+            code.push(0x84);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // hdr=cap|magic (live)
+            w_get(&mut code, 4); code.push(0xa7);
+            code.push(0x41); sleb(&mut code, 0);
+            w_get(&mut code, 2); code.push(0xa7);
+            code.push(0xfc); uleb(&mut code, 11);
+            code.push(0x00); // fill node,0,cap
+            w_get(&mut code, 4); w_get(&mut code, 2);
+            code.push(0x7c); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 0);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // tail req = size
+            w_get(&mut code, 4); code.push(0x0f);
+            code.push(0x0b); // end reuse
+            w_get(&mut code, 4); w_set(&mut code, 3);
+            w_get(&mut code, 2); w_set(&mut code, 7);
+            w_get(&mut code, 5); w_set(&mut code, 4);
+            code.push(0x0c); uleb(&mut code, 0); // br scan
+            code.push(0x0b); code.push(0x0b); // scan/done
+            w_get(&mut code, 0); w_const(&mut code, 64);
+            code.push(0x7c); w_const(&mut code, 0);
+            code.push(0x10); uleb(&mut code, base as u64);
+            w_set(&mut code, 1);
+            w_get(&mut code, 1); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0); uleb(&mut code, 0);
+            w_const(&mut code, 72057594037927935); code.push(0x83);
+            w_set(&mut code, 2); // cap
+            w_get(&mut code, 1); w_get(&mut code, 2);
+            code.push(0x7c); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 0);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // tail req = size
+            w_get(&mut code, 1);
+        } else if kind == 9 {
+            // free(ptr): r23l7 registry list push (exact
+            // size LIFO reuse in malloc) when the header
+            // is a live malloc-shaped block (cap>=64, tail
+            // req<=cap-64) and retained<=64MiB; else
+            // mem_give. Null/interior/double/foreign are
+            // no-ops (seq648). locals 1 hdr, 2 cap, 3 req
+            uleb(&mut code, 1); uleb(&mut code, 3);
+            code.push(TY_I64);
+            w_get(&mut code, 0); w_const(&mut code, 1024);
+            code.push(0x54); // ptr<1024 (incl null)
+            code.push(0x04); code.push(0x40);
+            code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 0); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0); uleb(&mut code, 0);
+            w_set(&mut code, 1); // hdr
+            w_get(&mut code, 1);
+            w_const(&mut code, 9151314442816847872); code.push(0x83);
+            w_const(&mut code, 6485183463413514240);
+            code.push(0x52); // ne: foreign/forged
+            w_get(&mut code, 1); w_const(&mut code, 0);
+            code.push(0x53); // lt_s: already free
+            code.push(0x72);
+            code.push(0x04); code.push(0x40);
+            code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 1);
+            w_const(&mut code, 72057594037927935); code.push(0x83);
+            w_set(&mut code, 2); // cap
+            w_get(&mut code, 2); w_const(&mut code, 64);
+            code.push(0x54); // cap<64: not malloc-shaped
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 0);
+            code.push(0x10); uleb(&mut code, (base + 1) as u64);
+            code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 0); w_get(&mut code, 2);
+            code.push(0x7c); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0); uleb(&mut code, 0);
+            w_set(&mut code, 3); // tail req
+            w_get(&mut code, 3);
+            w_get(&mut code, 2); w_const(&mut code, 64);
+            code.push(0x7d);
+            code.push(0x56); // req>cap-64: not malloc-shaped
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 0);
+            code.push(0x10); uleb(&mut code, (base + 1) as u64);
+            code.push(0x0f);
+            code.push(0x0b);
+            code.push(0x23); uleb(&mut code, 21);
+            w_get(&mut code, 2); code.push(0x7c);
+            w_const(&mut code, 67108864);
+            code.push(0x56); // retained+cap>64MiB
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 0);
+            code.push(0x10); uleb(&mut code, (base + 1) as u64);
+            code.push(0x0f);
+            code.push(0x0b);
+            code.push(0x23); uleb(&mut code, 21);
+            w_get(&mut code, 2); code.push(0x7c);
+            code.push(0x24); uleb(&mut code, 21); // retained+=cap
+            w_get(&mut code, 0); w_get(&mut code, 2);
+            code.push(0x7c); w_const(&mut code, 16);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x23); uleb(&mut code, 20);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // next = head
+            w_get(&mut code, 0);
+            code.push(0x24); uleb(&mut code, 20); // head=ptr
+            w_get(&mut code, 0); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 2);
+            w_const(&mut code, -2738188573441261568);
+            code.push(0x84); // cap|magic|freebit
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0);
+        } else if kind == 10 {
+            // realloc(ptr,size): size>1GiB traps (interp
+            // panic1704 / oracle wasm trap, seq695; JS r20
+            // line3 same caliber). Null/foreign ptr =
+            // malloc(size) with no copy/give (seq648 forged
+            // interior). Own block: in place while
+            // size<=cap-8 (malloc +64 slack), newly exposed
+            // [req,size) zeroed, tail req updated; else
+            // malloc + copy min(req,size) + give old.
+            // locals 2 cap, 3 req, 4 newptr, 5 ncopy
+            uleb(&mut code, 1); uleb(&mut code, 4);
+            code.push(TY_I64);
+            w_get(&mut code, 1);
+            w_const(&mut code, 1073741824);
+            code.push(0x56); // gt_u
+            code.push(0x04); code.push(0x40);
+            code.push(0x00); // unreachable: panic1704
+            code.push(0x0b);
+            w_get(&mut code, 0); code.push(0x50); // ptr==0
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 1);
+            code.push(0x10); uleb(&mut code, (base + 8) as u64);
+            code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 0); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0); uleb(&mut code, 0);
+            w_set(&mut code, 2); // hdr
+            w_get(&mut code, 2);
+            w_const(&mut code, 9151314442816847872); code.push(0x83);
+            w_const(&mut code, 6485183463413514240);
+            code.push(0x52); // ne: foreign/forged
+            w_get(&mut code, 2); w_const(&mut code, 0);
+            code.push(0x53); // lt_s: already free
+            code.push(0x72);
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 1);
+            code.push(0x10); uleb(&mut code, (base + 8) as u64);
+            code.push(0x0f); // return malloc(size)
+            code.push(0x0b);
+            w_get(&mut code, 2);
+            w_const(&mut code, 72057594037927935); code.push(0x83);
+            w_set(&mut code, 2); // cap
+            w_get(&mut code, 0); w_get(&mut code, 2);
+            code.push(0x7c); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0x29); uleb(&mut code, 0); uleb(&mut code, 0);
+            w_set(&mut code, 3); // tail req
+            w_get(&mut code, 3);
+            w_get(&mut code, 2); w_const(&mut code, 64);
+            code.push(0x7d);
+            code.push(0x56); // req > cap-64: clobbered
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 2); w_const(&mut code, 64);
+            code.push(0x7d); w_set(&mut code, 3);
+            code.push(0x0b);
+            w_get(&mut code, 1);
+            w_get(&mut code, 2); w_const(&mut code, 8);
+            code.push(0x7d);
+            code.push(0x58); // le_u size<=cap-8: in place (r23l7: was 0x55 gt_s, inverted)
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 1); w_get(&mut code, 3);
+            code.push(0x56); // size>req: zero exposed
+            code.push(0x04); code.push(0x40);
+            w_get(&mut code, 0); w_get(&mut code, 3);
+            code.push(0x7c); code.push(0xa7);
+            code.push(0x41); sleb(&mut code, 0);
+            w_get(&mut code, 1); w_get(&mut code, 3);
+            code.push(0x7d); code.push(0xa7);
+            code.push(0xfc); uleb(&mut code, 11);
+            code.push(0x00); // memory.fill
+            code.push(0x0b);
+            w_get(&mut code, 0); w_get(&mut code, 2);
+            code.push(0x7c); w_const(&mut code, 8);
+            code.push(0x7d); code.push(0xa7);
+            w_get(&mut code, 1);
+            code.push(0x37); uleb(&mut code, 0);
+            uleb(&mut code, 0); // tail req = size
+            w_get(&mut code, 0); code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 1);
+            code.push(0x10); uleb(&mut code, (base + 8) as u64);
+            w_set(&mut code, 4); // newptr
+            w_get(&mut code, 3); w_get(&mut code, 1);
+            w_get(&mut code, 3); w_get(&mut code, 1);
+            code.push(0x54); // req<size
+            code.push(0x1c); uleb(&mut code, 1);
+            code.push(TY_I64); // select min
+            w_set(&mut code, 5);
+            w_get(&mut code, 4); code.push(0xa7);
+            w_get(&mut code, 0); code.push(0xa7);
+            w_get(&mut code, 5); code.push(0xa7);
+            code.push(0xfc); uleb(&mut code, 10);
+            code.push(0x00); code.push(0x00); // memory.copy
+            w_get(&mut code, 0);
+            code.push(0x10); uleb(&mut code, (base + 9) as u64);
+            w_get(&mut code, 4);
+        } else if kind == 11 {
+            // calloc(n,size): overflow or >1GiB -> NULL
+            uleb(&mut code, 1); uleb(&mut code, 1);
+            code.push(TY_I64); // local2 total
+            w_get(&mut code, 0); w_get(&mut code, 1);
+            code.push(0x7e); w_set(&mut code, 2); // mul
+            w_get(&mut code, 1); code.push(0x50);
+            code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0); code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 2); w_get(&mut code, 1);
+            code.push(0x85); // div_u
+            w_get(&mut code, 0);
+            code.push(0x52); // ne: wrapped
+            code.push(0x04); code.push(0x40);
+            w_const(&mut code, 0); code.push(0x0f);
+            code.push(0x0b);
+            w_get(&mut code, 2);
+            code.push(0x10); uleb(&mut code, (base + 8) as u64);
+        }
+        code.push(0x0b); // end func
+        let mut out: Vec<u8> = Vec::new();
+        uleb(&mut out, code.len() as u64);
+        let mut i: usize = 0;
+        while i < code.len() { out.push(code[i]); i += 1; }
+        out
+    }
+

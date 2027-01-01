@@ -1,609 +1,609 @@
 // sart round17 line5 regen: sa_emit::builtins piece 189/197
 use super::*;
-    pub const T7_0082_3: &str = r#"    pop r13
-    pop r12
-    ret
-    # .Lpg_field_ptr: rdi conn rsi col -> rax field or 0
+    pub const T7_0082_3: &str = r#"	pop r13
+	pop r12
+	ret
+	# .Lpg_field_ptr: rdi conn rsi col -> rax field or 0
 .Lpg_field_ptr:
-    cmp rsi, [rdi+648]
-    jae .Lpgfp_bad
-    mov rax, [rdi+768]
-    imul rax, rax, 2560
-    lea rcx, [rip + sa_pg_fields]
-    add rax, rcx
-    imul rsi, rsi, 80
-    add rax, rsi
-    ret
+	cmp rsi, [rdi+648]
+	jae .Lpgfp_bad
+	mov rax, [rdi+768]
+	imul rax, rax, 2560
+	lea rcx, [rip + sa_pg_fields]
+	add rax, rcx
+	imul rsi, rsi, 80
+	add rax, rsi
+	ret
 .Lpgfp_bad:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_pg_col_name:
-    push r12
-    mov r12, rsi
-    push r13
-    mov r13, rdx
-    push r14
-    mov r14, rcx
-    push r15
-    mov r15, r8
-    call .Lpg_result_conn
-    test rax, rax
-    jz .Lpgcn_notfound
-    mov rdi, rax
-    mov rsi, r12
-    call .Lpg_field_ptr
-    test rax, rax
-    jz .Lpgcn_bad
-    mov rsi, [rax+64]
-    mov rdi, rax
-    mov rdx, r13
-    mov rcx, r14
-    mov r8, r15
-    call .Lpg_copy_out
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	push r12
+	mov r12, rsi
+	push r13
+	mov r13, rdx
+	push r14
+	mov r14, rcx
+	push r15
+	mov r15, r8
+	call .Lpg_result_conn
+	test rax, rax
+	jz .Lpgcn_notfound
+	mov rdi, rax
+	mov rsi, r12
+	call .Lpg_field_ptr
+	test rax, rax
+	jz .Lpgcn_bad
+	mov rsi, [rax+64]
+	mov rdi, rax
+	mov rdx, r13
+	mov rcx, r14
+	mov r8, r15
+	call .Lpg_copy_out
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lpgcn_notfound:
-    mov eax, 3
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	mov eax, 3
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lpgcn_bad:
-    mov eax, 1
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	mov eax, 1
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 sa_pg_col_type_oid:
-    push r12
-    mov r12, rsi
-    push r13
-    mov r13, rdx
-    call .Lpg_result_conn
-    test rax, rax
-    jz .Lpgco2_notfound
-    mov rdi, rax
-    mov rsi, r12
-    call .Lpg_field_ptr
-    test rax, rax
-    jz .Lpgco2_bad
-    test r13, r13
-    jz .Lpgco2_bad
-    mov eax, [rax+72]
-    mov [r13], eax
-    xor eax, eax
-    pop r13
-    pop r12
-    ret
+	push r12
+	mov r12, rsi
+	push r13
+	mov r13, rdx
+	call .Lpg_result_conn
+	test rax, rax
+	jz .Lpgco2_notfound
+	mov rdi, rax
+	mov rsi, r12
+	call .Lpg_field_ptr
+	test rax, rax
+	jz .Lpgco2_bad
+	test r13, r13
+	jz .Lpgco2_bad
+	mov eax, [rax+72]
+	mov [r13], eax
+	xor eax, eax
+	pop r13
+	pop r12
+	ret
 .Lpgco2_notfound:
-    mov eax, 3
-    pop r13
-    pop r12
-    ret
+	mov eax, 3
+	pop r13
+	pop r12
+	ret
 .Lpgco2_bad:
-    mov eax, 1
-    pop r13
-    pop r12
-    ret
-    # .Lpg_cell_ptr: rdi conn rsi row rdx col -> rax cell or 0
+	mov eax, 1
+	pop r13
+	pop r12
+	ret
+	# .Lpg_cell_ptr: rdi conn rsi row rdx col -> rax cell or 0
 .Lpg_cell_ptr:
-    cmp rsi, [rdi+656]
-    jae .Lpgcp2_bad
-    cmp rdx, 16
-    jae .Lpgcp2_bad
-    mov rax, [rdi+768]
-    shl rax, 15
-    lea rcx, [rip + sa_pg_cells]
-    add rax, rcx
-    shl rsi, 8
-    add rax, rsi
-    shl rdx, 4
-    add rax, rdx
-    ret
+	cmp rsi, [rdi+656]
+	jae .Lpgcp2_bad
+	cmp rdx, 16
+	jae .Lpgcp2_bad
+	mov rax, [rdi+768]
+	shl rax, 15
+	lea rcx, [rip + sa_pg_cells]
+	add rax, rcx
+	shl rsi, 8
+	add rax, rsi
+	shl rdx, 4
+	add rax, rdx
+	ret
 .Lpgcp2_bad:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 sa_pg_cell_is_null:
-    xor r9d, r9d
-    jmp .Lpg_cell_meta
+	xor r9d, r9d
+	jmp .Lpg_cell_meta
 sa_pg_cell_len:
-    mov r9d, 1
+	mov r9d, 1
 .Lpg_cell_meta:
-    push r12
-    mov r12, rsi
-    push r13
-    mov r13, rdx
-    push r14
-    mov r14, rcx
-    push r15
-    mov r15d, r9d
-    call .Lpg_result_conn
-    test rax, rax
-    jz .Lpgcm_notfound
-    mov rdi, rax
-    mov rsi, r12
-    mov rdx, r13
-    call .Lpg_cell_ptr
-    test rax, rax
-    jz .Lpgcm_bad
-    test r14, r14
-    jz .Lpgcm_bad
-    test r15d, r15d
-    jnz .Lpgcm_len
-    cmp qword ptr [rax], -1
-    je .Lpgcm_null
-    mov dword ptr [r14], 0
-    jmp .Lpgcm_ok
+	push r12
+	mov r12, rsi
+	push r13
+	mov r13, rdx
+	push r14
+	mov r14, rcx
+	push r15
+	mov r15d, r9d
+	call .Lpg_result_conn
+	test rax, rax
+	jz .Lpgcm_notfound
+	mov rdi, rax
+	mov rsi, r12
+	mov rdx, r13
+	call .Lpg_cell_ptr
+	test rax, rax
+	jz .Lpgcm_bad
+	test r14, r14
+	jz .Lpgcm_bad
+	test r15d, r15d
+	jnz .Lpgcm_len
+	cmp qword ptr [rax], -1
+	je .Lpgcm_null
+	mov dword ptr [r14], 0
+	jmp .Lpgcm_ok
 .Lpgcm_null:
-    mov dword ptr [r14], 1
-    jmp .Lpgcm_ok
+	mov dword ptr [r14], 1
+	jmp .Lpgcm_ok
 .Lpgcm_len:
-    mov rax, [rax]
-    cmp rax, -1
-    jne .Lpgcm_len2
-    xor eax, eax
+	mov rax, [rax]
+	cmp rax, -1
+	jne .Lpgcm_len2
+	xor eax, eax
 .Lpgcm_len2:
-    mov [r14], rax
+	mov [r14], rax
 .Lpgcm_ok:
-    xor eax, eax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	xor eax, eax
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lpgcm_notfound:
-    mov eax, 3
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	mov eax, 3
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lpgcm_bad:
-    mov eax, 1
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	mov eax, 1
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 sa_pg_cell_copy:
-    push r12
-    mov r12, rsi
-    push r13
-    mov r13, rdx
-    push r14
-    mov r14, rcx
-    push r15
-    mov r15, r8
-    sub rsp, 16
-    mov [rsp], r9
-    call .Lpg_result_conn
-    test rax, rax
-    jz .Lpgcc_notfound
-    mov [rsp+8], rax
-    mov rdi, rax
-    mov rsi, r12
-    mov rdx, r13
-    call .Lpg_cell_ptr
-    test rax, rax
-    jz .Lpgcc_bad
-    cmp qword ptr [rax], -1
-    je .Lpgcc_notfound
-    mov rcx, [rsp+8]
-    mov rcx, [rcx+768]
-    shl rcx, 16
-    lea rdi, [rip + sa_pg_arena]
-    add rdi, rcx
-    add rdi, [rax+8]
-    mov rsi, [rax]
-    mov rdx, r14
-    mov rcx, r15
-    mov r8, [rsp]
-    call .Lpg_copy_out
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	push r12
+	mov r12, rsi
+	push r13
+	mov r13, rdx
+	push r14
+	mov r14, rcx
+	push r15
+	mov r15, r8
+	sub rsp, 16
+	mov [rsp], r9
+	call .Lpg_result_conn
+	test rax, rax
+	jz .Lpgcc_notfound
+	mov [rsp+8], rax
+	mov rdi, rax
+	mov rsi, r12
+	mov rdx, r13
+	call .Lpg_cell_ptr
+	test rax, rax
+	jz .Lpgcc_bad
+	cmp qword ptr [rax], -1
+	je .Lpgcc_notfound
+	mov rcx, [rsp+8]
+	mov rcx, [rcx+768]
+	shl rcx, 16
+	lea rdi, [rip + sa_pg_arena]
+	add rdi, rcx
+	add rdi, [rax+8]
+	mov rsi, [rax]
+	mov rdx, r14
+	mov rcx, r15
+	mov r8, [rsp]
+	call .Lpg_copy_out
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lpgcc_notfound:
-    mov eax, 3
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
+	mov eax, 3
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lpgcc_bad:
-    mov eax, 1
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret
-    # .Lpg_cell_text: rdi handle rsi row rdx col rcx out_slot
-    # -> eax status; on ok [rcx]=ptr [rcx+8]=len (arena)
+	mov eax, 1
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret
+	# .Lpg_cell_text: rdi handle rsi row rdx col rcx out_slot
+	# -> eax status; on ok [rcx]=ptr [rcx+8]=len (arena)
 .Lpg_cell_text:
-    push r12
-    mov r12, rsi
-    push r13
-    mov r13, rdx
-    push r14
-    mov r14, rcx
-    sub rsp, 8
-    call .Lpg_result_conn
-    test rax, rax
-    jz .Lpgct_notfound
-    mov [rsp], rax
-    mov rdi, rax
-    mov rsi, r12
-    mov rdx, r13
-    call .Lpg_cell_ptr
-    test rax, rax
-    jz .Lpgct_bad
-    cmp qword ptr [rax], -1
-    je .Lpgct_notfound
-    mov rcx, [rsp]
-    mov rcx, [rcx+768]
-    shl rcx, 16
-    lea rdi, [rip + sa_pg_arena]
-    add rdi, rcx
-    add rdi, [rax+8]
-    mov [r14], rdi
-    mov rax, [rax]
-    mov [r14+8], rax
-    xor eax, eax
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    ret
+	push r12
+	mov r12, rsi
+	push r13
+	mov r13, rdx
+	push r14
+	mov r14, rcx
+	sub rsp, 8
+	call .Lpg_result_conn
+	test rax, rax
+	jz .Lpgct_notfound
+	mov [rsp], rax
+	mov rdi, rax
+	mov rsi, r12
+	mov rdx, r13
+	call .Lpg_cell_ptr
+	test rax, rax
+	jz .Lpgct_bad
+	cmp qword ptr [rax], -1
+	je .Lpgct_notfound
+	mov rcx, [rsp]
+	mov rcx, [rcx+768]
+	shl rcx, 16
+	lea rdi, [rip + sa_pg_arena]
+	add rdi, rcx
+	add rdi, [rax+8]
+	mov [r14], rdi
+	mov rax, [rax]
+	mov [r14+8], rax
+	xor eax, eax
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lpgct_notfound:
-    mov eax, 3
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    ret
+	mov eax, 3
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	ret
 .Lpgct_bad:
-    mov eax, 1
-    add rsp, 8
-    pop r14
-    pop r13
-    pop r12
-    ret
+	mov eax, 1
+	add rsp, 8
+	pop r14
+	pop r13
+	pop r12
+	ret
 sa_pg_cell_i64:
-    push r12
-    mov r12, rcx
-    sub rsp, 32
-    lea rcx, [rsp]
-    call .Lpg_cell_text
-    test eax, eax
-    jnz .Lpgci_ret
-    test r12, r12
-    jz .Lpgci_bad
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    call .Lpg_parse_i64
-    cmp qword ptr [rsp+16], 0
-    jne .Lpgci_bad
-    mov [r12], rax
-    xor eax, eax
-    jmp .Lpgci_ret
+	push r12
+	mov r12, rcx
+	sub rsp, 32
+	lea rcx, [rsp]
+	call .Lpg_cell_text
+	test eax, eax
+	jnz .Lpgci_ret
+	test r12, r12
+	jz .Lpgci_bad
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	call .Lpg_parse_i64
+	cmp qword ptr [rsp+16], 0
+	jne .Lpgci_bad
+	mov [r12], rax
+	xor eax, eax
+	jmp .Lpgci_ret
 .Lpgci_bad:
-    mov eax, 1
+	mov eax, 1
 .Lpgci_ret:
-    add rsp, 32
-    pop r12
-    ret
-    # .Lpg_parse_i64: rdi ptr rsi len, [rsp+16] of caller frame unused;
-    # sets global-ish flag via rdx return: rax val, rdx 0 ok / 1 bad.
-    # NOTE caller above checks [rsp+16]; we instead store to [rsp+40]
-    # of caller (return addr at rsp, caller rsp+16 = our rsp+24).
+	add rsp, 32
+	pop r12
+	ret
+	# .Lpg_parse_i64: rdi ptr rsi len, [rsp+16] of caller frame unused;
+	# sets global-ish flag via rdx return: rax val, rdx 0 ok / 1 bad.
+	# NOTE caller above checks [rsp+16]; we instead store to [rsp+40]
+	# of caller (return addr at rsp, caller rsp+16 = our rsp+24).
 .Lpg_parse_i64:
-    xor eax, eax
-    xor ecx, ecx
-    xor r8d, r8d
-    test rsi, rsi
-    jz .Lpgpi_bad
-    cmp byte ptr [rdi], 0x2D
-    jne .Lpgpi_plus
-    mov r8d, 1
-    inc rcx
-    jmp .Lpgpi_loop
+	xor eax, eax
+	xor ecx, ecx
+	xor r8d, r8d
+	test rsi, rsi
+	jz .Lpgpi_bad
+	cmp byte ptr [rdi], 0x2D
+	jne .Lpgpi_plus
+	mov r8d, 1
+	inc rcx
+	jmp .Lpgpi_loop
 .Lpgpi_plus:
-    cmp byte ptr [rdi], 0x2B
-    jne .Lpgpi_loop
-    inc rcx
+	cmp byte ptr [rdi], 0x2B
+	jne .Lpgpi_loop
+	inc rcx
 .Lpgpi_loop:
-    cmp rcx, rsi
-    jae .Lpgpi_end
-    movzx edx, byte ptr [rdi+rcx]
-    cmp edx, 0x30
-    jb .Lpgpi_bad
-    cmp edx, 0x39
-    ja .Lpgpi_bad
-    sub edx, 0x30
-    imul rax, rax, 10
-    add rax, rdx
-    inc rcx
-    jmp .Lpgpi_loop
+	cmp rcx, rsi
+	jae .Lpgpi_end
+	movzx edx, byte ptr [rdi+rcx]
+	cmp edx, 0x30
+	jb .Lpgpi_bad
+	cmp edx, 0x39
+	ja .Lpgpi_bad
+	sub edx, 0x30
+	imul rax, rax, 10
+	add rax, rdx
+	inc rcx
+	jmp .Lpgpi_loop
 .Lpgpi_end:
-    cmp rcx, rsi
-    jne .Lpgpi_bad
-    test r8d, r8d
-    jz .Lpgpi_ok
-    neg rax
+	cmp rcx, rsi
+	jne .Lpgpi_bad
+	test r8d, r8d
+	jz .Lpgpi_ok
+	neg rax
 .Lpgpi_ok:
-    mov qword ptr [rsp+24], 0
-    ret
+	mov qword ptr [rsp+24], 0
+	ret
 .Lpgpi_bad:
-    mov qword ptr [rsp+24], 1
-    xor eax, eax
-    ret
+	mov qword ptr [rsp+24], 1
+	xor eax, eax
+	ret
 sa_pg_cell_bool:
-    push r12
-    mov r12, rcx
-    sub rsp, 32
-    lea rcx, [rsp]
-    call .Lpg_cell_text
-    test eax, eax
-    jnz .Lpgcb_ret
-    test r12, r12
-    jz .Lpgcb_bad
-    cmp qword ptr [rsp+8], 1
-    jne .Lpgcb_bad
-    mov rax, [rsp]
-    cmp byte ptr [rax], 0x74
-    je .Lpgcb_true
-    cmp byte ptr [rax], 0x66
-    je .Lpgcb_false
-    jmp .Lpgcb_bad
+	push r12
+	mov r12, rcx
+	sub rsp, 32
+	lea rcx, [rsp]
+	call .Lpg_cell_text
+	test eax, eax
+	jnz .Lpgcb_ret
+	test r12, r12
+	jz .Lpgcb_bad
+	cmp qword ptr [rsp+8], 1
+	jne .Lpgcb_bad
+	mov rax, [rsp]
+	cmp byte ptr [rax], 0x74
+	je .Lpgcb_true
+	cmp byte ptr [rax], 0x66
+	je .Lpgcb_false
+	jmp .Lpgcb_bad
 .Lpgcb_true:
-    mov dword ptr [r12], 1
-    xor eax, eax
-    jmp .Lpgcb_ret
+	mov dword ptr [r12], 1
+	xor eax, eax
+	jmp .Lpgcb_ret
 .Lpgcb_false:
-    mov dword ptr [r12], 0
-    xor eax, eax
-    jmp .Lpgcb_ret
+	mov dword ptr [r12], 0
+	xor eax, eax
+	jmp .Lpgcb_ret
 .Lpgcb_bad:
-    mov eax, 1
+	mov eax, 1
 .Lpgcb_ret:
-    add rsp, 32
-    pop r12
-    ret
+	add rsp, 32
+	pop r12
+	ret
 sa_pg_cell_f64:
-    push r12
-    mov r12, rcx
-    sub rsp, 48
-    lea rcx, [rsp]
-    call .Lpg_cell_text
-    test eax, eax
-    jnz .Lpgcf_ret
-    test r12, r12
-    jz .Lpgcf_bad
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    lea rdx, [rsp+16]
-    call .Lpg_parse_f64
-    test eax, eax
-    jnz .Lpgcf_bad
-    mov rax, [rsp+16]
-    mov [r12], rax
-    xor eax, eax
-    jmp .Lpgcf_ret
+	push r12
+	mov r12, rcx
+	sub rsp, 48
+	lea rcx, [rsp]
+	call .Lpg_cell_text
+	test eax, eax
+	jnz .Lpgcf_ret
+	test r12, r12
+	jz .Lpgcf_bad
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	lea rdx, [rsp+16]
+	call .Lpg_parse_f64
+	test eax, eax
+	jnz .Lpgcf_bad
+	mov rax, [rsp+16]
+	mov [r12], rax
+	xor eax, eax
+	jmp .Lpgcf_ret
 .Lpgcf_bad:
-    mov eax, 1
+	mov eax, 1
 .Lpgcf_ret:
-    add rsp, 48
-    pop r12
-    ret
-    # .Lpg_parse_f64: rdi ptr rsi len rdx out -> eax 0/1
-    # decimal parser via x87: sign, digits, frac, exp
+	add rsp, 48
+	pop r12
+	ret
+	# .Lpg_parse_f64: rdi ptr rsi len rdx out -> eax 0/1
+	# decimal parser via x87: sign, digits, frac, exp
 .Lpg_parse_f64:
-    push r12
-    push r13
-    sub rsp, 64
-    mov r12, rdi
-    mov r13, rsi
-    mov [rsp], rdx
-    mov qword ptr [rsp+8], 0
-    mov qword ptr [rsp+16], 0
-    finit
-    fldz
-    xor ecx, ecx
-    cmp rcx, r13
-    jae .Lpgpf_bad
-    cmp byte ptr [r12+rcx], 0x2D
-    jne .Lpgpf_plus
-    mov qword ptr [rsp+8], 1
-    inc rcx
-    jmp .Lpgpf_int
+	push r12
+	push r13
+	sub rsp, 64
+	mov r12, rdi
+	mov r13, rsi
+	mov [rsp], rdx
+	mov qword ptr [rsp+8], 0
+	mov qword ptr [rsp+16], 0
+	finit
+	fldz
+	xor ecx, ecx
+	cmp rcx, r13
+	jae .Lpgpf_bad
+	cmp byte ptr [r12+rcx], 0x2D
+	jne .Lpgpf_plus
+	mov qword ptr [rsp+8], 1
+	inc rcx
+	jmp .Lpgpf_int
 .Lpgpf_plus:
-    cmp byte ptr [r12+rcx], 0x2B
-    jne .Lpgpf_int
-    inc rcx
+	cmp byte ptr [r12+rcx], 0x2B
+	jne .Lpgpf_int
+	inc rcx
 .Lpgpf_int:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lpgpf_int_loop:
-    cmp rcx, r13
-    jae .Lpgpf_frac
-    movzx eax, byte ptr [r12+rcx]
-    cmp eax, 0x30
-    jb .Lpgpf_frac
-    cmp eax, 0x39
-    ja .Lpgpf_frac
-    sub eax, 0x30
-    mov [rsp+24], rax
-    fild qword ptr [rsp+24]
-    fld qword ptr [rip + .Lpg_ten]
-    fmulp st(1), st
-    faddp st(1), st
-    inc r8
-    inc rcx
-    jmp .Lpgpf_int_loop
+	cmp rcx, r13
+	jae .Lpgpf_frac
+	movzx eax, byte ptr [r12+rcx]
+	cmp eax, 0x30
+	jb .Lpgpf_frac
+	cmp eax, 0x39
+	ja .Lpgpf_frac
+	sub eax, 0x30
+	mov [rsp+24], rax
+	fild qword ptr [rsp+24]
+	fld qword ptr [rip + .Lpg_ten]
+	fmulp st(1), st
+	faddp st(1), st
+	inc r8
+	inc rcx
+	jmp .Lpgpf_int_loop
 .Lpgpf_frac:
-    cmp rcx, r13
-    jae .Lpgpf_exp
-    cmp byte ptr [r12+rcx], 0x2E
-    jne .Lpgpf_exp
-    inc rcx
-    fld qword ptr [rip + .Lpg_tenth]
-    fstp qword ptr [rsp+32]
+	cmp rcx, r13
+	jae .Lpgpf_exp
+	cmp byte ptr [r12+rcx], 0x2E
+	jne .Lpgpf_exp
+	inc rcx
+	fld qword ptr [rip + .Lpg_tenth]
+	fstp qword ptr [rsp+32]
 .Lpgpf_frac_loop:
-    cmp rcx, r13
-    jae .Lpgpf_exp
-    movzx eax, byte ptr [r12+rcx]
-    cmp eax, 0x30
-    jb .Lpgpf_exp
-    cmp eax, 0x39
-    ja .Lpgpf_exp
-    sub eax, 0x30
-    mov [rsp+24], rax
-    fild qword ptr [rsp+24]
-    fld qword ptr [rsp+32]
-    fmulp st(1), st
-    faddp st(1), st
-    fld qword ptr [rsp+32]
-    fld qword ptr [rip + .Lpg_tenth]
-    fmulp st(1), st
-    fstp qword ptr [rsp+32]
-    inc r8
-    inc rcx
-    jmp .Lpgpf_frac_loop
+	cmp rcx, r13
+	jae .Lpgpf_exp
+	movzx eax, byte ptr [r12+rcx]
+	cmp eax, 0x30
+	jb .Lpgpf_exp
+	cmp eax, 0x39
+	ja .Lpgpf_exp
+	sub eax, 0x30
+	mov [rsp+24], rax
+	fild qword ptr [rsp+24]
+	fld qword ptr [rsp+32]
+	fmulp st(1), st
+	faddp st(1), st
+	fld qword ptr [rsp+32]
+	fld qword ptr [rip + .Lpg_tenth]
+	fmulp st(1), st
+	fstp qword ptr [rsp+32]
+	inc r8
+	inc rcx
+	jmp .Lpgpf_frac_loop
 .Lpgpf_exp:
-    test r8, r8
-    jz .Lpgpf_bad
-    cmp rcx, r13
-    jae .Lpgpf_sign
-    cmp byte ptr [r12+rcx], 0x65
-    je .Lpgpf_exp2
-    cmp byte ptr [r12+rcx], 0x45
-    jne .Lpgpf_bad
+	test r8, r8
+	jz .Lpgpf_bad
+	cmp rcx, r13
+	jae .Lpgpf_sign
+	cmp byte ptr [r12+rcx], 0x65
+	je .Lpgpf_exp2
+	cmp byte ptr [r12+rcx], 0x45
+	jne .Lpgpf_bad
 .Lpgpf_exp2:
-    inc rcx
-    xor r9d, r9d
-    cmp rcx, r13
-    jae .Lpgpf_bad
-    cmp byte ptr [r12+rcx], 0x2D
-    jne .Lpgpf_exp_plus
-    mov r9d, 1
-    inc rcx
-    jmp .Lpgpf_exp_digits
+	inc rcx
+	xor r9d, r9d
+	cmp rcx, r13
+	jae .Lpgpf_bad
+	cmp byte ptr [r12+rcx], 0x2D
+	jne .Lpgpf_exp_plus
+	mov r9d, 1
+	inc rcx
+	jmp .Lpgpf_exp_digits
 .Lpgpf_exp_plus:
-    cmp byte ptr [r12+rcx], 0x2B
-    jne .Lpgpf_exp_digits
-    inc rcx
+	cmp byte ptr [r12+rcx], 0x2B
+	jne .Lpgpf_exp_digits
+	inc rcx
 .Lpgpf_exp_digits:
-    xor eax, eax
-    xor r10d, r10d
+	xor eax, eax
+	xor r10d, r10d
 .Lpgpf_exp_loop:
-    cmp rcx, r13
-    jae .Lpgpf_exp_apply
-    movzx edx, byte ptr [r12+rcx]
-    cmp edx, 0x30
-    jb .Lpgpf_bad
-    cmp edx, 0x39
-    ja .Lpgpf_bad
-    sub edx, 0x30
-    imul eax, eax, 10
-    add eax, edx
-    inc r10
-    inc rcx
-    jmp .Lpgpf_exp_loop
+	cmp rcx, r13
+	jae .Lpgpf_exp_apply
+	movzx edx, byte ptr [r12+rcx]
+	cmp edx, 0x30
+	jb .Lpgpf_bad
+	cmp edx, 0x39
+	ja .Lpgpf_bad
+	sub edx, 0x30
+	imul eax, eax, 10
+	add eax, edx
+	inc r10
+	inc rcx
+	jmp .Lpgpf_exp_loop
 .Lpgpf_exp_apply:
-    test r10, r10
-    jz .Lpgpf_bad
-    cmp eax, 400
-    ja .Lpgpf_bad
-    mov [rsp+40], rax
+	test r10, r10
+	jz .Lpgpf_bad
+	cmp eax, 400
+	ja .Lpgpf_bad
+	mov [rsp+40], rax
 .Lpgpf_exp_mul:
-    cmp qword ptr [rsp+40], 0
-    je .Lpgpf_sign
-    test r9d, r9d
-    jnz .Lpgpf_exp_div
-    fld qword ptr [rip + .Lpg_ten]
-    fmulp st(1), st
-    jmp .Lpgpf_exp_next
+	cmp qword ptr [rsp+40], 0
+	je .Lpgpf_sign
+	test r9d, r9d
+	jnz .Lpgpf_exp_div
+	fld qword ptr [rip + .Lpg_ten]
+	fmulp st(1), st
+	jmp .Lpgpf_exp_next
 .Lpgpf_exp_div:
-    fld qword ptr [rip + .Lpg_tenth]
-    fmulp st(1), st
+	fld qword ptr [rip + .Lpg_tenth]
+	fmulp st(1), st
 .Lpgpf_exp_next:
-    dec qword ptr [rsp+40]
-    jmp .Lpgpf_exp_mul
+	dec qword ptr [rsp+40]
+	jmp .Lpgpf_exp_mul
 .Lpgpf_sign:
-    cmp rcx, r13
-    jne .Lpgpf_bad
-    cmp qword ptr [rsp+8], 0
-    je .Lpgpf_store
-    fchs
+	cmp rcx, r13
+	jne .Lpgpf_bad
+	cmp qword ptr [rsp+8], 0
+	je .Lpgpf_store
+	fchs
 .Lpgpf_store:
-    mov rax, [rsp]
-    fstp qword ptr [rax]
-    xor eax, eax
-    add rsp, 64
-    pop r13
-    pop r12
-    ret
+	mov rax, [rsp]
+	fstp qword ptr [rax]
+	xor eax, eax
+	add rsp, 64
+	pop r13
+	pop r12
+	ret
 .Lpgpf_bad:
-    fstp st(0)
-    mov eax, 1
-    add rsp, 64
-    pop r13
-    pop r12
-    ret
+	fstp st(0)
+	mov eax, 1
+	add rsp, 64
+	pop r13
+	pop r12
+	ret
 .Lpg_ten: .quad 0x4024000000000000
 .Lpg_tenth: .quad 0x3FB999999999999A
 sa_pg_rows_affected:
-    push r12
-    mov r12, rsi
-    call .Lpg_result_conn
-    test rax, rax
-    jz .Lpgra_notfound
-    test r12, r12
-    jz .Lpgra_bad
-    mov rcx, [rax+672]
-    lea rdi, [rax+680]
-    mov r8, rcx
+	push r12
+	mov r12, rsi
+	call .Lpg_result_conn
+	test rax, rax
+	jz .Lpgra_notfound
+	test r12, r12
+	jz .Lpgra_bad
+	mov rcx, [rax+672]
+	lea rdi, [rax+680]
+	mov r8, rcx
 .Lpgra_scan:
-    test r8, r8
-    jz .Lpgra_notfound
-    movzx edx, byte ptr [rdi+r8-1]
-    cmp edx, 0x30
-    jb .Lpgra_check
-    cmp edx, 0x39
-    ja .Lpgra_check
-    dec r8
-    jmp .Lpgra_scan
+	test r8, r8
+	jz .Lpgra_notfound
+	movzx edx, byte ptr [rdi+r8-1]
+	cmp edx, 0x30
+	jb .Lpgra_check
+	cmp edx, 0x39
+	ja .Lpgra_check
+	dec r8
+	jmp .Lpgra_scan
 .Lpgra_check:
-    cmp r8, rcx
-    je .Lpgra_notfound
-    test r8, r8
-    jz .Lpgra_parse
-    cmp byte ptr [rdi+r8-1], 0x20
-    jne .Lpgra_notfound
+	cmp r8, rcx
+	je .Lpgra_notfound
+	test r8, r8
+	jz .Lpgra_parse
+	cmp byte ptr [rdi+r8-1], 0x20
+	jne .Lpgra_notfound
 .Lpgra_parse:
-    lea rdi, [rdi+r8]
-    mov rsi, rcx
-    sub rsi, r8
-    call .Lpg_parse_u64
-    cmp rax, -1
-    je .Lpgra_notfound
-    mov [r12], rax
-    xor eax, eax
-    pop r12
-    ret
+	lea rdi, [rdi+r8]
+	mov rsi, rcx
+	sub rsi, r8
+	call .Lpg_parse_u64
+	cmp rax, -1
+	je .Lpgra_notfound
+	mov [r12], rax
+	xor eax, eax
+	pop r12
+	ret
 .Lpgra_notfound:
-    mov eax, 3
-    pop r12
-    ret
+	mov eax, 3
+	pop r12
+	ret
 .Lpgra_bad:
-    mov eax, 1
-    pop r12
-    ret"#;
+	mov eax, 1
+	pop r12
+	ret"#;

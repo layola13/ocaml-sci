@@ -1,673 +1,673 @@
 // sart round17 line5 regen: sa_emit::builtins piece 22/197
 use super::*;
     pub const T0307: &str = r#"sa_env_args_json:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    xor r8, r8
-    xor r12, r12
-    mov r13, [rip + sa_argc]
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	xor r8, r8
+	xor r12, r12
+	mov r13, [rip + sa_argc]
 .Lenv_aj_size_loop:
-    cmp r12, r13
-    jae .Lenv_aj_size_done
-    mov rax, [rip + sa_argv]
-    mov rsi, [rax+r12*8]
-    test rsi, rsi
-    jz .Lenv_aj_size_next
-    xor rcx, rcx
+	cmp r12, r13
+	jae .Lenv_aj_size_done
+	mov rax, [rip + sa_argv]
+	mov rsi, [rax+r12*8]
+	test rsi, rsi
+	jz .Lenv_aj_size_next
+	xor rcx, rcx
 .Lenv_aj_size_len:
-    cmp byte ptr [rsi+rcx], 0
-    je .Lenv_aj_size_add
-    inc rcx
-    jmp .Lenv_aj_size_len
+	cmp byte ptr [rsi+rcx], 0
+	je .Lenv_aj_size_add
+	inc rcx
+	jmp .Lenv_aj_size_len
 .Lenv_aj_size_add:
-    imul rcx, rcx, 6
-    add r8, rcx
-    add r8, 3
+	imul rcx, rcx, 6
+	add r8, rcx
+	add r8, 3
 .Lenv_aj_size_next:
-    inc r12
-    jmp .Lenv_aj_size_loop
+	inc r12
+	jmp .Lenv_aj_size_loop
 .Lenv_aj_size_done:
-    add r8, 64
-    call .Lenv_alloc_raw
-    test rax, rax
-    jz .Lenv_aj_zero
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    mov byte ptr [r15], 91
-    inc r15
-    xor r12, r12
-    mov qword ptr [rsp+24], 0
-    mov r13, [rip + sa_argc]
+	add r8, 64
+	call .Lenv_alloc_raw
+	test rax, rax
+	jz .Lenv_aj_zero
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	mov byte ptr [r15], 91
+	inc r15
+	xor r12, r12
+	mov qword ptr [rsp+24], 0
+	mov r13, [rip + sa_argc]
 .Lenv_aj_loop:
-    cmp r12, r13
-    jae .Lenv_aj_end
-    mov rax, [rip + sa_argv]
-    mov rsi, [rax+r12*8]
-    test rsi, rsi
-    jz .Lenv_aj_next
-    cmp qword ptr [rsp+24], 0
-    je .Lenv_aj_first
-    mov byte ptr [r15], 44
-    inc r15
+	cmp r12, r13
+	jae .Lenv_aj_end
+	mov rax, [rip + sa_argv]
+	mov rsi, [rax+r12*8]
+	test rsi, rsi
+	jz .Lenv_aj_next
+	cmp qword ptr [rsp+24], 0
+	je .Lenv_aj_first
+	mov byte ptr [r15], 44
+	inc r15
 .Lenv_aj_first:
-    mov qword ptr [rsp+24], 1
-    mov byte ptr [r15], 34
-    inc r15
-    mov rax, [rip + sa_argv]
-    mov rsi, [rax+r12*8]
-    xor rcx, rcx
+	mov qword ptr [rsp+24], 1
+	mov byte ptr [r15], 34
+	inc r15
+	mov rax, [rip + sa_argv]
+	mov rsi, [rax+r12*8]
+	xor rcx, rcx
 .Lenv_aj_slen:
-    cmp byte ptr [rsi+rcx], 0
-    je .Lenv_aj_esc
-    inc rcx
-    jmp .Lenv_aj_slen
+	cmp byte ptr [rsi+rcx], 0
+	je .Lenv_aj_esc
+	inc rcx
+	jmp .Lenv_aj_slen
 .Lenv_aj_esc:
-    mov rbx, r15
-    call .Lenv_json_escape
-    mov r15, rbx
-    mov byte ptr [r15], 34
-    inc r15
+	mov rbx, r15
+	call .Lenv_json_escape
+	mov r15, rbx
+	mov byte ptr [r15], 34
+	inc r15
 .Lenv_aj_next:
-    inc r12
-    jmp .Lenv_aj_loop
+	inc r12
+	jmp .Lenv_aj_loop
 .Lenv_aj_end:
-    mov byte ptr [r15], 93
-    inc r15
-    mov byte ptr [r15], 0
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov byte ptr [r15], 93
+	inc r15
+	mov byte ptr [r15], 0
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_aj_zero:
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_env_vars_json:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 48
-    mov r8, 64
-    xor r12, r12
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 48
+	mov r8, 64
+	xor r12, r12
 .Lenv_vj_size_env:
-    mov rax, r12
-    shl rax, 3
-    mov r13, [rip + sa_envp]
-    mov r13, [r13+rax]
-    test r13, r13
-    jz .Lenv_vj_size_ov
-    xor rcx, rcx
+	mov rax, r12
+	shl rax, 3
+	mov r13, [rip + sa_envp]
+	mov r13, [r13+rax]
+	test r13, r13
+	jz .Lenv_vj_size_ov
+	xor rcx, rcx
 .Lenv_vj_size_len:
-    cmp byte ptr [r13+rcx], 0
-    je .Lenv_vj_size_add
-    inc rcx
-    jmp .Lenv_vj_size_len
+	cmp byte ptr [r13+rcx], 0
+	je .Lenv_vj_size_add
+	inc rcx
+	jmp .Lenv_vj_size_len
 .Lenv_vj_size_add:
-    imul rcx, rcx, 6
-    add r8, rcx
-    add r8, 32
-    inc r12
-    jmp .Lenv_vj_size_env
+	imul rcx, rcx, 6
+	add r8, rcx
+	add r8, 32
+	inc r12
+	jmp .Lenv_vj_size_env
 .Lenv_vj_size_ov:
-    xor r12, r12
+	xor r12, r12
 .Lenv_vj_size_ov_loop:
-    cmp r12, 32
-    jae .Lenv_vj_size_done
-    mov rax, r12
-    imul rax, rax, 48
-    lea r10, [rip + sa_env_tab]
-    add r10, rax
-    cmp qword ptr [r10], 0
-    je .Lenv_vj_size_ov_next
-    mov rcx, [r10+16]
-    add rcx, [r10+32]
-    imul rcx, rcx, 6
-    add r8, rcx
-    add r8, 32
+	cmp r12, 32
+	jae .Lenv_vj_size_done
+	mov rax, r12
+	imul rax, rax, 48
+	lea r10, [rip + sa_env_tab]
+	add r10, rax
+	cmp qword ptr [r10], 0
+	je .Lenv_vj_size_ov_next
+	mov rcx, [r10+16]
+	add rcx, [r10+32]
+	imul rcx, rcx, 6
+	add r8, rcx
+	add r8, 32
 .Lenv_vj_size_ov_next:
-    inc r12
-    jmp .Lenv_vj_size_ov_loop
+	inc r12
+	jmp .Lenv_vj_size_ov_loop
 .Lenv_vj_size_done:
-    call .Lenv_alloc_raw
-    test rax, rax
-    jz .Lenv_vj_zero
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    mov byte ptr [r15], 91
-    inc r15
-    mov qword ptr [rsp+40], 0
-    xor r12, r12
+	call .Lenv_alloc_raw
+	test rax, rax
+	jz .Lenv_vj_zero
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	mov byte ptr [r15], 91
+	inc r15
+	mov qword ptr [rsp+40], 0
+	xor r12, r12
 .Lenv_vj_envloop:
-    mov rax, r12
-    shl rax, 3
-    mov r13, [rip + sa_envp]
-    mov r13, [r13+rax]
-    test r13, r13
-    jz .Lenv_vj_overrides
-    xor r8, r8
+	mov rax, r12
+	shl rax, 3
+	mov r13, [rip + sa_envp]
+	mov r13, [r13+rax]
+	test r13, r13
+	jz .Lenv_vj_overrides
+	xor r8, r8
 .Lenv_vj_findeq:
-    movzx eax, byte ptr [r13+r8]
-    test al, al
-    jz .Lenv_vj_nextenv
-    cmp al, 61
-    je .Lenv_vj_haseq
-    inc r8
-    jmp .Lenv_vj_findeq
+	movzx eax, byte ptr [r13+r8]
+	test al, al
+	jz .Lenv_vj_nextenv
+	cmp al, 61
+	je .Lenv_vj_haseq
+	inc r8
+	jmp .Lenv_vj_findeq
 .Lenv_vj_nextenv:
-    inc r12
-    jmp .Lenv_vj_envloop
+	inc r12
+	jmp .Lenv_vj_envloop
 .Lenv_vj_haseq:
-    mov [rsp+16], r13
-    mov [rsp+24], r8
-    xor r9, r9
-    mov qword ptr [rsp+32], -1
+	mov [rsp+16], r13
+	mov [rsp+24], r8
+	xor r9, r9
+	mov qword ptr [rsp+32], -1
 .Lenv_vj_ovscan:
-    cmp r9, 32
-    jae .Lenv_vj_ovdone
-    mov rax, r9
-    imul rax, rax, 48
-    lea r10, [rip + sa_env_tab]
-    add r10, rax
-    cmp qword ptr [r10], 0
-    je .Lenv_vj_ovnext
-    cmp [r10+16], r8
-    jne .Lenv_vj_ovnext
-    mov rsi, [r10+8]
-    mov rdi, [rsp+16]
-    mov rcx, r8
-    cld
-    repe cmpsb
-    jne .Lenv_vj_ovnext
-    mov [rsp+32], r10
-    jmp .Lenv_vj_ovdone
+	cmp r9, 32
+	jae .Lenv_vj_ovdone
+	mov rax, r9
+	imul rax, rax, 48
+	lea r10, [rip + sa_env_tab]
+	add r10, rax
+	cmp qword ptr [r10], 0
+	je .Lenv_vj_ovnext
+	cmp [r10+16], r8
+	jne .Lenv_vj_ovnext
+	mov rsi, [r10+8]
+	mov rdi, [rsp+16]
+	mov rcx, r8
+	cld
+	repe cmpsb
+	jne .Lenv_vj_ovnext
+	mov [rsp+32], r10
+	jmp .Lenv_vj_ovdone
 .Lenv_vj_ovnext:
-    inc r9
-    jmp .Lenv_vj_ovscan
+	inc r9
+	jmp .Lenv_vj_ovscan
 .Lenv_vj_ovdone:
-    mov r10, [rsp+32]
-    cmp r10, -1
-    je .Lenv_vj_emit_env
-    cmp qword ptr [r10], 2
-    je .Lenv_vj_nextenv
-    mov qword ptr [r10+40], 1
-    mov r13, [rsp+16]
-    mov r8, [rsp+24]
-    lea rsi, [r13+r8+1]
-    mov rax, [r10+24]
-    mov [rsp+8], rax
-    mov rax, [r10+32]
-    mov [rsp], rax
-    jmp .Lenv_vj_emit_parts
+	mov r10, [rsp+32]
+	cmp r10, -1
+	je .Lenv_vj_emit_env
+	cmp qword ptr [r10], 2
+	je .Lenv_vj_nextenv
+	mov qword ptr [r10+40], 1
+	mov r13, [rsp+16]
+	mov r8, [rsp+24]
+	lea rsi, [r13+r8+1]
+	mov rax, [r10+24]
+	mov [rsp+8], rax
+	mov rax, [r10+32]
+	mov [rsp], rax
+	jmp .Lenv_vj_emit_parts
 .Lenv_vj_emit_env:
-    mov [rsp+8], rsi
-    mov r13, [rsp+16]
-    mov r8, [rsp+24]
-    lea rax, [r13+r8+1]
-    mov [rsp+8], rax
-    xor rcx, rcx
+	mov [rsp+8], rsi
+	mov r13, [rsp+16]
+	mov r8, [rsp+24]
+	lea rax, [r13+r8+1]
+	mov [rsp+8], rax
+	xor rcx, rcx
 .Lenv_vj_vlen:
-    cmp byte ptr [rax+rcx], 0
-    je .Lenv_vj_vlendone
-    inc rcx
-    jmp .Lenv_vj_vlen
+	cmp byte ptr [rax+rcx], 0
+	je .Lenv_vj_vlendone
+	inc rcx
+	jmp .Lenv_vj_vlen
 .Lenv_vj_vlendone:
-    mov [rsp], rcx
+	mov [rsp], rcx
 .Lenv_vj_emit_parts:
-    cmp qword ptr [rsp+40], 0
-    je .Lenv_vj_nocomma
-    mov byte ptr [r15], 44
-    inc r15
+	cmp qword ptr [rsp+40], 0
+	je .Lenv_vj_nocomma
+	mov byte ptr [r15], 44
+	inc r15
 .Lenv_vj_nocomma:
-    mov qword ptr [rsp+40], 1
-    lea rsi, [rip + sa_env_json_key]
-    mov ecx, 7
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov byte ptr [r15], 34
-    inc r15
-    mov r13, [rsp+16]
-    mov r8, [rsp+24]
-    mov rsi, r13
-    mov rcx, r8
-    mov rbx, r15
-    call .Lenv_json_escape
-    mov r15, rbx
-    mov byte ptr [r15], 34
-    inc r15
-    lea rsi, [rip + sa_env_json_value]
-    mov ecx, 9
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov byte ptr [r15], 34
-    inc r15
-    mov rsi, [rsp+8]
-    mov rcx, [rsp]
-    mov rbx, r15
-    call .Lenv_json_escape
-    mov r15, rbx
-    mov byte ptr [r15], 34
-    inc r15
-    mov byte ptr [r15], 125
-    inc r15
-    jmp .Lenv_vj_nextenv
+	mov qword ptr [rsp+40], 1
+	lea rsi, [rip + sa_env_json_key]
+	mov ecx, 7
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov byte ptr [r15], 34
+	inc r15
+	mov r13, [rsp+16]
+	mov r8, [rsp+24]
+	mov rsi, r13
+	mov rcx, r8
+	mov rbx, r15
+	call .Lenv_json_escape
+	mov r15, rbx
+	mov byte ptr [r15], 34
+	inc r15
+	lea rsi, [rip + sa_env_json_value]
+	mov ecx, 9
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov byte ptr [r15], 34
+	inc r15
+	mov rsi, [rsp+8]
+	mov rcx, [rsp]
+	mov rbx, r15
+	call .Lenv_json_escape
+	mov r15, rbx
+	mov byte ptr [r15], 34
+	inc r15
+	mov byte ptr [r15], 125
+	inc r15
+	jmp .Lenv_vj_nextenv
 .Lenv_vj_overrides:
-    xor r9, r9
+	xor r9, r9
 .Lenv_vj_ovloop2:
-    cmp r9, 32
-    jae .Lenv_vj_end
-    mov rax, r9
-    imul rax, rax, 48
-    lea r10, [rip + sa_env_tab]
-    add r10, rax
-    cmp qword ptr [r10], 1
-    jne .Lenv_vj_ovnext2
-    cmp qword ptr [r10+40], 0
-    jne .Lenv_vj_ovnext2
-    mov [rsp+16], r10
-    cmp qword ptr [rsp+40], 0
-    je .Lenv_vj_nc2
-    mov byte ptr [r15], 44
-    inc r15
+	cmp r9, 32
+	jae .Lenv_vj_end
+	mov rax, r9
+	imul rax, rax, 48
+	lea r10, [rip + sa_env_tab]
+	add r10, rax
+	cmp qword ptr [r10], 1
+	jne .Lenv_vj_ovnext2
+	cmp qword ptr [r10+40], 0
+	jne .Lenv_vj_ovnext2
+	mov [rsp+16], r10
+	cmp qword ptr [rsp+40], 0
+	je .Lenv_vj_nc2
+	mov byte ptr [r15], 44
+	inc r15
 .Lenv_vj_nc2:
-    mov qword ptr [rsp+40], 1
-    lea rsi, [rip + sa_env_json_key]
-    mov ecx, 7
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov byte ptr [r15], 34
-    inc r15
-    mov r10, [rsp+16]
-    mov rsi, [r10+8]
-    mov rcx, [r10+16]
-    mov rbx, r15
-    call .Lenv_json_escape
-    mov r15, rbx
-    mov byte ptr [r15], 34
-    inc r15
-    lea rsi, [rip + sa_env_json_value]
-    mov ecx, 9
-    mov rdi, r15
-    cld
-    rep movsb
-    mov r15, rdi
-    mov byte ptr [r15], 34
-    inc r15
-    mov r10, [rsp+16]
-    mov rsi, [r10+24]
-    mov rcx, [r10+32]
-    mov rbx, r15
-    call .Lenv_json_escape
-    mov r15, rbx
-    mov byte ptr [r15], 34
-    inc r15
-    mov byte ptr [r15], 125
-    inc r15
+	mov qword ptr [rsp+40], 1
+	lea rsi, [rip + sa_env_json_key]
+	mov ecx, 7
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov byte ptr [r15], 34
+	inc r15
+	mov r10, [rsp+16]
+	mov rsi, [r10+8]
+	mov rcx, [r10+16]
+	mov rbx, r15
+	call .Lenv_json_escape
+	mov r15, rbx
+	mov byte ptr [r15], 34
+	inc r15
+	lea rsi, [rip + sa_env_json_value]
+	mov ecx, 9
+	mov rdi, r15
+	cld
+	rep movsb
+	mov r15, rdi
+	mov byte ptr [r15], 34
+	inc r15
+	mov r10, [rsp+16]
+	mov rsi, [r10+24]
+	mov rcx, [r10+32]
+	mov rbx, r15
+	call .Lenv_json_escape
+	mov r15, rbx
+	mov byte ptr [r15], 34
+	inc r15
+	mov byte ptr [r15], 125
+	inc r15
 .Lenv_vj_ovnext2:
-    inc r9
-    jmp .Lenv_vj_ovloop2
+	inc r9
+	jmp .Lenv_vj_ovloop2
 .Lenv_vj_end:
-    mov byte ptr [r15], 93
-    inc r15
-    mov byte ptr [r15], 0
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    add rsp, 48
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov byte ptr [r15], 93
+	inc r15
+	mov byte ptr [r15], 0
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	add rsp, 48
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_vj_zero:
-    xor eax, eax
-    add rsp, 48
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	xor eax, eax
+	add rsp, 48
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;
     pub const T0308: &str = r#"sa_env_split_paths_json:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 32
-    mov r12, rdi
-    mov r13, rsi
-    mov r8, rsi
-    imul r8, r8, 6
-    add r8, 64
-    call .Lenv_alloc_raw
-    test rax, rax
-    jz .Lenv_sp_zero
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    mov byte ptr [r15], 91
-    inc r15
-    xor r8, r8
-    mov qword ptr [rsp+24], 0
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 32
+	mov r12, rdi
+	mov r13, rsi
+	mov r8, rsi
+	imul r8, r8, 6
+	add r8, 64
+	call .Lenv_alloc_raw
+	test rax, rax
+	jz .Lenv_sp_zero
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	mov byte ptr [r15], 91
+	inc r15
+	xor r8, r8
+	mov qword ptr [rsp+24], 0
 .Lenv_sp_loop:
-    cmp r8, r13
-    ja .Lenv_sp_end
-    cmp qword ptr [rsp+24], 0
-    je .Lenv_sp_nocomma
-    mov byte ptr [r15], 44
-    inc r15
+	cmp r8, r13
+	ja .Lenv_sp_end
+	cmp qword ptr [rsp+24], 0
+	je .Lenv_sp_nocomma
+	mov byte ptr [r15], 44
+	inc r15
 .Lenv_sp_nocomma:
-    mov qword ptr [rsp+24], 1
-    mov byte ptr [r15], 34
-    inc r15
-    mov r9, r8
+	mov qword ptr [rsp+24], 1
+	mov byte ptr [r15], 34
+	inc r15
+	mov r9, r8
 .Lenv_sp_scan:
-    cmp r9, r13
-    jae .Lenv_sp_esc
-    cmp byte ptr [r12+r9], 58
-    je .Lenv_sp_esc
-    inc r9
-    jmp .Lenv_sp_scan
+	cmp r9, r13
+	jae .Lenv_sp_esc
+	cmp byte ptr [r12+r9], 58
+	je .Lenv_sp_esc
+	inc r9
+	jmp .Lenv_sp_scan
 .Lenv_sp_esc:
-    lea rsi, [r12+r8]
-    mov rcx, r9
-    sub rcx, r8
-    mov rbx, r15
-    call .Lenv_json_escape
-    mov r15, rbx
-    mov byte ptr [r15], 34
-    inc r15
-    cmp r9, r13
-    jae .Lenv_sp_end
-    mov r8, r9
-    inc r8
-    jmp .Lenv_sp_loop
+	lea rsi, [r12+r8]
+	mov rcx, r9
+	sub rcx, r8
+	mov rbx, r15
+	call .Lenv_json_escape
+	mov r15, rbx
+	mov byte ptr [r15], 34
+	inc r15
+	cmp r9, r13
+	jae .Lenv_sp_end
+	mov r8, r9
+	inc r8
+	jmp .Lenv_sp_loop
 .Lenv_sp_end:
-    mov byte ptr [r15], 93
-    inc r15
-    mov byte ptr [r15], 0
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov byte ptr [r15], 93
+	inc r15
+	mov byte ptr [r15], 0
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_sp_zero:
-    xor eax, eax
-    add rsp, 32
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	xor eax, eax
+	add rsp, 32
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_env_join_paths_json:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 64
-    mov r12, rdi
-    mov r13, rsi
-    mov r8, rsi
-    add r8, 24
-    call .Lenv_alloc_raw
-    test rax, rax
-    jz .Lenv_jp_zero
-    mov rbx, rax
-    lea r14, [rbx+24]
-    mov r15, r14
-    xor r8, r8
-    mov qword ptr [rsp+56], 0
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 64
+	mov r12, rdi
+	mov r13, rsi
+	mov r8, rsi
+	add r8, 24
+	call .Lenv_alloc_raw
+	test rax, rax
+	jz .Lenv_jp_zero
+	mov rbx, rax
+	lea r14, [rbx+24]
+	mov r15, r14
+	xor r8, r8
+	mov qword ptr [rsp+56], 0
 .Lenv_jp_skipws1:
-    cmp r8, r13
-    jae .Lenv_jp_fail
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 91
-    je .Lenv_jp_open
-    cmp al, 32
-    je .Lenv_jp_skipws1_inc
-    cmp al, 9
-    je .Lenv_jp_skipws1_inc
-    cmp al, 10
-    je .Lenv_jp_skipws1_inc
-    cmp al, 13
-    je .Lenv_jp_skipws1_inc
-    jmp .Lenv_jp_fail
+	cmp r8, r13
+	jae .Lenv_jp_fail
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 91
+	je .Lenv_jp_open
+	cmp al, 32
+	je .Lenv_jp_skipws1_inc
+	cmp al, 9
+	je .Lenv_jp_skipws1_inc
+	cmp al, 10
+	je .Lenv_jp_skipws1_inc
+	cmp al, 13
+	je .Lenv_jp_skipws1_inc
+	jmp .Lenv_jp_fail
 .Lenv_jp_skipws1_inc:
-    inc r8
-    jmp .Lenv_jp_skipws1
+	inc r8
+	jmp .Lenv_jp_skipws1
 .Lenv_jp_open:
-    inc r8
+	inc r8
 .Lenv_jp_loop:
-    cmp r8, r13
-    jae .Lenv_jp_fail
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 32
-    je .Lenv_jp_loop_inc
-    cmp al, 9
-    je .Lenv_jp_loop_inc
-    cmp al, 10
-    je .Lenv_jp_loop_inc
-    cmp al, 13
-    je .Lenv_jp_loop_inc
-    cmp al, 93
-    je .Lenv_jp_done
-    cmp al, 44
-    je .Lenv_jp_loop_inc
-    cmp al, 34
-    jne .Lenv_jp_fail
-    cmp qword ptr [rsp+56], 0
-    je .Lenv_jp_nosep
-    mov byte ptr [r15], 58
-    inc r15
+	cmp r8, r13
+	jae .Lenv_jp_fail
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 32
+	je .Lenv_jp_loop_inc
+	cmp al, 9
+	je .Lenv_jp_loop_inc
+	cmp al, 10
+	je .Lenv_jp_loop_inc
+	cmp al, 13
+	je .Lenv_jp_loop_inc
+	cmp al, 93
+	je .Lenv_jp_done
+	cmp al, 44
+	je .Lenv_jp_loop_inc
+	cmp al, 34
+	jne .Lenv_jp_fail
+	cmp qword ptr [rsp+56], 0
+	je .Lenv_jp_nosep
+	mov byte ptr [r15], 58
+	inc r15
 .Lenv_jp_nosep:
-    mov qword ptr [rsp+56], 1
-    inc r8
+	mov qword ptr [rsp+56], 1
+	inc r8
 .Lenv_jp_strloop:
-    cmp r8, r13
-    jae .Lenv_jp_fail
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 34
-    je .Lenv_jp_strend
-    cmp al, 92
-    je .Lenv_jp_escape
-    mov [r15], al
-    inc r15
-    inc r8
-    jmp .Lenv_jp_strloop
+	cmp r8, r13
+	jae .Lenv_jp_fail
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 34
+	je .Lenv_jp_strend
+	cmp al, 92
+	je .Lenv_jp_escape
+	mov [r15], al
+	inc r15
+	inc r8
+	jmp .Lenv_jp_strloop
 .Lenv_jp_strend:
-    inc r8
-    jmp .Lenv_jp_loop
+	inc r8
+	jmp .Lenv_jp_loop
 .Lenv_jp_loop_inc:
-    inc r8
-    jmp .Lenv_jp_loop
+	inc r8
+	jmp .Lenv_jp_loop
 .Lenv_jp_escape:
-    inc r8
-    cmp r8, r13
-    jae .Lenv_jp_fail
-    movzx eax, byte ptr [r12+r8]
-    cmp al, 34
-    je .Lenv_jp_esc_byte
-    cmp al, 92
-    je .Lenv_jp_esc_byte
-    cmp al, 47
-    je .Lenv_jp_esc_byte
-    cmp al, 98
-    je .Lenv_jp_esc_b
-    cmp al, 102
-    je .Lenv_jp_esc_f
-    cmp al, 110
-    je .Lenv_jp_esc_n
-    cmp al, 114
-    je .Lenv_jp_esc_r
-    cmp al, 116
-    je .Lenv_jp_esc_t
-    cmp al, 117
-    je .Lenv_jp_esc_u
-    jmp .Lenv_jp_fail
+	inc r8
+	cmp r8, r13
+	jae .Lenv_jp_fail
+	movzx eax, byte ptr [r12+r8]
+	cmp al, 34
+	je .Lenv_jp_esc_byte
+	cmp al, 92
+	je .Lenv_jp_esc_byte
+	cmp al, 47
+	je .Lenv_jp_esc_byte
+	cmp al, 98
+	je .Lenv_jp_esc_b
+	cmp al, 102
+	je .Lenv_jp_esc_f
+	cmp al, 110
+	je .Lenv_jp_esc_n
+	cmp al, 114
+	je .Lenv_jp_esc_r
+	cmp al, 116
+	je .Lenv_jp_esc_t
+	cmp al, 117
+	je .Lenv_jp_esc_u
+	jmp .Lenv_jp_fail
 .Lenv_jp_esc_byte:
-    mov [r15], al
-    inc r15
-    inc r8
-    jmp .Lenv_jp_strloop
+	mov [r15], al
+	inc r15
+	inc r8
+	jmp .Lenv_jp_strloop
 .Lenv_jp_esc_b:
-    mov byte ptr [r15], 8
-    inc r15
-    inc r8
-    jmp .Lenv_jp_strloop
+	mov byte ptr [r15], 8
+	inc r15
+	inc r8
+	jmp .Lenv_jp_strloop
 .Lenv_jp_esc_f:
-    mov byte ptr [r15], 12
-    inc r15
-    inc r8
-    jmp .Lenv_jp_strloop
+	mov byte ptr [r15], 12
+	inc r15
+	inc r8
+	jmp .Lenv_jp_strloop
 .Lenv_jp_esc_n:
-    mov byte ptr [r15], 10
-    inc r15
-    inc r8
-    jmp .Lenv_jp_strloop
+	mov byte ptr [r15], 10
+	inc r15
+	inc r8
+	jmp .Lenv_jp_strloop
 .Lenv_jp_esc_r:
-    mov byte ptr [r15], 13
-    inc r15
-    inc r8
-    jmp .Lenv_jp_strloop
+	mov byte ptr [r15], 13
+	inc r15
+	inc r8
+	jmp .Lenv_jp_strloop
 .Lenv_jp_esc_t:
-    mov byte ptr [r15], 9
-    inc r15
-    inc r8
-    jmp .Lenv_jp_strloop
+	mov byte ptr [r15], 9
+	inc r15
+	inc r8
+	jmp .Lenv_jp_strloop
 .Lenv_jp_esc_u:
-    cmp r8, r13
-    jae .Lenv_jp_fail
-    mov rcx, r13
-    sub rcx, r8
-    cmp rcx, 5
-    jb .Lenv_jp_fail
-    xor r9d, r9d
-    xor r10, r10
+	cmp r8, r13
+	jae .Lenv_jp_fail
+	mov rcx, r13
+	sub rcx, r8
+	cmp rcx, 5
+	jb .Lenv_jp_fail
+	xor r9d, r9d
+	xor r10, r10
 .Lenv_jp_uhex:
-    cmp r10, 4
-    jae .Lenv_jp_udone
-    mov rax, r8
-    inc rax
-    add rax, r10
-    movzx eax, byte ptr [r12+rax]
-    cmp al, 48
-    jb .Lenv_jp_fail
-    cmp al, 57
-    jbe .Lenv_jp_udig
-    cmp al, 97
-    jb .Lenv_jp_uup
-    cmp al, 102
-    ja .Lenv_jp_fail
-    sub eax, 87
-    jmp .Lenv_jp_uacc
+	cmp r10, 4
+	jae .Lenv_jp_udone
+	mov rax, r8
+	inc rax
+	add rax, r10
+	movzx eax, byte ptr [r12+rax]
+	cmp al, 48
+	jb .Lenv_jp_fail
+	cmp al, 57
+	jbe .Lenv_jp_udig
+	cmp al, 97
+	jb .Lenv_jp_uup
+	cmp al, 102
+	ja .Lenv_jp_fail
+	sub eax, 87
+	jmp .Lenv_jp_uacc
 .Lenv_jp_uup:
-    cmp al, 65
-    jb .Lenv_jp_fail
-    cmp al, 70
-    ja .Lenv_jp_fail
-    sub eax, 55
+	cmp al, 65
+	jb .Lenv_jp_fail
+	cmp al, 70
+	ja .Lenv_jp_fail
+	sub eax, 55
 .Lenv_jp_udig:
-    sub eax, 48
+	sub eax, 48
 .Lenv_jp_uacc:
-    imul r9, r9, 16
-    add r9, rax
-    inc r10
-    jmp .Lenv_jp_uhex
+	imul r9, r9, 16
+	add r9, rax
+	inc r10
+	jmp .Lenv_jp_uhex
 .Lenv_jp_udone:
-    add r8, 5
-    cmp r9, 128
-    jb .Lenv_jp_u1
-    cmp r9, 2048
-    jb .Lenv_jp_u2
-    mov rax, r9
-    shr rax, 12
-    or rax, 224
-    mov [r15], al
-    inc r15
-    mov rax, r9
-    shr rax, 6
-    and rax, 63
-    or rax, 128
-    mov [r15], al
-    inc r15
-    mov rax, r9
-    and rax, 63
-    or rax, 128
-    mov [r15], al
-    inc r15
-    jmp .Lenv_jp_strloop
+	add r8, 5
+	cmp r9, 128
+	jb .Lenv_jp_u1
+	cmp r9, 2048
+	jb .Lenv_jp_u2
+	mov rax, r9
+	shr rax, 12
+	or rax, 224
+	mov [r15], al
+	inc r15
+	mov rax, r9
+	shr rax, 6
+	and rax, 63
+	or rax, 128
+	mov [r15], al
+	inc r15
+	mov rax, r9
+	and rax, 63
+	or rax, 128
+	mov [r15], al
+	inc r15
+	jmp .Lenv_jp_strloop
 .Lenv_jp_u2:
-    mov rax, r9
-    shr rax, 6
-    or rax, 192
-    mov [r15], al
-    inc r15
-    mov rax, r9
-    and rax, 63
-    or rax, 128
-    mov [r15], al
-    inc r15
-    jmp .Lenv_jp_strloop
+	mov rax, r9
+	shr rax, 6
+	or rax, 192
+	mov [r15], al
+	inc r15
+	mov rax, r9
+	and rax, 63
+	or rax, 128
+	mov [r15], al
+	inc r15
+	jmp .Lenv_jp_strloop
 .Lenv_jp_u1:
-    mov [r15], r9b
-    inc r15
-    jmp .Lenv_jp_strloop
+	mov [r15], r9b
+	inc r15
+	jmp .Lenv_jp_strloop
 .Lenv_jp_done:
-    mov byte ptr [r15], 0
-    lea rax, [r14-16]
-    mov rcx, r15
-    sub rcx, r14
-    mov [rax], rcx
-    add rsp, 64
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	mov byte ptr [r15], 0
+	lea rax, [r14-16]
+	mov rcx, r15
+	sub rcx, r14
+	mov [rax], rcx
+	add rsp, 64
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lenv_jp_fail:
 .Lenv_jp_zero:
-    xor eax, eax
-    add rsp, 64
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret"#;
+	xor eax, eax
+	add rsp, 64
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret"#;

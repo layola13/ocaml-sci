@@ -1,0 +1,886 @@
+// sart round21 line3: sa_ec_c piece 5/6 (item-level move from app::glue)
+use super::*;
+use sa_base::{sa_types, syntax};
+
+pub fn ec_helpers_q() -> String {
+    sa_base::util::expand_t(r#"/* emit_c helpers Q (round14 line3) */
+#if !defined(_WIN32)
+#include <poll.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#endif
+static SA_UNUSED uint64_t sa_cx2_b64dec_simd(void *data,
+	uint64_t len, void *out) {
+  if (!data || !out) return 0;
+  const unsigned char *s = (const unsigned char *)data;
+  unsigned char *o = (unsigned char *)out;
+  uint64_t acc = 0, written = 0;
+  int nbits = 0;
+  for (uint64_t i = 0; i < len; i++) {
+	int c = s[i];
+	int v;
+	if (c >= 'A' && c <= 'Z') v = c - 'A';
+	else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+	else if (c >= '0' && c <= '9') v = c - '0' + 52;
+	else if (c == '+') v = 62;
+	else if (c == '/') v = 63;
+	else if (c == '-') v = 62;
+	else if (c == '_') v = 63;
+	else break;
+	acc = (acc << 6) | (uint64_t)v;
+	nbits += 6;
+	if (nbits >= 8) {
+	  nbits -= 8;
+	  o[written++] = (unsigned char)(acc >> nbits);
+	}
+  }
+  return written;
+}
+/* ---- pthread ---- */
+#if !defined(_WIN32)
+extern int pthread_create(unsigned long *, const void *,
+						  void *(*)(void *), void *);
+extern int pthread_join(unsigned long, void **);
+extern int pthread_detach(unsigned long);
+typedef struct sa_cx2_thread {
+  uint64_t h;
+  unsigned long tid;
+  uint64_t entry;
+  uint64_t arg;
+  int joined;
+  struct sa_cx2_thread *next;
+} sa_cx2_thread;
+static sa_cx2_thread *sa_cx2_threads = 0;
+static uint64_t sa_cx2_thread_next = 100000;
+static SA_UNUSED void *sa_cx2_thread_main(void *p) {
+  sa_cx2_thread *t = (sa_cx2_thread *)p;
+  uint64_t (*entry)(uint64_t) =
+	(uint64_t (*)(uint64_t))(uintptr_t)t->entry;
+  if (entry) (void)entry(t->arg);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_pthread_spawn(uint64_t entry,
+											  uint64_t arg) {
+  sa_cx2_thread *t = calloc(1, sizeof *t);
+  if (!t) return 0;
+  t->h = sa_cx2_thread_next++;
+  t->entry = entry;
+  t->arg = arg;
+  t->next = sa_cx2_threads;
+  sa_cx2_threads = t;
+  if (entry &&
+	  pthread_create(&t->tid, 0, sa_cx2_thread_main, t) != 0) {
+	return 0;
+  }
+  return (int32_t)t->h;
+}
+static SA_UNUSED sa_cx2_thread *sa_cx2_thread_find(uint64_t h) {
+  sa_cx2_thread *t = sa_cx2_threads;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_pthread_join(uint64_t h) {
+  sa_cx2_thread *t = sa_cx2_thread_find(h);
+  if (!t) return 2;
+  if (t->joined || !t->entry) return 0;
+  t->joined = 1;
+  return pthread_join(t->tid, 0);
+}
+static SA_UNUSED void sa_cx2_pthread_drop(uint64_t h) {
+  sa_cx2_thread **pp = &sa_cx2_threads;
+  while (*pp) {
+	if ((*pp)->h == h) {
+	  sa_cx2_thread *t = *pp;
+	  *pp = t->next;
+	  if (t->entry && !t->joined) pthread_detach(t->tid);
+	  free(t);
+	  return;
+	}
+	pp = &(*pp)->next;
+  }
+}
+#endif
+/* ---- pty ---- */
+#if !defined(_WIN32)
+extern int posix_openpt(int);
+extern int grantpt(int);
+extern int unlockpt(int);
+extern char *ptsname(int);
+typedef struct sa_cx2_pty {
+  uint64_t h;
+  int master;
+  int pid;
+  int done;
+  int status;
+  struct sa_cx2_pty *next;
+} sa_cx2_pty;
+static sa_cx2_pty *sa_cx2_ptys = 0;
+static uint64_t sa_cx2_pty_next = 200000;
+static SA_UNUSED sa_cx2_pty *sa_cx2_pty_find(uint64_t h) {
+  sa_cx2_pty *t = sa_cx2_ptys;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_pty_spawn(void *file,
+	uint64_t file_len, void *argv, uint64_t argv_len,
+	uint64_t cols, uint64_t rows, void *out) {
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  if (!file || file_len == 0 || !argv || argv_len == 0) return 1;
+  if (file_len > 1048576 || argv_len > 65536) return 6;
+  char *cfile = malloc((size_t)file_len + 1);
+  char **cargv = malloc((size_t)(argv_len + 1) * sizeof(char *));
+  if (!cfile || !cargv) { free(cfile); free(cargv); return 6; }
+  memcpy(cfile, file, (size_t)file_len);
+  cfile[file_len] = 0;
+  int has_nul = memchr(cfile, 0, (size_t)file_len) != 0;
+  for (uint64_t i = 0; i < argv_len; i++) {
+	const unsigned char *e =
+	  (const unsigned char *)argv + i * 16;
+	uint64_t sp, slen;
+	memcpy(&sp, e, 8);
+	memcpy(&slen, e + 8, 8);
+	if (!sp || slen > 1048576) {
+	  for (uint64_t j = 0; j < i; j++) free(cargv[j]);
+	  free(cargv); free(cfile);
+	  return slen > 1048576 ? 6 : 1;
+	}
+	cargv[i] = malloc((size_t)slen + 1);
+	memcpy(cargv[i], (const void *)(uintptr_t)sp, (size_t)slen);
+	cargv[i][slen] = 0;
+	if (memchr(cargv[i], 0, (size_t)slen)) has_nul = 1;
+  }
+  cargv[argv_len] = 0;
+  if (has_nul) {
+	for (uint64_t i = 0; i < argv_len; i++) free(cargv[i]);
+	free(cargv); free(cfile);
+	return 1;
+  }
+  int master = posix_openpt(O_RDWR | O_NOCTTY);
+  if (master < 0 || grantpt(master) != 0 ||
+	  unlockpt(master) != 0) {
+	if (master >= 0) close(master);
+	for (uint64_t i = 0; i < argv_len; i++) free(cargv[i]);
+	free(cargv); free(cfile);
+	return 6;
+  }
+  char *slave_name = ptsname(master);
+  if (!slave_name) {
+	close(master);
+	for (uint64_t i = 0; i < argv_len; i++) free(cargv[i]);
+	free(cargv); free(cfile);
+	return 6;
+  }
+  char slave_path[128];
+  snprintf(slave_path, sizeof slave_path, "%s", slave_name);
+  struct winsize ws;
+  memset(&ws, 0, sizeof ws);
+  ws.ws_col = (unsigned short)cols;
+  ws.ws_row = (unsigned short)rows;
+  ioctl(master, TIOCSWINSZ, &ws);
+  int pid = fork();
+  if (pid == 0) {
+	setsid();
+	int slave = open(slave_path, O_RDWR);
+	if (slave >= 0) {
+	  dup2(slave, 0);
+	  dup2(slave, 1);
+	  dup2(slave, 2);
+	  if (slave > 2) close(slave);
+	}
+	close(master);
+	execvp(cfile, cargv);
+	_exit(127);
+  }
+  for (uint64_t i = 0; i < argv_len; i++) free(cargv[i]);
+  free(cargv); free(cfile);
+  if (pid < 0) { close(master); return 6; }
+  sa_cx2_pty *t = calloc(1, sizeof *t);
+  t->h = sa_cx2_pty_next++;
+  t->master = master;
+  t->pid = pid;
+  t->next = sa_cx2_ptys;
+  sa_cx2_ptys = t;
+  sa_cx_slot64(out, t->h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_pty_poll(uint64_t h,
+	uint64_t timeout_ms, void *out_events) {
+  sa_cx2_pty *t = sa_cx2_pty_find(h);
+  if (!t) return 2;
+  if (!out_events) return 1;
+  struct pollfd pfd;
+  pfd.fd = t->master;
+  pfd.events = POLLIN;
+  pfd.revents = 0;
+  int rc = poll(&pfd, 1, (int)(int64_t)timeout_ms);
+  uint64_t ev = 0;
+  if (rc > 0) {
+	if (pfd.revents & POLLIN) ev |= 1;
+	if (pfd.revents & (POLLHUP | POLLERR)) ev |= 2;
+  }
+  sa_cx_slot64(out_events, ev);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_pty_try_wait(uint64_t h,
+	void *out_done, void *out_status) {
+  sa_cx2_pty *t = sa_cx2_pty_find(h);
+  if (!t) return 2;
+  if (!t->done) {
+	int st = 0;
+	int rc = waitpid(t->pid, &st, WNOHANG);
+	if (rc == t->pid) {
+	  t->done = 1;
+	  if (WIFEXITED(st)) t->status = WEXITSTATUS(st);
+	  else if (WIFSIGNALED(st)) t->status = 128 + WTERMSIG(st);
+	  else t->status = st;
+	}
+  }
+  if (out_done) {
+	uint32_t d = t->done ? 1 : 0;
+	memcpy(out_done, &d, 4);
+  }
+  if (out_status) {
+	int32_t s = t->status;
+	memcpy(out_status, &s, 4);
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_pty_close(uint64_t h) {
+  sa_cx2_pty **pp = &sa_cx2_ptys;
+  while (*pp) {
+	if ((*pp)->h == h) {
+	  sa_cx2_pty *t = *pp;
+	  *pp = t->next;
+	  if (!t->done) {
+		int st = 0;
+		if (waitpid(t->pid, &st, WNOHANG) == 0) {
+		  kill(t->pid, SIGTERM);
+		  waitpid(t->pid, &st, 0);
+		}
+	  }
+	  close(t->master);
+	  free(t);
+	  return 0;
+	}
+	pp = &(*pp)->next;
+  }
+  return 2;
+}
+/* ---- term epoll (select-backed, oracle record layout) ---- */
+typedef struct sa_cx2_ep_ent {
+  uint64_t target;
+  int fd;
+  uint64_t events;
+  uint64_t data;
+} sa_cx2_ep_ent;
+typedef struct sa_cx2_ep {
+  uint64_t h;
+  sa_cx2_ep_ent *ents;
+  uint64_t n;
+  struct sa_cx2_ep *next;
+} sa_cx2_ep;
+static sa_cx2_ep *sa_cx2_eps = 0;
+static uint64_t sa_cx2_ep_next = 300000;
+static SA_UNUSED sa_cx2_ep *sa_cx2_ep_find(uint64_t h) {
+  sa_cx2_ep *t = sa_cx2_eps;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_epoll_create(uint64_t flags,
+											 void *out) {
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  if (flags & ~(uint64_t)524288) return 1;
+  sa_cx2_ep *t = calloc(1, sizeof *t);
+  t->h = sa_cx2_ep_next++;
+  t->next = sa_cx2_eps;
+  sa_cx2_eps = t;
+  sa_cx_slot64(out, t->h);
+  return 0;
+}
+static SA_UNUSED int sa_cx2_ep_fd_of(uint64_t target) {
+  if (target == 1) return 0;
+  if (target == 2) return 1;
+  if (target == 3) return 2;
+  return -1;
+}
+static SA_UNUSED int32_t sa_cx2_epoll_ctl(uint64_t ep, uint64_t op,
+	uint64_t target, uint64_t events, uint64_t data) {
+  if (op < 1 || op > 3) return 1;
+  if (op != 2 && events == 0) return 1;
+  sa_cx2_ep *e = sa_cx2_ep_find(ep);
+  if (!e) return 2;
+  int fd = sa_cx2_ep_fd_of(target);
+  if (fd < 0) return 2;
+  for (uint64_t i = 0; i < e->n; i++) {
+	if (e->ents[i].target == target) {
+	  if (op == 1) return 11;
+	  if (op == 3) {
+		e->ents[i].fd = fd;
+		e->ents[i].events = events;
+		e->ents[i].data = data;
+		return 0;
+	  }
+	  e->n--;
+	  memmove(&e->ents[i], &e->ents[i + 1],
+			  (size_t)(e->n - i) * sizeof(sa_cx2_ep_ent));
+	  return 0;
+	}
+  }
+  if (op != 1) return 3;
+  e->ents = realloc(e->ents,
+					(size_t)(e->n + 1) * sizeof(sa_cx2_ep_ent));
+  e->ents[e->n].target = target;
+  e->ents[e->n].fd = fd;
+  e->ents[e->n].events = events;
+  e->ents[e->n].data = data;
+  e->n++;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_epoll_wait(uint64_t ep, void *buf,
+	uint64_t max_events, uint64_t timeout_ms, void *out) {
+  if (!buf || !out) return 1;
+  sa_cx_slot64(out, 0);
+  if (max_events == 0) return 1;
+  sa_cx2_ep *e = sa_cx2_ep_find(ep);
+  if (!e) return 2;
+  fd_set rf, wf;
+  FD_ZERO(&rf);
+  FD_ZERO(&wf);
+  int nfds = 0;
+  for (uint64_t i = 0; i < e->n; i++) {
+	int fd = e->ents[i].fd;
+	if (fd < 0 || fd >= FD_SETSIZE) continue;
+	if (e->ents[i].events & 1) {
+	  FD_SET(fd, &rf);
+	  if (fd + 1 > nfds) nfds = fd + 1;
+	}
+	if (e->ents[i].events & 4) {
+	  FD_SET(fd, &wf);
+	  if (fd + 1 > nfds) nfds = fd + 1;
+	}
+  }
+  struct timeval tv;
+  struct timeval *tvp = 0;
+  int64_t timeout = (int64_t)timeout_ms;
+  if (timeout >= 0) {
+	tv.tv_sec = (long)(timeout / 1000);
+	tv.tv_usec = (long)((timeout % 1000) * 1000);
+	tvp = &tv;
+  }
+  int rc = nfds > 0 ? select(nfds, &rf, &wf, 0, tvp) : 0;
+  uint64_t count = 0;
+  if (rc > 0) {
+	for (uint64_t i = 0; i < e->n && count < max_events; i++) {
+	  int fd = e->ents[i].fd;
+	  uint32_t got = 0;
+	  if (fd < 0 || fd >= FD_SETSIZE) continue;
+	  if ((e->ents[i].events & 1) && FD_ISSET(fd, &rf)) got |= 1;
+	  if ((e->ents[i].events & 4) && FD_ISSET(fd, &wf)) got |= 4;
+	  if (!got) continue;
+	  unsigned char *rec = (unsigned char *)buf + count * 16;
+	  memset(rec, 0, 16);
+	  memcpy(rec, &got, 4);
+	  memcpy(rec + 8, &e->ents[i].data, 8);
+	  count++;
+	}
+  }
+  sa_cx_slot64(out, count);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_epoll_close(uint64_t ep) {
+  sa_cx2_ep **pp = &sa_cx2_eps;
+  while (*pp) {
+	if ((*pp)->h == ep) {
+	  sa_cx2_ep *t = *pp;
+	  *pp = t->next;
+	  free(t->ents);
+	  free(t);
+	  return 0;
+	}
+	pp = &(*pp)->next;
+  }
+  return 2;
+}
+#endif
+"#)
+}
+
+pub fn ec_body_p(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_775 if n >= 3 =>
+            "  return sa_cx2_b64dec_simd(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_1242 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pthread_spawn(sa_p0, sa_p1);",
+        sa_base::__INTERN_1082 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pthread_join(sa_p0);",
+        sa_base::__INTERN_1309 if n >= 1 =>
+            "  sa_cx2_pthread_drop(sa_p0); return 0;",
+        sa_base::__INTERN_470 if n >= 7 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pty_spawn(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6);",
+        sa_base::__INTERN_1118 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pty_poll(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_706 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pty_try_wait(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_988 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_pty_close(sa_p0);",
+        sa_base::__INTERN_364 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_epoll_create(sa_p0, sa_p1);",
+        sa_base::__INTERN_308 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_epoll_ctl(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_858 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_epoll_wait(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        sa_base::__INTERN_422 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_epoll_close(sa_p0);",
+        sa_base::__INTERN_271 if n >= 2 =>
+            "  { sa_cx_net_fd_ent *sa_e = sa_cx_net_fd_find((int64_t)sa_p0, 0); if (!sa_e) { sa_cx_fs_ent *sa_f = sa_cx_fs_find((int64_t)sa_p0); if (!sa_f) return 2; if (sa_p1) sa_cx_slot64(sa_p1, (uint64_t)sa_f->fd); sa_f->fd = -1; return 0; } if (sa_p1) sa_cx_slot64(sa_p1, (uint64_t)sa_e->fd); sa_e->fd = -1; return 0; }",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}
+
+pub fn ec_helpers_r() -> String {
+    sa_base::util::expand_t(r#"/* emit_c helpers R (round14 line3) */
+typedef struct sa_cx2_chan {
+  uint64_t h;
+  uint64_t cap;
+  uint64_t len;
+  uint64_t head;
+  int closed;
+  unsigned char *queue;
+  struct sa_cx2_chan *next;
+} sa_cx2_chan;
+static sa_cx2_chan *sa_cx2_chans = 0;
+static uint64_t sa_cx2_chan_next = 400000;
+static SA_UNUSED sa_cx2_chan *sa_cx2_chan_find(uint64_t h) {
+  sa_cx2_chan *t = sa_cx2_chans;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED sa_cx2_chan *sa_cx2_chan_new(uint64_t cap) {
+  sa_cx2_chan *t = calloc(1, sizeof *t);
+  t->h = sa_cx2_chan_next++;
+  t->cap = cap;
+  t->queue = malloc((size_t)(cap > 0 ? cap : 1) * 16);
+  t->next = sa_cx2_chans;
+  sa_cx2_chans = t;
+  return t;
+}
+static SA_UNUSED int32_t sa_cx2_chan_make(uint64_t cap, void *out) {
+  if (!out) return 1;
+  sa_cx2_chan *t = sa_cx2_chan_new(cap);
+  sa_cx_slot64(out, t->h);
+  return 0;
+}
+static SA_UNUSED int sa_cx2_chan_push(sa_cx2_chan *t,
+									  const unsigned char *v) {
+  if (t->len >= t->cap) {
+	/* grow beyond nominal cap (sync model never blocks) */
+	uint64_t ncap = t->cap > 0 ? t->cap * 2 : 4;
+	unsigned char *nq = malloc((size_t)ncap * 16);
+	for (uint64_t i = 0; i < t->len; i++)
+	  memcpy(nq + i * 16,
+			 t->queue + ((t->head + i) % (t->cap ? t->cap : 1)) * 16,
+			 16);
+	free(t->queue);
+	t->queue = nq;
+	t->head = 0;
+	t->cap = ncap;
+  }
+  memcpy(t->queue + ((t->head + t->len) % t->cap) * 16, v, 16);
+  t->len++;
+  return 1;
+}
+static SA_UNUSED int sa_cx2_chan_pop(sa_cx2_chan *t,
+									 unsigned char *v) {
+  if (t->len == 0) return 0;
+  memcpy(v, t->queue + t->head * 16, 16);
+  t->head = (t->head + 1) % t->cap;
+  t->len--;
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx2_chan_send(uint64_t h, void *value) {
+  if (h == 0) return 1;
+  sa_cx2_chan *t = sa_cx2_chan_find(h);
+  if (!t) return 3;
+  if (!value) return 1;
+  if (t->closed) return 3;
+  sa_cx2_chan_push(t, (const unsigned char *)value);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_chan_recv(uint64_t h, void *out,
+										  void *out_closed) {
+  if (h == 0) return 1;
+  sa_cx2_chan *t = sa_cx2_chan_find(h);
+  if (!t) return 3;
+  unsigned char v[16] = {0};
+  int got = sa_cx2_chan_pop(t, v);
+  if (out) memcpy(out, v, 16);
+  if (out_closed)
+	sa_cx_slot64(out_closed, (!got && t->closed) ? 1 : 0);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_chan_close(uint64_t h) {
+  if (h == 0) return 1;
+  sa_cx2_chan *t = sa_cx2_chan_find(h);
+  if (!t) return 3;
+  t->closed = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_chan_destroy(uint64_t h) {
+  if (h == 0) return 1;
+  sa_cx2_chan **pp = &sa_cx2_chans;
+  while (*pp) {
+	if ((*pp)->h == h) {
+	  sa_cx2_chan *t = *pp;
+	  *pp = t->next;
+	  free(t->queue);
+	  free(t);
+	  return 0;
+	}
+	pp = &(*pp)->next;
+  }
+  return 3;
+}
+static SA_UNUSED int32_t sa_cx2_chan_len_cap(uint64_t h, void *out,
+											  int is_cap) {
+  if (h == 0) return 1;
+  sa_cx2_chan *t = sa_cx2_chan_find(h);
+  if (!t) return 3;
+  if (out) sa_cx_slot64(out, is_cap ? t->cap : t->len);
+  return 0;
+}
+static SA_UNUSED void sa_cx2_sleep_ns(uint64_t ns) {
+#if !defined(_WIN32)
+  struct timespec ts;
+  ts.tv_sec = (time_t)(ns / 1000000000ULL);
+  ts.tv_nsec = (long)(ns % 1000000000ULL);
+  nanosleep(&ts, 0);
+#else
+  (void)ns;
+#endif
+}
+static SA_UNUSED int32_t sa_cx2_chan_select(void *cases, void *ops,
+	void *slots, uint64_t count, uint64_t has_default,
+	uint64_t timeout_ns, void *out_index, void *out_closed) {
+  if (!cases || !ops || !slots || !out_index) return 1;
+  int64_t timeout = (int64_t)timeout_ns;
+  uint64_t waited = 0;
+  for (;;) {
+	for (uint64_t i = 0; i < count; i++) {
+	  uint64_t h;
+	  uint32_t op;
+	  memcpy(&h, (const unsigned char *)cases + i * 8, 8);
+	  memcpy(&op, (const unsigned char *)ops + i * 4, 4);
+	  sa_cx2_chan *t = sa_cx2_chan_find(h);
+	  if (!t) continue;
+	  unsigned char *slot = (unsigned char *)slots + i * 16;
+	  if (op == 0) {
+		if (t->len > 0 || t->closed) {
+		  unsigned char v[16] = {0};
+		  int got = sa_cx2_chan_pop(t, v);
+		  memcpy(slot, v, 16);
+		  sa_cx_slot64(out_index, i);
+		  if (out_closed)
+			sa_cx_slot64(out_closed, (!got && t->closed) ? 1 : 0);
+		  return 0;
+		}
+	  } else {
+		if (!t->closed) {
+		  sa_cx2_chan_push(t, slot);
+		  sa_cx_slot64(out_index, i);
+		  if (out_closed) sa_cx_slot64(out_closed, 0);
+		  return 0;
+		}
+	  }
+	}
+	if (has_default) {
+	  sa_cx_slot64(out_index, (uint64_t)-1);
+	  if (out_closed) sa_cx_slot64(out_closed, 0);
+	  return 0;
+	}
+	if (timeout == 0) {
+	  sa_cx_slot64(out_index, (uint64_t)-2);
+	  if (out_closed) sa_cx_slot64(out_closed, 0);
+	  return 0;
+	}
+	if (timeout < 0) {
+	  /* indefinite wait with no runnable sender: deadlock code */
+	  sa_cx2_sleep_ns(1000000);
+	  sa_cx_slot64(out_index, (uint64_t)-2);
+	  if (out_closed) sa_cx_slot64(out_closed, 0);
+	  return 1073741824;
+	}
+	if (waited >= (uint64_t)timeout) {
+	  sa_cx_slot64(out_index, (uint64_t)-2);
+	  if (out_closed) sa_cx_slot64(out_closed, 0);
+	  return 0;
+	}
+	uint64_t step = (uint64_t)timeout - waited;
+	if (step > 1000000) step = 1000000;
+	sa_cx2_sleep_ns(step);
+	waited += step;
+  }
+}
+/* ---- sync ---- */
+typedef struct sa_cx2_sync {
+  uint64_t h;
+  int kind; /* 1 mutex 2 rwlock 3 once */
+  int locked;
+  int readers;
+  int done;
+  struct sa_cx2_sync *next;
+} sa_cx2_sync;
+static sa_cx2_sync *sa_cx2_syncs = 0;
+static uint64_t sa_cx2_sync_next = 500000;
+static SA_UNUSED sa_cx2_sync *sa_cx2_sync_find(uint64_t h) {
+  sa_cx2_sync *t = sa_cx2_syncs;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_sync_new(int kind, void *out) {
+  if (!out) return 1;
+  sa_cx2_sync *t = calloc(1, sizeof *t);
+  t->h = sa_cx2_sync_next++;
+  t->kind = kind;
+  t->next = sa_cx2_syncs;
+  sa_cx2_syncs = t;
+  sa_cx_slot64(out, t->h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_sync_destroy(uint64_t h) {
+  if (h == 0) return 1;
+  sa_cx2_sync **pp = &sa_cx2_syncs;
+  while (*pp) {
+	if ((*pp)->h == h) {
+	  sa_cx2_sync *t = *pp;
+	  *pp = t->next;
+	  free(t);
+	  return 0;
+	}
+	pp = &(*pp)->next;
+  }
+  return 3;
+}
+static SA_UNUSED int32_t sa_cx2_mutex_try_lock(uint64_t h,
+											   void *out) {
+  sa_cx2_sync *t = sa_cx2_sync_find(h);
+  if (!t || t->kind != 1) return 3;
+  if (t->locked) {
+	if (out) sa_cx_slot64(out, 0);
+	return 0;
+  }
+  t->locked = 1;
+  if (out) sa_cx_slot64(out, 1);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_mutex_unlock(uint64_t h) {
+  sa_cx2_sync *t = sa_cx2_sync_find(h);
+  if (!t || t->kind != 1) return 3;
+  t->locked = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_rw_op(uint64_t h, int op) {
+  sa_cx2_sync *t = sa_cx2_sync_find(h);
+  if (!t || t->kind != 2) return 3;
+  if (op == 0) t->readers++;
+  else if (op == 1) { if (t->readers > 0) t->readers--; }
+  else if (op == 2) t->locked = 1;
+  else t->locked = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_once_do(uint64_t h, uint64_t entry,
+										uint64_t arg) {
+  sa_cx2_sync *t = sa_cx2_sync_find(h);
+  if (!t || t->kind != 3) return 3;
+  if (!t->done) {
+	t->done = 1;
+	void (*fn)(uint64_t) = (void (*)(uint64_t))(uintptr_t)entry;
+	if (fn) fn(arg);
+  }
+  return 0;
+}
+/* ---- task (synchronous) ---- */
+typedef struct sa_cx2_task {
+  uint64_t h;
+  int detached;
+  int joined;
+  struct sa_cx2_task *next;
+} sa_cx2_task;
+static sa_cx2_task *sa_cx2_tasks = 0;
+static uint64_t sa_cx2_task_next = 600000;
+static SA_UNUSED sa_cx2_task *sa_cx2_task_find(uint64_t h) {
+  sa_cx2_task *t = sa_cx2_tasks;
+  while (t) {
+	if (t->h == h) return t;
+	t = t->next;
+  }
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_task_spawn(uint64_t entry,
+	uint64_t arg, void *out) {
+  if (!out) return 1;
+  sa_cx2_task *t = calloc(1, sizeof *t);
+  t->h = sa_cx2_task_next++;
+  t->next = sa_cx2_tasks;
+  sa_cx2_tasks = t;
+  sa_cx_slot64(out, t->h);
+  void (*fn)(uint64_t) = (void (*)(uint64_t))(uintptr_t)entry;
+  if (fn) fn(arg);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_task_join(uint64_t h) {
+  sa_cx2_task *t = sa_cx2_task_find(h);
+  if (!t || t->detached) return 2;
+  t->joined = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_task_detach(uint64_t h) {
+  sa_cx2_task *t = sa_cx2_task_find(h);
+  if (!t || t->detached) return 2;
+  t->detached = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_task_monitor(uint64_t h, void *out) {
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  sa_cx2_task *t = sa_cx2_task_find(h);
+  if (!t || t->detached) return 2;
+  sa_cx2_chan *c = sa_cx2_chan_new(4);
+  unsigned char msg[16] = {0};
+  memcpy(msg, &h, 8);
+  sa_cx2_chan_push(c, msg);
+  sa_cx_slot64(out, c->h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx2_task_trap_info(uint64_t h,
+	void *out_code, void *out_ptr, void *out_len) {
+  sa_cx2_task *t = sa_cx2_task_find(h);
+  if (!t || t->detached) return 2;
+  /* no trap recorded for a completed task */
+  (void)out_code; (void)out_ptr; (void)out_len;
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx2_task_net_wait(uint64_t h,
+	uint64_t interest, uint64_t timeout_ns, void *out_ready) {
+  (void)timeout_ns;
+  if (interest == 0) return 1;
+  if (!sa_cx2_task_find(h)) return 2;
+  if (out_ready) sa_cx_slot64(out_ready, 0);
+  return 0;
+}
+/* ---- io_writev_pairs ---- */
+static SA_UNUSED int32_t sa_cx2_writev_pairs(uint64_t handle,
+	void *base, uint64_t base_len, void *pairs,
+	uint64_t pair_count) {
+  int fd;
+  if (handle == 1) fd = 0;
+  else if (handle == 2) fd = 1;
+  else if (handle == 3) fd = 2;
+  else return 6;
+  if (!base || !pairs) return 1;
+  for (uint64_t i = 0; i < pair_count; i++) {
+	uint64_t off, end;
+	memcpy(&off, (const unsigned char *)pairs + i * 16, 8);
+	memcpy(&end, (const unsigned char *)pairs + i * 16 + 8, 8);
+	if (off > end || end > base_len) return 1;
+	const unsigned char *p = (const unsigned char *)base + off;
+	uint64_t left = end - off;
+	while (left > 0) {
+#if !defined(_WIN32)
+	  ssize_t w = write(fd, p, (size_t)left);
+	  if (w <= 0) return 6;
+	  p += w;
+	  left -= (uint64_t)w;
+#else
+	  return 6;
+#endif
+	}
+  }
+  return 0;
+}
+"#)
+}
+
+pub fn ec_body_q(name: &str, n: usize) -> Option<String> {
+    let s = match name {
+        sa_base::__INTERN_950 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_make(sa_p0, sa_p1);",
+        sa_base::__INTERN_952 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_send(sa_p0, sa_p1);",
+        sa_base::__INTERN_951 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_recv(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_870 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_close(sa_p0);",
+        sa_base::__INTERN_685 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_destroy(sa_p0);",
+        sa_base::__INTERN_1102 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_len_cap(sa_p0, sa_p1, 0);",
+        sa_base::__INTERN_1101 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_len_cap(sa_p0, sa_p1, 1);",
+        sa_base::__INTERN_776 if n >= 8 =>
+            "  return (uint64_t)(int64_t)sa_cx2_chan_select(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, sa_p7);",
+        sa_base::__INTERN_539 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sync_new(1, sa_p0);",
+        sa_base::__INTERN_483 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sync_new(2, sa_p0);",
+        sa_base::__INTERN_622 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sync_new(3, sa_p0);",
+        sa_base::__INTERN_722 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_sync_destroy(sa_p0);",
+        sa_base::__INTERN_292 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mutex_try_lock(sa_p0, sa_p1);",
+        sa_base::__INTERN_362 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_mutex_unlock(sa_p0);",
+        sa_base::__INTERN_363 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rw_op(sa_p0, 0);",
+        sa_base::__INTERN_293 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rw_op(sa_p0, 1);",
+        sa_base::__INTERN_421 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rw_op(sa_p0, 2);",
+        sa_base::__INTERN_329 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_rw_op(sa_p0, 3);",
+        sa_base::__INTERN_723 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_once_do(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_889 if n >= 3 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_spawn(sa_p0, sa_p1, sa_p2);",
+        sa_base::__INTERN_230 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_spawn(sa_p0, sa_p1, sa_p4);",
+        sa_base::__INTERN_1345 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_join(sa_p0);",
+        sa_base::__INTERN_802 if n >= 1 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_detach(sa_p0);",
+        sa_base::__INTERN_724 if n >= 1 =>
+            sa_base::__INTERN_1027,
+        sa_base::__INTERN_484 if n >= 1 =>
+            sa_base::__INTERN_1027,
+        sa_base::__INTERN_184 =>
+            sa_base::__INTERN_544,
+        sa_base::__INTERN_725 if n >= 2 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_monitor(sa_p0, sa_p1);",
+        sa_base::__INTERN_540 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_trap_info(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_623 if n >= 4 =>
+            "  return (uint64_t)(int64_t)sa_cx2_task_net_wait(sa_p0, sa_p1, sa_p2, sa_p3);",
+        sa_base::__INTERN_832 if n >= 5 =>
+            "  return (uint64_t)(int64_t)sa_cx2_writev_pairs(sa_p0, sa_p1, sa_p2, sa_p3, sa_p4);",
+        _ => return None,
+    };
+    Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
+}

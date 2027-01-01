@@ -17,7 +17,7 @@ impl Interp {
     pub fn nhc_http_sresp_flush_arm(&mut self, name: &str,
                                 args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         let h = self.nhc_ai(name, args, 0)?;
         let mut resp = match self.nhc_http_get_sresp(h) {
             Some(r) => r,
@@ -35,7 +35,7 @@ impl Interp {
             };
         if !resp.sent {
             let extra = if resp.chunked {
-                String::from(sa_base::__INTERN_1577)
+                String::from(sa_base::__INTERN_1585)
             } else {
                 String::new()
             };
@@ -84,7 +84,7 @@ impl Interp {
     pub fn nhc_http_sresp_end_arm(&mut self, name: &str,
                               args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         let h = self.nhc_ai(name, args, 0)?;
         let resp = match self.nhc_http_get_sresp(h) {
             Some(r) => r,
@@ -103,7 +103,7 @@ impl Interp {
         let mut out: Vec<u8> = Vec::new();
         if !resp.sent {
             let extra = if resp.chunked {
-                String::from(sa_base::__INTERN_1577)
+                String::from(sa_base::__INTERN_1585)
             } else {
                 format!("Content-Length: {}\r\n", resp.buf.len())
             };
@@ -160,7 +160,7 @@ impl Interp {
     pub fn nhc_http_sresp_abort_arm(&mut self, name: &str,
                                 args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         let h = self.nhc_ai(name, args, 0)?;
         let resp = match self.nhc_http_get_sresp(h) {
             Some(r) => r,
@@ -185,7 +185,7 @@ impl Interp {
     pub fn nhc_http_sresp_send_arm(&mut self, name: &str,
                                args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        let v2 = name.ends_with(sa_base::__INTERN_457);
+        let v2 = name.ends_with(sa_base::__INTERN_458);
         let h = self.nhc_ai(name, args, 0)?;
         let resp = match self.nhc_http_get_sresp(h) {
             Some(r) => r,
@@ -233,7 +233,7 @@ impl Interp {
             Ok(TValue::VInt(0))
         } else {
             Ok(TValue::VInt(
-                if name.ends_with(sa_base::__INTERN_457) { 5 } else { 2 }))
+                if name.ends_with(sa_base::__INTERN_458) { 5 } else { 2 }))
         }
     }
 
@@ -256,7 +256,7 @@ impl Interp {
         };
         match srv {
             None => Ok(TValue::VInt(
-                if name.ends_with(sa_base::__INTERN_457) { 5 } else { 2 })),
+                if name.ends_with(sa_base::__INTERN_458) { 5 } else { 2 })),
             Some(s) => {
                 let mut g = NHC.lock();
                 let mut i: usize = 0;

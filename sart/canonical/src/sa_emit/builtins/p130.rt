@@ -1,423 +1,423 @@
 // sart round17 line5 regen: sa_emit::builtins piece 130/197
 use super::*;
-    pub const T6_0001_2: &str = r#"    mov [rbx+rcx+272], rax
-    mov [rbx+rcx+280], rdx
+    pub const T6_0001_2: &str = r#"	mov [rbx+rcx+272], rax
+	mov [rbx+rcx+280], rdx
 .Lsvpr_next:
-    inc qword ptr [rsp+40]
-    jmp .Lsvpr_ints
+	inc qword ptr [rsp+40]
+	jmp .Lsvpr_ints
 .Lsvpr_done:
-    mov rax, [rsp+16]
-    inc rax
-    mov [rbx+72], rax
-    xor eax, eax
-    jmp .Lsvpr_out
+	mov rax, [rsp+16]
+	inc rax
+	mov [rbx+72], rax
+	xor eax, eax
+	jmp .Lsvpr_out
 .Lsvpr_bad:
-    mov eax, -5
+	mov eax, -5
 .Lsvpr_out:
-    add rsp, 104
-    pop rbx
-    ret
-    # .Lsv_parse_ec: rdi=der rsi=len rdx=curve(3/4) rcx=ctx -> eax 0/-5
+	add rsp, 104
+	pop rbx
+	ret
+	# .Lsv_parse_ec: rdi=der rsi=len rdx=curve(3/4) rcx=ctx -> eax 0/-5
 .Lsv_parse_ec:
-    push rbx
-    sub rsp, 104
-    mov [rsp], rdi
-    lea rax, [rdi+rsi]
-    mov [rsp+8], rax
-    mov [rsp+16], rdx
-    mov rbx, rcx
-    mov qword ptr [rbx+240], 0
-    mov qword ptr [rbx+248], 0
-    mov rsi, rax
-    call .Lsv_der
-    cmp rax, 48
-    jne .Lsvpe_bad
-    cmp r8, [rsp+8]
-    jne .Lsvpe_bad
-    mov [rsp+24], rdx
-    lea rax, [rdx+rcx]
-    mov [rsp+32], rax
-    mov rdi, rdx
-    mov rsi, rax
-    call .Lsv_der
-    cmp rax, -1
-    je .Lsvpe_bad
-    mov rdi, r8
-    mov rsi, [rsp+32]
-    call .Lsv_der
-    cmp rax, 4
-    jne .Lsvpe_bad
-    mov rax, 33
-    cmp qword ptr [rsp+16], 4
-    jne .Lsvpe_cbytes
-    mov rax, 49
+	push rbx
+	sub rsp, 104
+	mov [rsp], rdi
+	lea rax, [rdi+rsi]
+	mov [rsp+8], rax
+	mov [rsp+16], rdx
+	mov rbx, rcx
+	mov qword ptr [rbx+240], 0
+	mov qword ptr [rbx+248], 0
+	mov rsi, rax
+	call .Lsv_der
+	cmp rax, 48
+	jne .Lsvpe_bad
+	cmp r8, [rsp+8]
+	jne .Lsvpe_bad
+	mov [rsp+24], rdx
+	lea rax, [rdx+rcx]
+	mov [rsp+32], rax
+	mov rdi, rdx
+	mov rsi, rax
+	call .Lsv_der
+	cmp rax, -1
+	je .Lsvpe_bad
+	mov rdi, r8
+	mov rsi, [rsp+32]
+	call .Lsv_der
+	cmp rax, 4
+	jne .Lsvpe_bad
+	mov rax, 33
+	cmp qword ptr [rsp+16], 4
+	jne .Lsvpe_cbytes
+	mov rax, 49
 .Lsvpe_cbytes:
-    cmp rcx, rax
-    ja .Lsvpe_bad
-    test rcx, rcx
-    jz .Lsvpe_bad
-    xor r9, r9
-    xor r10, r10
+	cmp rcx, rax
+	ja .Lsvpe_bad
+	test rcx, rcx
+	jz .Lsvpe_bad
+	xor r9, r9
+	xor r10, r10
 .Lsvpe_dscan:
-    cmp r10, rcx
-    jae .Lsvpe_dok
-    cmp byte ptr [rdx+r10], 0
-    je .Lsvpe_dnext
-    mov r9, 1
+	cmp r10, rcx
+	jae .Lsvpe_dok
+	cmp byte ptr [rdx+r10], 0
+	je .Lsvpe_dnext
+	mov r9, 1
 .Lsvpe_dnext:
-    inc r10
-    jmp .Lsvpe_dscan
+	inc r10
+	jmp .Lsvpe_dscan
 .Lsvpe_dok:
-    test r9, r9
-    jz .Lsvpe_bad
-    mov [rbx+272], rdx
-    mov [rbx+280], rcx
-    mov [rsp+24], r8
+	test r9, r9
+	jz .Lsvpe_bad
+	mov [rbx+272], rdx
+	mov [rbx+280], rcx
+	mov [rsp+24], r8
 .Lsvpe_rest:
-    mov rax, [rsp+24]
-    cmp rax, [rsp+32]
-    jae .Lsvpe_done
-    mov rdi, rax
-    mov rsi, [rsp+32]
-    call .Lsv_der
-    cmp rax, -1
-    je .Lsvpe_bad
-    mov [rsp+24], r8
-    cmp rax, 161
-    jne .Lsvpe_rest
-    mov rdi, rdx
-    lea rsi, [rdx+rcx]
-    call .Lsv_der
-    cmp rax, 3
-    jne .Lsvpe_rest
-    cmp rcx, 1
-    jbe .Lsvpe_rest
-    cmp byte ptr [rdx], 0
-    jne .Lsvpe_rest
-    inc rdx
-    dec rcx
-    mov [rbx+240], rdx
-    mov [rbx+248], rcx
-    jmp .Lsvpe_rest
+	mov rax, [rsp+24]
+	cmp rax, [rsp+32]
+	jae .Lsvpe_done
+	mov rdi, rax
+	mov rsi, [rsp+32]
+	call .Lsv_der
+	cmp rax, -1
+	je .Lsvpe_bad
+	mov [rsp+24], r8
+	cmp rax, 161
+	jne .Lsvpe_rest
+	mov rdi, rdx
+	lea rsi, [rdx+rcx]
+	call .Lsv_der
+	cmp rax, 3
+	jne .Lsvpe_rest
+	cmp rcx, 1
+	jbe .Lsvpe_rest
+	cmp byte ptr [rdx], 0
+	jne .Lsvpe_rest
+	inc rdx
+	dec rcx
+	mov [rbx+240], rdx
+	mov [rbx+248], rcx
+	jmp .Lsvpe_rest
 .Lsvpe_done:
-    mov rax, [rsp+16]
-    mov [rbx+72], rax
-    xor eax, eax
-    jmp .Lsvpe_out
+	mov rax, [rsp+16]
+	mov [rbx+72], rax
+	xor eax, eax
+	jmp .Lsvpe_out
 .Lsvpe_bad:
-    mov eax, -5
+	mov eax, -5
 .Lsvpe_out:
-    add rsp, 104
-    pop rbx
-    ret
-    # .Lsv_parse_key: rdi=der rsi=len rdx=label rcx=ctx -> eax 0/-5
+	add rsp, 104
+	pop rbx
+	ret
+	# .Lsv_parse_key: rdi=der rsi=len rdx=label rcx=ctx -> eax 0/-5
 .Lsv_parse_key:
-    push rbx
-    push r12
-    sub rsp, 136
-    mov [rsp], rdi
-    mov [rsp+8], rsi
-    mov [rsp+16], rdx
-    mov rbx, rcx
-    cmp rdx, 1
-    jne .Lsvpk_not_pkcs1
-    xor edx, edx
-    mov rcx, rbx
-    call .Lsv_parse_rsa
-    jmp .Lsvpk_out
+	push rbx
+	push r12
+	sub rsp, 136
+	mov [rsp], rdi
+	mov [rsp+8], rsi
+	mov [rsp+16], rdx
+	mov rbx, rcx
+	cmp rdx, 1
+	jne .Lsvpk_not_pkcs1
+	xor edx, edx
+	mov rcx, rbx
+	call .Lsv_parse_rsa
+	jmp .Lsvpk_out
 .Lsvpk_not_pkcs1:
-    cmp rdx, 2
-    jne .Lsvpk_pkcs8
-    lea rax, [rdi+rsi]
-    mov [rsp+24], rax
-    mov rsi, rax
-    call .Lsv_der
-    cmp rax, 48
-    jne .Lsvpk_bad
-    cmp r8, [rsp+24]
-    jne .Lsvpk_bad
-    mov [rsp+32], rdx
-    lea rax, [rdx+rcx]
-    mov [rsp+40], rax
-    mov rdi, rdx
-    mov rsi, rax
-    call .Lsv_der
-    cmp rax, -1
-    je .Lsvpk_bad
-    mov rdi, r8
-    mov rsi, [rsp+40]
-    call .Lsv_der
-    cmp rax, -1
-    je .Lsvpk_bad
-    mov [rsp+32], r8
-    mov qword ptr [rsp+48], 0
+	cmp rdx, 2
+	jne .Lsvpk_pkcs8
+	lea rax, [rdi+rsi]
+	mov [rsp+24], rax
+	mov rsi, rax
+	call .Lsv_der
+	cmp rax, 48
+	jne .Lsvpk_bad
+	cmp r8, [rsp+24]
+	jne .Lsvpk_bad
+	mov [rsp+32], rdx
+	lea rax, [rdx+rcx]
+	mov [rsp+40], rax
+	mov rdi, rdx
+	mov rsi, rax
+	call .Lsv_der
+	cmp rax, -1
+	je .Lsvpk_bad
+	mov rdi, r8
+	mov rsi, [rsp+40]
+	call .Lsv_der
+	cmp rax, -1
+	je .Lsvpk_bad
+	mov [rsp+32], r8
+	mov qword ptr [rsp+48], 0
 .Lsvpk_sec1_scan:
-    mov rax, [rsp+32]
-    cmp rax, [rsp+40]
-    jae .Lsvpk_sec1_have
-    mov rdi, rax
-    mov rsi, [rsp+40]
-    call .Lsv_der
-    cmp rax, -1
-    je .Lsvpk_bad
-    mov [rsp+32], r8
-    cmp rax, 160
-    jne .Lsvpk_sec1_scan
-    mov rdi, rdx
-    lea rsi, [rdx+rcx]
-    mov [rsp+56], rsi
-    call .Lsv_der
-    cmp rax, 6
-    jne .Lsvpk_sec1_scan
-    mov [rsp+64], rdx
-    mov [rsp+72], rcx
-    mov rdi, rdx
-    mov rsi, rcx
-    lea rdx, [rip + .Lsv_oid_p256]
-    mov ecx, 8
-    call .Lsv_oid_is
-    test eax, eax
-    jz .Lsvpk_sec1_p384
-    mov qword ptr [rsp+48], 3
-    jmp .Lsvpk_sec1_scan
+	mov rax, [rsp+32]
+	cmp rax, [rsp+40]
+	jae .Lsvpk_sec1_have
+	mov rdi, rax
+	mov rsi, [rsp+40]
+	call .Lsv_der
+	cmp rax, -1
+	je .Lsvpk_bad
+	mov [rsp+32], r8
+	cmp rax, 160
+	jne .Lsvpk_sec1_scan
+	mov rdi, rdx
+	lea rsi, [rdx+rcx]
+	mov [rsp+56], rsi
+	call .Lsv_der
+	cmp rax, 6
+	jne .Lsvpk_sec1_scan
+	mov [rsp+64], rdx
+	mov [rsp+72], rcx
+	mov rdi, rdx
+	mov rsi, rcx
+	lea rdx, [rip + .Lsv_oid_p256]
+	mov ecx, 8
+	call .Lsv_oid_is
+	test eax, eax
+	jz .Lsvpk_sec1_p384
+	mov qword ptr [rsp+48], 3
+	jmp .Lsvpk_sec1_scan
 .Lsvpk_sec1_p384:
-    mov rdi, [rsp+64]
-    mov rsi, [rsp+72]
-    lea rdx, [rip + .Lsv_oid_p384]
-    mov ecx, 5
-    call .Lsv_oid_is
-    test eax, eax
-    jz .Lsvpk_sec1_scan
-    mov qword ptr [rsp+48], 4
-    jmp .Lsvpk_sec1_scan
+	mov rdi, [rsp+64]
+	mov rsi, [rsp+72]
+	lea rdx, [rip + .Lsv_oid_p384]
+	mov ecx, 5
+	call .Lsv_oid_is
+	test eax, eax
+	jz .Lsvpk_sec1_scan
+	mov qword ptr [rsp+48], 4
+	jmp .Lsvpk_sec1_scan
 .Lsvpk_sec1_have:
-    cmp qword ptr [rsp+48], 0
-    je .Lsvpk_bad
-    mov rdi, [rsp]
-    mov rsi, [rsp+8]
-    mov rdx, [rsp+48]
-    mov rcx, rbx
-    call .Lsv_parse_ec
-    jmp .Lsvpk_out
+	cmp qword ptr [rsp+48], 0
+	je .Lsvpk_bad
+	mov rdi, [rsp]
+	mov rsi, [rsp+8]
+	mov rdx, [rsp+48]
+	mov rcx, rbx
+	call .Lsv_parse_ec
+	jmp .Lsvpk_out
 .Lsvpk_pkcs8:
-    lea rax, [rdi+rsi]
-    mov [rsp+24], rax
-    mov rsi, rax
-    call .Lsv_der
-    cmp rax, 48
-    jne .Lsvpk_bad
-    cmp r8, [rsp+24]
-    jne .Lsvpk_bad
-    mov [rsp+32], rdx
-    lea rax, [rdx+rcx]
-    mov [rsp+40], rax
-    mov rdi, rdx
-    mov rsi, rax
-    call .Lsv_der
-    cmp rax, -1
-    je .Lsvpk_bad
-    mov rdi, r8
-    mov rsi, [rsp+40]
-    call .Lsv_der
-    cmp rax, 48
-    jne .Lsvpk_bad
-    mov [rsp+48], rdx
-    lea rax, [rdx+rcx]
-    mov [rsp+56], rax
-    mov [rsp+32], r8
-    mov rdi, r8
-    mov rsi, [rsp+40]
-    call .Lsv_der
-    cmp rax, 4
-    jne .Lsvpk_bad
-    mov [rsp+64], rdx
-    mov [rsp+72], rcx
-    mov rdi, [rsp+48]
-    mov rsi, [rsp+56]
-    call .Lsv_der
-    cmp rax, 6
-    jne .Lsvpk_bad
-    mov [rsp+80], rdx
-    mov [rsp+88], rcx
-    mov qword ptr [rsp+96], 0
-    mov qword ptr [rsp+104], 0
-    cmp r8, [rsp+56]
-    jae .Lsvpk_alg
-    mov rdi, r8
-    mov rsi, [rsp+56]
-    call .Lsv_der
-    cmp rax, -1
-    je .Lsvpk_bad
-    mov [rsp+96], rdx
-    mov [rsp+104], rcx
-    mov [rsp+112], rax
+	lea rax, [rdi+rsi]
+	mov [rsp+24], rax
+	mov rsi, rax
+	call .Lsv_der
+	cmp rax, 48
+	jne .Lsvpk_bad
+	cmp r8, [rsp+24]
+	jne .Lsvpk_bad
+	mov [rsp+32], rdx
+	lea rax, [rdx+rcx]
+	mov [rsp+40], rax
+	mov rdi, rdx
+	mov rsi, rax
+	call .Lsv_der
+	cmp rax, -1
+	je .Lsvpk_bad
+	mov rdi, r8
+	mov rsi, [rsp+40]
+	call .Lsv_der
+	cmp rax, 48
+	jne .Lsvpk_bad
+	mov [rsp+48], rdx
+	lea rax, [rdx+rcx]
+	mov [rsp+56], rax
+	mov [rsp+32], r8
+	mov rdi, r8
+	mov rsi, [rsp+40]
+	call .Lsv_der
+	cmp rax, 4
+	jne .Lsvpk_bad
+	mov [rsp+64], rdx
+	mov [rsp+72], rcx
+	mov rdi, [rsp+48]
+	mov rsi, [rsp+56]
+	call .Lsv_der
+	cmp rax, 6
+	jne .Lsvpk_bad
+	mov [rsp+80], rdx
+	mov [rsp+88], rcx
+	mov qword ptr [rsp+96], 0
+	mov qword ptr [rsp+104], 0
+	cmp r8, [rsp+56]
+	jae .Lsvpk_alg
+	mov rdi, r8
+	mov rsi, [rsp+56]
+	call .Lsv_der
+	cmp rax, -1
+	je .Lsvpk_bad
+	mov [rsp+96], rdx
+	mov [rsp+104], rcx
+	mov [rsp+112], rax
 .Lsvpk_alg:
-    mov rdi, [rsp+80]
-    mov rsi, [rsp+88]
-    lea rdx, [rip + .Lsv_oid_rsa]
-    mov ecx, 9
-    call .Lsv_oid_is
-    test eax, eax
-    jz .Lsvpk_a_pss
-    mov rdi, [rsp+64]
-    mov rsi, [rsp+72]
-    xor edx, edx
-    mov rcx, rbx
-    call .Lsv_parse_rsa
-    jmp .Lsvpk_out
+	mov rdi, [rsp+80]
+	mov rsi, [rsp+88]
+	lea rdx, [rip + .Lsv_oid_rsa]
+	mov ecx, 9
+	call .Lsv_oid_is
+	test eax, eax
+	jz .Lsvpk_a_pss
+	mov rdi, [rsp+64]
+	mov rsi, [rsp+72]
+	xor edx, edx
+	mov rcx, rbx
+	call .Lsv_parse_rsa
+	jmp .Lsvpk_out
 .Lsvpk_a_pss:
-    mov rdi, [rsp+80]
-    mov rsi, [rsp+88]
-    lea rdx, [rip + .Lsv_oid_pss]
-    mov ecx, 9
-    call .Lsv_oid_is
-    test eax, eax
-    jz .Lsvpk_a_ed
-    mov rdi, [rsp+64]
-    mov rsi, [rsp+72]
-    mov edx, 1
-    mov rcx, rbx
-    call .Lsv_parse_rsa
-    jmp .Lsvpk_out
+	mov rdi, [rsp+80]
+	mov rsi, [rsp+88]
+	lea rdx, [rip + .Lsv_oid_pss]
+	mov ecx, 9
+	call .Lsv_oid_is
+	test eax, eax
+	jz .Lsvpk_a_ed
+	mov rdi, [rsp+64]
+	mov rsi, [rsp+72]
+	mov edx, 1
+	mov rcx, rbx
+	call .Lsv_parse_rsa
+	jmp .Lsvpk_out
 .Lsvpk_a_ed:
-    mov rdi, [rsp+80]
-    mov rsi, [rsp+88]
-    lea rdx, [rip + .Lsv_oid_ed]
-    mov ecx, 3
-    call .Lsv_oid_is
-    test eax, eax
-    jz .Lsvpk_a_ec
-    mov rdi, [rsp+64]
-    mov rax, [rsp+72]
-    lea rsi, [rdi+rax]
-    mov [rsp+120], rsi
-    call .Lsv_der
-    cmp rax, 4
-    jne .Lsvpk_bad
-    cmp rcx, 32
-    jne .Lsvpk_bad
-    cmp r8, [rsp+120]
-    jne .Lsvpk_bad
-    mov qword ptr [rbx+72], 5
-    mov [rbx+240], rdx
-    mov qword ptr [rbx+248], 32
-    xor eax, eax
-    jmp .Lsvpk_out
+	mov rdi, [rsp+80]
+	mov rsi, [rsp+88]
+	lea rdx, [rip + .Lsv_oid_ed]
+	mov ecx, 3
+	call .Lsv_oid_is
+	test eax, eax
+	jz .Lsvpk_a_ec
+	mov rdi, [rsp+64]
+	mov rax, [rsp+72]
+	lea rsi, [rdi+rax]
+	mov [rsp+120], rsi
+	call .Lsv_der
+	cmp rax, 4
+	jne .Lsvpk_bad
+	cmp rcx, 32
+	jne .Lsvpk_bad
+	cmp r8, [rsp+120]
+	jne .Lsvpk_bad
+	mov qword ptr [rbx+72], 5
+	mov [rbx+240], rdx
+	mov qword ptr [rbx+248], 32
+	xor eax, eax
+	jmp .Lsvpk_out
 .Lsvpk_a_ec:
-    mov rdi, [rsp+80]
-    mov rsi, [rsp+88]
-    lea rdx, [rip + .Lsv_oid_ec]
-    mov ecx, 7
-    call .Lsv_oid_is
-    test eax, eax
-    jz .Lsvpk_bad
-    cmp qword ptr [rsp+112], 6
-    jne .Lsvpk_bad
-    mov rdi, [rsp+96]
-    mov rsi, [rsp+104]
-    lea rdx, [rip + .Lsv_oid_p256]
-    mov ecx, 8
-    call .Lsv_oid_is
-    test eax, eax
-    jz .Lsvpk_ec_p384
-    mov rdi, [rsp+64]
-    mov rsi, [rsp+72]
-    mov edx, 3
-    mov rcx, rbx
-    call .Lsv_parse_ec
-    jmp .Lsvpk_out
+	mov rdi, [rsp+80]
+	mov rsi, [rsp+88]
+	lea rdx, [rip + .Lsv_oid_ec]
+	mov ecx, 7
+	call .Lsv_oid_is
+	test eax, eax
+	jz .Lsvpk_bad
+	cmp qword ptr [rsp+112], 6
+	jne .Lsvpk_bad
+	mov rdi, [rsp+96]
+	mov rsi, [rsp+104]
+	lea rdx, [rip + .Lsv_oid_p256]
+	mov ecx, 8
+	call .Lsv_oid_is
+	test eax, eax
+	jz .Lsvpk_ec_p384
+	mov rdi, [rsp+64]
+	mov rsi, [rsp+72]
+	mov edx, 3
+	mov rcx, rbx
+	call .Lsv_parse_ec
+	jmp .Lsvpk_out
 .Lsvpk_ec_p384:
-    mov rdi, [rsp+96]
-    mov rsi, [rsp+104]
-    lea rdx, [rip + .Lsv_oid_p384]
-    mov ecx, 5
-    call .Lsv_oid_is
-    test eax, eax
-    jz .Lsvpk_bad
-    mov rdi, [rsp+64]
-    mov rsi, [rsp+72]
-    mov edx, 4
-    mov rcx, rbx
-    call .Lsv_parse_ec
-    jmp .Lsvpk_out
+	mov rdi, [rsp+96]
+	mov rsi, [rsp+104]
+	lea rdx, [rip + .Lsv_oid_p384]
+	mov ecx, 5
+	call .Lsv_oid_is
+	test eax, eax
+	jz .Lsvpk_bad
+	mov rdi, [rsp+64]
+	mov rsi, [rsp+72]
+	mov edx, 4
+	mov rcx, rbx
+	call .Lsv_parse_ec
+	jmp .Lsvpk_out
 .Lsvpk_bad:
-    mov eax, -5
+	mov eax, -5
 .Lsvpk_out:
-    add rsp, 136
-    pop r12
-    pop rbx
-    ret
-    # .Lsv_match: rdi=ctx -> eax 1/0 (rsa n/e, ed/ec derived pub)
+	add rsp, 136
+	pop r12
+	pop rbx
+	ret
+	# .Lsv_match: rdi=ctx -> eax 1/0 (rsa n/e, ed/ec derived pub)
 .Lsv_match:
-    push rbx
-    sub rsp, 768
-    mov rbx, rdi
-    mov rax, [rbx+72]
-    cmp rax, [rbx+184]
-    jne .Lsvmt_no
-    cmp rax, 2
-    ja .Lsvmt_ec_ed
-    mov rdi, [rbx+224]
-    mov rax, [rbx+232]
-    lea rsi, [rdi+rax]
-    mov [rsp], rsi
-    call .Lsv_der
-    cmp rax, 48
-    jne .Lsvmt_no
-    cmp r8, [rsp]
-    jne .Lsvmt_no
-    mov [rsp+8], rdx
-    lea rax, [rdx+rcx]
-    mov [rsp+16], rax
-    mov rdi, rdx
-    mov rsi, rax
-    call .Lsv_der
-    cmp rax, 2
-    jne .Lsvmt_no
-    mov [rsp+24], r8
-    mov rdi, rdx
-    mov rsi, rcx
-    call .Lsv_int_norm
-    test rax, rax
-    jz .Lsvmt_no
-    cmp rdx, [rbx+248]
-    jne .Lsvmt_no
-    mov rdi, rax
-    mov rsi, [rbx+240]
-    call .Lsv_memeq
-    test eax, eax
-    jz .Lsvmt_no
-    mov rdi, [rsp+24]
-    mov rsi, [rsp+16]
-    call .Lsv_der
-    cmp rax, 2
-    jne .Lsvmt_no
-    cmp r8, [rsp+16]
-    jne .Lsvmt_no
-    mov rdi, rdx
-    mov rsi, rcx
-    call .Lsv_int_norm
-    test rax, rax
-    jz .Lsvmt_no
-    cmp rdx, [rbx+264]
-    jne .Lsvmt_no
-    mov rdi, rax
-    mov rsi, [rbx+256]
-    call .Lsv_memeq
-    jmp .Lsvmt_out
+	push rbx
+	sub rsp, 768
+	mov rbx, rdi
+	mov rax, [rbx+72]
+	cmp rax, [rbx+184]
+	jne .Lsvmt_no
+	cmp rax, 2
+	ja .Lsvmt_ec_ed
+	mov rdi, [rbx+224]
+	mov rax, [rbx+232]
+	lea rsi, [rdi+rax]
+	mov [rsp], rsi
+	call .Lsv_der
+	cmp rax, 48
+	jne .Lsvmt_no
+	cmp r8, [rsp]
+	jne .Lsvmt_no
+	mov [rsp+8], rdx
+	lea rax, [rdx+rcx]
+	mov [rsp+16], rax
+	mov rdi, rdx
+	mov rsi, rax
+	call .Lsv_der
+	cmp rax, 2
+	jne .Lsvmt_no
+	mov [rsp+24], r8
+	mov rdi, rdx
+	mov rsi, rcx
+	call .Lsv_int_norm
+	test rax, rax
+	jz .Lsvmt_no
+	cmp rdx, [rbx+248]
+	jne .Lsvmt_no
+	mov rdi, rax
+	mov rsi, [rbx+240]
+	call .Lsv_memeq
+	test eax, eax
+	jz .Lsvmt_no
+	mov rdi, [rsp+24]
+	mov rsi, [rsp+16]
+	call .Lsv_der
+	cmp rax, 2
+	jne .Lsvmt_no
+	cmp r8, [rsp+16]
+	jne .Lsvmt_no
+	mov rdi, rdx
+	mov rsi, rcx
+	call .Lsv_int_norm
+	test rax, rax
+	jz .Lsvmt_no
+	cmp rdx, [rbx+264]
+	jne .Lsvmt_no
+	mov rdi, rax
+	mov rsi, [rbx+256]
+	call .Lsv_memeq
+	jmp .Lsvmt_out
 .Lsvmt_ec_ed:
-    cmp rax, 5
-    je .Lsvmt_ed"#;
-    pub const T6_0002: &str = r#"    mov qword ptr [rsp+24], 32
-    cmp rax, 4
-    jne .Lsvmt_ec_have
-    mov qword ptr [rsp+24], 48
+	cmp rax, 5
+	je .Lsvmt_ed"#;
+    pub const T6_0002: &str = r#"	mov qword ptr [rsp+24], 32
+	cmp rax, 4
+	jne .Lsvmt_ec_have
+	mov qword ptr [rsp+24], 48
 .Lsvmt_ec_have:
-    mov rax, [rsp+24]
-    lea rax, [rax*2+1]
-    cmp rax, [rbx+232]
-    jne .Lsvmt_no
-    cmp qword ptr [rbx+272], 0
-    je .Lsvmt_no
-    cmp qword ptr [rbx+280], 0
-    je .Lsvmt_no"#;
+	mov rax, [rsp+24]
+	lea rax, [rax*2+1]
+	cmp rax, [rbx+232]
+	jne .Lsvmt_no
+	cmp qword ptr [rbx+272], 0
+	je .Lsvmt_no
+	cmp qword ptr [rbx+280], 0
+	je .Lsvmt_no"#;

@@ -136,7 +136,7 @@ impl Interp {
                 self.nhc_store(name, args, 1, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_421 => {
+            sa_base::__INTERN_422 => {
                 let h = self.nhc_ai(name, args, 0)?;
                 if R9.lock().epolls.remove(&(self.nhc_id, h)).is_some() {
                     Ok(TValue::VInt(0))
@@ -318,7 +318,7 @@ impl Interp {
         }
         let h = self.nhc_ai(name, args, 0)?;
         let mut g = R9.lock();
-        if name == sa_base::__INTERN_113 {
+        if name == sa_base::__INTERN_114 {
             return Ok(TValue::VInt(
                 if g.tuis.remove(&(self.nhc_id, h)).is_some() {
                     0
@@ -374,7 +374,7 @@ impl Interp {
                 s.dirty = true;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_114 => {
+            sa_base::__INTERN_115 => {
                 s.dirty = true;
                 Ok(TValue::VInt(0))
             }
@@ -494,7 +494,7 @@ impl Interp {
                 }
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_115 => {
+            sa_base::__INTERN_116 => {
                 let x = self.nhc_ai(name, args, 1)?;
                 let y = self.nhc_ai(name, args, 2)?;
                 if x < 0 || x >= s.cols || y < 0 || y >= s.rows {
@@ -512,7 +512,7 @@ impl Interp {
 
     pub fn r9_idmap(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        if name == sa_base::__INTERN_973 {
+        if name == sa_base::__INTERN_977 {
             let h = self.r9_next_handle();
             R9.lock().idmaps.insert((self.nhc_id, h), HashMap::new());
             self.nhc_store(name, args, 0, PrimType::U64, h)?;
@@ -523,14 +523,14 @@ impl Interp {
             return Ok(TValue::VInt(1));
         }
         match name {
-            sa_base::__INTERN_871 => {
+            sa_base::__INTERN_875 => {
                 if R9.lock().idmaps.remove(&(self.nhc_id, h)).is_some() {
                     Ok(TValue::VInt(0))
                 } else {
                     Ok(TValue::VInt(3))
                 }
             }
-            sa_base::__INTERN_974 | sa_base::__INTERN_353 => {
+            sa_base::__INTERN_978 | sa_base::__INTERN_353 => {
                 let key = self.nhc_ai(name, args, 1)?;
                 let v = if name == sa_base::__INTERN_353 {
                     let n = self.nhc_ai(name, args, 2)?;
@@ -553,7 +553,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_970 => {
+            sa_base::__INTERN_974 => {
                 let key = self.nhc_ai(name, args, 1)?;
                 let val: Option<Vec<u8>> = {
                     let g = R9.lock();
@@ -584,7 +584,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_602 => {
+            sa_base::__INTERN_605 => {
                 let key = self.nhc_ai(name, args, 1)?;
                 let val: Option<Vec<u8>> = {
                     let g = R9.lock();
@@ -611,7 +611,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_971 => {
+            sa_base::__INTERN_975 => {
                 let key = self.nhc_ai(name, args, 1)?;
                 let g = R9.lock();
                 match g.idmaps.get(&(self.nhc_id, h)) {
@@ -624,7 +624,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_696 => {
+            sa_base::__INTERN_699 => {
                 let key = self.nhc_ai(name, args, 1)?;
                 let mut g = R9.lock();
                 match g.idmaps.get_mut(&(self.nhc_id, h)) {
@@ -638,7 +638,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_972 => {
+            sa_base::__INTERN_976 => {
                 let g = R9.lock();
                 match g.idmaps.get(&(self.nhc_id, h)) {
                     None => Ok(TValue::VInt(3)),
@@ -665,7 +665,7 @@ impl Interp {
 
     pub fn r9_idset(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
-        if name == sa_base::__INTERN_978 {
+        if name == sa_base::__INTERN_982 {
             let h = self.r9_next_handle();
             R9.lock().idsets.insert((self.nhc_id, h), HashMap::new());
             self.nhc_store(name, args, 0, PrimType::U64, h)?;
@@ -676,7 +676,7 @@ impl Interp {
             return Ok(TValue::VInt(1));
         }
         let mut g = R9.lock();
-        if name == sa_base::__INTERN_872 {
+        if name == sa_base::__INTERN_876 {
             return Ok(TValue::VInt(
                 if g.idsets.remove(&(self.nhc_id, h)).is_some() {
                     0
@@ -687,19 +687,19 @@ impl Interp {
         match g.idsets.get_mut(&(self.nhc_id, h)) {
             None => Ok(TValue::VInt(3)),
             Some(m) => match name {
-                sa_base::__INTERN_975 => {
+                sa_base::__INTERN_979 => {
                     let k = self.nhc_ai(name, args, 1)?;
                     m.insert(k, true);
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_976 => {
+                sa_base::__INTERN_980 => {
                     let k = self.nhc_ai(name, args, 1)?;
                     let has = if m.contains_key(&k) { 1 } else { 0 };
                     drop(g);
                     self.nhc_store(name, args, 2, PrimType::U64, has)?;
                     Ok(TValue::VInt(0))
                 }
-                sa_base::__INTERN_697 => {
+                sa_base::__INTERN_700 => {
                     let k = self.nhc_ai(name, args, 1)?;
                     if m.remove(&k).is_some() {
                         Ok(TValue::VInt(0))
@@ -707,7 +707,7 @@ impl Interp {
                         Ok(TValue::VInt(3))
                     }
                 }
-                sa_base::__INTERN_977 => {
+                sa_base::__INTERN_981 => {
                     let n = m.len() as i64;
                     drop(g);
                     self.nhc_store(name, args, 1, PrimType::U64, n)?;
@@ -731,12 +731,12 @@ impl Interp {
                 self.nhc_store(name, args, 2, PrimType::U64, v)?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_524 => {
+            sa_base::__INTERN_525 => {
                 let v = self.nhc_ai(name, args, 2)?;
                 R9.lock().globals_u64.insert((self.nhc_id, key), v);
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_896 => {
+            sa_base::__INTERN_900 => {
                 let delta = self.nhc_ai(name, args, 2)?;
                 let nv = {
                     let mut g = R9.lock();
@@ -764,7 +764,7 @@ impl Interp {
                                if already { 1 } else { 0 })?;
                 Ok(TValue::VInt(0))
             }
-            sa_base::__INTERN_399 => {
+            sa_base::__INTERN_400 => {
                 let v = self.nhc_bytes(name, args, 2, 3)?;
                 R9.lock().globals_bytes.insert((self.nhc_id, key), v);
                 Ok(TValue::VInt(0))

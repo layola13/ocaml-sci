@@ -16,6 +16,7 @@ use std::net::{Shutdown as NhcShutdown, SocketAddr, TcpListener,
 pub enum TValue {
     VInt(i64),
     VFloat(f64),
+    VV128(i64, i64),
     VPtr(i64, i64),
     VFn(String),
     VFallible(i64, Vec<TValue>),
@@ -43,6 +44,7 @@ pub fn to_int64(v: &TValue) -> i64 {
         TValue::VFallible(_, inner) => {
             if inner.is_empty() { 0 } else { to_int64(&inner[0]) }
         }
+        TValue::VV128(lo, _) => *lo,
         TValue::VVoid => 0,
     }
 }
@@ -61,6 +63,7 @@ pub fn is_null(v: &TValue) -> bool {
         TValue::VPtr(0, _) => true,
         TValue::VPtr(_, _) => false,
         TValue::VFloat(f) => f.to_bits() == 0,
+        TValue::VV128(lo, hi) => *lo == 0 && *hi == 0,
         TValue::VVoid => true,
         TValue::VFn(_) => false,
         TValue::VFallible(_, inner) => {
@@ -121,7 +124,7 @@ pub static INTERP_MAX_BYTES: std::sync::LazyLock<i64> =
             Ok(n) => if n < 4096 { 4096 } else { n },
             Err(_) => 268435456,
         },
-        Err(_) => match std::env::var(sa_base::__INTERN_2246) {
+        Err(_) => match std::env::var(sa_base::__INTERN_2270) {
             Ok(v) => match v.parse::<i64>() {
                 Ok(mb) if mb >= 4 && mb <= 8192 => mb * 1048576,
                 _ => 268435456,
@@ -130,6 +133,12 @@ pub static INTERP_MAX_BYTES: std::sync::LazyLock<i64> =
         },
     }});
 pub fn interp_max_bytes() -> i64 { *INTERP_MAX_BYTES }
+
+// round17 line3: SA_TRACE read once, not per call.
+pub static TRACE_ON: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| {
+        std::env::var("SA_TRACE").is_ok() });
+pub fn trace_on() -> bool { *TRACE_ON }
 
 pub static MAX_BLOCK_BYTES: std::sync::LazyLock<i64> =
     std::sync::LazyLock::new(|| {
@@ -144,7 +153,7 @@ pub fn max_block_bytes() -> i64 { *MAX_BLOCK_BYTES }
 
 pub fn alloc_size_checked(code: i64, n: i64) -> Result<i64, Flow> {
     if n < 0 || n > 0x40000000 {
-        Err(Flow::Panic(code, String::from(sa_base::__INTERN_1581)))
+        Err(Flow::Panic(code, String::from(sa_base::__INTERN_1589)))
     } else {
         Ok(n)
     }
@@ -179,9 +188,9 @@ pub fn u64_text(v: i64) -> String { format!("{}", v as u64) }
 // trailing ".0" for integral values. Exponent form may differ
 // from the original for very large/small magnitudes.
 pub fn f64_shortest_text(v: f64) -> String {
-    if v.is_nan() { return String::from(sa_base::__INTERN_1928); }
-    if v == f64::INFINITY { return String::from(sa_base::__INTERN_2063); }
-    if v == f64::NEG_INFINITY { return String::from(sa_base::__INTERN_1992); }
+    if v.is_nan() { return String::from(sa_base::__INTERN_1946); }
+    if v == f64::INFINITY { return String::from(sa_base::__INTERN_2082); }
+    if v == f64::NEG_INFINITY { return String::from(sa_base::__INTERN_2010); }
     let s = format!("{}", v);
     if s.contains('.') || s.contains('e') { s }
     else { format!("{}.0", s) }
@@ -244,8 +253,15 @@ pub struct Interp {
 impl Interp {
     pub fn create(m: &Module, argv: Vec<String>, gas_limit: Option<i64>,
                   quiet: bool) -> Result<Interp, Flow> {
+        Self::create_owned(m.clone(), argv, gas_limit, quiet)
+    }
+
+    // round17 line3: owned module, no deep clone.
+    pub fn create_owned(m: Module, argv: Vec<String>,
+                        gas_limit: Option<i64>,
+                        quiet: bool) -> Result<Interp, Flow> {
         let mut it = Interp {
-            m: m.clone(),
+            m: m,
             blocks: HashMap::new(),
             heap_blocks: HashMap::new(),
             block_reserve: HashMap::new(),
@@ -295,27 +311,35 @@ impl Interp {
             nhc_id: nhc_next_iid(),
         };
         // materialize @const blocks (interp.ml 748-773)
-        let consts = it.m.consts.clone();
+        // round17 line3: by index; clone only what is stored.
         let mut ci: usize = 0;
-        while ci < consts.len() {
-            let c = &consts[ci];
+        while ci < it.m.consts.len() {
+            let ckind = it.m.consts[ci].ckind;
+            let cname = it.m.consts[ci].cname.clone();
             let id = it.next_block;
             it.next_block += 1;
-            if c.ckind == ConstKind::VTable {
-                let nslots = c.vtable_slots.len();
-                it.block_put(id, vec![0u8; 8 * nslots])?;
+            if ckind == ConstKind::VTable {
+                let mut fnames: Vec<String> = Vec::new();
                 let mut idx: usize = 0;
-                while idx < nslots {
-                    let fname = c.vtable_slots[idx].1.clone();
-                    it.overlay.insert((id, (8 * idx) as i64),
-                                      TValue::VFn(fname));
+                while idx < it.m.consts[ci].vtable_slots.len() {
+                    fnames.push(
+                        it.m.consts[ci].vtable_slots[idx].1.clone());
                     idx += 1;
                 }
+                it.block_put(id, vec![0u8; 8 * fnames.len()])?;
+                let mut idx2: usize = 0;
+                while idx2 < fnames.len() {
+                    let fname = fnames[idx2].clone();
+                    it.overlay.insert((id, (8 * idx2) as i64),
+                                      TValue::VFn(fname));
+                    idx2 += 1;
+                }
             } else {
-                let mut bytes: Vec<u8> = c.cbytes.clone().into_bytes();
-                match c.crepeat_count {
+                let mut bytes: Vec<u8> =
+                    it.m.consts[ci].cbytes.clone().into_bytes();
+                match it.m.consts[ci].crepeat_count {
                     Some(n) => {
-                        let rb = match c.crepeat_byte {
+                        let rb = match it.m.consts[ci].crepeat_byte {
                             Some(b) => (b & 0xFF) as u8,
                             None => 0,
                         };
@@ -332,31 +356,11 @@ impl Interp {
                 }
                 it.block_put(id, bytes)?;
             }
-            it.const_ids.insert(c.cname.clone(), id);
+            it.const_ids.insert(cname, id);
             ci += 1;
         }
-        // label tables per function
-        let sigs = it.m.sigs.clone();
-        let mut si: usize = 0;
-        while si < sigs.len() {
-            let fsig = &sigs[si];
-            if has_body(fsig) {
-                let (lo, hi) = func_range(&it.m, fsig);
-                let mut tbl: HashMap<String, i64> = HashMap::new();
-                let mut i = lo;
-                while i < hi {
-                    match &it.m.insts[i as usize].body {
-                        Body::Label(name) => {
-                            tbl.insert(name.clone(), i);
-                        }
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                it.labels.insert(fsig.fname.clone(), tbl);
-            }
-            si += 1;
-        }
+        // round17 line3: label tables are built lazily in
+        // exec_body, only for functions containing a jump.
         Ok(it)
     }
 
@@ -368,7 +372,7 @@ impl Interp {
         let total = self.live_block_bytes - old + bytes.len() as i64;
         if total > interp_max_bytes() {
             return Err(Flow::Panic(107,
-                String::from(sa_base::__INTERN_1584)));
+                String::from(sa_base::__INTERN_1593)));
         }
         self.live_block_bytes = total;
         self.blocks.insert(id, bytes);
@@ -436,7 +440,7 @@ impl Interp {
         let cur_len = match self.blocks.get(&b) {
             Some(bytes) => bytes.len() as i64,
             None => return Err(Flow::Panic(105,
-                String::from(sa_base::__INTERN_1354))),
+                String::from(sa_base::__INTERN_1361))),
         };
         if b != 0 && off >= 0 && width >= 0
             && off <= cur_len - width
@@ -462,7 +466,7 @@ impl Interp {
                 - (self.live_block_bytes - cur_len);
             if need > room {
                 return Err(Flow::Panic(107,
-                    String::from(sa_base::__INTERN_1584)));
+                    String::from(sa_base::__INTERN_1593)));
             }
             let doubled = cur_len * 2 + 4096;
             let grown_len = if need > doubled.min(room) {
@@ -570,6 +574,11 @@ impl Interp {
         };
         let width = prim_type_bytes(ty);
         self.check_bounds(b, off, width)?;
+        if ty == PrimType::V128 {
+            return Ok(TValue::VV128(
+                self.read_le(b, off, 8),
+                self.read_le(b, off + 8, 8)));
+        }
         match if self.overlay.is_empty() { None }
             else { self.overlay.get(&(b, off)) } {
             Some(v) => {
@@ -610,6 +619,19 @@ impl Interp {
         let width = prim_type_bytes(ty);
         self.check_bounds(b, off, width)?;
         self.clear_overlay_range(b, off, width);
+        if ty == PrimType::V128 {
+            match value {
+                TValue::VV128(lo, hi) => {
+                    self.write_le(b, off, 8, *lo);
+                    self.write_le(b, off + 8, 8, *hi);
+                }
+                _ => {
+                    self.write_le(b, off, 8, to_int64(value));
+                    self.write_le(b, off + 8, 8, 0);
+                }
+            }
+            return Ok(());
+        }
         match value {
             TValue::VPtr(_, _) | TValue::VFn(_)
                 if ty != PrimType::F32 && ty != PrimType::F64 => {
@@ -643,7 +665,7 @@ impl Interp {
         let (b, off) = match self.decode_ptr(ptr) {
             Some(p) => p,
             None => return Err(Flow::Runtime(
-                String::from(sa_base::__INTERN_2008))),
+                String::from(sa_base::__INTERN_2025))),
         };
         self.check_bounds(b, off, len)?;
         let bytes = self.blocks.get(&b).unwrap();
@@ -656,7 +678,7 @@ impl Interp {
         let (b, off) = match self.decode_ptr(ptr) {
             Some(p) => p,
             None => return Err(Flow::Runtime(
-                String::from(sa_base::__INTERN_2008))),
+                String::from(sa_base::__INTERN_2025))),
         };
         self.check_bounds(b, off, len)?;
         self.clear_overlay_range(b, off, len);
@@ -786,7 +808,7 @@ impl Interp {
             None => match self.const_ids.get(name) {
                 Some(id) => Ok(TValue::VPtr(*id, 0)),
                 None => {
-                    if name == sa_base::__INTERN_593 {
+                    if name == sa_base::__INTERN_596 {
                         Ok(null_ptr())
                     } else {
                         Ok(TValue::VInt(0))
@@ -805,7 +827,7 @@ impl Interp {
                     None => match self.const_ids.get(name) {
                         Some(id) => Ok(TValue::VPtr(*id, 0)),
                         None => {
-                            if name == sa_base::__INTERN_593 {
+                            if name == sa_base::__INTERN_596 {
                                 Ok(null_ptr())
                             } else {
                                 Ok(TValue::VInt(0))
@@ -859,5 +881,38 @@ impl Interp {
                 Err(_) => None,
             },
         }
+    }
+}
+
+
+// round22 line4: v128 interpreter support. Lane shape by
+// target_ty mirrors emit_wasm v128_shape / emit_js
+// ej_v128_shape: (lanes, lane bits, signed extract, float).
+pub fn is_v128_op(op: OpKind) -> bool {
+    op == OpKind::Op_add_v128 || op == OpKind::Op_sub_v128
+        || op == OpKind::Op_mul_v128
+        || op == OpKind::Op_shuffle_v128
+        || op == OpKind::Op_extract_lane
+        || op == OpKind::Op_insert_lane
+}
+
+pub fn v128_shape(target: Option<PrimType>)
+    -> Option<(i64, i64, bool, bool)> {
+    match target {
+        None => Some((4, 32, true, false)),
+        Some(PrimType::I8) => Some((16, 8, true, false)),
+        Some(PrimType::U8) | Some(PrimType::I1) =>
+            Some((16, 8, false, false)),
+        Some(PrimType::I16) => Some((8, 16, true, false)),
+        Some(PrimType::U16) => Some((8, 16, false, false)),
+        Some(PrimType::I32) | Some(PrimType::V128) =>
+            Some((4, 32, true, false)),
+        Some(PrimType::U32) => Some((4, 32, false, false)),
+        Some(PrimType::I64) | Some(PrimType::U64)
+        | Some(PrimType::Ptr) | Some(PrimType::Blob_handle) =>
+            Some((2, 64, true, false)),
+        Some(PrimType::F32) => Some((4, 32, true, true)),
+        Some(PrimType::F64) => Some((2, 64, true, true)),
+        Some(_) => None,
     }
 }

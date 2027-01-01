@@ -16,7 +16,7 @@ impl Interp {
     pub fn call_r7_inner_part2(&mut self, name: &str, args: &Vec<TValue>)
         -> Result<TValue, Flow> {
         match name {
-            sa_base::__INTERN_967 | sa_base::__INTERN_251 => {
+            sa_base::__INTERN_971 | sa_base::__INTERN_251 => {
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vint(6)),
                     Ok(path) => {
@@ -53,7 +53,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_692 => {
+            sa_base::__INTERN_695 => {
                 let maxb = self.ai(name, args, 2)?;
                 let ptrv = self.av(name, args, 3)?;
                 let lenv = self.av(name, args, 4)?;
@@ -82,7 +82,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_281 | sa_base::__INTERN_628 => {
+            sa_base::__INTERN_281 | sa_base::__INTERN_631 => {
                 let h = self.ai(name, args, 0)?;
                 match self.fmt_buffers.get(&h) {
                     Some(s) => {
@@ -92,14 +92,14 @@ impl Interp {
                     None => Ok(null_ptr()),
                 }
             }
-            sa_base::__INTERN_313 | sa_base::__INTERN_687 => {
+            sa_base::__INTERN_313 | sa_base::__INTERN_690 => {
                 let h = self.ai(name, args, 0)?;
                 match self.fmt_buffers.get(&h) {
                     Some(s) => Ok(vint(s.len() as i64)),
                     None => Ok(vint(0)),
                 }
             }
-            sa_base::__INTERN_282 | sa_base::__INTERN_629 => {
+            sa_base::__INTERN_282 | sa_base::__INTERN_632 => {
                 let h = self.ai(name, args, 0)?;
                 self.fmt_buffers.remove(&h);
                 Ok(vint(0))
@@ -117,7 +117,7 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_556 => {
+            sa_base::__INTERN_558 => {
                 let maxe = self.ai(name, args, 2)?;
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vfall(6)),
@@ -137,14 +137,14 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_630 => {
+            sa_base::__INTERN_633 => {
                 let h = self.ai(name, args, 0)?;
                 match self.fs_entries.get(&h) {
                     Some(es) => Ok(vint(es.len() as i64)),
                     None => Ok(vint(0)),
                 }
             }
-            sa_base::__INTERN_503 => {
+            sa_base::__INTERN_504 => {
                 let eh = self.ai(name, args, 0)?;
                 let idx = self.ai(name, args, 1)?;
                 match self.fs_entries.get(&eh) {
@@ -168,13 +168,13 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_549 | sa_base::__INTERN_688 => {
+            sa_base::__INTERN_551 | sa_base::__INTERN_691 => {
                 let h = self.ai(name, args, 0)?;
                 self.fs_entries.remove(&h);
                 Ok(vint(0))
             }
-            sa_base::__INTERN_961
-            | sa_base::__INTERN_732 => {
+            sa_base::__INTERN_965
+            | sa_base::__INTERN_735 => {
                 let h = self.ai(name, args, 0)?;
                 match self.fs_entries.get(&h) {
                     Some(entries) => {
@@ -188,8 +188,8 @@ impl Interp {
                     None => Ok(null_ptr()),
                 }
             }
-            sa_base::__INTERN_960
-            | sa_base::__INTERN_731 => {
+            sa_base::__INTERN_964
+            | sa_base::__INTERN_734 => {
                 let h = self.ai(name, args, 0)?;
                 match self.fs_entries.get(&h) {
                     Some(entries) => {
@@ -202,7 +202,7 @@ impl Interp {
                     None => Ok(vint(0)),
                 }
             }
-            sa_base::__INTERN_1204 => {
+            sa_base::__INTERN_1210 => {
                 let h = self.ai(name, args, 0)?;
                 match self.fs_entries.get(&h) {
                     Some(entries) => {
@@ -215,7 +215,7 @@ impl Interp {
                     None => Ok(vint(0)),
                 }
             }
-            sa_base::__INTERN_1264 => {
+            sa_base::__INTERN_1270 => {
                 let h = self.ai(name, args, 0)?;
                 match self.fs_entries.get(&h) {
                     Some(entries) => {
@@ -228,7 +228,7 @@ impl Interp {
                     None => Ok(vint(0)),
                 }
             }
-            sa_base::__INTERN_775 => {
+            sa_base::__INTERN_779 => {
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vfall(6)),
                     Ok(path) => match stat_path(&path, false) {
@@ -261,39 +261,39 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_552 | sa_base::__INTERN_335
-            | sa_base::__INTERN_430
+            sa_base::__INTERN_554 | sa_base::__INTERN_335
+            | sa_base::__INTERN_431
             | sa_base::__INTERN_268
-            | sa_base::__INTERN_299 | sa_base::__INTERN_551
-            | sa_base::__INTERN_460 | sa_base::__INTERN_822
-            | sa_base::__INTERN_555 | sa_base::__INTERN_756
-            | sa_base::__INTERN_553 | sa_base::__INTERN_823
-            | sa_base::__INTERN_636 | sa_base::__INTERN_820
-            | sa_base::__INTERN_634 | sa_base::__INTERN_821
-            | sa_base::__INTERN_635 | sa_base::__INTERN_819
-            | sa_base::__INTERN_633 | sa_base::__INTERN_691
-            | sa_base::__INTERN_507 | sa_base::__INTERN_757
-            | sa_base::__INTERN_554 | sa_base::__INTERN_550
-            | sa_base::__INTERN_431 | sa_base::__INTERN_632
-            | sa_base::__INTERN_461 | sa_base::__INTERN_373
-            | sa_base::__INTERN_429 | sa_base::__INTERN_372
-            | sa_base::__INTERN_428 | sa_base::__INTERN_504
-            | sa_base::__INTERN_311 | sa_base::__INTERN_506
-            | sa_base::__INTERN_312 | sa_base::__INTERN_505
-            | sa_base::__INTERN_776 => {
+            | sa_base::__INTERN_299 | sa_base::__INTERN_553
+            | sa_base::__INTERN_461 | sa_base::__INTERN_825
+            | sa_base::__INTERN_557 | sa_base::__INTERN_759
+            | sa_base::__INTERN_555 | sa_base::__INTERN_826
+            | sa_base::__INTERN_639 | sa_base::__INTERN_823
+            | sa_base::__INTERN_637 | sa_base::__INTERN_824
+            | sa_base::__INTERN_638 | sa_base::__INTERN_822
+            | sa_base::__INTERN_636 | sa_base::__INTERN_694
+            | sa_base::__INTERN_508 | sa_base::__INTERN_760
+            | sa_base::__INTERN_556 | sa_base::__INTERN_552
+            | sa_base::__INTERN_432 | sa_base::__INTERN_635
+            | sa_base::__INTERN_462 | sa_base::__INTERN_374
+            | sa_base::__INTERN_430 | sa_base::__INTERN_373
+            | sa_base::__INTERN_429 | sa_base::__INTERN_505
+            | sa_base::__INTERN_311 | sa_base::__INTERN_507
+            | sa_base::__INTERN_312 | sa_base::__INTERN_506
+            | sa_base::__INTERN_780 => {
                 let h = self.ai(name, args, 0)?;
                 let m = match self.fs_metas.get(&h) {
                     Some(m) => m.clone(),
                     None => return Ok(vint(0)),
                 };
                 Ok(vint(match name {
-                    sa_base::__INTERN_552 => {
+                    sa_base::__INTERN_554 => {
                         if m.is_file { 1 } else { 0 }
                     }
                     sa_base::__INTERN_335 => {
                         if m.is_dir { 1 } else { 0 }
                     }
-                    sa_base::__INTERN_430 => {
+                    sa_base::__INTERN_431 => {
                         if m.is_symlink { 1 } else { 0 }
                     }
                     sa_base::__INTERN_268 => {
@@ -302,72 +302,72 @@ impl Interp {
                     sa_base::__INTERN_299 => {
                         if m.is_char { 1 } else { 0 }
                     }
-                    sa_base::__INTERN_551 => {
+                    sa_base::__INTERN_553 => {
                         if m.is_fifo { 1 } else { 0 }
                     }
-                    sa_base::__INTERN_460 => {
+                    sa_base::__INTERN_461 => {
                         if m.is_socket { 1 } else { 0 }
                     }
-                    sa_base::__INTERN_822 | sa_base::__INTERN_555 => {
+                    sa_base::__INTERN_825 | sa_base::__INTERN_557 => {
                         m.size
                     }
-                    sa_base::__INTERN_756 | sa_base::__INTERN_553 => {
+                    sa_base::__INTERN_759 | sa_base::__INTERN_555 => {
                         m.perm
                     }
-                    sa_base::__INTERN_823 | sa_base::__INTERN_636 => {
+                    sa_base::__INTERN_826 | sa_base::__INTERN_639 => {
                         m.uid
                     }
-                    sa_base::__INTERN_820 | sa_base::__INTERN_634 => {
+                    sa_base::__INTERN_823 | sa_base::__INTERN_637 => {
                         m.gid
                     }
-                    sa_base::__INTERN_821 | sa_base::__INTERN_635 => {
+                    sa_base::__INTERN_824 | sa_base::__INTERN_638 => {
                         m.ino
                     }
-                    sa_base::__INTERN_819 | sa_base::__INTERN_633 => {
+                    sa_base::__INTERN_822 | sa_base::__INTERN_636 => {
                         m.dev
                     }
-                    sa_base::__INTERN_691
-                    | sa_base::__INTERN_507 => m.nlink,
-                    sa_base::__INTERN_757 | sa_base::__INTERN_554 => {
+                    sa_base::__INTERN_694
+                    | sa_base::__INTERN_508 => m.nlink,
+                    sa_base::__INTERN_760 | sa_base::__INTERN_556 => {
                         m.rdev
                     }
-                    sa_base::__INTERN_550
-                    | sa_base::__INTERN_431 => m.blksize,
-                    sa_base::__INTERN_632
-                    | sa_base::__INTERN_461 => m.blocks,
-                    sa_base::__INTERN_373 => {
+                    sa_base::__INTERN_552
+                    | sa_base::__INTERN_432 => m.blksize,
+                    sa_base::__INTERN_635
+                    | sa_base::__INTERN_462 => m.blocks,
+                    sa_base::__INTERN_374 => {
                         (m.mtime * 1000.0) as i64
                     }
-                    sa_base::__INTERN_429
-                    | sa_base::__INTERN_428 => {
+                    sa_base::__INTERN_430
+                    | sa_base::__INTERN_429 => {
                         (m.ctime * 1000.0) as i64
                     }
-                    sa_base::__INTERN_372 => {
+                    sa_base::__INTERN_373 => {
                         (m.atime * 1000.0) as i64
                     }
-                    sa_base::__INTERN_504 => m.atime.floor() as i64,
+                    sa_base::__INTERN_505 => m.atime.floor() as i64,
                     sa_base::__INTERN_311 => {
                         ((m.atime - m.atime.floor()) * 1000000000.0)
                             as i64
                     }
-                    sa_base::__INTERN_506 => m.mtime.floor() as i64,
+                    sa_base::__INTERN_507 => m.mtime.floor() as i64,
                     sa_base::__INTERN_312 => {
                         ((m.mtime - m.mtime.floor()) * 1000000000.0)
                             as i64
                     }
-                    sa_base::__INTERN_505 => m.ctime.floor() as i64,
+                    sa_base::__INTERN_506 => m.ctime.floor() as i64,
                     _ => {
                         ((m.ctime - m.ctime.floor()) * 1000000000.0)
                             as i64
                     }
                 }))
             }
-            sa_base::__INTERN_398 => {
+            sa_base::__INTERN_399 => {
                 let h = self.ai(name, args, 0)?;
                 self.fs_metas.remove(&h);
                 Ok(vint(0))
             }
-            sa_base::__INTERN_523 => {
+            sa_base::__INTERN_524 => {
                 self.path_op(name, args, 0)
             }
             sa_base::__INTERN_306 | sa_base::__INTERN_197 => {
@@ -379,10 +379,10 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_1317 => {
+            sa_base::__INTERN_1324 => {
                 self.path2_op(name, args, 0)
             }
-            sa_base::__INTERN_1150 | sa_base::__INTERN_1237 => {
+            sa_base::__INTERN_1156 | sa_base::__INTERN_1243 => {
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vint(6)),
                     Ok(path) => match self.mkdir_p(&path, 0o777) {
@@ -391,7 +391,7 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_959 => {
+            sa_base::__INTERN_963 => {
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vint(6)),
                     Ok(path) => match path_cstr(&path) {
@@ -407,7 +407,7 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_755 => {
+            sa_base::__INTERN_758 => {
                 let mode = self.ai(name, args, 2)?;
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vint(6)),
@@ -417,7 +417,7 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_627 => {
+            sa_base::__INTERN_630 => {
                 let mode = self.ai(name, args, 2)?;
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vint(6)),
@@ -436,10 +436,10 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_964 => {
+            sa_base::__INTERN_968 => {
                 self.path_op(name, args, 1)
             }
-            sa_base::__INTERN_1068 => {
+            sa_base::__INTERN_1072 => {
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vint(6)),
                     Ok(fromp) => {
@@ -491,7 +491,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_637 => {
+            sa_base::__INTERN_640 => {
                 let mode = self.ai(name, args, 2)?;
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vint(6)),
@@ -510,7 +510,7 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_824 => {
+            sa_base::__INTERN_827 => {
                 let accessed = self.ai(name, args, 2)?;
                 let modified = self.ai(name, args, 3)?;
                 match self.bytes_arg(name, args, 0, 1) {
@@ -537,13 +537,13 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_1072 => {
+            sa_base::__INTERN_1076 => {
                 self.path2_op(name, args, 1)
             }
-            sa_base::__INTERN_1238 => {
+            sa_base::__INTERN_1244 => {
                 self.path2_op(name, args, 2)
             }
-            sa_base::__INTERN_1411 | sa_base::__INTERN_1315 => {
+            sa_base::__INTERN_1420 | sa_base::__INTERN_1322 => {
                 // original: both arms call Unix.chown (follows)
                 let uid = self.ai(name, args, 2)?;
                 let gid = self.ai(name, args, 3)?;
@@ -566,7 +566,7 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_1314 => {
+            sa_base::__INTERN_1321 => {
                 let h = self.ai(name, args, 0)?;
                 let uid = self.ai(name, args, 1)?;
                 let gid = self.ai(name, args, 2)?;
@@ -586,10 +586,10 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1313 => {
+            sa_base::__INTERN_1320 => {
                 self.path_op(name, args, 2)
             }
-            sa_base::__INTERN_1316 => {
+            sa_base::__INTERN_1323 => {
                 let mode = self.ai(name, args, 2)?;
                 match self.bytes_arg(name, args, 0, 1) {
                     Err(_) => Ok(vint(6)),
@@ -608,15 +608,15 @@ impl Interp {
                     },
                 }
             }
-            sa_base::__INTERN_825 => {
+            sa_base::__INTERN_828 => {
                 let outv = self.av(name, args, 0)?;
                 self.store_i(&outv, PrimType::U64, 0)?;
                 Ok(vint(8))
             }
-            sa_base::__INTERN_1074 | sa_base::__INTERN_826
-            | sa_base::__INTERN_966 | sa_base::__INTERN_965
-            | sa_base::__INTERN_895 => Ok(vint(8)),
-            sa_base::__INTERN_685 => {
+            sa_base::__INTERN_1078 | sa_base::__INTERN_829
+            | sa_base::__INTERN_970 | sa_base::__INTERN_969
+            | sa_base::__INTERN_899 => Ok(vint(8)),
+            sa_base::__INTERN_688 => {
                 let fdnum = self.ai(name, args, 0)?;
                 let cap = self.ai(name, args, 2)?;
                 if cap < 0 {
@@ -633,7 +633,7 @@ impl Interp {
                     Err(RErr::F(_)) => Ok(vint(-1)),
                 }
             }
-            sa_base::__INTERN_548 => {
+            sa_base::__INTERN_550 => {
                 let fdnum = self.ai(name, args, 0)?;
                 let len = self.ai(name, args, 2)?;
                 if len < 0 {
@@ -656,7 +656,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_547 => {
+            sa_base::__INTERN_549 => {
                 let fdnum = self.ai(name, args, 0)?;
                 if unsafe { close(fdnum as i32) } < 0 {
                     self.last_errno = host_errno() as i64;
@@ -666,7 +666,7 @@ impl Interp {
                     Ok(vint(0))
                 }
             }
-            sa_base::__INTERN_529 => {
+            sa_base::__INTERN_530 => {
                 let fdnum = self.ai(name, args, 0)?;
                 let outv = self.av(name, args, 1)?;
                 self.store_i(&outv, PrimType::U64, 0)?;
@@ -696,7 +696,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_837 => {
+            sa_base::__INTERN_840 => {
                 let fdnum = self.ai(name, args, 0)?;
                 let outv = self.av(name, args, 1)?;
                 self.store_i(&outv, PrimType::U64, 0)?;
@@ -719,7 +719,7 @@ impl Interp {
                     Ok(vint(0))
                 }
             }
-            sa_base::__INTERN_271 | sa_base::__INTERN_989 => {
+            sa_base::__INTERN_271 | sa_base::__INTERN_993 => {
                 let h = self.ai(name, args, 0)?;
                 let outv = self.av(name, args, 1)?;
                 self.store_i(&outv, PrimType::I32, -1)?;
@@ -739,7 +739,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_762 => {
+            sa_base::__INTERN_765 => {
                 let fdnum = self.ai(name, args, 0)?;
                 if fdnum < 0 {
                     Ok(vint(1))
@@ -762,7 +762,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1246 => {
+            sa_base::__INTERN_1252 => {
                 let h = self.ai(name, args, 0)?;
                 let outv = self.av(name, args, 1)?;
                 self.store_i(&outv, PrimType::U64, 0)?;
@@ -782,7 +782,7 @@ impl Interp {
                     }
                 }
             }
-            sa_base::__INTERN_1589 => {
+            sa_base::__INTERN_1598 => {
                 let oldfd = self.ai(name, args, 0)?;
                 let newfd = self.ai(name, args, 1)?;
                 let flags = self.ai(name, args, 2)?;
@@ -820,7 +820,7 @@ impl Interp {
                 }
                 Ok(vint(ret))
             }
-            sa_base::__INTERN_1451 => {
+            sa_base::__INTERN_1460 => {
                 let fd = self.ai(name, args, 0)?;
                 let cmd = self.ai(name, args, 1)?;
                 let arg = self.ai(name, args, 2)?;
@@ -843,11 +843,11 @@ impl Interp {
                 }
                 Ok(vint(ret))
             }
-            sa_base::__INTERN_1733 => {
+            sa_base::__INTERN_1744 => {
                 let mode = self.ai(name, args, 0)?;
                 Ok(vint(unsafe { umask(mode as i32) } as i64))
             }
-            sa_base::__INTERN_936 | sa_base::__INTERN_981 => {
+            sa_base::__INTERN_939 | sa_base::__INTERN_985 => {
                 let plen = self.ai(name, args, 1)?;
                 let outv = self.av(name, args, 2)?;
                 let ret: i64 = if to_int64(&outv) == 0 {
@@ -860,7 +860,7 @@ impl Interp {
                     match self.bytes_arg(name, args, 0, 1) {
                         Err(_) => -14,
                         Ok(path) => {
-                            match stat_path(&path, name == sa_base::__INTERN_936) {
+                            match stat_path(&path, name == sa_base::__INTERN_939) {
                                 Err(e) => -(e as i64),
                                 Ok(buf) => {
                                     match self.bytes_to_ptr(
@@ -878,7 +878,7 @@ impl Interp {
                 }
                 Ok(vint(ret))
             }
-            sa_base::__INTERN_1452 => {
+            sa_base::__INTERN_1461 => {
                 let fd = self.ai(name, args, 0)?;
                 let outv = self.av(name, args, 1)?;
                 let ret: i64 = if to_int64(&outv) == 0 {

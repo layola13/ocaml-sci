@@ -186,35 +186,35 @@ pub fn r8_huff_codes() -> Vec<(i64, i64)> {
 
 pub fn r8_hpack_static() -> Vec<(Vec<u8>, Vec<u8>)> {
     let rows: Vec<(&str, &str)> = vec![
-        (sa_base::__INTERN_2244, ""), (sa_base::__INTERN_1819, sa_base::__INTERN_2276),
-        (sa_base::__INTERN_1819, sa_base::__INTERN_2335), (sa_base::__INTERN_2050, "/"),
-        (sa_base::__INTERN_2050, sa_base::__INTERN_2217), (sa_base::__INTERN_1820, "http"),
-        (sa_base::__INTERN_1820, sa_base::__INTERN_2256), (sa_base::__INTERN_262, "200"),
+        (sa_base::__INTERN_2267, ""), (sa_base::__INTERN_1831, sa_base::__INTERN_2301),
+        (sa_base::__INTERN_1831, sa_base::__INTERN_2360), (sa_base::__INTERN_2068, "/"),
+        (sa_base::__INTERN_2068, sa_base::__INTERN_2241), (sa_base::__INTERN_1832, "http"),
+        (sa_base::__INTERN_1832, sa_base::__INTERN_2281), (sa_base::__INTERN_262, "200"),
         (sa_base::__INTERN_262, "204"), (sa_base::__INTERN_262, "206"),
         (sa_base::__INTERN_262, "304"), (sa_base::__INTERN_262, "400"),
         (sa_base::__INTERN_262, "404"), (sa_base::__INTERN_262, "500"),
-        (sa_base::__INTERN_2104, ""),
-        (sa_base::__INTERN_2056, sa_base::__INTERN_2137),
-        (sa_base::__INTERN_2057, ""), (sa_base::__INTERN_2130, ""),
-        ("accept", ""), (sa_base::__INTERN_1618, ""),
-        ("age", ""), ("allow", ""), (sa_base::__INTERN_2132, ""),
-        (sa_base::__INTERN_2133, ""), (sa_base::__INTERN_1885, ""),
-        (sa_base::__INTERN_2003, ""), (sa_base::__INTERN_2004, ""),
-        (sa_base::__INTERN_2109, ""), (sa_base::__INTERN_2005, ""),
-        (sa_base::__INTERN_2134, ""), (sa_base::__INTERN_2172, ""),
+        (sa_base::__INTERN_2126, ""),
+        (sa_base::__INTERN_2075, sa_base::__INTERN_2157),
+        (sa_base::__INTERN_2076, ""), (sa_base::__INTERN_2151, ""),
+        ("accept", ""), (sa_base::__INTERN_1627, ""),
+        ("age", ""), ("allow", ""), (sa_base::__INTERN_2153, ""),
+        (sa_base::__INTERN_2154, ""), (sa_base::__INTERN_1903, ""),
+        (sa_base::__INTERN_2020, ""), (sa_base::__INTERN_2021, ""),
+        (sa_base::__INTERN_2131, ""), (sa_base::__INTERN_2022, ""),
+        (sa_base::__INTERN_2155, ""), (sa_base::__INTERN_2194, ""),
         ("cookie", ""), ("date", ""), ("etag", ""),
-        ("expect", ""), ("expires", ""), (sa_base::__INTERN_1697, ""),
-        ("host", ""), (sa_base::__INTERN_2355, ""),
-        (sa_base::__INTERN_1960, ""), (sa_base::__INTERN_2138, ""),
-        (sa_base::__INTERN_2356, ""), (sa_base::__INTERN_1887, ""),
-        (sa_base::__INTERN_2141, ""), (sa_base::__INTERN_1299, ""), (sa_base::__INTERN_2362, ""),
-        (sa_base::__INTERN_2186, ""), (sa_base::__INTERN_1932, ""),
-        (sa_base::__INTERN_1888, ""), ("range", ""),
-        ("referer", ""), ("refresh", ""), (sa_base::__INTERN_2232, ""),
-        (sa_base::__INTERN_1738, ""), (sa_base::__INTERN_2267, ""),
-        (sa_base::__INTERN_1677, ""),
-        (sa_base::__INTERN_1965, ""), (sa_base::__INTERN_2272, ""),
-        ("vary", ""), ("via", ""), (sa_base::__INTERN_2028, ""),
+        ("expect", ""), ("expires", ""), (sa_base::__INTERN_1708, ""),
+        ("host", ""), (sa_base::__INTERN_2378, ""),
+        (sa_base::__INTERN_1978, ""), (sa_base::__INTERN_2158, ""),
+        (sa_base::__INTERN_2379, ""), (sa_base::__INTERN_1906, ""),
+        (sa_base::__INTERN_2161, ""), (sa_base::__INTERN_1306, ""), (sa_base::__INTERN_2385, ""),
+        (sa_base::__INTERN_2211, ""), (sa_base::__INTERN_1949, ""),
+        (sa_base::__INTERN_1907, ""), ("range", ""),
+        ("referer", ""), ("refresh", ""), (sa_base::__INTERN_2255, ""),
+        (sa_base::__INTERN_1749, ""), (sa_base::__INTERN_2292, ""),
+        (sa_base::__INTERN_1686, ""),
+        (sa_base::__INTERN_1983, ""), (sa_base::__INTERN_2297, ""),
+        ("vary", ""), ("via", ""), (sa_base::__INTERN_2046, ""),
     ];
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     for (n, v) in rows.iter() {
@@ -580,7 +580,7 @@ pub fn r8_http2_unpacked_json(buf: &Vec<u8>) -> Vec<u8> {
                 format!("\"headerTableSize\":{}", value)),
             2 => fields.push(format!(
                 "\"enablePush\":{}",
-                if value != 0 { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 })),
+                if value != 0 { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })),
             3 => fields.push(
                 format!("\"maxConcurrentStreams\":{}", value)),
             4 => fields.push(
@@ -595,7 +595,7 @@ pub fn r8_http2_unpacked_json(buf: &Vec<u8>) -> Vec<u8> {
             }
             8 => fields.push(format!(
                 "\"enableConnectProtocol\":{}",
-                if value != 0 { sa_base::__INTERN_120 } else { sa_base::__INTERN_87 })),
+                if value != 0 { sa_base::__INTERN_110 } else { sa_base::__INTERN_80 })),
             _ => custom.push((id, value)),
         }
         i += 6;
@@ -868,7 +868,7 @@ pub fn r8_ja4(info: &R8HelloInfo) -> String {
         parts.join(",")
     };
     let cipher_part = if info.ciphers.is_empty() {
-        String::from(sa_base::__INTERN_2155)
+        String::from(sa_base::__INTERN_2175)
     } else {
         let mut sorted = info.ciphers.clone();
         sorted.sort();
@@ -879,7 +879,7 @@ pub fn r8_ja4(info: &R8HelloInfo) -> String {
     let exts: Vec<i64> = info.extensions.iter()
         .filter(|e| **e != 0 && **e != 16).cloned().collect();
     let ext_part = if exts.is_empty() && info.sigalgs.is_empty() {
-        String::from(sa_base::__INTERN_2155)
+        String::from(sa_base::__INTERN_2175)
     } else {
         let mut sorted = exts.clone();
         sorted.sort();

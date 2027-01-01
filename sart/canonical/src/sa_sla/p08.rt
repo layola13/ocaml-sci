@@ -1,0 +1,803 @@
+// sart round17 line5 regen: app::sla_front piece 8/17
+use super::*;
+use std::collections::HashMap;
+
+    impl Lower {
+        pub fn resolve_ty(&self, ty: i64, sname: &str) -> i64 {
+            if ty == TY_STRUCT {
+                if self.enum_idx.contains_key(sname)
+                    || self.enum_idx.contains_key(&tstr_head(sname)) {
+                    return TY_ENUM;
+                }
+            }
+            ty
+        }
+        // oracle: ready/defer_ready payload is integer/
+        // bool only; bare type-param names pass (generic
+        // async fn defer_ready(x: T) is accepted)
+        pub fn check_fut_arg(&mut self, nd: i64, ty: i64,
+                             sname: &str) {
+            if ty_is_int(ty) || ty == TY_BOOL
+                || ty == TY_VOID {
+                return;
+            }
+            if ty == TY_STRUCT && !sname.contains('<')
+                && !self.struct_idx.contains_key(sname)
+                && !self.enum_idx.contains_key(sname) {
+                return;
+            }
+            self.check_fut_decl(nd);
+        }
+        pub fn check_fut_decl(&mut self, nd: i64) {
+            self.fail(nd, String::from(
+                "async: future element type is not in \
+                 the async subset (integer/bool/void \
+                 futures only)"));
+        }
+        // oracle: pending::<T> element is integer/bool
+        // only (void and type params rejected too)
+        pub fn check_pending(&mut self, nd: i64,
+                             elem: &str) {
+            let et = ty_of_tstr(elem);
+            if !ty_is_int(et) && et != TY_BOOL {
+                self.fail(nd, format!(
+                    "async: future::pending::<{}> is not \
+                     in the async subset", elem));
+            }
+        }
+        // instantiate generic struct/enum applications in tstr
+        pub fn ensure_type(&mut self, s: &str) {
+            if s.is_empty() { return; }
+            if s.starts_with('&') || s.starts_with('[') {
+                let e = elem_tstr(s);
+                self.ensure_type(&e);
+                return;
+            }
+            if s.starts_with('(') {
+                let es = tuple_elems(s);
+                let mut i: usize = 0;
+                while i < es.len() {
+                    let e = es[i].clone();
+                    self.ensure_type(&e);
+                    i += 1;
+                }
+                return;
+            }
+            let args = tstr_args(s);
+            let mut i: usize = 0;
+            while i < args.len() {
+                let a = args[i].clone();
+                self.ensure_type(&a);
+                i += 1;
+            }
+            let head = tstr_head(s);
+            if !args.is_empty()
+                && !self.struct_idx.contains_key(s)
+                && !self.enum_idx.contains_key(s) {
+                if let Some(ti) = self.struct_idx.get(&head).cloned() {
+                    let tmpl = self.structs[ti as usize].clone();
+                    if !tmpl.tparams.is_empty()
+                        && tmpl.tparams.len() == args.len() {
+                        let mut fields: Vec<ParamInfo> = Vec::new();
+                        let mut j: usize = 0;
+                        while j < tmpl.fields.len() {
+                            let f = tmpl.fields[j].clone();
+                            let ft = subst_tstr(
+                                &tstr_of(f.ty, &f.sname, f.elem, f.len),
+                                &tmpl.tparams, &args);
+                            fields.push(ParamInfo {
+                                name: f.name, ty: ty_of_tstr(&ft),
+                                sname: ft, elem: TY_UNKNOWN, len: 0 });
+                            j += 1;
+                        }
+                        self.struct_idx.insert(
+                            String::from(s),
+                            self.structs.len() as i64);
+                        self.structs.push(StructInfo {
+                            name: String::from(s), fields: fields,
+                            tparams: Vec::new() });
+                    }
+                } else if let Some(ti) =
+                    self.enum_idx.get(&head).cloned() {
+                    let tmpl = self.enums[ti as usize].clone();
+                    if !tmpl.tparams.is_empty()
+                        && tmpl.tparams.len() == args.len() {
+                        let mut variants: Vec<VariantInfo> =
+                            Vec::new();
+                        let mut j: usize = 0;
+                        while j < tmpl.variants.len() {
+                            let v = tmpl.variants[j].clone();
+                            let mut payload: Vec<String> = Vec::new();
+                            let mut k: usize = 0;
+                            while k < v.payload.len() {
+                                payload.push(subst_tstr(
+                                    &v.payload[k],
+                                    &tmpl.tparams, &args));
+                                k += 1;
+                            }
+                            variants.push(VariantInfo {
+                                name: v.name, payload: payload });
+                            j += 1;
+                        }
+                        self.enum_idx.insert(
+                            String::from(s),
+                            self.enums.len() as i64);
+                        self.enums.push(EnumInfo {
+                            name: String::from(s),
+                            tparams: Vec::new(),
+                            variants: variants });
+                    }
+                }
+            }
+        }
+        pub fn enum_info(&mut self, sname: &str)
+            -> Option<EnumInfo> {
+            // builtin Option/Result synthesize on demand
+            let head = tstr_head(sname);
+            if head == sa_base::__INTERN_1696 || head == sa_base::__INTERN_1933 {
+                let args = tstr_args(sname);
+                let variants = if head == sa_base::__INTERN_1696 {
+                    vec![
+                        VariantInfo { name: String::from(sa_base::__INTERN_2183),
+                            payload: vec![args[0].clone()] },
+                        VariantInfo { name: String::from(sa_base::__INTERN_1303),
+                            payload: Vec::new() },
+                    ]
+                } else {
+                    vec![
+                        VariantInfo { name: String::from("Ok"),
+                            payload: vec![args[0].clone()] },
+                        VariantInfo { name: String::from("Err"),
+                            payload: vec![args[1].clone()] },
+                    ]
+                };
+                return Some(EnumInfo {
+                    name: String::from(sname), tparams: Vec::new(),
+                    variants: variants });
+            }
+            self.ensure_type(sname);
+            match self.enum_idx.get(sname) {
+                Some(i) => Some(self.enums[*i as usize].clone()),
+                None => None,
+            }
+        }
+        pub fn enum_words(&mut self, sname: &str) -> i64 {
+            match self.enum_info(sname) {
+                Some(e) => {
+                    let mut mx: i64 = 0;
+                    let mut i: usize = 0;
+                    while i < e.variants.len() {
+                        let mut w: i64 = 0;
+                        let mut j: usize = 0;
+                        while j < e.variants[i].payload.len() {
+                            let pt = e.variants[i].payload[j]
+                                .clone();
+                            w += self.words_of(ty_of_tstr(&pt), &pt,
+                                               TY_UNKNOWN, 0);
+                            j += 1;
+                        }
+                        if w > mx { mx = w; }
+                        i += 1;
+                    }
+                    1 + mx
+                }
+                None => 1,
+            }
+        }
+        // deep-clone AST subtree substituting type params.
+        // Node fields are overloaded per kind: c is a type
+        // node for param/let/cast/fn/call, else-branch for
+        // K_IF, body for K_FOR; a/b are elem/len codes for
+        // param/fn and elem for let/cast.
+        pub fn clone_subst(&mut self, nd: i64,
+                           names: &Vec<String>,
+                           vals: &Vec<String>) -> i64 {
+            if nd < 0 { return -1; }
+            let mut node = self.nodes[nd as usize].clone();
+            let type_c = matches!(node.kind,
+                K_PARAM | K_LET | K_CAST | K_FN | K_EXTERN
+                | K_CALL);
+            if type_c && node.c >= 0 {
+                let mut tn = self.nodes[node.c as usize].clone();
+                if node.kind == K_CALL {
+                    let parts = split_top(&tn.s);
+                    let mut out: Vec<String> = Vec::new();
+                    let mut i: usize = 0;
+                    while i < parts.len() {
+                        out.push(subst_tstr(&parts[i], names, vals));
+                        i += 1;
+                    }
+                    tn.s = out.join(",");
+                } else {
+                    tn.s = subst_tstr(&tn.s, names, vals);
+                    node.ty = ty_of_tstr(&tn.s);
+                }
+                self.nodes.push(tn);
+                node.c = (self.nodes.len() - 1) as i64;
+            }
+            if node.kind == K_STRUCTLIT {
+                node.s = subst_tstr(&node.s, names, vals);
+            }
+            if node.kind == K_PATH {
+                if let Some(i) = node.s.find(sa_base::__INTERN_1655) {
+                    let head = subst_tstr(&node.s[0..i], names, vals);
+                    node.s = format!("{}::{}", head, &node.s[i + 2..]);
+                }
+            }
+            if node.kind == K_STR && node.ty == -2 {
+                // variant payload type node
+                node.s = subst_tstr(&node.s, names, vals);
+            }
+            let kids = node.kids.clone();
+            let (oa, ob, oc) = (node.a, node.b, node.c);
+            node.kids = Vec::new();
+            let id = self.nodes.len() as i64;
+            self.nodes.push(node.clone());
+            let mut nk: Vec<i64> = Vec::new();
+            let mut i: usize = 0;
+            while i < kids.len() {
+                nk.push(self.clone_subst(kids[i], names, vals));
+                i += 1;
+            }
+            let rec_a = !matches!(node.kind, K_PARAM | K_FN
+                                  | K_EXTERN);
+            let rec_b = !matches!(node.kind, K_PARAM | K_FN
+                                  | K_EXTERN | K_LET | K_CAST
+                                  | K_SWARM);
+            let a = if rec_a {
+                self.clone_subst(oa, names, vals)
+            } else { oa };
+            let b = if rec_b {
+                self.clone_subst(ob, names, vals)
+            } else { ob };
+            let c = if type_c { oc }
+                else { self.clone_subst(oc, names, vals) };
+            let slot = &mut self.nodes[id as usize];
+            slot.kids = nk;
+            slot.a = a;
+            slot.b = b;
+            slot.c = c;
+            id
+        }
+        // concrete instance of a generic fn template; queues
+        // body generation, returns the concrete Sig
+        pub fn instantiate_fn(&mut self, tmpl: &Sig,
+                              args: &Vec<String>) -> Sig {
+            let mut key = tmpl.name.clone();
+            key.push('<');
+            key.push_str(&args.join(","));
+            key.push('>');
+            let iname = format!("sla_g_{}", mangle(&key));
+            if let Some(i) = self.sig_idx.get(&iname).cloned() {
+                return self.sigs[i as usize].clone();
+            }
+            let mut params: Vec<ParamInfo> = Vec::new();
+            let mut i: usize = 0;
+            while i < tmpl.params.len() {
+                let p = tmpl.params[i].clone();
+                let pt = subst_tstr(
+                    &tstr_of(p.ty, &p.sname, p.elem, p.len),
+                    &tmpl.tparams, args);
+                self.ensure_type(&pt);
+                params.push(ParamInfo {
+                    name: p.name, ty: ty_of_tstr(&pt),
+                    sname: pt, elem: TY_UNKNOWN, len: 0 });
+                i += 1;
+            }
+            let rt = subst_tstr(
+                &tstr_of(tmpl.ret, &tmpl.ret_name, tmpl.ret_elem,
+                         tmpl.ret_len),
+                &tmpl.tparams, args);
+            self.ensure_type(&rt);
+            // clone fn node: kids = params + body
+            let fnode = self.nodes[tmpl.node as usize].clone();
+            let body = fnode.kids[tmpl.params.len()];
+            let mut nk: Vec<i64> = Vec::new();
+            let mut j: usize = 0;
+            while j < tmpl.params.len() {
+                nk.push(self.clone_subst(fnode.kids[j],
+                                         &tmpl.tparams, args));
+                j += 1;
+            }
+            nk.push(self.clone_subst(body, &tmpl.tparams, args));
+            let mut nf = fnode.clone();
+            nf.kids = nk;
+            nf.s = iname.clone();
+            nf.ty = ty_of_tstr(&rt);
+            self.nodes.push(nf);
+            let nidx = (self.nodes.len() - 1) as i64;
+            let sig = Sig {
+                name: iname.clone(), params: params,
+                ret: ty_of_tstr(&rt), ret_name: rt,
+                ret_elem: TY_UNKNOWN, ret_len: 0,
+                is_extern: false, node: nidx,
+                is_async: tmpl.is_async,
+                tparams: Vec::new(),
+            };
+            self.sig_idx.insert(iname,
+                                self.sigs.len() as i64);
+            self.sigs.push(sig.clone());
+            self.pending.push(sig.clone());
+            sig
+        }
+    }
+
+
+    // ---- round13: enum/match/Vec/Option/Result/ref ----
+    impl Parser {
+        // match scrutinee { Pat(bind,..) [if guard] => {..},
+        // _ => {..} } ; arm node s=pattern, kids=bindings,
+        // a=body block, b=guard or -1
+        pub fn parse_match(&mut self) -> i64 {
+            let t = self.bump(); // match
+            let scrut = self.parse_expr_no_structlit();
+            self.expect("{");
+            let mut arms: Vec<i64> = Vec::new();
+            while !self.at("}") && self.peek().kind != 0
+                && self.err.is_empty() {
+                let at = self.peek().clone();
+                let mut pat = String::new();
+                let mut binds: Vec<i64> = Vec::new();
+                if self.eat("_") {
+                    pat = String::from("_");
+                } else if self.peek().kind == 1 {
+                    pat = self.bump().s;
+                    if self.eat(sa_base::__INTERN_1655) {
+                        let v = self.ident(sa_base::__INTERN_1145);
+                        pat = format!("{}::{}", pat, v);
+                    }
+                    if self.eat("(") {
+                        if !self.at(")") {
+                            loop {
+                                let bt = self.peek().clone();
+                                let bn = if self.eat("_") {
+                                    String::from("_")
+                                } else {
+                                    self.ident("a binding name")
+                                };
+                                let mut nd = node(K_LET, bt.line,
+                                                  bt.col);
+                                nd.s = bn;
+                                binds.push(self.add(nd));
+                                if self.eat(",") { continue; }
+                                break;
+                            }
+                        }
+                        self.expect(")");
+                    }
+                } else {
+                    self.fail(format!(
+                        "expected a match pattern (Enum::Variant                          or _), found '{}'", at.s));
+                    break;
+                }
+                let mut guard: i64 = -1;
+                if self.eat(sa_base::__INTERN_2283) {
+                    guard = self.parse_expr_no_structlit();
+                }
+                self.expect("=>");
+                let body = self.parse_block();
+                let mut nd = node(K_ARM, at.line, at.col);
+                nd.s = pat;
+                nd.kids = binds;
+                nd.a = body;
+                nd.b = guard;
+                arms.push(self.add(nd));
+                let _ = self.eat(",");
+            }
+            self.expect("}");
+            let mut nd = node(K_MATCH, t.line, t.col);
+            nd.a = scrut;
+            nd.kids = arms;
+            self.add(nd)
+        }
+    }
+    impl Lower {
+        // construct enum value from already-generated payload
+        // values; result is a zero-filled temp slot (tag word
+        // + payload words), owned=false, in live_temps
+        pub fn gen_enum_ctor(&mut self, nd: i64, etstr: &str,
+                             variant: &str,
+                             vals: Vec<Val>) -> Val {
+            self.ensure_type(etstr);
+            let info = match self.enum_info(etstr) {
+                Some(e) => e,
+                None => {
+                    self.fail(nd, format!(
+                        "type '{}' is not declared in this \
+                         program", etstr));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    return val(r, TY_I64);
+                }
+            };
+            let mut vidx: i64 = -1;
+            let mut payload: Vec<String> = Vec::new();
+            let mut i: usize = 0;
+            while i < info.variants.len() {
+                if info.variants[i].name == variant {
+                    vidx = i as i64;
+                    payload = info.variants[i].payload.clone();
+                }
+                i += 1;
+            }
+            if vidx < 0 {
+                self.fail(nd, format!(
+                    "enum '{}' has no variant '{}'",
+                    etstr, variant));
+                vidx = 0;
+            }
+            if vals.len() != payload.len() {
+                self.fail(nd, format!(
+                    "variant '{}::{}' expects {} arguments, \
+                     got {}", etstr, variant, payload.len(),
+                    vals.len()));
+            }
+            let words = self.enum_words(etstr);
+            let alloc_w = if words < 16 { 16 } else { words };
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc {}", slot,
+                               alloc_w * 8));
+            self.live_temps.push(slot.clone());
+            let mut z: i64 = 0;
+            while z < alloc_w {
+                self.emit(&format!("store {}+{}, 0 as i64",
+                                   slot, z * 8));
+                z += 1;
+            }
+            self.emit(&format!("store {}+0, {} as i64", slot,
+                               vidx));
+            let mut off: i64 = 1;
+            let mut j: usize = 0;
+            while j < vals.len() && j < payload.len() {
+                let pt = payload[j].clone();
+                let pw = self.words_of(ty_of_tstr(&pt), &pt,
+                                       TY_UNKNOWN, 0);
+                let v = vals[j].clone();
+                self.store_val(nd, &slot, off, v,
+                               ty_of_tstr(&pt), &pt,
+                               TY_UNKNOWN, 0);
+                off += pw;
+                j += 1;
+            }
+            self.need_noop = true;
+            self.emit(sa_base::__INTERN_593);
+            let ty = self.resolve_ty(ty_of_tstr(etstr), etstr);
+            let mut o = val(slot, ty);
+            o.sname = String::from(etstr);
+            o.owned = false;
+            o
+        }
+        pub fn gen_path(&mut self, nd: i64, node: &Node) -> Val {
+            let pos = match node.s.find(sa_base::__INTERN_1655) {
+                Some(i) => i,
+                None => 0,
+            };
+            let head = String::from(&node.s[0..pos]);
+            let variant = String::from(&node.s[pos + 2..]);
+            if head == sa_base::__INTERN_1520 || head == sa_base::__INTERN_2043
+                || head == sa_base::__INTERN_2032 || head == sa_base::__INTERN_1453 {
+                return self.gen_async_path(nd, node, &head,
+                                           &variant);
+            }
+            if head == sa_base::__INTERN_2071 && variant == "new" {
+                return self.gen_vec_new(nd);
+            }
+            if (head == sa_base::__INTERN_1143 || head == sa_base::__INTERN_1144)
+                && variant == "new" {
+                return self.gen_map_new(nd, head == sa_base::__INTERN_1144);
+            }
+            if head == sa_base::__INTERN_2071 {
+                self.fail(nd, format!(
+                    "Vec has no associated function '{}' (Vec::new() \
+                     is the constructor)", variant));
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            if let Some(v) = self.gen_assoc_path(nd, node,
+                                                 &head,
+                                                 &variant) {
+                return v;
+            }
+            let mut vals: Vec<Val> = Vec::new();
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                vals.push(self.gen_expr(node.kids[i]));
+                i += 1;
+            }
+            // generic enum template head: infer type args
+            // from payload argument types
+            let mut etstr = head.clone();
+            if tstr_args(&head).is_empty() {
+                if let Some(ti) = self.enum_idx.get(&head).cloned() {
+                    let tmpl = self.enums[ti as usize].clone();
+                    if !tmpl.tparams.is_empty() {
+                        let mut bindings: Vec<String> =
+                            vec![String::new();
+                                 tmpl.tparams.len()];
+                        let mut vi: usize = 0;
+                        while vi < tmpl.variants.len() {
+                            if tmpl.variants[vi].name == variant {
+                                let mut j: usize = 0;
+                                while j < vals.len()
+                                    && j < tmpl.variants[vi]
+                                        .payload.len() {
+                                    let at = tstr_of(
+                                        vals[j].ty, &vals[j].sname,
+                                        vals[j].elem, vals[j].len);
+                                    let pat = tmpl.variants[vi]
+                                        .payload[j].clone();
+                                    let _ = infer_tstr(
+                                        &pat, &at, &tmpl.tparams,
+                                        &mut bindings);
+                                    j += 1;
+                                }
+                            }
+                            vi += 1;
+                        }
+                        let mut bi: usize = 0;
+                        while bi < bindings.len() {
+                            if bindings[bi].is_empty() {
+                                bindings[bi] =
+                                    String::from(sa_base::__INTERN_547);
+                            }
+                            bi += 1;
+                        }
+                        etstr = format!("{}<{}>", head,
+                                        bindings.join(","));
+                    }
+                }
+            }
+            self.gen_enum_ctor(nd, &etstr, &variant, vals)
+        }
+        pub fn gen_match(&mut self, nd: i64,
+                         node: &Node) -> Val {
+            let scrut0 = self.gen_expr(node.a);
+            let scrut = if scrut0.ty == TY_REF {
+                let inner = elem_tstr(&scrut0.sname);
+                let mut o = val(scrut0.reg.clone(),
+                                ty_of_tstr(&inner));
+                o.sname = inner;
+                o.owned = false;
+                o
+            } else { scrut0 };
+            let etstr = scrut.sname.clone();
+            let info = match self.enum_info(&etstr) {
+                Some(e) => e,
+                None => {
+                    self.fail(nd, format!(
+                        "match scrutinee of type {} is outside \
+                         the sart build-sla subset (enum/Option/\
+                         Result only)",
+                        tstr_of(scrut.ty, &scrut.sname,
+                                scrut.elem, scrut.len)));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    return val(r, TY_I64);
+                }
+            };
+            let mut covered: Vec<bool> =
+                vec![false; info.variants.len()];
+            let mut has_wild = false;
+            let mut ai: usize = 0;
+            while ai < node.kids.len() {
+                let arm = self.nodes[node.kids[ai] as usize]
+                    .clone();
+                if arm.s == "_" {
+                    if arm.b < 0 { has_wild = true; }
+                } else if arm.b < 0 {
+                    let vname = match arm.s.find(sa_base::__INTERN_1655) {
+                        Some(i) => String::from(&arm.s[i + 2..]),
+                        None => arm.s.clone(),
+                    };
+                    let mut vi: usize = 0;
+                    while vi < info.variants.len() {
+                        if info.variants[vi].name == vname {
+                            covered[vi] = true;
+                        }
+                        vi += 1;
+                    }
+                }
+                ai += 1;
+            }
+            if !has_wild {
+                let mut missing = String::new();
+                let mut vi: usize = 0;
+                while vi < info.variants.len() {
+                    if !covered[vi] {
+                        if !missing.is_empty() {
+                            missing.push_str(sa_base::__INTERN_79);
+                        }
+                        missing.push_str(&info.variants[vi].name);
+                    }
+                    vi += 1;
+                }
+                if !missing.is_empty() {
+                    self.fail(nd, format!(
+                        "non-exhaustive match on enum '{}': \
+                         variant(s) {} not covered by an \
+                         unguarded arm (add arms or a _ arm)",
+                        etstr, missing));
+                }
+            }
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc 256", slot));
+            let tag = self.load_word(&scrut.reg, 0, TY_I64);
+            let l_join = self.fresh_label("MATCH_JOIN");
+            let l_dead = self.fresh_label("MATCH_DEAD");
+            let mut rty = TY_VOID;
+            let mut rsname = String::new();
+            let mut relem = TY_UNKNOWN;
+            let mut rlen: i64 = 0;
+            let mut any_fall = false;
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                let arm = self.nodes[node.kids[i] as usize]
+                    .clone();
+                let last = i + 1 == node.kids.len();
+                let l_body = self.fresh_label("MATCH_ARM");
+                let l_next = if last { l_dead.clone() } else {
+                    self.fresh_label("MATCH_CHK")
+                };
+                let vname = match arm.s.find(sa_base::__INTERN_1655) {
+                    Some(x) => String::from(&arm.s[x + 2..]),
+                    None => arm.s.clone(),
+                };
+                let mut payload: Vec<String> = Vec::new();
+                let mut vidx: i64 = -1;
+                let mut vi: usize = 0;
+                while vi < info.variants.len() {
+                    if info.variants[vi].name == vname {
+                        vidx = vi as i64;
+                        payload = info.variants[vi].payload
+                            .clone();
+                    }
+                    vi += 1;
+                }
+                if arm.s == "_" {
+                    self.emit(&format!("jmp {}", l_body));
+                    self.emit_label(&l_body);
+                    self.gen_match_arm(nd, &arm, &scrut,
+                                       &payload, &slot,
+                                       &l_join, &l_next,
+                                       i == 0, &mut rty,
+                                       &mut rsname, &mut relem,
+                                       &mut rlen, &mut any_fall);
+                } else {
+                    if vidx < 0 {
+                        self.fail(nd, format!(
+                            "enum '{}' has no variant '{}'",
+                            etstr, vname));
+                        vidx = 0;
+                    }
+                    let cmp = self.fresh();
+                    self.emit(&format!("{} = eq {}, {}", cmp,
+                                       tag.reg, vidx));
+                    let l_cnext = self.fresh_label("MATCH_CN");
+                    self.emit(&format!("br {} -> {}, {}", cmp,
+                                       l_body, l_cnext));
+                    self.emit_label(&l_body);
+                    self.emit(&format!("!{}", cmp));
+                    self.gen_match_arm(nd, &arm, &scrut,
+                                       &payload, &slot,
+                                       &l_join, &l_next,
+                                       i == 0, &mut rty,
+                                       &mut rsname, &mut relem,
+                                       &mut rlen, &mut any_fall);
+                    self.emit_label(&l_cnext);
+                    self.emit(&format!("!{}", cmp));
+                    self.emit(&format!("jmp {}", l_next));
+                }
+                if !last {
+                    self.emit_label(&l_next);
+                }
+                i += 1;
+            }
+            self.emit_label(&l_dead);
+            self.emit(sa_base::__INTERN_1881);
+            self.terminated = true;
+            if !any_fall {
+                self.terminated = true;
+                let mut o = val(String::new(), rty);
+                o.sname = rsname;
+                o.owned = false;
+                return o;
+            }
+            self.emit_label(&l_join);
+            self.emit(&format!("!{}", tag.reg));
+            if is_agg(rty) {
+                let o = self.copy_agg_out(&slot, rty, &rsname,
+                                          relem, rlen);
+                self.emit(&format!("!{}", slot));
+                return o;
+            }
+            let o = self.load_val(&slot, 0, rty, &rsname,
+                                  relem, rlen);
+            self.emit(&format!("!{}", slot));
+            o
+        }
+        pub fn gen_match_arm(&mut self, nd: i64, arm: &Node,
+                             scrut: &Val,
+                             payload: &Vec<String>,
+                             slot: &str, l_join: &str,
+                             l_next: &str, first: bool,
+                             rty: &mut i64, rsname: &mut String,
+                             relem: &mut i64, rlen: &mut i64,
+                             any_fall: &mut bool) {
+            let tmark = self.live_temps.len();
+            let mark = self.vars.len();
+            let mut off: i64 = 1;
+            let mut bi: usize = 0;
+            while bi < arm.kids.len() {
+                let bnode = arm.kids[bi];
+                let bn = self.nodes[bnode as usize].clone();
+                let pt = if bi < payload.len() {
+                    payload[bi].clone()
+                } else { String::from(sa_base::__INTERN_547) };
+                let pw = self.words_of(ty_of_tstr(&pt), &pt,
+                                       TY_UNKNOWN, 0);
+                if bn.s != "_" {
+                    let si = match self.let_slot.get(&bnode) {
+                        Some(x) => *x,
+                        None => -1,
+                    };
+                    if si >= 0 {
+                        let sreg = self.slots[si as usize]
+                            .reg.clone();
+                        {
+                            let sl = &mut self.slots[si as usize];
+                            sl.ty = ty_of_tstr(&pt);
+                            sl.sname = pt.clone();
+                            sl.elem = TY_UNKNOWN;
+                            sl.len = 0;
+                        }
+                        let mut w: i64 = 0;
+                        while w < pw {
+                            let t = self.load_word(&scrut.reg,
+                                                   off + w,
+                                                   TY_I64);
+                            self.store_word(&sreg, w, &t);
+                            self.release_val(&t);
+                            w += 1;
+                        }
+                        self.vars.push((bn.s.clone(), si,
+                                        self.depth + 1));
+                    }
+                }
+                off += pw;
+                bi += 1;
+            }
+            if arm.b >= 0 {
+                let g = self.gen_expr(arm.b);
+                let g = self.coerce(nd, g, TY_BOOL, "");
+                let l_val = self.fresh_label("MATCH_VAL");
+                let l_gnext = self.fresh_label("MATCH_GN");
+                self.emit(&format!("br {} -> {}, {}", g.reg,
+                                   l_val, l_gnext));
+                self.emit_label(&l_gnext);
+                self.emit(&format!("!{}", g.reg));
+                self.emit(&format!("jmp {}", l_next));
+                self.emit_label(&l_val);
+                self.emit(&format!("!{}", g.reg));
+            }
+            let v = self.gen_block_value(arm.a);
+            self.vars.truncate(mark);
+            let term = self.terminated;
+            if first {
+                *rty = v.ty;
+                *rsname = v.sname.clone();
+                *relem = v.elem;
+                *rlen = v.len;
+            }
+            if !term {
+                *any_fall = true;
+                self.store_val(nd, slot, 0, v, *rty,
+                               &rsname.clone(), *relem, *rlen);
+                self.release_temps_from(tmark);
+                self.emit(&format!("jmp {}", l_join));
+                self.terminated = true;
+            } else {
+                self.live_temps.truncate(tmark);
+            }
+        }
+    }

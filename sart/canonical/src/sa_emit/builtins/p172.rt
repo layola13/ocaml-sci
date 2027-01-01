@@ -1,831 +1,831 @@
 // sart round17 line5 regen: sa_emit::builtins piece 172/197
 use super::*;
-    pub const T7_0013: &str = r#"    mov qword ptr [rsp+32], 1
-    mov qword ptr [rsp+64], 1
-    mov qword ptr [rsp+224], 255
+    pub const T7_0013: &str = r#"	mov qword ptr [rsp+32], 1
+	mov qword ptr [rsp+64], 1
+	mov qword ptr [rsp+224], 255
 .Lp_mulpt_loop:
-    lea rdi, [rsp+32]
-    lea rsi, [rsp+32]
-    call .Lp_double
-    mov rax, qword ptr [rsp+224]
-    mov rcx, rax
-    shr rax, 6
-    mov rdx, qword ptr [rsp+8]
-    mov rdx, qword ptr [rdx+rax*8]
-    and ecx, 63
-    bt rdx, rcx
-    jnc .Lp_mulpt_next
-    lea rdi, [rsp+32]
-    lea rsi, [rsp+32]
-    mov rdx, qword ptr [rsp+16]
-    call .Lp_addpt
+	lea rdi, [rsp+32]
+	lea rsi, [rsp+32]
+	call .Lp_double
+	mov rax, qword ptr [rsp+224]
+	mov rcx, rax
+	shr rax, 6
+	mov rdx, qword ptr [rsp+8]
+	mov rdx, qword ptr [rdx+rax*8]
+	and ecx, 63
+	bt rdx, rcx
+	jnc .Lp_mulpt_next
+	lea rdi, [rsp+32]
+	lea rsi, [rsp+32]
+	mov rdx, qword ptr [rsp+16]
+	call .Lp_addpt
 .Lp_mulpt_next:
-    dec qword ptr [rsp+224]
-    jns .Lp_mulpt_loop
-    mov rdi, qword ptr [rsp]
-    lea rsi, [rsp+32]
-    mov ecx, 96
-    cld
-    rep movsb
-    add rsp, 1024
-    ret"#;
+	dec qword ptr [rsp+224]
+	jns .Lp_mulpt_loop
+	mov rdi, qword ptr [rsp]
+	lea rsi, [rsp+32]
+	mov ecx, 96
+	cld
+	rep movsb
+	add rsp, 1024
+	ret"#;
     pub const T7_0014_1: &str = r#".Lq_cmp:
-    mov rax, qword ptr [rdi+40]
-    cmp rax, qword ptr [rsi+40]
-    ja .Lq_cmp_gt
-    jb .Lq_cmp_lt
-    mov rax, qword ptr [rdi+32]
-    cmp rax, qword ptr [rsi+32]
-    ja .Lq_cmp_gt
-    jb .Lq_cmp_lt
-    mov rax, qword ptr [rdi+24]
-    cmp rax, qword ptr [rsi+24]
-    ja .Lq_cmp_gt
-    jb .Lq_cmp_lt
-    mov rax, qword ptr [rdi+16]
-    cmp rax, qword ptr [rsi+16]
-    ja .Lq_cmp_gt
-    jb .Lq_cmp_lt
-    mov rax, qword ptr [rdi+8]
-    cmp rax, qword ptr [rsi+8]
-    ja .Lq_cmp_gt
-    jb .Lq_cmp_lt
-    mov rax, qword ptr [rdi+0]
-    cmp rax, qword ptr [rsi+0]
-    ja .Lq_cmp_gt
-    jb .Lq_cmp_lt
-    xor eax, eax
-    ret
+	mov rax, qword ptr [rdi+40]
+	cmp rax, qword ptr [rsi+40]
+	ja .Lq_cmp_gt
+	jb .Lq_cmp_lt
+	mov rax, qword ptr [rdi+32]
+	cmp rax, qword ptr [rsi+32]
+	ja .Lq_cmp_gt
+	jb .Lq_cmp_lt
+	mov rax, qword ptr [rdi+24]
+	cmp rax, qword ptr [rsi+24]
+	ja .Lq_cmp_gt
+	jb .Lq_cmp_lt
+	mov rax, qword ptr [rdi+16]
+	cmp rax, qword ptr [rsi+16]
+	ja .Lq_cmp_gt
+	jb .Lq_cmp_lt
+	mov rax, qword ptr [rdi+8]
+	cmp rax, qword ptr [rsi+8]
+	ja .Lq_cmp_gt
+	jb .Lq_cmp_lt
+	mov rax, qword ptr [rdi+0]
+	cmp rax, qword ptr [rsi+0]
+	ja .Lq_cmp_gt
+	jb .Lq_cmp_lt
+	xor eax, eax
+	ret
 .Lq_cmp_gt:
-    mov eax, 1
-    ret
+	mov eax, 1
+	ret
 .Lq_cmp_lt:
-    mov rax, -1
-    ret
+	mov rax, -1
+	ret
 .Lq_iszero:
-    mov rax, qword ptr [rdi]
-    or rax, qword ptr [rdi+8]
-    or rax, qword ptr [rdi+16]
-    or rax, qword ptr [rdi+24]
-    or rax, qword ptr [rdi+32]
-    or rax, qword ptr [rdi+40]
-    test rax, rax
-    sete al
-    movzx eax, al
-    ret
+	mov rax, qword ptr [rdi]
+	or rax, qword ptr [rdi+8]
+	or rax, qword ptr [rdi+16]
+	or rax, qword ptr [rdi+24]
+	or rax, qword ptr [rdi+32]
+	or rax, qword ptr [rdi+40]
+	test rax, rax
+	sete al
+	movzx eax, al
+	ret
 .Lq_from_be:
-    mov rax, qword ptr [rsi+40]
-    bswap rax
-    mov qword ptr [rdi+0], rax
-    mov rax, qword ptr [rsi+32]
-    bswap rax
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsi+24]
-    bswap rax
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsi+16]
-    bswap rax
-    mov qword ptr [rdi+24], rax
-    mov rax, qword ptr [rsi+8]
-    bswap rax
-    mov qword ptr [rdi+32], rax
-    mov rax, qword ptr [rsi+0]
-    bswap rax
-    mov qword ptr [rdi+40], rax
-    ret
+	mov rax, qword ptr [rsi+40]
+	bswap rax
+	mov qword ptr [rdi+0], rax
+	mov rax, qword ptr [rsi+32]
+	bswap rax
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsi+24]
+	bswap rax
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsi+16]
+	bswap rax
+	mov qword ptr [rdi+24], rax
+	mov rax, qword ptr [rsi+8]
+	bswap rax
+	mov qword ptr [rdi+32], rax
+	mov rax, qword ptr [rsi+0]
+	bswap rax
+	mov qword ptr [rdi+40], rax
+	ret
 .Lq_to_be:
-    mov rax, qword ptr [rsi+40]
-    bswap rax
-    mov qword ptr [rdi+0], rax
-    mov rax, qword ptr [rsi+32]
-    bswap rax
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsi+24]
-    bswap rax
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsi+16]
-    bswap rax
-    mov qword ptr [rdi+24], rax
-    mov rax, qword ptr [rsi+8]
-    bswap rax
-    mov qword ptr [rdi+32], rax
-    mov rax, qword ptr [rsi+0]
-    bswap rax
-    mov qword ptr [rdi+40], rax
-    ret
+	mov rax, qword ptr [rsi+40]
+	bswap rax
+	mov qword ptr [rdi+0], rax
+	mov rax, qword ptr [rsi+32]
+	bswap rax
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsi+24]
+	bswap rax
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsi+16]
+	bswap rax
+	mov qword ptr [rdi+24], rax
+	mov rax, qword ptr [rsi+8]
+	bswap rax
+	mov qword ptr [rdi+32], rax
+	mov rax, qword ptr [rsi+0]
+	bswap rax
+	mov qword ptr [rdi+40], rax
+	ret
 .Lq_addmod_p:
-    sub rsp, 96
-    mov qword ptr [rsp+48], rdi
-    mov rax, qword ptr [rsi]
-    add rax, qword ptr [rdx]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsi+8]
-    adc rax, qword ptr [rdx+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsi+16]
-    adc rax, qword ptr [rdx+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsi+24]
-    adc rax, qword ptr [rdx+24]
-    mov qword ptr [rsp+24], rax
-    mov rax, qword ptr [rsi+32]
-    adc rax, qword ptr [rdx+32]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rsi+40]
-    adc rax, qword ptr [rdx+40]
-    mov qword ptr [rsp+40], rax
-    jc .Lq_add_sub_p
-    lea rdi, [rsp]
-    lea rsi, [rip+.Lq_p]
-    call .Lq_cmp
-    test rax, rax
-    js .Lq_add_copy_p
+	sub rsp, 96
+	mov qword ptr [rsp+48], rdi
+	mov rax, qword ptr [rsi]
+	add rax, qword ptr [rdx]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsi+8]
+	adc rax, qword ptr [rdx+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsi+16]
+	adc rax, qword ptr [rdx+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsi+24]
+	adc rax, qword ptr [rdx+24]
+	mov qword ptr [rsp+24], rax
+	mov rax, qword ptr [rsi+32]
+	adc rax, qword ptr [rdx+32]
+	mov qword ptr [rsp+32], rax
+	mov rax, qword ptr [rsi+40]
+	adc rax, qword ptr [rdx+40]
+	mov qword ptr [rsp+40], rax
+	jc .Lq_add_sub_p
+	lea rdi, [rsp]
+	lea rsi, [rip+.Lq_p]
+	call .Lq_cmp
+	test rax, rax
+	js .Lq_add_copy_p
 .Lq_add_sub_p:
-    mov rax, qword ptr [rsp]
-    sub rax, qword ptr [rip+.Lq_p]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsp+8]
-    sbb rax, qword ptr [rip+.Lq_p+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsp+16]
-    sbb rax, qword ptr [rip+.Lq_p+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsp+24]
-    sbb rax, qword ptr [rip+.Lq_p+24]
-    mov qword ptr [rsp+24], rax
-    mov rax, qword ptr [rsp+32]
-    sbb rax, qword ptr [rip+.Lq_p+32]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rsp+40]
-    sbb rax, qword ptr [rip+.Lq_p+40]
-    mov qword ptr [rsp+40], rax
+	mov rax, qword ptr [rsp]
+	sub rax, qword ptr [rip+.Lq_p]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsp+8]
+	sbb rax, qword ptr [rip+.Lq_p+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsp+16]
+	sbb rax, qword ptr [rip+.Lq_p+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsp+24]
+	sbb rax, qword ptr [rip+.Lq_p+24]
+	mov qword ptr [rsp+24], rax
+	mov rax, qword ptr [rsp+32]
+	sbb rax, qword ptr [rip+.Lq_p+32]
+	mov qword ptr [rsp+32], rax
+	mov rax, qword ptr [rsp+40]
+	sbb rax, qword ptr [rip+.Lq_p+40]
+	mov qword ptr [rsp+40], rax
 .Lq_add_copy_p:
-    mov rdi, qword ptr [rsp+48]
-    mov rax, qword ptr [rsp+0]
-    mov qword ptr [rdi+0], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    mov rax, qword ptr [rsp+32]
-    mov qword ptr [rdi+32], rax
-    mov rax, qword ptr [rsp+40]
-    mov qword ptr [rdi+40], rax
-    add rsp, 96
-    ret
+	mov rdi, qword ptr [rsp+48]
+	mov rax, qword ptr [rsp+0]
+	mov qword ptr [rdi+0], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	mov rax, qword ptr [rsp+32]
+	mov qword ptr [rdi+32], rax
+	mov rax, qword ptr [rsp+40]
+	mov qword ptr [rdi+40], rax
+	add rsp, 96
+	ret
 .Lq_submod_p:
-    sub rsp, 96
-    mov qword ptr [rsp+48], rdi
-    mov rax, qword ptr [rsi]
-    sub rax, qword ptr [rdx]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsi+8]
-    sbb rax, qword ptr [rdx+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsi+16]
-    sbb rax, qword ptr [rdx+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsi+24]
-    sbb rax, qword ptr [rdx+24]
-    mov qword ptr [rsp+24], rax
-    mov rax, qword ptr [rsi+32]
-    sbb rax, qword ptr [rdx+32]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rsi+40]
-    sbb rax, qword ptr [rdx+40]
-    mov qword ptr [rsp+40], rax
-    jnc .Lq_sub_copy_p
-    mov rax, qword ptr [rsp]
-    add rax, qword ptr [rip+.Lq_p]
-    mov qword ptr [rsp], rax
-    mov rax, qword ptr [rsp+8]
-    adc rax, qword ptr [rip+.Lq_p+8]
-    mov qword ptr [rsp+8], rax
-    mov rax, qword ptr [rsp+16]
-    adc rax, qword ptr [rip+.Lq_p+16]
-    mov qword ptr [rsp+16], rax
-    mov rax, qword ptr [rsp+24]
-    adc rax, qword ptr [rip+.Lq_p+24]
-    mov qword ptr [rsp+24], rax
-    mov rax, qword ptr [rsp+32]
-    adc rax, qword ptr [rip+.Lq_p+32]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rsp+40]
-    adc rax, qword ptr [rip+.Lq_p+40]
-    mov qword ptr [rsp+40], rax
+	sub rsp, 96
+	mov qword ptr [rsp+48], rdi
+	mov rax, qword ptr [rsi]
+	sub rax, qword ptr [rdx]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsi+8]
+	sbb rax, qword ptr [rdx+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsi+16]
+	sbb rax, qword ptr [rdx+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsi+24]
+	sbb rax, qword ptr [rdx+24]
+	mov qword ptr [rsp+24], rax
+	mov rax, qword ptr [rsi+32]
+	sbb rax, qword ptr [rdx+32]
+	mov qword ptr [rsp+32], rax
+	mov rax, qword ptr [rsi+40]
+	sbb rax, qword ptr [rdx+40]
+	mov qword ptr [rsp+40], rax
+	jnc .Lq_sub_copy_p
+	mov rax, qword ptr [rsp]
+	add rax, qword ptr [rip+.Lq_p]
+	mov qword ptr [rsp], rax
+	mov rax, qword ptr [rsp+8]
+	adc rax, qword ptr [rip+.Lq_p+8]
+	mov qword ptr [rsp+8], rax
+	mov rax, qword ptr [rsp+16]
+	adc rax, qword ptr [rip+.Lq_p+16]
+	mov qword ptr [rsp+16], rax
+	mov rax, qword ptr [rsp+24]
+	adc rax, qword ptr [rip+.Lq_p+24]
+	mov qword ptr [rsp+24], rax
+	mov rax, qword ptr [rsp+32]
+	adc rax, qword ptr [rip+.Lq_p+32]
+	mov qword ptr [rsp+32], rax
+	mov rax, qword ptr [rsp+40]
+	adc rax, qword ptr [rip+.Lq_p+40]
+	mov qword ptr [rsp+40], rax
 .Lq_sub_copy_p:
-    mov rdi, qword ptr [rsp+48]
-    mov rax, qword ptr [rsp+0]
-    mov qword ptr [rdi+0], rax
-    mov rax, qword ptr [rsp+8]
-    mov qword ptr [rdi+8], rax
-    mov rax, qword ptr [rsp+16]
-    mov qword ptr [rdi+16], rax
-    mov rax, qword ptr [rsp+24]
-    mov qword ptr [rdi+24], rax
-    mov rax, qword ptr [rsp+32]
-    mov qword ptr [rdi+32], rax
-    mov rax, qword ptr [rsp+40]
-    mov qword ptr [rdi+40], rax
-    add rsp, 96
-    ret
+	mov rdi, qword ptr [rsp+48]
+	mov rax, qword ptr [rsp+0]
+	mov qword ptr [rdi+0], rax
+	mov rax, qword ptr [rsp+8]
+	mov qword ptr [rdi+8], rax
+	mov rax, qword ptr [rsp+16]
+	mov qword ptr [rdi+16], rax
+	mov rax, qword ptr [rsp+24]
+	mov qword ptr [rdi+24], rax
+	mov rax, qword ptr [rsp+32]
+	mov qword ptr [rdi+32], rax
+	mov rax, qword ptr [rsp+40]
+	mov qword ptr [rdi+40], rax
+	add rsp, 96
+	ret
 .Lq_mulmod_p:
-    lea rcx, [rip+.Lq_dp]
-    lea r8, [rip+.Lq_p]
-    jmp .Lq_mulmod384
+	lea rcx, [rip+.Lq_dp]
+	lea r8, [rip+.Lq_p]
+	jmp .Lq_mulmod384
 .Lq_mulmod_n:
-    lea rcx, [rip+.Lq_dn]
-    lea r8, [rip+.Lq_n]
-    jmp .Lq_mulmod384
+	lea rcx, [rip+.Lq_dn]
+	lea r8, [rip+.Lq_n]
+	jmp .Lq_mulmod384
 .Lq_mulmod384:
-    sub rsp, 320
-    mov qword ptr [rsp+96], rdi
-    mov qword ptr [rsp+104], rcx
-    mov qword ptr [rsp+112], r8
-    mov r8, rsi
-    mov r9, rdx
-    xor eax, eax
-    mov qword ptr [rsp+0], rax
-    mov qword ptr [rsp+8], rax
-    mov qword ptr [rsp+16], rax
-    mov qword ptr [rsp+24], rax
-    mov qword ptr [rsp+32], rax
-    mov qword ptr [rsp+40], rax
-    mov qword ptr [rsp+48], rax
-    mov qword ptr [rsp+56], rax
-    mov qword ptr [rsp+64], rax
-    mov qword ptr [rsp+72], rax
-    mov qword ptr [rsp+80], rax
-    mov qword ptr [rsp+88], rax
-    mov qword ptr [rsp+128], rax
-    mov qword ptr [rsp+136], rax
-    mov qword ptr [rsp+144], rax
-    mov qword ptr [rsp+152], rax
-    mov qword ptr [rsp+160], rax
-    mov qword ptr [rsp+168], rax
-    mov qword ptr [rsp+176], rax
-    mov qword ptr [rsp+184], rax
-    mov qword ptr [rsp+192], rax
-    mov qword ptr [rsp+208], rax
-    mov qword ptr [rsp+216], rax
-    mov qword ptr [rsp+224], rax
-    mov qword ptr [rsp+232], rax
-    mov qword ptr [rsp+240], rax
-    mov qword ptr [rsp+248], rax
-    xor r10d, r10d
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+0]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+0], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+8]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+8], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+16]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+16], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+24]
-    add rax, qword ptr [rsp+24]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+24], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+32]
-    add rax, qword ptr [rsp+32]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+32], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+40]
-    add rax, qword ptr [rsp+40]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+40], rax
-    mov r10, rdx
-    mov qword ptr [rsp+48], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+8]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+8], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+16]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+16], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+24]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+24], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+24]
-    add rax, qword ptr [rsp+32]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+32], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+32]
-    add rax, qword ptr [rsp+40]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+40], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+40]
-    add rax, qword ptr [rsp+48]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+48], rax
-    mov r10, rdx
-    mov qword ptr [rsp+56], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+16]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+16], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+24]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+24], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+32]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+32], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+24]
-    add rax, qword ptr [rsp+40]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+40], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+32]
-    add rax, qword ptr [rsp+48]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+48], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+40]
-    add rax, qword ptr [rsp+56]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+56], rax
-    mov r10, rdx
-    mov qword ptr [rsp+64], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+24]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+24], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+32]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+32], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+40]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+40], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+24]
-    add rax, qword ptr [rsp+48]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+48], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+32]
-    add rax, qword ptr [rsp+56]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+56], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+40]
-    add rax, qword ptr [rsp+64]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+64], rax
-    mov r10, rdx
-    mov qword ptr [rsp+72], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+32]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+32], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+40]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+40], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+48]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+48], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+24]
-    add rax, qword ptr [rsp+56]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+56], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+32]
-    add rax, qword ptr [rsp+64]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+64], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+40]
-    add rax, qword ptr [rsp+72]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+72], rax
-    mov r10, rdx
-    mov qword ptr [rsp+80], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+40]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+40], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+48]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+48], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+56]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+56], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+24]
-    add rax, qword ptr [rsp+64]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+64], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+32]
-    add rax, qword ptr [rsp+72]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+72], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+40]
-    add rax, qword ptr [rsp+80]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+80], rax
-    mov r10, rdx
-    mov qword ptr [rsp+88], r10
-    lea r8, [rsp+48]
-    mov r9, qword ptr [rsp+104]
-    xor r10d, r10d
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+128]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+128], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+136]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+136], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+144]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+144], rax
-    mov r10, rdx
-    mov qword ptr [rsp+152], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+136]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+136], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+144]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+144], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+152]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+152], rax
-    mov r10, rdx
-    mov qword ptr [rsp+160], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+144]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+144], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+152]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+152], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+160]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+160], rax
-    mov r10, rdx
-    mov qword ptr [rsp+168], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+152]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+152], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+160]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+160], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+24]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+168]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+168], rax
-    mov r10, rdx
-    mov qword ptr [rsp+176], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+160]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+160], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+168]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+168], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+32]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+176]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+176], rax
-    mov r10, rdx
-    mov qword ptr [rsp+184], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+168]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+168], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+176]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+176], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+40]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+184]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+184], rax
-    mov r10, rdx
-    mov qword ptr [rsp+192], r10
-    mov rax, qword ptr [rsp+128]
-    add rax, qword ptr [rsp+0]
-    mov qword ptr [rsp+128], rax
-    mov rax, qword ptr [rsp+136]
-    adc rax, qword ptr [rsp+8]
-    mov qword ptr [rsp+136], rax
-    mov rax, qword ptr [rsp+144]
-    adc rax, qword ptr [rsp+16]
-    mov qword ptr [rsp+144], rax
-    mov rax, qword ptr [rsp+152]
-    adc rax, qword ptr [rsp+24]
-    mov qword ptr [rsp+152], rax
-    mov rax, qword ptr [rsp+160]
-    adc rax, qword ptr [rsp+32]
-    mov qword ptr [rsp+160], rax
-    mov rax, qword ptr [rsp+168]
-    adc rax, qword ptr [rsp+40]
-    mov qword ptr [rsp+168], rax
-    mov rax, qword ptr [rsp+176]
-    adc rax, 0
-    mov qword ptr [rsp+176], rax
-    mov rax, qword ptr [rsp+184]
-    adc rax, 0
-    mov qword ptr [rsp+184], rax
-    mov rax, qword ptr [rsp+192]
-    adc rax, 0
-    mov qword ptr [rsp+192], rax
-    lea r8, [rsp+176]
-    mov r9, qword ptr [rsp+104]
-    xor r10d, r10d
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+208]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+208], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+216]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+216], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+0]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+224]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+224], rax
-    mov r10, rdx
-    mov qword ptr [rsp+232], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+216]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+216], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+224]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+224], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+8]
-    mul qword ptr [r9+16]
-    add rax, qword ptr [rsp+232]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+232], rax
-    mov r10, rdx
-    mov qword ptr [rsp+240], r10
-    xor r10d, r10d
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+0]
-    add rax, qword ptr [rsp+224]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+224], rax
-    mov r10, rdx
-    mov rax, qword ptr [r8+16]
-    mul qword ptr [r9+8]
-    add rax, qword ptr [rsp+232]
-    adc rdx, 0
-    add rax, r10
-    adc rdx, 0
-    mov qword ptr [rsp+232], rax"#;
+	sub rsp, 320
+	mov qword ptr [rsp+96], rdi
+	mov qword ptr [rsp+104], rcx
+	mov qword ptr [rsp+112], r8
+	mov r8, rsi
+	mov r9, rdx
+	xor eax, eax
+	mov qword ptr [rsp+0], rax
+	mov qword ptr [rsp+8], rax
+	mov qword ptr [rsp+16], rax
+	mov qword ptr [rsp+24], rax
+	mov qword ptr [rsp+32], rax
+	mov qword ptr [rsp+40], rax
+	mov qword ptr [rsp+48], rax
+	mov qword ptr [rsp+56], rax
+	mov qword ptr [rsp+64], rax
+	mov qword ptr [rsp+72], rax
+	mov qword ptr [rsp+80], rax
+	mov qword ptr [rsp+88], rax
+	mov qword ptr [rsp+128], rax
+	mov qword ptr [rsp+136], rax
+	mov qword ptr [rsp+144], rax
+	mov qword ptr [rsp+152], rax
+	mov qword ptr [rsp+160], rax
+	mov qword ptr [rsp+168], rax
+	mov qword ptr [rsp+176], rax
+	mov qword ptr [rsp+184], rax
+	mov qword ptr [rsp+192], rax
+	mov qword ptr [rsp+208], rax
+	mov qword ptr [rsp+216], rax
+	mov qword ptr [rsp+224], rax
+	mov qword ptr [rsp+232], rax
+	mov qword ptr [rsp+240], rax
+	mov qword ptr [rsp+248], rax
+	xor r10d, r10d
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+0]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+0], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+8]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+8], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+16]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+16], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+24]
+	add rax, qword ptr [rsp+24]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+24], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+32]
+	add rax, qword ptr [rsp+32]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+32], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+40]
+	add rax, qword ptr [rsp+40]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+40], rax
+	mov r10, rdx
+	mov qword ptr [rsp+48], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+8]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+8], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+16]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+16], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+24]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+24], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+24]
+	add rax, qword ptr [rsp+32]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+32], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+32]
+	add rax, qword ptr [rsp+40]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+40], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+40]
+	add rax, qword ptr [rsp+48]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+48], rax
+	mov r10, rdx
+	mov qword ptr [rsp+56], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+16]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+16], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+24]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+24], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+32]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+32], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+24]
+	add rax, qword ptr [rsp+40]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+40], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+32]
+	add rax, qword ptr [rsp+48]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+48], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+40]
+	add rax, qword ptr [rsp+56]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+56], rax
+	mov r10, rdx
+	mov qword ptr [rsp+64], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+24]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+24], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+32]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+32], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+40]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+40], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+24]
+	add rax, qword ptr [rsp+48]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+48], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+32]
+	add rax, qword ptr [rsp+56]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+56], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+40]
+	add rax, qword ptr [rsp+64]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+64], rax
+	mov r10, rdx
+	mov qword ptr [rsp+72], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+32]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+32], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+40]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+40], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+48]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+48], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+24]
+	add rax, qword ptr [rsp+56]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+56], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+32]
+	add rax, qword ptr [rsp+64]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+64], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+40]
+	add rax, qword ptr [rsp+72]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+72], rax
+	mov r10, rdx
+	mov qword ptr [rsp+80], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+40]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+40], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+48]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+48], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+56]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+56], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+24]
+	add rax, qword ptr [rsp+64]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+64], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+32]
+	add rax, qword ptr [rsp+72]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+72], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+40]
+	add rax, qword ptr [rsp+80]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+80], rax
+	mov r10, rdx
+	mov qword ptr [rsp+88], r10
+	lea r8, [rsp+48]
+	mov r9, qword ptr [rsp+104]
+	xor r10d, r10d
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+128]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+128], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+136]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+136], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+144]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+144], rax
+	mov r10, rdx
+	mov qword ptr [rsp+152], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+136]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+136], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+144]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+144], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+152]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+152], rax
+	mov r10, rdx
+	mov qword ptr [rsp+160], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+144]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+144], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+152]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+152], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+160]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+160], rax
+	mov r10, rdx
+	mov qword ptr [rsp+168], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+152]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+152], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+160]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+160], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+24]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+168]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+168], rax
+	mov r10, rdx
+	mov qword ptr [rsp+176], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+160]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+160], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+168]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+168], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+32]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+176]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+176], rax
+	mov r10, rdx
+	mov qword ptr [rsp+184], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+168]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+168], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+176]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+176], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+40]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+184]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+184], rax
+	mov r10, rdx
+	mov qword ptr [rsp+192], r10
+	mov rax, qword ptr [rsp+128]
+	add rax, qword ptr [rsp+0]
+	mov qword ptr [rsp+128], rax
+	mov rax, qword ptr [rsp+136]
+	adc rax, qword ptr [rsp+8]
+	mov qword ptr [rsp+136], rax
+	mov rax, qword ptr [rsp+144]
+	adc rax, qword ptr [rsp+16]
+	mov qword ptr [rsp+144], rax
+	mov rax, qword ptr [rsp+152]
+	adc rax, qword ptr [rsp+24]
+	mov qword ptr [rsp+152], rax
+	mov rax, qword ptr [rsp+160]
+	adc rax, qword ptr [rsp+32]
+	mov qword ptr [rsp+160], rax
+	mov rax, qword ptr [rsp+168]
+	adc rax, qword ptr [rsp+40]
+	mov qword ptr [rsp+168], rax
+	mov rax, qword ptr [rsp+176]
+	adc rax, 0
+	mov qword ptr [rsp+176], rax
+	mov rax, qword ptr [rsp+184]
+	adc rax, 0
+	mov qword ptr [rsp+184], rax
+	mov rax, qword ptr [rsp+192]
+	adc rax, 0
+	mov qword ptr [rsp+192], rax
+	lea r8, [rsp+176]
+	mov r9, qword ptr [rsp+104]
+	xor r10d, r10d
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+208]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+208], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+216]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+216], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+0]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+224]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+224], rax
+	mov r10, rdx
+	mov qword ptr [rsp+232], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+216]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+216], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+224]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+224], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+8]
+	mul qword ptr [r9+16]
+	add rax, qword ptr [rsp+232]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+232], rax
+	mov r10, rdx
+	mov qword ptr [rsp+240], r10
+	xor r10d, r10d
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+0]
+	add rax, qword ptr [rsp+224]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+224], rax
+	mov r10, rdx
+	mov rax, qword ptr [r8+16]
+	mul qword ptr [r9+8]
+	add rax, qword ptr [rsp+232]
+	adc rdx, 0
+	add rax, r10
+	adc rdx, 0
+	mov qword ptr [rsp+232], rax"#;

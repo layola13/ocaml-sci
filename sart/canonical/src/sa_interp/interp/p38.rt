@@ -38,7 +38,7 @@ impl Interp {
                     None => Ok(TValue::VInt(-22)),
                     Some(packed) => {
                         let h =
-                            self.r8_probe_register(sa_base::__INTERN_679, packed);
+                            self.r8_probe_register(sa_base::__INTERN_682, packed);
                         self.nhc_store(
                             name, args, 2, PrimType::U64, h)?;
                         Ok(TValue::VInt(0))
@@ -65,7 +65,7 @@ impl Interp {
                     }
                 };
                 let text = r8_http2_unpacked_json(&buf);
-                let h = self.r8_probe_register(sa_base::__INTERN_679, text);
+                let h = self.r8_probe_register(sa_base::__INTERN_682, text);
                 self.nhc_store(name, args, 2, PrimType::U64, h)?;
                 Ok(TValue::VInt(0))
             }
@@ -150,9 +150,9 @@ impl Interp {
                     String::from_utf8_lossy(&client_json),
                     flen, server_settings.len(), outbound.len())
                     .into_bytes();
-                let bh = self.r8_probe_register(sa_base::__INTERN_679, outbound);
+                let bh = self.r8_probe_register(sa_base::__INTERN_682, outbound);
                 self.nhc_store(name, args, 4, PrimType::U64, bh)?;
-                let jh = self.r8_probe_register(sa_base::__INTERN_679, meta);
+                let jh = self.r8_probe_register(sa_base::__INTERN_682, meta);
                 self.nhc_store(name, args, 5, PrimType::U64, jh)?;
                 Ok(TValue::VInt(0))
             }
@@ -282,7 +282,7 @@ impl Interp {
         let (host, port, path) = match parsed {
             None => {
                 let h = self.r8_probe_register(
-                    sa_base::__INTERN_679, b"{\"error\":\"url\"}".to_vec());
+                    sa_base::__INTERN_682, b"{\"error\":\"url\"}".to_vec());
                 return Ok(TValue::VInt(h));
             }
             Some(v) => v,
@@ -291,7 +291,7 @@ impl Interp {
             Ok(s) => s,
             Err(_) => {
                 let h = self.r8_probe_register(
-                    sa_base::__INTERN_679, b"{\"error\":\"connect\"}".to_vec());
+                    sa_base::__INTERN_682, b"{\"error\":\"connect\"}".to_vec());
                 return Ok(TValue::VInt(h));
             }
         };
@@ -569,7 +569,7 @@ impl Interp {
         json.extend_from_slice(format!(
             ",\"bodyLen\":{},\"frames\":{}}}",
             resp_body.len(), frames).as_bytes());
-        let h = self.r8_probe_register(sa_base::__INTERN_679, json);
+        let h = self.r8_probe_register(sa_base::__INTERN_682, json);
         self.nhc_store(name, args, out_idx, PrimType::U64, h)?;
         Ok(TValue::VInt(0))
     }
@@ -594,7 +594,7 @@ pub fn r8_read_exact_stream(stream: &mut TcpStream,
 
 pub fn r8_random_bytes(n: usize) -> Vec<u8> {
     use std::io::Read as R8Read;
-    let mut f = match std::fs::File::open(sa_base::__INTERN_1296) {
+    let mut f = match std::fs::File::open(sa_base::__INTERN_1302) {
         Ok(f) => f,
         Err(_) => return vec![0u8; n],
     };

@@ -1,920 +1,920 @@
 // sart round17 line5 regen: sa_emit::builtins piece 17/197
 use super::*;
     pub const T0253: &str = r#"sa_global_u64_set:
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	xor r8d, r8d
 .Lsa_gset_loop:
-    cmp r8, 64
-    jae .Lsa_gset_full
-    mov rax, r8
-    shl rax, 5
-    lea r9, [rip + sa_glob_tab]
-    add r9, rax
-    cmp qword ptr [r9], 0
-    je .Lsa_gset_new
-    cmp [r9+16], r13
-    jne .Lsa_gset_next
-    mov r10, [r9+8]
-    xor ecx, ecx
+	cmp r8, 64
+	jae .Lsa_gset_full
+	mov rax, r8
+	shl rax, 5
+	lea r9, [rip + sa_glob_tab]
+	add r9, rax
+	cmp qword ptr [r9], 0
+	je .Lsa_gset_new
+	cmp [r9+16], r13
+	jne .Lsa_gset_next
+	mov r10, [r9+8]
+	xor ecx, ecx
 .Lsa_gset_cmp:
-    cmp rcx, r13
-    jae .Lsa_gset_found
-    movzx eax, byte ptr [r12+rcx]
-    movzx edx, byte ptr [r10+rcx]
-    cmp rax, rdx
-    jne .Lsa_gset_next
-    inc rcx
-    jmp .Lsa_gset_cmp
+	cmp rcx, r13
+	jae .Lsa_gset_found
+	movzx eax, byte ptr [r12+rcx]
+	movzx edx, byte ptr [r10+rcx]
+	cmp rax, rdx
+	jne .Lsa_gset_next
+	inc rcx
+	jmp .Lsa_gset_cmp
 .Lsa_gset_next:
-    inc r8
-    jmp .Lsa_gset_loop
+	inc r8
+	jmp .Lsa_gset_loop
 .Lsa_gset_found:
-    mov [r9+24], r14
-    jmp .Lsa_gset_done
+	mov [r9+24], r14
+	jmp .Lsa_gset_done
 .Lsa_gset_new:
-    mov rax, r13
-    inc rax
-    mov [r9], rax
-    mov [r9+8], r12
-    mov [r9+16], r13
-    mov [r9+24], r14
-    jmp .Lsa_gset_done
+	mov rax, r13
+	inc rax
+	mov [r9], rax
+	mov [r9+8], r12
+	mov [r9+16], r13
+	mov [r9+24], r14
+	jmp .Lsa_gset_done
 .Lsa_gset_full:
 .Lsa_gset_done:
-    pop r14
-    pop r13
-    pop r12
-    xor eax, eax
-    ret"#;
+	pop r14
+	pop r13
+	pop r12
+	xor eax, eax
+	ret"#;
     pub const T0254: &str = r#"sa_global_u64_set_once:
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov r15, rcx
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	push r15
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov r15, rcx
+	xor r8d, r8d
 .Lsa_gonce_loop:
-    cmp r8, 64
-    jae .Lsa_gonce_full
-    mov rax, r8
-    shl rax, 5
-    lea r9, [rip + sa_glob_tab]
-    add r9, rax
-    cmp qword ptr [r9], 0
-    je .Lsa_gonce_new
-    cmp [r9+16], r13
-    jne .Lsa_gonce_next
-    mov r10, [r9+8]
-    xor ecx, ecx
+	cmp r8, 64
+	jae .Lsa_gonce_full
+	mov rax, r8
+	shl rax, 5
+	lea r9, [rip + sa_glob_tab]
+	add r9, rax
+	cmp qword ptr [r9], 0
+	je .Lsa_gonce_new
+	cmp [r9+16], r13
+	jne .Lsa_gonce_next
+	mov r10, [r9+8]
+	xor ecx, ecx
 .Lsa_gonce_cmp:
-    cmp rcx, r13
-    jae .Lsa_gonce_found
-    movzx eax, byte ptr [r12+rcx]
-    movzx edx, byte ptr [r10+rcx]
-    cmp rax, rdx
-    jne .Lsa_gonce_next
-    inc rcx
-    jmp .Lsa_gonce_cmp
+	cmp rcx, r13
+	jae .Lsa_gonce_found
+	movzx eax, byte ptr [r12+rcx]
+	movzx edx, byte ptr [r10+rcx]
+	cmp rax, rdx
+	jne .Lsa_gonce_next
+	inc rcx
+	jmp .Lsa_gonce_cmp
 .Lsa_gonce_next:
-    inc r8
-    jmp .Lsa_gonce_loop
+	inc r8
+	jmp .Lsa_gonce_loop
 .Lsa_gonce_found:
-    mov qword ptr [r15], 1
-    jmp .Lsa_gonce_done
+	mov qword ptr [r15], 1
+	jmp .Lsa_gonce_done
 .Lsa_gonce_new:
-    mov rax, r13
-    inc rax
-    mov [r9], rax
-    mov [r9+8], r12
-    mov [r9+16], r13
-    mov [r9+24], r14
-    mov qword ptr [r15], 0
-    jmp .Lsa_gonce_done
+	mov rax, r13
+	inc rax
+	mov [r9], rax
+	mov [r9+8], r12
+	mov [r9+16], r13
+	mov [r9+24], r14
+	mov qword ptr [r15], 0
+	jmp .Lsa_gonce_done
 .Lsa_gonce_full:
-    mov qword ptr [r15], 0
+	mov qword ptr [r15], 0
 .Lsa_gonce_done:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    xor eax, eax
-    ret"#;
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	xor eax, eax
+	ret"#;
     pub const T0255: &str = r#"sa_global_bytes_set:
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbx
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov r15, rcx
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbx
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov r15, rcx
+	xor r8d, r8d
 .Lsa_gbset_loop:
-    cmp r8, 64
-    jae .Lsa_gbset_full
-    mov rax, r8
-    imul rax, rax, 40
-    lea r9, [rip + sa_glob_bytes_tab]
-    add r9, rax
-    cmp qword ptr [r9], 0
-    je .Lsa_gbset_new
-    cmp [r9+16], r13
-    jne .Lsa_gbset_next
-    mov r10, [r9+8]
-    xor ecx, ecx
+	cmp r8, 64
+	jae .Lsa_gbset_full
+	mov rax, r8
+	imul rax, rax, 40
+	lea r9, [rip + sa_glob_bytes_tab]
+	add r9, rax
+	cmp qword ptr [r9], 0
+	je .Lsa_gbset_new
+	cmp [r9+16], r13
+	jne .Lsa_gbset_next
+	mov r10, [r9+8]
+	xor ecx, ecx
 .Lsa_gbset_cmp:
-    cmp rcx, r13
-    jae .Lsa_gbset_found
-    movzx eax, byte ptr [r12+rcx]
-    movzx edx, byte ptr [r10+rcx]
-    cmp rax, rdx
-    jne .Lsa_gbset_next
-    inc rcx
-    jmp .Lsa_gbset_cmp
+	cmp rcx, r13
+	jae .Lsa_gbset_found
+	movzx eax, byte ptr [r12+rcx]
+	movzx edx, byte ptr [r10+rcx]
+	cmp rax, rdx
+	jne .Lsa_gbset_next
+	inc rcx
+	jmp .Lsa_gbset_cmp
 .Lsa_gbset_next:
-    inc r8
-    jmp .Lsa_gbset_loop
+	inc r8
+	jmp .Lsa_gbset_loop
 .Lsa_gbset_found:
-    jmp .Lsa_gbset_copyval
+	jmp .Lsa_gbset_copyval
 .Lsa_gbset_new:
-    mov rax, r13
-    inc rax
-    mov [r9], rax
-    mov [r9+16], r13
-    mov rax, [rip + sa_glob_bytes_cursor]
-    lea rbx, [rip + sa_glob_bytes_arena]
-    add rbx, rax
-    mov [r9+8], rbx
-    add rax, r13
-    add rax, 8
-    and rax, -8
-    mov [rip + sa_glob_bytes_cursor], rax
-    xor ecx, ecx
+	mov rax, r13
+	inc rax
+	mov [r9], rax
+	mov [r9+16], r13
+	mov rax, [rip + sa_glob_bytes_cursor]
+	lea rbx, [rip + sa_glob_bytes_arena]
+	add rbx, rax
+	mov [r9+8], rbx
+	add rax, r13
+	add rax, 8
+	and rax, -8
+	mov [rip + sa_glob_bytes_cursor], rax
+	xor ecx, ecx
 .Lsa_gbset_namecopy:
-    cmp rcx, r13
-    jae .Lsa_gbset_copyval
-    movzx eax, byte ptr [r12+rcx]
-    mov [rbx+rcx], al
-    inc rcx
-    jmp .Lsa_gbset_namecopy
+	cmp rcx, r13
+	jae .Lsa_gbset_copyval
+	movzx eax, byte ptr [r12+rcx]
+	mov [rbx+rcx], al
+	inc rcx
+	jmp .Lsa_gbset_namecopy
 .Lsa_gbset_copyval:
-    mov rax, [rip + sa_glob_bytes_cursor]
-    lea rbx, [rip + sa_glob_bytes_arena]
-    add rbx, rax
-    mov [r9+24], rbx
-    mov [r9+32], r15
-    add rax, r15
-    add rax, 8
-    and rax, -8
-    mov [rip + sa_glob_bytes_cursor], rax
-    xor ecx, ecx
+	mov rax, [rip + sa_glob_bytes_cursor]
+	lea rbx, [rip + sa_glob_bytes_arena]
+	add rbx, rax
+	mov [r9+24], rbx
+	mov [r9+32], r15
+	add rax, r15
+	add rax, 8
+	and rax, -8
+	mov [rip + sa_glob_bytes_cursor], rax
+	xor ecx, ecx
 .Lsa_gbset_valcopy:
-    cmp rcx, r15
-    jae .Lsa_gbset_done
-    movzx eax, byte ptr [r14+rcx]
-    mov [rbx+rcx], al
-    inc rcx
-    jmp .Lsa_gbset_valcopy
+	cmp rcx, r15
+	jae .Lsa_gbset_done
+	movzx eax, byte ptr [r14+rcx]
+	mov [rbx+rcx], al
+	inc rcx
+	jmp .Lsa_gbset_valcopy
 .Lsa_gbset_full:
 .Lsa_gbset_done:
-    pop rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    xor eax, eax
-    ret"#;
+	pop rbx
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	xor eax, eax
+	ret"#;
     pub const T0256: &str = r#"sa_global_bytes_get:
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbx
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov r15, rcx
-    mov rbx, r8
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbx
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov r15, rcx
+	mov rbx, r8
+	xor r8d, r8d
 .Lsa_gbget_loop:
-    cmp r8, 64
-    jae .Lsa_gbget_full
-    mov rax, r8
-    imul rax, rax, 40
-    lea r9, [rip + sa_glob_bytes_tab]
-    add r9, rax
-    cmp qword ptr [r9], 0
-    je .Lsa_gbget_new
-    cmp [r9+16], r13
-    jne .Lsa_gbget_next
-    mov r10, [r9+8]
-    xor ecx, ecx
+	cmp r8, 64
+	jae .Lsa_gbget_full
+	mov rax, r8
+	imul rax, rax, 40
+	lea r9, [rip + sa_glob_bytes_tab]
+	add r9, rax
+	cmp qword ptr [r9], 0
+	je .Lsa_gbget_new
+	cmp [r9+16], r13
+	jne .Lsa_gbget_next
+	mov r10, [r9+8]
+	xor ecx, ecx
 .Lsa_gbget_cmp:
-    cmp rcx, r13
-    jae .Lsa_gbget_found
-    movzx eax, byte ptr [r12+rcx]
-    movzx edx, byte ptr [r10+rcx]
-    cmp rax, rdx
-    jne .Lsa_gbget_next
-    inc rcx
-    jmp .Lsa_gbget_cmp
+	cmp rcx, r13
+	jae .Lsa_gbget_found
+	movzx eax, byte ptr [r12+rcx]
+	movzx edx, byte ptr [r10+rcx]
+	cmp rax, rdx
+	jne .Lsa_gbget_next
+	inc rcx
+	jmp .Lsa_gbget_cmp
 .Lsa_gbget_next:
-    inc r8
-    jmp .Lsa_gbget_loop
+	inc r8
+	jmp .Lsa_gbget_loop
 .Lsa_gbget_new:
 .Lsa_gbget_full:
-    mov qword ptr [rbx], 0
-    mov eax, 3
-    jmp .Lsa_gbget_ret
+	mov qword ptr [rbx], 0
+	mov eax, 3
+	jmp .Lsa_gbget_ret
 .Lsa_gbget_found:
-    mov rax, [r9+32]
-    mov [rbx], rax
-    mov r10, [r9+24]
-    xor ecx, ecx
+	mov rax, [r9+32]
+	mov [rbx], rax
+	mov r10, [r9+24]
+	xor ecx, ecx
 .Lsa_gbget_copy:
-    cmp rcx, rax
-    jae .Lsa_gbget_copied
-    cmp rcx, r15
-    jae .Lsa_gbget_copied
-    movzx edx, byte ptr [r10+rcx]
-    mov [r14+rcx], dl
-    inc rcx
-    jmp .Lsa_gbget_copy
+	cmp rcx, rax
+	jae .Lsa_gbget_copied
+	cmp rcx, r15
+	jae .Lsa_gbget_copied
+	movzx edx, byte ptr [r10+rcx]
+	mov [r14+rcx], dl
+	inc rcx
+	jmp .Lsa_gbget_copy
 .Lsa_gbget_copied:
-    cmp r15, rax
-    jb .Lsa_gbget_trunc
-    xor eax, eax
-    jmp .Lsa_gbget_ret
+	cmp r15, rax
+	jb .Lsa_gbget_trunc
+	xor eax, eax
+	jmp .Lsa_gbget_ret
 .Lsa_gbget_trunc:
-    mov eax, 9
+	mov eax, 9
 .Lsa_gbget_ret:
-    pop rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	pop rbx
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret"#;
     pub const T0257: &str = r#"sa_idmap_new:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idmap_new_loop:
-    cmp r8, 16
-    jae .Lsa_idmap_new_full
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp qword ptr [r9], 0
-    je .Lsa_idmap_new_found
-    inc r8
-    jmp .Lsa_idmap_new_loop
+	cmp r8, 16
+	jae .Lsa_idmap_new_full
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp qword ptr [r9], 0
+	je .Lsa_idmap_new_found
+	inc r8
+	jmp .Lsa_idmap_new_loop
 .Lsa_idmap_new_found:
-    mov rax, [rip + sa_idmap_next]
-    inc rax
-    mov [rip + sa_idmap_next], rax
-    mov [r9], rax
-    mov qword ptr [r9+8], 0
-    mov [rdi], rax
-    xor eax, eax
-    ret
+	mov rax, [rip + sa_idmap_next]
+	inc rax
+	mov [rip + sa_idmap_next], rax
+	mov [r9], rax
+	mov qword ptr [r9+8], 0
+	mov [rdi], rax
+	xor eax, eax
+	ret
 .Lsa_idmap_new_full:
-    mov eax, 5
-    ret"#;
+	mov eax, 5
+	ret"#;
     pub const T0258: &str = r#"sa_idset_new:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idset_new_loop:
-    cmp r8, 16
-    jae .Lsa_idset_new_full
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idset_colls]
-    add r9, rax
-    cmp qword ptr [r9], 0
-    je .Lsa_idset_new_found
-    inc r8
-    jmp .Lsa_idset_new_loop
+	cmp r8, 16
+	jae .Lsa_idset_new_full
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idset_colls]
+	add r9, rax
+	cmp qword ptr [r9], 0
+	je .Lsa_idset_new_found
+	inc r8
+	jmp .Lsa_idset_new_loop
 .Lsa_idset_new_found:
-    mov rax, [rip + sa_idset_next]
-    inc rax
-    mov [rip + sa_idset_next], rax
-    mov [r9], rax
-    mov qword ptr [r9+8], 0
-    mov [rdi], rax
-    xor eax, eax
-    ret
+	mov rax, [rip + sa_idset_next]
+	inc rax
+	mov [rip + sa_idset_next], rax
+	mov [r9], rax
+	mov qword ptr [r9+8], 0
+	mov [rdi], rax
+	xor eax, eax
+	ret
 .Lsa_idset_new_full:
-    mov eax, 5
-    ret"#;
+	mov eax, 5
+	ret"#;
     pub const T0259: &str = r#"sa_idmap_free:
-    push r12
-    mov r12, rdi
-    test r12, r12
-    jz .Lsa_idmap_free_invalid
-    xor r8d, r8d
+	push r12
+	mov r12, rdi
+	test r12, r12
+	jz .Lsa_idmap_free_invalid
+	xor r8d, r8d
 .Lsa_idmap_free_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_free_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_free_cfound
-    inc r8
-    jmp .Lsa_idmap_free_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_free_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_free_cfound
+	inc r8
+	jmp .Lsa_idmap_free_cloop
 .Lsa_idmap_free_cfound:
-    mov qword ptr [r9], 0
-    mov qword ptr [r9+8], 0
-    xor r8d, r8d
+	mov qword ptr [r9], 0
+	mov qword ptr [r9+8], 0
+	xor r8d, r8d
 .Lsa_idmap_free_eloop:
-    cmp r8, 1024
-    jae .Lsa_idmap_free_done
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp [r10], r12
-    jne .Lsa_idmap_free_enext
-    mov qword ptr [r10+32], 0
+	cmp r8, 1024
+	jae .Lsa_idmap_free_done
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp [r10], r12
+	jne .Lsa_idmap_free_enext
+	mov qword ptr [r10+32], 0
 .Lsa_idmap_free_enext:
-    inc r8
-    jmp .Lsa_idmap_free_eloop
+	inc r8
+	jmp .Lsa_idmap_free_eloop
 .Lsa_idmap_free_done:
-    xor eax, eax
-    jmp .Lsa_idmap_free_ret
+	xor eax, eax
+	jmp .Lsa_idmap_free_ret
 .Lsa_idmap_free_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_free_ret
+	mov eax, 1
+	jmp .Lsa_idmap_free_ret
 .Lsa_idmap_free_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idmap_free_ret:
-    pop r12
-    ret"#;
+	pop r12
+	ret"#;
     pub const T0260: &str = r#"sa_idset_free:
-    push r12
-    mov r12, rdi
-    test r12, r12
-    jz .Lsa_idset_free_invalid
-    xor r8d, r8d
+	push r12
+	mov r12, rdi
+	test r12, r12
+	jz .Lsa_idset_free_invalid
+	xor r8d, r8d
 .Lsa_idset_free_cloop:
-    cmp r8, 16
-    jae .Lsa_idset_free_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idset_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idset_free_cfound
-    inc r8
-    jmp .Lsa_idset_free_cloop
+	cmp r8, 16
+	jae .Lsa_idset_free_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idset_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idset_free_cfound
+	inc r8
+	jmp .Lsa_idset_free_cloop
 .Lsa_idset_free_cfound:
-    mov qword ptr [r9], 0
-    mov qword ptr [r9+8], 0
-    xor r8d, r8d
+	mov qword ptr [r9], 0
+	mov qword ptr [r9+8], 0
+	xor r8d, r8d
 .Lsa_idset_free_eloop:
-    cmp r8, 1024
-    jae .Lsa_idset_free_done
-    mov rax, r8
-    imul rax, rax, 24
-    lea r10, [rip + sa_idset_entries]
-    add r10, rax
-    cmp [r10], r12
-    jne .Lsa_idset_free_enext
-    mov qword ptr [r10+16], 0
+	cmp r8, 1024
+	jae .Lsa_idset_free_done
+	mov rax, r8
+	imul rax, rax, 24
+	lea r10, [rip + sa_idset_entries]
+	add r10, rax
+	cmp [r10], r12
+	jne .Lsa_idset_free_enext
+	mov qword ptr [r10+16], 0
 .Lsa_idset_free_enext:
-    inc r8
-    jmp .Lsa_idset_free_eloop
+	inc r8
+	jmp .Lsa_idset_free_eloop
 .Lsa_idset_free_done:
-    xor eax, eax
-    jmp .Lsa_idset_free_ret
+	xor eax, eax
+	jmp .Lsa_idset_free_ret
 .Lsa_idset_free_invalid:
-    mov eax, 1
-    jmp .Lsa_idset_free_ret
+	mov eax, 1
+	jmp .Lsa_idset_free_ret
 .Lsa_idset_free_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idset_free_ret:
-    pop r12
-    ret"#;
+	pop r12
+	ret"#;
     pub const T0261: &str = r#"sa_idmap_set:
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbx
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov r15, rcx
-    test r12, r12
-    jz .Lsa_idmap_set_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbx
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov r15, rcx
+	test r12, r12
+	jz .Lsa_idmap_set_invalid
+	xor r8d, r8d
 .Lsa_idmap_set_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_set_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_set_cfound
-    inc r8
-    jmp .Lsa_idmap_set_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_set_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_set_cfound
+	inc r8
+	jmp .Lsa_idmap_set_cloop
 .Lsa_idmap_set_cfound:
-    mov rbx, r9
-    xor r8d, r8d
+	mov rbx, r9
+	xor r8d, r8d
 .Lsa_idmap_set_eloop:
-    cmp r8, 1024
-    jae .Lsa_idmap_set_alloc
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp qword ptr [r10+32], 0
-    je .Lsa_idmap_set_enext
-    cmp [r10], r12
-    jne .Lsa_idmap_set_enext
-    cmp [r10+8], r13
-    je .Lsa_idmap_set_efound
+	cmp r8, 1024
+	jae .Lsa_idmap_set_alloc
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp qword ptr [r10+32], 0
+	je .Lsa_idmap_set_enext
+	cmp [r10], r12
+	jne .Lsa_idmap_set_enext
+	cmp [r10+8], r13
+	je .Lsa_idmap_set_efound
 .Lsa_idmap_set_enext:
-    inc r8
-    jmp .Lsa_idmap_set_eloop
+	inc r8
+	jmp .Lsa_idmap_set_eloop
 .Lsa_idmap_set_efound:
-    jmp .Lsa_idmap_set_store
+	jmp .Lsa_idmap_set_store
 .Lsa_idmap_set_alloc:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idmap_set_floop:
-    cmp r8, 1024
-    jae .Lsa_idmap_set_full
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp qword ptr [r10+32], 0
-    je .Lsa_idmap_set_ffound
-    inc r8
-    jmp .Lsa_idmap_set_floop
+	cmp r8, 1024
+	jae .Lsa_idmap_set_full
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp qword ptr [r10+32], 0
+	je .Lsa_idmap_set_ffound
+	inc r8
+	jmp .Lsa_idmap_set_floop
 .Lsa_idmap_set_ffound:
-    mov [r10], r12
-    mov [r10+8], r13
-    mov qword ptr [r10+32], 1
-    inc qword ptr [rbx+8]
+	mov [r10], r12
+	mov [r10+8], r13
+	mov qword ptr [r10+32], 1
+	inc qword ptr [rbx+8]
 .Lsa_idmap_set_store:
-    mov rax, [rip + sa_glob_bytes_cursor]
-    lea rdx, [rip + sa_glob_bytes_arena]
-    add rdx, rax
-    mov [r10+16], rdx
-    mov [r10+24], r15
-    add rax, r15
-    add rax, 8
-    and rax, -8
-    mov [rip + sa_glob_bytes_cursor], rax
-    xor ecx, ecx
+	mov rax, [rip + sa_glob_bytes_cursor]
+	lea rdx, [rip + sa_glob_bytes_arena]
+	add rdx, rax
+	mov [r10+16], rdx
+	mov [r10+24], r15
+	add rax, r15
+	add rax, 8
+	and rax, -8
+	mov [rip + sa_glob_bytes_cursor], rax
+	xor ecx, ecx
 .Lsa_idmap_set_copy:
-    cmp rcx, r15
-    jae .Lsa_idmap_set_done
-    movzx eax, byte ptr [r14+rcx]
-    mov [rdx+rcx], al
-    inc rcx
-    jmp .Lsa_idmap_set_copy
+	cmp rcx, r15
+	jae .Lsa_idmap_set_done
+	movzx eax, byte ptr [r14+rcx]
+	mov [rdx+rcx], al
+	inc rcx
+	jmp .Lsa_idmap_set_copy
 .Lsa_idmap_set_done:
-    xor eax, eax
-    jmp .Lsa_idmap_set_ret
+	xor eax, eax
+	jmp .Lsa_idmap_set_ret
 .Lsa_idmap_set_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_set_ret
+	mov eax, 1
+	jmp .Lsa_idmap_set_ret
 .Lsa_idmap_set_notfound:
-    mov eax, 3
-    jmp .Lsa_idmap_set_ret
+	mov eax, 3
+	jmp .Lsa_idmap_set_ret
 .Lsa_idmap_set_full:
-    mov eax, 5
+	mov eax, 5
 .Lsa_idmap_set_ret:
-    pop rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	pop rbx
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret"#;
     pub const T0262: &str = r#"sa_idmap_set_u64:
-    push r12
-    push r13
-    push r14
-    push rbx
-    sub rsp, 16
-    mov [rsp], rdx
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, [rsp]
-    test r12, r12
-    jz .Lsa_idmap_setu_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	push rbx
+	sub rsp, 16
+	mov [rsp], rdx
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, [rsp]
+	test r12, r12
+	jz .Lsa_idmap_setu_invalid
+	xor r8d, r8d
 .Lsa_idmap_setu_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_setu_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_setu_cfound
-    inc r8
-    jmp .Lsa_idmap_setu_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_setu_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_setu_cfound
+	inc r8
+	jmp .Lsa_idmap_setu_cloop
 .Lsa_idmap_setu_cfound:
-    mov rbx, r9
-    xor r8d, r8d
+	mov rbx, r9
+	xor r8d, r8d
 .Lsa_idmap_setu_eloop:
-    cmp r8, 1024
-    jae .Lsa_idmap_setu_alloc
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp qword ptr [r10+32], 0
-    je .Lsa_idmap_setu_enext
-    cmp [r10], r12
-    jne .Lsa_idmap_setu_enext
-    cmp [r10+8], r13
-    je .Lsa_idmap_setu_efound
+	cmp r8, 1024
+	jae .Lsa_idmap_setu_alloc
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp qword ptr [r10+32], 0
+	je .Lsa_idmap_setu_enext
+	cmp [r10], r12
+	jne .Lsa_idmap_setu_enext
+	cmp [r10+8], r13
+	je .Lsa_idmap_setu_efound
 .Lsa_idmap_setu_enext:
-    inc r8
-    jmp .Lsa_idmap_setu_eloop
+	inc r8
+	jmp .Lsa_idmap_setu_eloop
 .Lsa_idmap_setu_efound:
-    jmp .Lsa_idmap_setu_store
+	jmp .Lsa_idmap_setu_store
 .Lsa_idmap_setu_alloc:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idmap_setu_floop:
-    cmp r8, 1024
-    jae .Lsa_idmap_setu_full
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp qword ptr [r10+32], 0
-    je .Lsa_idmap_setu_ffound
-    inc r8
-    jmp .Lsa_idmap_setu_floop
+	cmp r8, 1024
+	jae .Lsa_idmap_setu_full
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp qword ptr [r10+32], 0
+	je .Lsa_idmap_setu_ffound
+	inc r8
+	jmp .Lsa_idmap_setu_floop
 .Lsa_idmap_setu_ffound:
-    mov [r10], r12
-    mov [r10+8], r13
-    mov qword ptr [r10+32], 1
-    inc qword ptr [rbx+8]
+	mov [r10], r12
+	mov [r10+8], r13
+	mov qword ptr [r10+32], 1
+	inc qword ptr [rbx+8]
 .Lsa_idmap_setu_store:
-    mov rax, [rip + sa_glob_bytes_cursor]
-    lea rdx, [rip + sa_glob_bytes_arena]
-    add rdx, rax
-    mov [r10+16], rdx
-    mov qword ptr [r10+24], 8
-    mov [rdx], r14
-    add rax, 16
-    and rax, -8
-    mov [rip + sa_glob_bytes_cursor], rax
-    xor eax, eax
-    jmp .Lsa_idmap_setu_ret
+	mov rax, [rip + sa_glob_bytes_cursor]
+	lea rdx, [rip + sa_glob_bytes_arena]
+	add rdx, rax
+	mov [r10+16], rdx
+	mov qword ptr [r10+24], 8
+	mov [rdx], r14
+	add rax, 16
+	and rax, -8
+	mov [rip + sa_glob_bytes_cursor], rax
+	xor eax, eax
+	jmp .Lsa_idmap_setu_ret
 .Lsa_idmap_setu_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_setu_ret
+	mov eax, 1
+	jmp .Lsa_idmap_setu_ret
 .Lsa_idmap_setu_notfound:
-    mov eax, 3
-    jmp .Lsa_idmap_setu_ret
+	mov eax, 3
+	jmp .Lsa_idmap_setu_ret
 .Lsa_idmap_setu_full:
-    mov eax, 5
+	mov eax, 5
 .Lsa_idmap_setu_ret:
-    add rsp, 16
-    pop rbx
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	add rsp, 16
+	pop rbx
+	pop r14
+	pop r13
+	pop r12
+	ret"#;
     pub const T0263: &str = r#"sa_idmap_get:
-    push r12
-    push r13
-    push r14
-    push r15
-    push rbx
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    mov r15, rcx
-    mov rbx, r8
-    test r12, r12
-    jz .Lsa_idmap_get_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	push r15
+	push rbx
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	mov r15, rcx
+	mov rbx, r8
+	test r12, r12
+	jz .Lsa_idmap_get_invalid
+	xor r8d, r8d
 .Lsa_idmap_get_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_get_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_get_cfound
-    inc r8
-    jmp .Lsa_idmap_get_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_get_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_get_cfound
+	inc r8
+	jmp .Lsa_idmap_get_cloop
 .Lsa_idmap_get_cfound:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idmap_get_eloop:
-    cmp r8, 1024
-    jae .Lsa_idmap_get_miss
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp qword ptr [r10+32], 0
-    je .Lsa_idmap_get_enext
-    cmp [r10], r12
-    jne .Lsa_idmap_get_enext
-    cmp [r10+8], r13
-    je .Lsa_idmap_get_efound
+	cmp r8, 1024
+	jae .Lsa_idmap_get_miss
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp qword ptr [r10+32], 0
+	je .Lsa_idmap_get_enext
+	cmp [r10], r12
+	jne .Lsa_idmap_get_enext
+	cmp [r10+8], r13
+	je .Lsa_idmap_get_efound
 .Lsa_idmap_get_enext:
-    inc r8
-    jmp .Lsa_idmap_get_eloop
+	inc r8
+	jmp .Lsa_idmap_get_eloop
 .Lsa_idmap_get_efound:
-    mov rax, [r10+24]
-    mov [rbx], rax
-    mov rdx, [r10+16]
-    xor ecx, ecx
+	mov rax, [r10+24]
+	mov [rbx], rax
+	mov rdx, [r10+16]
+	xor ecx, ecx
 .Lsa_idmap_get_copy:
-    cmp rcx, rax
-    jae .Lsa_idmap_get_copied
-    cmp rcx, r15
-    jae .Lsa_idmap_get_copied
-    movzx esi, byte ptr [rdx+rcx]
-    mov [r14+rcx], sil
-    inc rcx
-    jmp .Lsa_idmap_get_copy
+	cmp rcx, rax
+	jae .Lsa_idmap_get_copied
+	cmp rcx, r15
+	jae .Lsa_idmap_get_copied
+	movzx esi, byte ptr [rdx+rcx]
+	mov [r14+rcx], sil
+	inc rcx
+	jmp .Lsa_idmap_get_copy
 .Lsa_idmap_get_copied:
-    cmp r15, rax
-    jb .Lsa_idmap_get_trunc
-    xor eax, eax
-    jmp .Lsa_idmap_get_ret
+	cmp r15, rax
+	jb .Lsa_idmap_get_trunc
+	xor eax, eax
+	jmp .Lsa_idmap_get_ret
 .Lsa_idmap_get_trunc:
-    mov eax, 9
-    jmp .Lsa_idmap_get_ret
+	mov eax, 9
+	jmp .Lsa_idmap_get_ret
 .Lsa_idmap_get_miss:
-    mov qword ptr [rbx], 0
-    mov eax, 3
-    jmp .Lsa_idmap_get_ret
+	mov qword ptr [rbx], 0
+	mov eax, 3
+	jmp .Lsa_idmap_get_ret
 .Lsa_idmap_get_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_get_ret
+	mov eax, 1
+	jmp .Lsa_idmap_get_ret
 .Lsa_idmap_get_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idmap_get_ret:
-    pop rbx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	pop rbx
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	ret"#;
     pub const T0264: &str = r#"sa_idmap_get_u64:
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    test r12, r12
-    jz .Lsa_idmap_getu_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	test r12, r12
+	jz .Lsa_idmap_getu_invalid
+	xor r8d, r8d
 .Lsa_idmap_getu_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_getu_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_getu_cfound
-    inc r8
-    jmp .Lsa_idmap_getu_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_getu_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_getu_cfound
+	inc r8
+	jmp .Lsa_idmap_getu_cloop
 .Lsa_idmap_getu_cfound:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idmap_getu_eloop:
-    cmp r8, 1024
-    jae .Lsa_idmap_getu_notfound
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp qword ptr [r10+32], 0
-    je .Lsa_idmap_getu_enext
-    cmp [r10], r12
-    jne .Lsa_idmap_getu_enext
-    cmp [r10+8], r13
-    je .Lsa_idmap_getu_efound
+	cmp r8, 1024
+	jae .Lsa_idmap_getu_notfound
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp qword ptr [r10+32], 0
+	je .Lsa_idmap_getu_enext
+	cmp [r10], r12
+	jne .Lsa_idmap_getu_enext
+	cmp [r10+8], r13
+	je .Lsa_idmap_getu_efound
 .Lsa_idmap_getu_enext:
-    inc r8
-    jmp .Lsa_idmap_getu_eloop
+	inc r8
+	jmp .Lsa_idmap_getu_eloop
 .Lsa_idmap_getu_efound:
-    cmp qword ptr [r10+24], 8
-    jne .Lsa_idmap_getu_invalid
-    mov rax, [r10+16]
-    mov rax, [rax]
-    mov [r14], rax
-    xor eax, eax
-    jmp .Lsa_idmap_getu_ret
+	cmp qword ptr [r10+24], 8
+	jne .Lsa_idmap_getu_invalid
+	mov rax, [r10+16]
+	mov rax, [rax]
+	mov [r14], rax
+	xor eax, eax
+	jmp .Lsa_idmap_getu_ret
 .Lsa_idmap_getu_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_getu_ret
+	mov eax, 1
+	jmp .Lsa_idmap_getu_ret
 .Lsa_idmap_getu_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idmap_getu_ret:
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	pop r14
+	pop r13
+	pop r12
+	ret"#;
     pub const T0265: &str = r#"sa_idmap_has:
-    push r12
-    push r13
-    push r14
-    mov r12, rdi
-    mov r13, rsi
-    mov r14, rdx
-    test r12, r12
-    jz .Lsa_idmap_has_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push r14
+	mov r12, rdi
+	mov r13, rsi
+	mov r14, rdx
+	test r12, r12
+	jz .Lsa_idmap_has_invalid
+	xor r8d, r8d
 .Lsa_idmap_has_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_has_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_has_cfound
-    inc r8
-    jmp .Lsa_idmap_has_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_has_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_has_cfound
+	inc r8
+	jmp .Lsa_idmap_has_cloop
 .Lsa_idmap_has_cfound:
-    xor r8d, r8d
+	xor r8d, r8d
 .Lsa_idmap_has_eloop:
-    cmp r8, 1024
-    jae .Lsa_idmap_has_miss
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp qword ptr [r10+32], 0
-    je .Lsa_idmap_has_enext
-    cmp [r10], r12
-    jne .Lsa_idmap_has_enext
-    cmp [r10+8], r13
-    je .Lsa_idmap_has_efound
+	cmp r8, 1024
+	jae .Lsa_idmap_has_miss
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp qword ptr [r10+32], 0
+	je .Lsa_idmap_has_enext
+	cmp [r10], r12
+	jne .Lsa_idmap_has_enext
+	cmp [r10+8], r13
+	je .Lsa_idmap_has_efound
 .Lsa_idmap_has_enext:
-    inc r8
-    jmp .Lsa_idmap_has_eloop
+	inc r8
+	jmp .Lsa_idmap_has_eloop
 .Lsa_idmap_has_efound:
-    mov qword ptr [r14], 1
-    xor eax, eax
-    jmp .Lsa_idmap_has_ret
+	mov qword ptr [r14], 1
+	xor eax, eax
+	jmp .Lsa_idmap_has_ret
 .Lsa_idmap_has_miss:
-    mov qword ptr [r14], 0
-    xor eax, eax
-    jmp .Lsa_idmap_has_ret
+	mov qword ptr [r14], 0
+	xor eax, eax
+	jmp .Lsa_idmap_has_ret
 .Lsa_idmap_has_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_has_ret
+	mov eax, 1
+	jmp .Lsa_idmap_has_ret
 .Lsa_idmap_has_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idmap_has_ret:
-    pop r14
-    pop r13
-    pop r12
-    ret"#;
+	pop r14
+	pop r13
+	pop r12
+	ret"#;
     pub const T0266: &str = r#"sa_idmap_remove:
-    push r12
-    push r13
-    push rbx
-    mov r12, rdi
-    mov r13, rsi
-    test r12, r12
-    jz .Lsa_idmap_remove_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	push rbx
+	mov r12, rdi
+	mov r13, rsi
+	test r12, r12
+	jz .Lsa_idmap_remove_invalid
+	xor r8d, r8d
 .Lsa_idmap_remove_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_remove_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_remove_cfound
-    inc r8
-    jmp .Lsa_idmap_remove_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_remove_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_remove_cfound
+	inc r8
+	jmp .Lsa_idmap_remove_cloop
 .Lsa_idmap_remove_cfound:
-    mov rbx, r9
-    xor r8d, r8d
+	mov rbx, r9
+	xor r8d, r8d
 .Lsa_idmap_remove_eloop:
-    cmp r8, 1024
-    jae .Lsa_idmap_remove_notfound
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp qword ptr [r10+32], 0
-    je .Lsa_idmap_remove_enext
-    cmp [r10], r12
-    jne .Lsa_idmap_remove_enext
-    cmp [r10+8], r13
-    je .Lsa_idmap_remove_efound
+	cmp r8, 1024
+	jae .Lsa_idmap_remove_notfound
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp qword ptr [r10+32], 0
+	je .Lsa_idmap_remove_enext
+	cmp [r10], r12
+	jne .Lsa_idmap_remove_enext
+	cmp [r10+8], r13
+	je .Lsa_idmap_remove_efound
 .Lsa_idmap_remove_enext:
-    inc r8
-    jmp .Lsa_idmap_remove_eloop
+	inc r8
+	jmp .Lsa_idmap_remove_eloop
 .Lsa_idmap_remove_efound:
-    mov qword ptr [r10+32], 0
-    dec qword ptr [rbx+8]
-    xor eax, eax
-    jmp .Lsa_idmap_remove_ret
+	mov qword ptr [r10+32], 0
+	dec qword ptr [rbx+8]
+	xor eax, eax
+	jmp .Lsa_idmap_remove_ret
 .Lsa_idmap_remove_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_remove_ret
+	mov eax, 1
+	jmp .Lsa_idmap_remove_ret
 .Lsa_idmap_remove_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idmap_remove_ret:
-    pop rbx
-    pop r13
-    pop r12
-    ret"#;
+	pop rbx
+	pop r13
+	pop r12
+	ret"#;
     pub const T0267: &str = r#"sa_idmap_len:
-    push r12
-    push r13
-    mov r12, rdi
-    mov r13, rsi
-    test r12, r12
-    jz .Lsa_idmap_len_invalid
-    xor r8d, r8d
+	push r12
+	push r13
+	mov r12, rdi
+	mov r13, rsi
+	test r12, r12
+	jz .Lsa_idmap_len_invalid
+	xor r8d, r8d
 .Lsa_idmap_len_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_len_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_len_cfound
-    inc r8
-    jmp .Lsa_idmap_len_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_len_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_len_cfound
+	inc r8
+	jmp .Lsa_idmap_len_cloop
 .Lsa_idmap_len_cfound:
-    mov rax, [r9+8]
-    mov [r13], rax
-    xor eax, eax
-    jmp .Lsa_idmap_len_ret
+	mov rax, [r9+8]
+	mov [r13], rax
+	xor eax, eax
+	jmp .Lsa_idmap_len_ret
 .Lsa_idmap_len_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_len_ret
+	mov eax, 1
+	jmp .Lsa_idmap_len_ret
 .Lsa_idmap_len_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idmap_len_ret:
-    pop r13
-    pop r12
-    ret"#;
+	pop r13
+	pop r12
+	ret"#;
     pub const T0268: &str = r#"sa_idmap_clear:
-    push r12
-    mov r12, rdi
-    test r12, r12
-    jz .Lsa_idmap_clear_invalid
-    xor r8d, r8d
+	push r12
+	mov r12, rdi
+	test r12, r12
+	jz .Lsa_idmap_clear_invalid
+	xor r8d, r8d
 .Lsa_idmap_clear_cloop:
-    cmp r8, 16
-    jae .Lsa_idmap_clear_notfound
-    mov rax, r8
-    shl rax, 4
-    lea r9, [rip + sa_idmap_colls]
-    add r9, rax
-    cmp [r9], r12
-    je .Lsa_idmap_clear_cfound
-    inc r8
-    jmp .Lsa_idmap_clear_cloop
+	cmp r8, 16
+	jae .Lsa_idmap_clear_notfound
+	mov rax, r8
+	shl rax, 4
+	lea r9, [rip + sa_idmap_colls]
+	add r9, rax
+	cmp [r9], r12
+	je .Lsa_idmap_clear_cfound
+	inc r8
+	jmp .Lsa_idmap_clear_cloop
 .Lsa_idmap_clear_cfound:
-    mov qword ptr [r9+8], 0
-    xor r8d, r8d
+	mov qword ptr [r9+8], 0
+	xor r8d, r8d
 .Lsa_idmap_clear_eloop:
-    cmp r8, 1024
-    jae .Lsa_idmap_clear_done
-    mov rax, r8
-    imul rax, rax, 40
-    lea r10, [rip + sa_idmap_entries]
-    add r10, rax
-    cmp [r10], r12
-    jne .Lsa_idmap_clear_enext
-    mov qword ptr [r10+32], 0
+	cmp r8, 1024
+	jae .Lsa_idmap_clear_done
+	mov rax, r8
+	imul rax, rax, 40
+	lea r10, [rip + sa_idmap_entries]
+	add r10, rax
+	cmp [r10], r12
+	jne .Lsa_idmap_clear_enext
+	mov qword ptr [r10+32], 0
 .Lsa_idmap_clear_enext:
-    inc r8
-    jmp .Lsa_idmap_clear_eloop
+	inc r8
+	jmp .Lsa_idmap_clear_eloop
 .Lsa_idmap_clear_done:
-    xor eax, eax
-    jmp .Lsa_idmap_clear_ret
+	xor eax, eax
+	jmp .Lsa_idmap_clear_ret
 .Lsa_idmap_clear_invalid:
-    mov eax, 1
-    jmp .Lsa_idmap_clear_ret
+	mov eax, 1
+	jmp .Lsa_idmap_clear_ret
 .Lsa_idmap_clear_notfound:
-    mov eax, 3
+	mov eax, 3
 .Lsa_idmap_clear_ret:
-    pop r12
-    ret"#;
+	pop r12
+	ret"#;

@@ -120,7 +120,7 @@ pub fn y_parse_double(cur: &mut YCursor) -> Result<Vec<u8>, YErr> {
 }
 
 pub fn y_is_null(t: &Vec<u8>) -> bool {
-    t.is_empty() || *t == bs("~") || *t == bs(sa_base::__INTERN_593)
+    t.is_empty() || *t == bs("~") || *t == bs(sa_base::__INTERN_596)
         || *t == bs("Null") || *t == bs("NULL")
 }
 
@@ -247,7 +247,7 @@ pub fn y_parse_float(text: &Vec<u8>) -> Option<f64> {
     if s == bs(".inf") || s == bs(".Inf") || s == bs(".INF") {
         return Some(if neg { f64::NEG_INFINITY } else { f64::INFINITY });
     }
-    if s == bs(sa_base::__INTERN_2328) || s == bs(".NaN") || s == bs(".NAN") {
+    if s == bs(sa_base::__INTERN_2353) || s == bs(".NaN") || s == bs(".NAN") {
         return Some(f64::NAN);
     }
     let e1 = bfind(&s, &bs("e"), 0);
@@ -316,12 +316,12 @@ impl Interp {
     pub fn y_resolve_plain(&mut self, text: &Vec<u8>) -> i64 {
         if y_is_null(text) {
             self.tnew(1)
-        } else if *text == bs(sa_base::__INTERN_120) || *text == bs("True")
+        } else if *text == bs(sa_base::__INTERN_110) || *text == bs("True")
             || *text == bs("TRUE") {
             let v = self.tnew(2);
             self.tpool[v as usize].b = true;
             v
-        } else if *text == bs(sa_base::__INTERN_87) || *text == bs("False")
+        } else if *text == bs(sa_base::__INTERN_80) || *text == bs("False")
             || *text == bs("FALSE") {
             self.tnew(2)
         } else {
@@ -560,7 +560,7 @@ pub fn y_split_documents(src: &Vec<u8>)
             }
         }
         if !handled {
-            match y_marker_rest(&raw, &bs(sa_base::__INTERN_1911)) {
+            match y_marker_rest(&raw, &bs(sa_base::__INTERN_1930)) {
                 Some(rest) => {
                     handled = true;
                     if !y_trim(&rest).is_empty() {
@@ -640,7 +640,7 @@ impl Interp {
                 if self.tpool[item as usize].kind != 7 {
                     return Err(y_fail_at(
                         line, col,
-                        sa_base::__INTERN_728));
+                        sa_base::__INTERN_731));
                 }
                 parts.push(YPart {
                     kind: 1, key: Vec::new(), value: item,
@@ -651,7 +651,7 @@ impl Interp {
         } else {
             Err(y_fail_at(
                 line, col,
-                sa_base::__INTERN_728))
+                sa_base::__INTERN_731))
         }
     }
 
@@ -752,7 +752,7 @@ pub fn y_strip_prefixes(text: &Vec<u8>, line_no: i64, col: i64,
         } else if rest[0] == 38 {
             if anchor.is_some() {
                 return Err(y_fail_at(
-                    line_no, c, sa_base::__INTERN_1404));
+                    line_no, c, sa_base::__INTERN_1411));
             }
             let mut e: i64 = 1;
             while e < rest.len() as i64
@@ -760,14 +760,14 @@ pub fn y_strip_prefixes(text: &Vec<u8>, line_no: i64, col: i64,
                 e += 1;
             }
             if e == 1 {
-                return Err(y_fail_at(line_no, c, sa_base::__INTERN_1959));
+                return Err(y_fail_at(line_no, c, sa_base::__INTERN_1977));
             }
             anchor = Some(bsub(&rest, 1, e));
             rest = bsub(&rest, e, rest.len() as i64);
             c += e;
         } else if rest[0] == 33 {
             return Err(y_fail_unsupported(
-                line_no, c, sa_base::__INTERN_1485));
+                line_no, c, sa_base::__INTERN_1494));
         } else {
             break;
         }

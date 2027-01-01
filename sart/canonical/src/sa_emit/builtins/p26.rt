@@ -1,681 +1,681 @@
 // sart round17 line5 regen: sa_emit::builtins piece 26/197
 use super::*;
     pub const T0321_2: &str = r#".Lh_dns_tcp_w2_init:
-    lea r12, [rsp+112]
-    mov r13, [rsp+56]
+	lea r12, [rsp+112]
+	mov r13, [rsp+56]
 .Lh_dns_tcp_w2:
-    test r13, r13
-    jz .Lh_dns_tcp_r1_init
-    mov rdi, [rsp+48]
-    mov rsi, r12
-    mov rdx, r13
-    mov eax, 1
-    syscall
-    cmp rax, -4
-    je .Lh_dns_tcp_w2
-    cmp rax, 0
-    jle .Lh_dns_tcp_close_ns
-    add r12, rax
-    sub r13, rax
-    jmp .Lh_dns_tcp_w2
+	test r13, r13
+	jz .Lh_dns_tcp_r1_init
+	mov rdi, [rsp+48]
+	mov rsi, r12
+	mov rdx, r13
+	mov eax, 1
+	syscall
+	cmp rax, -4
+	je .Lh_dns_tcp_w2
+	cmp rax, 0
+	jle .Lh_dns_tcp_close_ns
+	add r12, rax
+	sub r13, rax
+	jmp .Lh_dns_tcp_w2
 .Lh_dns_tcp_r1_init:
-    lea r12, [rsp+6784]
-    mov r13, 2
+	lea r12, [rsp+6784]
+	mov r13, 2
 .Lh_dns_tcp_r1:
-    test r13, r13
-    jz .Lh_dns_tcp_len
-    mov rdi, [rsp+48]
-    mov rsi, r12
-    mov rdx, r13
-    xor eax, eax
-    syscall
-    cmp rax, -4
-    je .Lh_dns_tcp_r1
-    cmp rax, 0
-    jle .Lh_dns_tcp_close_ns
-    add r12, rax
-    sub r13, rax
-    jmp .Lh_dns_tcp_r1
+	test r13, r13
+	jz .Lh_dns_tcp_len
+	mov rdi, [rsp+48]
+	mov rsi, r12
+	mov rdx, r13
+	xor eax, eax
+	syscall
+	cmp rax, -4
+	je .Lh_dns_tcp_r1
+	cmp rax, 0
+	jle .Lh_dns_tcp_close_ns
+	add r12, rax
+	sub r13, rax
+	jmp .Lh_dns_tcp_r1
 .Lh_dns_tcp_len:
-    movzx eax, byte ptr [rsp+6784]
-    shl eax, 8
-    movzx ecx, byte ptr [rsp+6785]
-    or eax, ecx
-    cmp rax, 12
-    jl .Lh_dns_tcp_close_ns
-    cmp rax, 6144
-    ja .Lh_dns_tcp_close_ns
-    mov [rsp+6800], rax
-    lea r12, [rsp+624]
-    mov r13, rax
+	movzx eax, byte ptr [rsp+6784]
+	shl eax, 8
+	movzx ecx, byte ptr [rsp+6785]
+	or eax, ecx
+	cmp rax, 12
+	jl .Lh_dns_tcp_close_ns
+	cmp rax, 6144
+	ja .Lh_dns_tcp_close_ns
+	mov [rsp+6800], rax
+	lea r12, [rsp+624]
+	mov r13, rax
 .Lh_dns_tcp_r2:
-    test r13, r13
-    jz .Lh_dns_tcp_done
-    mov rdi, [rsp+48]
-    mov rsi, r12
-    mov rdx, r13
-    xor eax, eax
-    syscall
-    cmp rax, -4
-    je .Lh_dns_tcp_r2
-    cmp rax, 0
-    jle .Lh_dns_tcp_close_ns
-    add r12, rax
-    sub r13, rax
-    jmp .Lh_dns_tcp_r2
+	test r13, r13
+	jz .Lh_dns_tcp_done
+	mov rdi, [rsp+48]
+	mov rsi, r12
+	mov rdx, r13
+	xor eax, eax
+	syscall
+	cmp rax, -4
+	je .Lh_dns_tcp_r2
+	cmp rax, 0
+	jle .Lh_dns_tcp_close_ns
+	add r12, rax
+	sub r13, rax
+	jmp .Lh_dns_tcp_r2
 .Lh_dns_tcp_done:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    lea rbx, [rsp+624]
-    movzx eax, byte ptr [rbx]
-    shl eax, 8
-    movzx ecx, byte ptr [rbx+1]
-    or eax, ecx
-    mov rcx, [rsp+64]
-    and ecx, 65535
-    cmp eax, ecx
-    jne .Lh_dns_nsnext
-    test byte ptr [rbx+2], 128
-    jz .Lh_dns_nsnext
-    jmp .Lh_dns_rcode
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	lea rbx, [rsp+624]
+	movzx eax, byte ptr [rbx]
+	shl eax, 8
+	movzx ecx, byte ptr [rbx+1]
+	or eax, ecx
+	mov rcx, [rsp+64]
+	and ecx, 65535
+	cmp eax, ecx
+	jne .Lh_dns_nsnext
+	test byte ptr [rbx+2], 128
+	jz .Lh_dns_nsnext
+	jmp .Lh_dns_rcode
 .Lh_dns_tcp_close_ns:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    jmp .Lh_dns_nsnext
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	jmp .Lh_dns_nsnext
 .Lh_dns_close_attempt:
-    mov rdi, [rsp+48]
-    mov eax, 3
-    syscall
-    jmp .Lh_dns_attempt
+	mov rdi, [rsp+48]
+	mov eax, 3
+	syscall
+	jmp .Lh_dns_attempt
 .Lh_dns_nsnext:
-    inc qword ptr [rsp+40]
-    jmp .Lh_dns_nsloop
+	inc qword ptr [rsp+40]
+	jmp .Lh_dns_nsloop
 .Lh_dns_fail:
-    mov eax, 1
+	mov eax, 1
 .Lh_dns_out:
-    add rsp, 8192
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 8192
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_hosts_path: .ascii "/etc/hosts\0"
 .Lh_resolv_path: .ascii "/etc/resolv.conf\0"
 .Lh_dns_env: .ascii "SA_DNS_NAMESERVER="
 .Lh_ns_word: .ascii "nameserver"
 .Lh_atoi:
-    xor eax, eax
-    xor r8, r8
+	xor eax, eax
+	xor r8, r8
 .Lh_atoi_loop:
-    cmp r8, rcx
-    jae .Lh_atoi_out
-    movzx edx, byte ptr [rsi+r8]
-    cmp dl, 48
-    jb .Lh_atoi_out
-    cmp dl, 57
-    ja .Lh_atoi_out
-    sub edx, 48
-    imul rax, rax, 10
-    add rax, rdx
-    inc r8
-    jmp .Lh_atoi_loop
+	cmp r8, rcx
+	jae .Lh_atoi_out
+	movzx edx, byte ptr [rsi+r8]
+	cmp dl, 48
+	jb .Lh_atoi_out
+	cmp dl, 57
+	ja .Lh_atoi_out
+	sub edx, 48
+	imul rax, rax, 10
+	add rax, rdx
+	inc r8
+	jmp .Lh_atoi_loop
 .Lh_atoi_out:
-    ret
+	ret
 .Lh_hex:
-    push rbx
-    push r12
-    mov rbx, rdi
-    sub rsp, 32
-    lea r12, [rsp+32]
-    test rax, rax
-    jnz .Lh_hex_loop
-    mov byte ptr [rbx], 48
-    mov eax, 1
-    jmp .Lh_hex_out
+	push rbx
+	push r12
+	mov rbx, rdi
+	sub rsp, 32
+	lea r12, [rsp+32]
+	test rax, rax
+	jnz .Lh_hex_loop
+	mov byte ptr [rbx], 48
+	mov eax, 1
+	jmp .Lh_hex_out
 .Lh_hex_loop:
-    test rax, rax
-    jz .Lh_hex_copy
-    mov rcx, rax
-    and ecx, 15
-    shr rax, 4
-    cmp ecx, 10
-    jb .Lh_hex_dig
-    add ecx, 87
-    jmp .Lh_hex_store
+	test rax, rax
+	jz .Lh_hex_copy
+	mov rcx, rax
+	and ecx, 15
+	shr rax, 4
+	cmp ecx, 10
+	jb .Lh_hex_dig
+	add ecx, 87
+	jmp .Lh_hex_store
 .Lh_hex_dig:
-    add ecx, 48
+	add ecx, 48
 .Lh_hex_store:
-    dec r12
-    mov [r12], cl
-    jmp .Lh_hex_loop
+	dec r12
+	mov [r12], cl
+	jmp .Lh_hex_loop
 .Lh_hex_copy:
-    lea r8, [rsp+32]
-    mov rax, r8
-    sub rax, r12
-    mov rcx, rax
-    mov rsi, r12
-    mov rdi, rbx
-    cld
-    rep movsb
+	lea r8, [rsp+32]
+	mov rax, r8
+	sub rax, r12
+	mov rcx, rax
+	mov rsi, r12
+	mov rdi, rbx
+	cld
+	rep movsb
 .Lh_hex_out:
-    add rsp, 32
-    pop r12
-    pop rbx
-    ret
+	add rsp, 32
+	pop r12
+	pop rbx
+	ret
 .Lh_append_blob:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 16
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov r15, [rbx]
-    mov rax, [rcx]
-    mov [rsp], rax
-    mov r8, rax
-    add r8, r13
-    call .Lh_alloc_raw
-    test rax, rax
-    jz .Lh_ab_out
-    mov [rbx], rax
-    mov rcx, [rsp]
-    test rcx, rcx
-    jz .Lh_ab_new
-    mov rsi, r15
-    mov rdi, rax
-    cld
-    rep movsb
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 16
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov r14, rcx
+	mov r15, [rbx]
+	mov rax, [rcx]
+	mov [rsp], rax
+	mov r8, rax
+	add r8, r13
+	call .Lh_alloc_raw
+	test rax, rax
+	jz .Lh_ab_out
+	mov [rbx], rax
+	mov rcx, [rsp]
+	test rcx, rcx
+	jz .Lh_ab_new
+	mov rsi, r15
+	mov rdi, rax
+	cld
+	rep movsb
 .Lh_ab_new:
-    mov rdi, [rbx]
-    mov rcx, [rsp]
-    add rdi, rcx
-    mov rsi, r12
-    mov rcx, r13
-    cld
-    rep movsb
-    mov rax, [rsp]
-    add rax, r13
-    mov [r14], rax
+	mov rdi, [rbx]
+	mov rcx, [rsp]
+	add rdi, rcx
+	mov rsi, r12
+	mov rcx, r13
+	cld
+	rep movsb
+	mov rax, [rsp]
+	add rax, r13
+	mov [r14], rax
 .Lh_ab_out:
-    add rsp, 16
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 16
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_send_chunk:
-    push rbx
-    push r12
-    push r13
-    sub rsp, 64
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov rax, rdx
-    lea rdi, [rsp]
-    call .Lh_hex
-    mov rdx, rax
-    mov rdi, rbx
-    lea rsi, [rsp]
-    call .Lh_send_all
-    mov rdi, rbx
-    lea rsi, [rip + sa_h_crlf]
-    mov edx, 2
-    call .Lh_send_all
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call .Lh_send_all
-    mov rdi, rbx
-    lea rsi, [rip + sa_h_crlf]
-    mov edx, 2
-    call .Lh_send_all
-    add rsp, 64
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	push r13
+	sub rsp, 64
+	mov rbx, rdi
+	mov r12, rsi
+	mov r13, rdx
+	mov rax, rdx
+	lea rdi, [rsp]
+	call .Lh_hex
+	mov rdx, rax
+	mov rdi, rbx
+	lea rsi, [rsp]
+	call .Lh_send_all
+	mov rdi, rbx
+	lea rsi, [rip + sa_h_crlf]
+	mov edx, 2
+	call .Lh_send_all
+	mov rdi, rbx
+	mov rsi, r12
+	mov rdx, r13
+	call .Lh_send_all
+	mov rdi, rbx
+	lea rsi, [rip + sa_h_crlf]
+	mov edx, 2
+	call .Lh_send_all
+	add rsp, 64
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_hka_entry:
-    mov rax, rdi
-    and eax, 255
-    shl rax, 5
-    lea rcx, [rip + sa_hka_fdtab]
-    add rax, rcx
-    ret
+	mov rax, rdi
+	and eax, 255
+	shl rax, 5
+	lea rcx, [rip + sa_hka_fdtab]
+	add rax, rcx
+	ret
 .Lh_hka_keep:
-    call .Lh_hka_entry
-    cmp qword ptr [rax], rdi
-    jne .Lh_hka_keep_no
-    mov rax, qword ptr [rax+8]
-    ret
+	call .Lh_hka_entry
+	cmp qword ptr [rax], rdi
+	jne .Lh_hka_keep_no
+	mov rax, qword ptr [rax+8]
+	ret
 .Lh_hka_keep_no:
-    xor eax, eax
-    ret
+	xor eax, eax
+	ret
 .Lh_hka_finish:
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
-    call .Lh_hka_entry
-    cmp qword ptr [rax], rbx
-    jne .Lh_hka_fin_close
-    cmp r12, 0
-    je .Lh_hka_fin_close
-    cmp qword ptr [rax+8], 0
-    je .Lh_hka_fin_close
-    mov qword ptr [rax+16], 1
-    pop r12
-    pop rbx
-    ret
+	push rbx
+	push r12
+	mov rbx, rdi
+	mov r12, rsi
+	call .Lh_hka_entry
+	cmp qword ptr [rax], rbx
+	jne .Lh_hka_fin_close
+	cmp r12, 0
+	je .Lh_hka_fin_close
+	cmp qword ptr [rax+8], 0
+	je .Lh_hka_fin_close
+	mov qword ptr [rax+16], 1
+	pop r12
+	pop rbx
+	ret
 .Lh_hka_fin_close:
-    call .Lh_hka_entry
-    cmp qword ptr [rax], rbx
-    jne .Lh_hka_fin_do
-    mov qword ptr [rax], -1
-    mov qword ptr [rax+8], 0
-    mov qword ptr [rax+16], 1
+	call .Lh_hka_entry
+	cmp qword ptr [rax], rbx
+	jne .Lh_hka_fin_do
+	mov qword ptr [rax], -1
+	mov qword ptr [rax+8], 0
+	mov qword ptr [rax+16], 1
 .Lh_hka_fin_do:
-    mov rdi, rbx
-    mov eax, 3
-    syscall
-    pop r12
-    pop rbx
-    ret
+	mov rdi, rbx
+	mov eax, 3
+	syscall
+	pop r12
+	pop rbx
+	ret
 .Lh_hka_tok:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rbx, rsi
-    mov r12, rcx
-    mov r13, rdx
-    mov r14, r8
-    xor r15, r15
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	mov rbx, rsi
+	mov r12, rcx
+	mov r13, rdx
+	mov r14, r8
+	xor r15, r15
 .Lh_hka_tok_loop:
-    cmp r15, r12
-    jae .Lh_hka_tok_no
-    movzx eax, byte ptr [rbx+r15]
-    cmp al, 32
-    je .Lh_hka_tok_skip
-    cmp al, 9
-    je .Lh_hka_tok_skip
-    cmp al, 44
-    je .Lh_hka_tok_skip
-    mov r8, r15
+	cmp r15, r12
+	jae .Lh_hka_tok_no
+	movzx eax, byte ptr [rbx+r15]
+	cmp al, 32
+	je .Lh_hka_tok_skip
+	cmp al, 9
+	je .Lh_hka_tok_skip
+	cmp al, 44
+	je .Lh_hka_tok_skip
+	mov r8, r15
 .Lh_hka_tok_end:
-    cmp r8, r12
-    jae .Lh_hka_tok_cmp
-    movzx eax, byte ptr [rbx+r8]
-    cmp al, 32
-    je .Lh_hka_tok_cmp
-    cmp al, 9
-    je .Lh_hka_tok_cmp
-    cmp al, 44
-    je .Lh_hka_tok_cmp
-    inc r8
-    jmp .Lh_hka_tok_end
+	cmp r8, r12
+	jae .Lh_hka_tok_cmp
+	movzx eax, byte ptr [rbx+r8]
+	cmp al, 32
+	je .Lh_hka_tok_cmp
+	cmp al, 9
+	je .Lh_hka_tok_cmp
+	cmp al, 44
+	je .Lh_hka_tok_cmp
+	inc r8
+	jmp .Lh_hka_tok_end
 .Lh_hka_tok_cmp:
-    mov rax, r8
-    sub rax, r15
-    cmp rax, r14
-    jne .Lh_hka_tok_next
-    xor ecx, ecx
+	mov rax, r8
+	sub rax, r15
+	cmp rax, r14
+	jne .Lh_hka_tok_next
+	xor ecx, ecx
 .Lh_hka_tok_ch:
-    cmp rcx, r14
-    jae .Lh_hka_tok_yes
-    lea rax, [rbx+r15]
-    movzx eax, byte ptr [rax+rcx]
-    cmp al, 65
-    jb .Lh_hka_tok_ch2
-    cmp al, 90
-    ja .Lh_hka_tok_ch2
-    add eax, 32
+	cmp rcx, r14
+	jae .Lh_hka_tok_yes
+	lea rax, [rbx+r15]
+	movzx eax, byte ptr [rax+rcx]
+	cmp al, 65
+	jb .Lh_hka_tok_ch2
+	cmp al, 90
+	ja .Lh_hka_tok_ch2
+	add eax, 32
 .Lh_hka_tok_ch2:
-    cmp al, byte ptr [r13+rcx]
-    jne .Lh_hka_tok_next
-    inc rcx
-    jmp .Lh_hka_tok_ch
+	cmp al, byte ptr [r13+rcx]
+	jne .Lh_hka_tok_next
+	inc rcx
+	jmp .Lh_hka_tok_ch
 .Lh_hka_tok_next:
-    mov r15, r8
-    jmp .Lh_hka_tok_loop
+	mov r15, r8
+	jmp .Lh_hka_tok_loop
 .Lh_hka_tok_skip:
-    inc r15
-    jmp .Lh_hka_tok_loop
+	inc r15
+	jmp .Lh_hka_tok_loop
 .Lh_hka_tok_yes:
-    mov eax, 1
-    jmp .Lh_hka_tok_out
+	mov eax, 1
+	jmp .Lh_hka_tok_out
 .Lh_hka_tok_no:
-    xor eax, eax
+	xor eax, eax
 .Lh_hka_tok_out:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 .Lh_resp_headers:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 512
-    mov r12, rdi
-    mov r13, rsi
-    mov r8, 1024
-    add r8, qword ptr [r12+88]
-    add r8, qword ptr [r12+64]
-    call .Lh_alloc_raw
-    test rax, rax
-    jz .Lh_rh_fail
-    mov rbx, rax
-    mov [rsp], rax
-    lea rsi, [rip + sa_h_http11pre]
-    mov ecx, 9
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    mov rax, [r12+8]
-    lea rdi, [rsp+384]
-    call .Lh_itoa
-    mov rcx, rax
-    lea rsi, [rsp+384]
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    mov byte ptr [rbx], 32
-    inc rbx
-    mov rax, [r12+8]
-    cmp rax, 404
-    je .Lh_reason404
-    cmp rax, 500
-    je .Lh_reason500
-    cmp rax, 201
-    je .Lh_reason201
-    cmp rax, 204
-    je .Lh_reason204
-    lea rsi, [rip + sa_h_r_ok]
-    mov ecx, 2
-    jmp .Lh_reason_done
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 512
+	mov r12, rdi
+	mov r13, rsi
+	mov r8, 1024
+	add r8, qword ptr [r12+88]
+	add r8, qword ptr [r12+64]
+	call .Lh_alloc_raw
+	test rax, rax
+	jz .Lh_rh_fail
+	mov rbx, rax
+	mov [rsp], rax
+	lea rsi, [rip + sa_h_http11pre]
+	mov ecx, 9
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	mov rax, [r12+8]
+	lea rdi, [rsp+384]
+	call .Lh_itoa
+	mov rcx, rax
+	lea rsi, [rsp+384]
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	mov byte ptr [rbx], 32
+	inc rbx
+	mov rax, [r12+8]
+	cmp rax, 404
+	je .Lh_reason404
+	cmp rax, 500
+	je .Lh_reason500
+	cmp rax, 201
+	je .Lh_reason201
+	cmp rax, 204
+	je .Lh_reason204
+	lea rsi, [rip + sa_h_r_ok]
+	mov ecx, 2
+	jmp .Lh_reason_done
 .Lh_reason404:
-    lea rsi, [rip + sa_h_r_404]
-    mov ecx, 9
-    jmp .Lh_reason_done
+	lea rsi, [rip + sa_h_r_404]
+	mov ecx, 9
+	jmp .Lh_reason_done
 .Lh_reason500:
-    lea rsi, [rip + sa_h_r_500]
-    mov ecx, 21
-    jmp .Lh_reason_done
+	lea rsi, [rip + sa_h_r_500]
+	mov ecx, 21
+	jmp .Lh_reason_done
 .Lh_reason201:
-    lea rsi, [rip + sa_h_r_201]
-    mov ecx, 7
-    jmp .Lh_reason_done
+	lea rsi, [rip + sa_h_r_201]
+	mov ecx, 7
+	jmp .Lh_reason_done
 .Lh_reason204:
-    lea rsi, [rip + sa_h_r_204]
-    mov ecx, 10
+	lea rsi, [rip + sa_h_r_204]
+	mov ecx, 10
 .Lh_reason_done:
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    lea rsi, [rip + sa_h_crlf]
-    mov ecx, 2
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    mov rax, [r12+64]
-    test rax, rax
-    jz .Lh_rh_noct
-    lea rsi, [rip + sa_h_ct_hdr]
-    mov ecx, 14
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    mov rsi, [r12+56]
-    mov rcx, [r12+64]
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    lea rsi, [rip + sa_h_crlf]
-    mov ecx, 2
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	lea rsi, [rip + sa_h_crlf]
+	mov ecx, 2
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	mov rax, [r12+64]
+	test rax, rax
+	jz .Lh_rh_noct
+	lea rsi, [rip + sa_h_ct_hdr]
+	mov ecx, 14
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	mov rsi, [r12+56]
+	mov rcx, [r12+64]
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	lea rsi, [rip + sa_h_crlf]
+	mov ecx, 2
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
 .Lh_rh_noct:
-    cmp qword ptr [r12+88], 0
-    je .Lh_rh_noextra
-    mov rsi, qword ptr [r12+80]
-    mov rcx, qword ptr [r12+88]
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
+	cmp qword ptr [r12+88], 0
+	je .Lh_rh_noextra
+	mov rsi, qword ptr [r12+80]
+	mov rcx, qword ptr [r12+88]
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
 .Lh_rh_noextra:
-    cmp qword ptr [r12+48], 0
-    je .Lh_rh_cl
-    lea rsi, [rip + sa_h_te_chunked]
-    mov ecx, 28
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    jmp .Lh_rh_conn
+	cmp qword ptr [r12+48], 0
+	je .Lh_rh_cl
+	lea rsi, [rip + sa_h_te_chunked]
+	mov ecx, 28
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	jmp .Lh_rh_conn
 .Lh_rh_cl:
-    cmp r13, -1
-    je .Lh_rh_conn
-    lea rsi, [rip + sa_h_cl]
-    mov ecx, 16
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    mov rax, r13
-    lea rdi, [rsp+384]
-    call .Lh_itoa
-    mov rcx, rax
-    lea rsi, [rsp+384]
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    lea rsi, [rip + sa_h_crlf]
-    mov ecx, 2
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
+	cmp r13, -1
+	je .Lh_rh_conn
+	lea rsi, [rip + sa_h_cl]
+	mov ecx, 16
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	mov rax, r13
+	lea rdi, [rsp+384]
+	call .Lh_itoa
+	mov rcx, rax
+	lea rsi, [rsp+384]
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	lea rsi, [rip + sa_h_crlf]
+	mov ecx, 2
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
 .Lh_rh_conn:
-    cmp r13, -1
-    jne .Lh_rh_conn_keepchk
-    cmp qword ptr [r12+48], 0
-    jne .Lh_rh_conn_keepchk
-    mov rdi, qword ptr [r12]
-    call .Lh_hka_entry
-    cmp qword ptr [rax], rdi
-    jne .Lh_rh_conn_close
-    mov qword ptr [rax+8], 0
-    jmp .Lh_rh_conn_close
+	cmp r13, -1
+	jne .Lh_rh_conn_keepchk
+	cmp qword ptr [r12+48], 0
+	jne .Lh_rh_conn_keepchk
+	mov rdi, qword ptr [r12]
+	call .Lh_hka_entry
+	cmp qword ptr [rax], rdi
+	jne .Lh_rh_conn_close
+	mov qword ptr [rax+8], 0
+	jmp .Lh_rh_conn_close
 .Lh_rh_conn_keepchk:
-    mov rdi, qword ptr [r12]
-    call .Lh_hka_keep
-    test rax, rax
-    jz .Lh_rh_conn_close
-    lea rsi, [rip + sa_h_connkeep]
-    mov ecx, 26
-    jmp .Lh_rh_conn_copy
+	mov rdi, qword ptr [r12]
+	call .Lh_hka_keep
+	test rax, rax
+	jz .Lh_rh_conn_close
+	lea rsi, [rip + sa_h_connkeep]
+	mov ecx, 26
+	jmp .Lh_rh_conn_copy
 .Lh_rh_conn_close:
-    lea rsi, [rip + sa_h_connclose]
-    mov ecx, 21
+	lea rsi, [rip + sa_h_connclose]
+	mov ecx, 21
 .Lh_rh_conn_copy:
-    mov rdi, rbx
-    cld
-    rep movsb
-    mov rbx, rdi
-    mov rdi, [r12]
-    mov rsi, [rsp]
-    mov rdx, rbx
-    sub rdx, [rsp]
-    call .Lh_send_all
-    test eax, eax
-    jnz .Lh_rh_fail
-    mov qword ptr [r12+16], 1
-    xor eax, eax
-    jmp .Lh_rh_out
+	mov rdi, rbx
+	cld
+	rep movsb
+	mov rbx, rdi
+	mov rdi, [r12]
+	mov rsi, [rsp]
+	mov rdx, rbx
+	sub rdx, [rsp]
+	call .Lh_send_all
+	test eax, eax
+	jnz .Lh_rh_fail
+	mov qword ptr [r12+16], 1
+	xor eax, eax
+	jmp .Lh_rh_out
 .Lh_rh_fail:
-    mov eax, -1
+	mov eax, -1
 .Lh_rh_out:
-    add rsp, 512
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+	add rsp, 512
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	ret
 sa_h_localhost:
-    .byte 108,111,99,97,108,104,111,115,116
+	.byte 108,111,99,97,108,104,111,115,116
 sa_h_crlfcrlf:
-    .byte 13,10,13,10
+	.byte 13,10,13,10
 sa_h_http11:
-    .byte 32,72,84,84,80,47,49,46,49,13,10,72,111,115,116,58
-    .byte 32
+	.byte 32,72,84,84,80,47,49,46,49,13,10,72,111,115,116,58
+	.byte 32
 sa_h_cl:
-    .byte 67,111,110,116,101,110,116,45,76,101,110,103,116,104,58,32
+	.byte 67,111,110,116,101,110,116,45,76,101,110,103,116,104,58,32
 sa_h_connclose:
-    .byte 67,111,110,110,101,99,116,105,111,110,58,32,99,108,111,115
-    .byte 101,13,10,13,10
+	.byte 67,111,110,110,101,99,116,105,111,110,58,32,99,108,111,115
+	.byte 101,13,10,13,10
 sa_h_connkeep:
-    .ascii "Connection: keep-alive\r\n\r\n"
+	.ascii "Connection: keep-alive\r\n\r\n"
 sa_h_conn_name:
-    .ascii "connection"
+	.ascii "connection"
 sa_h_close_tok:
-    .ascii "close"
+	.ascii "close"
 sa_h_keep_tok:
-    .ascii "keep-alive"
+	.ascii "keep-alive"
 sa_h_te_chunked:
-    .byte 84,114,97,110,115,102,101,114,45,69,110,99,111,100,105,110
-    .byte 103,58,32,99,104,117,110,107,101,100,13,10
+	.byte 84,114,97,110,115,102,101,114,45,69,110,99,111,100,105,110
+	.byte 103,58,32,99,104,117,110,107,101,100,13,10
 sa_h_chunked: .ascii "chunked"
 sa_h_te:
-    .byte 116,114,97,110,115,102,101,114,45,101,110,99,111,100,105,110
-    .byte 103
+	.byte 116,114,97,110,115,102,101,114,45,101,110,99,111,100,105,110
+	.byte 103
 sa_h_cl_hdr:
-    .byte 99,111,110,116,101,110,116,45,108,101,110,103,116,104
+	.byte 99,111,110,116,101,110,116,45,108,101,110,103,116,104
 sa_h_retry_after:
-    .byte 114,101,116,114,121,45,97,102,116,101,114,58
+	.byte 114,101,116,114,121,45,97,102,116,101,114,58
 sa_h_ct_hdr:
-    .byte 67,111,110,116,101,110,116,45,84,121,112,101,58,32
+	.byte 67,111,110,116,101,110,116,45,84,121,112,101,58,32
 sa_h_status200:
-    .byte 72,84,84,80,47,49,46,49,32,50,48,48,32,79,75,13
-    .byte 10
+	.byte 72,84,84,80,47,49,46,49,32,50,48,48,32,79,75,13
+	.byte 10
 sa_h_status404:
-    .byte 72,84,84,80,47,49,46,49,32,52,48,52,32,78,111,116
-    .byte 32,70,111,117,110,100,13,10
+	.byte 72,84,84,80,47,49,46,49,32,52,48,52,32,78,111,116
+	.byte 32,70,111,117,110,100,13,10
 sa_h_status500:
-    .byte 72,84,84,80,47,49,46,49,32,53,48,48,32,73,110,116
-    .byte 101,114,110,97,108,32,83,101,114,118,101,114,32,69,114,114
-    .byte 111,114,13,10
+	.byte 72,84,84,80,47,49,46,49,32,53,48,48,32,73,110,116
+	.byte 101,114,110,97,108,32,83,101,114,118,101,114,32,69,114,114
+	.byte 111,114,13,10
 sa_h_crlf:
-    .byte 13,10
+	.byte 13,10
 sa_h_colonsp:
-    .byte 58,32
+	.byte 58,32
 sa_h_proxyauth:
-    .ascii "Proxy-Authorization: Basic "
+	.ascii "Proxy-Authorization: Basic "
 sa_h_b64tab:
-    .ascii "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	.ascii "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 sa_sse_auth_name:
-    .ascii "Authorization"
+	.ascii "Authorization"
 sa_sse_bearer:
-    .ascii "Bearer "
+	.ascii "Bearer "
 sa_sse_ct_name:
-    .ascii "Content-Type"
+	.ascii "Content-Type"
 sa_sse_ct_val:
-    .ascii "application/json"
+	.ascii "application/json"
 sa_sse_accept_name:
-    .ascii "Accept"
+	.ascii "Accept"
 sa_sse_accept_val:
-    .ascii "text/event-stream"
+	.ascii "text/event-stream"
 sa_sv2_ct:
-    .ascii "content-type"
+	.ascii "content-type"
 sa_sv2_cl:
-    .ascii "content-length"
+	.ascii "content-length"
 sa_sv2_conn:
-    .ascii "connection"
+	.ascii "connection"
 sa_sv2_te:
-    .ascii "transfer-encoding"
+	.ascii "transfer-encoding"
 sa_h_sep:
-    .byte 58,47,47
+	.byte 58,47,47
 sa_h_space:
-    .byte 32
+	.byte 32
 sa_h_slash:
-    .byte 47
+	.byte 47
 sa_h_m_get:
-    .byte 71,69,84
+	.byte 71,69,84
 sa_h_m_post:
-    .byte 80,79,83,84
+	.byte 80,79,83,84
 sa_h_m_put:
-    .byte 80,85,84
+	.byte 80,85,84
 sa_h_m_delete:
-    .byte 68,69,76,69,84,69
+	.byte 68,69,76,69,84,69
 sa_h_m_head:
-    .byte 72,69,65,68
+	.byte 72,69,65,68
 sa_h_m_patch:
-    .byte 80,65,84,67,72
+	.byte 80,65,84,67,72
 sa_h_m_options:
-    .byte 79,80,84,73,79,78,83
+	.byte 79,80,84,73,79,78,83
 sa_h_m_trace:
-    .byte 84,82,65,67,69
+	.byte 84,82,65,67,69
 sa_h_m_connect:
-    .byte 67,79,78,78,69,67,84
+	.byte 67,79,78,78,69,67,84
 sa_h_http11pre:
-    .byte 72,84,84,80,47,49,46,49,32
+	.byte 72,84,84,80,47,49,46,49,32
 sa_h_r_ok:
-    .byte 79,75
+	.byte 79,75
 sa_h_r_404:
-    .byte 78,111,116,32,70,111,117,110,100
+	.byte 78,111,116,32,70,111,117,110,100
 sa_h_r_500:
-    .byte 73,110,116,101,114,110,97,108,32,83,101,114,118,101,114,32
-    .byte 69,114,114,111,114
+	.byte 73,110,116,101,114,110,97,108,32,83,101,114,118,101,114,32
+	.byte 69,114,114,111,114
 sa_h_r_201:
-    .byte 67,114,101,97,116,101,100
+	.byte 67,114,101,97,116,101,100
 sa_h_r_204:
-    .byte 78,111,32,67,111,110,116,101,110,116
+	.byte 78,111,32,67,111,110,116,101,110,116
 sa_h_finalchunk:
-    .byte 48,13,10,13,10"#;
+	.byte 48,13,10,13,10"#;
     pub const T0322: &str = r#"sa_http_client_new:
-    mov rax, [rip + sa_hc_next]
-    inc rax
-    mov [rip + sa_hc_next], rax
-    mov rcx, rax
-    dec rcx
-    and ecx, 31
-    lea rdx, [rip + sa_hc_used]
-    mov qword ptr [rdx+rcx*8], 1
-    lea rdx, [rip + sa_hc_proxy_ptr]
-    mov qword ptr [rdx+rcx*8], 0
-    lea rdx, [rip + sa_hc_proxy_len]
-    mov qword ptr [rdx+rcx*8], 0
-    mov [rsi], rax
-    xor eax, eax
-    ret
+	mov rax, [rip + sa_hc_next]
+	inc rax
+	mov [rip + sa_hc_next], rax
+	mov rcx, rax
+	dec rcx
+	and ecx, 31
+	lea rdx, [rip + sa_hc_used]
+	mov qword ptr [rdx+rcx*8], 1
+	lea rdx, [rip + sa_hc_proxy_ptr]
+	mov qword ptr [rdx+rcx*8], 0
+	lea rdx, [rip + sa_hc_proxy_len]
+	mov qword ptr [rdx+rcx*8], 0
+	mov [rsi], rax
+	xor eax, eax
+	ret
 sa_http_client_free:
-    mov rcx, rdi
-    dec rcx
-    and ecx, 31
-    lea rdx, [rip + sa_hc_used]
-    mov qword ptr [rdx+rcx*8], 0
-    xor eax, eax
-    ret"#;
+	mov rcx, rdi
+	dec rcx
+	and ecx, 31
+	lea rdx, [rip + sa_hc_used]
+	mov qword ptr [rdx+rcx*8], 0
+	xor eax, eax
+	ret"#;

@@ -27,28 +27,28 @@ pub fn emit_modify_inline(ctx: &mut FnCtx, args: &Vec<CallArg>, slow_label: &str
     let l_slow = fresh_id(ctx);
     emit(ctx, "    mov [rsi], rdx");
     emit(ctx, "    test rdx, 1");
-    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_1096, l_done, "");
-    emit(ctx, sa_base::__INTERN_1366);
-    emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_1096, l_done, "");
+    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_1100, l_done, "");
+    emit(ctx, sa_base::__INTERN_1373);
+    emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_1100, l_done, "");
     emit(ctx, "    mov rax, [rdi+840]");
     emit(ctx, "    mov rcx, [rdi+848]");
     emit(ctx, "    cmp rdx, rax");
-    emit_fresh(ctx, sa_base::__INTERN_1570, sa_base::__INTERN_1586, l_marking, "");
+    emit_fresh(ctx, sa_base::__INTERN_1578, sa_base::__INTERN_1595, l_marking, "");
     emit(ctx, "    cmp rdx, rcx");
-    emit_fresh(ctx, sa_base::__INTERN_1979, sa_base::__INTERN_1586, l_marking, "");
+    emit_fresh(ctx, sa_base::__INTERN_1997, sa_base::__INTERN_1595, l_marking, "");
     emit(ctx, "    cmp rsi, rax");
-    emit_fresh(ctx, sa_base::__INTERN_1570, sa_base::__INTERN_1776, l_slow, "");
-    emit(ctx, sa_base::__INTERN_1977);
-    emit_fresh(ctx, sa_base::__INTERN_1979, sa_base::__INTERN_1776, l_slow, "");
-    emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_1096, l_done, "");
-    emit_fresh(ctx, "", sa_base::__INTERN_1586, l_marking, ":");
+    emit_fresh(ctx, sa_base::__INTERN_1578, sa_base::__INTERN_1787, l_slow, "");
+    emit(ctx, sa_base::__INTERN_1995);
+    emit_fresh(ctx, sa_base::__INTERN_1997, sa_base::__INTERN_1787, l_slow, "");
+    emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_1100, l_done, "");
+    emit_fresh(ctx, "", sa_base::__INTERN_1595, l_marking, ":");
     emit(ctx, "    cmp qword ptr [rdi+872], 0");
-    emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_1096, l_done, "");
-    emit_fresh(ctx, "", sa_base::__INTERN_1776, l_slow, ":");
+    emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_1100, l_done, "");
+    emit_fresh(ctx, "", sa_base::__INTERN_1787, l_slow, ":");
     flush_dirty_pins_for_slow(ctx);
-    emit2(ctx, sa_base::__INTERN_1053, slow_label);
+    emit2(ctx, sa_base::__INTERN_1057, slow_label);
     reload_all_pins_after_slow(ctx);
-    emit_fresh(ctx, "", sa_base::__INTERN_1096, l_done, ":");
+    emit_fresh(ctx, "", sa_base::__INTERN_1100, l_done, ":");
     if !ctx.flush_elide {
         invalidate_pins(ctx);
     }
@@ -114,30 +114,30 @@ pub fn emit_alloc_st_inline(ctx: &mut FnCtx, dst: &str, args: &Vec<CallArg>,
     let l_nodec = fresh_id(ctx);
     let l_done = fresh_id(ctx);
     emit(ctx, "    cmp qword ptr [rdi+232], 0");
-    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_865, l_slow, "");
+    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_869, l_slow, "");
     emit(ctx, "    test qword ptr [rdi+128], 73");
-    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_865, l_slow, "");
-    emit(ctx, sa_base::__INTERN_1481);
-    emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_2165, l_fit, "");
+    emit_fresh(ctx, sa_base::__INTERN_213, sa_base::__INTERN_869, l_slow, "");
+    emit(ctx, sa_base::__INTERN_1490);
+    emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_2187, l_fit, "");
     emit(ctx, "    cmp qword ptr [rdi+792], 1");
-    emit_fresh(ctx, sa_base::__INTERN_2316, sa_base::__INTERN_865, l_slow, "");
-    emit_fresh(ctx, "", sa_base::__INTERN_2165, l_fit, ":");
+    emit_fresh(ctx, sa_base::__INTERN_2342, sa_base::__INTERN_869, l_slow, "");
+    emit_fresh(ctx, "", sa_base::__INTERN_2187, l_fit, ":");
     emit(ctx, "    mov rax, [rdi+856]");
-    emit_imm_sfx(ctx, sa_base::__INTERN_1954, bytes, "]");
+    emit_imm_sfx(ctx, sa_base::__INTERN_1972, bytes, "]");
     emit(ctx, "    cmp r8, [rdi+848]");
-    emit_fresh(ctx, sa_base::__INTERN_1134, sa_base::__INTERN_865, l_slow, "");
+    emit_fresh(ctx, sa_base::__INTERN_1138, sa_base::__INTERN_869, l_slow, "");
     // committed: no slow exit below this point
     emit(ctx, "    mov [rdi+856], r8");
-    emit(ctx, sa_base::__INTERN_1481);
-    emit_fresh(ctx, sa_base::__INTERN_622, sa_base::__INTERN_2105, l_nodec, "");
+    emit(ctx, sa_base::__INTERN_1490);
+    emit_fresh(ctx, sa_base::__INTERN_625, sa_base::__INTERN_2127, l_nodec, "");
     emit(ctx, "    sub qword ptr [rdi+792], 1");
-    emit_fresh(ctx, "", sa_base::__INTERN_2105, l_nodec, ":");
+    emit_fresh(ctx, "", sa_base::__INTERN_2127, l_nodec, ":");
     emit_imm(ctx, "    mov r9d, ", header);
     emit(ctx, "    mov [rax], r9");
-    emit(ctx, sa_base::__INTERN_671);
+    emit(ctx, sa_base::__INTERN_674);
     emit(ctx, "    sub r8, [rdi+840]");
     emit(ctx, "    shr r8, 3");
-    emit(ctx, sa_base::__INTERN_1572);
+    emit(ctx, sa_base::__INTERN_1580);
     emit(ctx, "    shr r9, 3");
     emit(ctx, "    mov ecx, r8d");
     emit(ctx, "    and ecx, 7");
@@ -149,12 +149,12 @@ pub fn emit_alloc_st_inline(ctx: &mut FnCtx, dst: &str, args: &Vec<CallArg>,
     emit(ctx, "    add qword ptr [rdi+144], 1");
     emit_imm_sfx(ctx, "    add qword ptr [rdi+1272], ", total, "");
     emit(ctx, "    lea rax, [rax+8]");
-    emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_2131, l_done, "");
-    emit_fresh(ctx, "", sa_base::__INTERN_865, l_slow, ":");
+    emit_fresh(ctx, sa_base::__INTERN_90, sa_base::__INTERN_2152, l_done, "");
+    emit_fresh(ctx, "", sa_base::__INTERN_869, l_slow, ":");
     flush_dirty_pins_for_slow(ctx);
-    emit2(ctx, sa_base::__INTERN_1053, slow_label);
+    emit2(ctx, sa_base::__INTERN_1057, slow_label);
     reload_all_pins_after_slow(ctx);
-    emit_fresh(ctx, "", sa_base::__INTERN_2131, l_done, ":");
+    emit_fresh(ctx, "", sa_base::__INTERN_2152, l_done, ":");
     ctx.reload_hint = HashMap::new();
     store_op(ctx, sa_base::__INTERN_17, dst);
 }
@@ -165,11 +165,11 @@ pub fn dispatch_call(ctx: &mut FnCtx, pre: &mut Pre, m: &Module,
                      opts: &EmitOpts, dst: &Option<String>, func: &str,
                      args: &Vec<CallArg>, imm32: bool,
                      lo: i64, hi: i64, idx: i64) {
-    if ctx.modify_inline && func == sa_base::__INTERN_1514
+    if ctx.modify_inline && func == sa_base::__INTERN_1523
         && dst.is_none() && args.len() == 3 {
-        let slow_label = match find_sig(m, sa_base::__INTERN_1367) {
+        let slow_label = match find_sig(m, sa_base::__INTERN_1374) {
             Some(_) => {
-                let (_, _, label, _) = callee_info(pre, m, opts, sa_base::__INTERN_1367);
+                let (_, _, label, _) = callee_info(pre, m, opts, sa_base::__INTERN_1374);
                 label
             }
             None => String::from("sa_f_ocaml_modify_slow"),
@@ -178,7 +178,7 @@ pub fn dispatch_call(ctx: &mut FnCtx, pre: &mut Pre, m: &Module,
         return;
     }
     let shape = alloc_st_shape(args);
-    if func == sa_base::__INTERN_770 && dst.is_some() && shape.is_some() {
+    if func == sa_base::__INTERN_773 && dst.is_some() && shape.is_some() {
         let (n, tag) = match shape { Some(v) => v, None => (0, 0) };
         let (fallible, ret_ty, _, _) = callee_info(pre, m, opts, func);
         let callee_ok = !fallible && ret_ty != PrimType::F32
@@ -200,7 +200,7 @@ pub fn dispatch_call(ctx: &mut FnCtx, pre: &mut Pre, m: &Module,
             return;
         }
     }
-    if alloc_st_census_on() && func == sa_base::__INTERN_770
+    if alloc_st_census_on() && func == sa_base::__INTERN_773
         && dst.is_some() && shape.is_some() {
         alloc_st_census_incr(0);
     }

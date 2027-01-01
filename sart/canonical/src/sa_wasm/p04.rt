@@ -1,0 +1,920 @@
+// sart round17 line5 regen: app::emit_wasm piece 4/5
+use super::*;
+use sa_base::sa_types::*;
+use sa_base::syntax::*;
+use std::collections::HashMap;
+
+    pub fn resolve_indirect(ctx: &mut Ctx, m: &Module) -> bool {
+        // address-taken set: vtable slot targets
+        let mut taken: Vec<String> = Vec::new();
+        let mut ci: usize = 0;
+        while ci < m.consts.len() {
+            if m.consts[ci].ckind == ConstKind::VTable {
+                let mut vi: usize = 0;
+                while vi < m.consts[ci].vtable_slots.len() {
+                    taken.push(
+                        m.consts[ci].vtable_slots[vi].1.clone());
+                    vi += 1;
+                }
+            }
+            ci += 1;
+        }
+        let mut idx: usize = 0;
+        while idx < m.insts.len() {
+            let (dst, fn_, args, carried) =
+                match &m.insts[idx].body {
+                    Body::Call_indirect { dst, fn_, args,
+                                          carried_sig } => {
+                        (dst.clone(), fn_.clone(), args.clone(),
+                         carried_sig.clone())
+                    }
+                    _ => { idx += 1; continue; }
+                };
+            let nargs = args.len();
+            // candidates: imports + defined, same arity
+            let mut cands: Vec<i64> = Vec::new();
+            let mut ii: usize = 0;
+            while ii < ctx.imports.len() {
+                let si = ctx.sig_index[&ctx.imports[ii]];
+                if m.sigs[si as usize].params.len() == nargs {
+                    cands.push(si);
+                }
+                ii += 1;
+            }
+            let mut di: usize = 0;
+            while di < ctx.defined.len() {
+                let si = ctx.defined[di];
+                if m.sigs[si as usize].params.len() == nargs {
+                    cands.push(si);
+                }
+                di += 1;
+            }
+            let resolved: Option<(Vec<u8>, Vec<u8>, bool)> =
+                match &carried {
+                    Some(cs) => {
+                        match parse_carried(ctx, cs) {
+                            Some((p, r, fall)) => {
+                                if p.len() != nargs {
+                                    ctx.err = format!(
+                                        "emit_wasm: call_indirect carried_sig arity {} <> call arity {}",
+                                        p.len(), nargs);
+                                    return false;
+                                }
+                                if !cands.is_empty() {
+                                    let keys = cand_keys(
+                                        ctx, m, &cands,
+                                        &Vec::new(), false, 1);
+                                    let mut found = false;
+                                    let mut k: usize = 0;
+                                    while k < keys.len() {
+                                        if keys[k].0 == p
+                                            && keys[k].1 == r {
+                                            found = true;
+                                        }
+                                        k += 1;
+                                    }
+                                    if !found {
+                                        ctx.err = format!(
+                                            "emit_wasm: call_indirect carried_sig matches no candidate signature: {}",
+                                            cs);
+                                        return false;
+                                    }
+                                }
+                                Some((p, r, fall))
+                            }
+                            None => return false,
+                        }
+                    }
+                    None => {
+                        // containing function range for hints
+                        let mut lo: i64 = 0;
+                        let mut hi: i64 = m.insts.len() as i64;
+                        let mut si2: usize = 0;
+                        while si2 < m.sigs.len() {
+                            let (flo, fhi) =
+                                func_range(m, &m.sigs[si2]);
+                            if flo <= idx as i64
+                                && (idx as i64) < fhi {
+                                lo = flo; hi = fhi;
+                            }
+                            si2 += 1;
+                        }
+                        let mut hints: Vec<u8> = Vec::new();
+                        let mut ai: usize = 0;
+                        while ai < args.len() {
+                            hints.push(arg_hint(
+                                ctx, m, lo, hi, &args[ai].aval));
+                            ai += 1;
+                        }
+                        let mut taken_cands: Vec<i64> = Vec::new();
+                        let mut c2: usize = 0;
+                        while c2 < cands.len() {
+                            let nm = &m.sigs[cands[c2] as usize]
+                                .fname;
+                            let mut t2: usize = 0;
+                            let mut is_taken = false;
+                            while t2 < taken.len() {
+                                if &taken[t2] == nm {
+                                    is_taken = true;
+                                }
+                                t2 += 1;
+                            }
+                            if is_taken {
+                                taken_cands.push(cands[c2]);
+                            }
+                            c2 += 1;
+                        }
+                        let has_dst = dst.is_some();
+                        // vtable provenance, textual order:
+                        // reg -> (const, offset|-1 for base)
+                        let mut prov: HashMap<String,
+                            (String, i64)> = HashMap::new();
+                        let mut pj = lo;
+                        while pj < idx as i64 {
+                            match &m.insts[pj as usize].body {
+                                Body::Assign { dst: d, src } => {
+                                    match src {
+                                        Value::Const_ref(c) => {
+                                            prov.insert(d.clone(),
+                                                (c.clone(), -1));
+                                        }
+                                        Value::Reg(r) => {
+                                            match prov.get(r) {
+                                                Some(p) => {
+                                                    let p = p.clone();
+                                                    prov.insert(
+                                                        d.clone(), p);
+                                                }
+                                                None => {
+                                                    prov.remove(d);
+                                                }
+                                            }
+                                        }
+                                        _ => { prov.remove(d); }
+                                    }
+                                }
+                                Body::Borrow { dst: d, src, .. }
+                                | Body::Raw_cast { dst: d, src }
+                                | Body::Assume_safe { dst: d, src }
+                                | Body::Assume_borrow {
+                                    dst: d, src, .. } => {
+                                    if ctx.const_addr
+                                        .contains_key(src) {
+                                        prov.insert(d.clone(),
+                                            (src.clone(), -1));
+                                    } else {
+                                        match prov.get(src) {
+                                            Some(p) => {
+                                                let p = p.clone();
+                                                prov.insert(
+                                                    d.clone(), p);
+                                            }
+                                            None => {
+                                                prov.remove(d);
+                                            }
+                                        }
+                                    }
+                                }
+                                Body::Load { dst: d, base,
+                                             offset, ty, .. } => {
+                                    let mut set = false;
+                                    if *ty == PrimType::Ptr {
+                                        match prov.get(base) {
+                                            Some(p) if p.1 == -1 => {
+                                                prov.insert(d.clone(),
+                                                    (p.0.clone(),
+                                                     *offset));
+                                                set = true;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                    if !set { prov.remove(d); }
+                                }
+                                Body::Alloc { dst: d, .. }
+                                | Body::Op { dst: d, .. }
+                                | Body::Ptr_add { dst: d, .. }
+                                | Body::Atomic_load { dst: d, .. }
+                                | Body::Atomic_rmw { dst: d, .. }
+                                | Body::Cmpxchg { dst: d, .. }
+                                | Body::Try_op { dst: d, .. } => {
+                                    prov.remove(d);
+                                }
+                                Body::Call { dst: d, .. }
+                                | Body::Call_indirect {
+                                    dst: d, .. } => {
+                                    match d {
+                                        Some(n) => {
+                                            prov.remove(n);
+                                        }
+                                        None => {}
+                                    }
+                                }
+                                _ => {}
+                            }
+                            pj += 1;
+                        }
+                        let mut proven: Vec<i64> = Vec::new();
+                        match &fn_ {
+                            Value::Reg(r) => {
+                                match prov.get(r) {
+                                    Some(p) if p.1 >= 0
+                                        && p.1 % 8 == 0 => {
+                                        let slot = (p.1 / 8) as usize;
+                                        let mut c3: usize = 0;
+                                        while c3 < m.consts.len() {
+                                            let c = &m.consts[c3];
+                                            if &c.cname == &p.0
+                                                && slot
+                                                    < c.vtable_slots
+                                                        .len() {
+                                                let target = &c
+                                                    .vtable_slots[slot]
+                                                    .1;
+                                                let mut c4: usize = 0;
+                                                while c4 < cands.len() {
+                                                    if &m.sigs[cands[c4]
+                                                        as usize].fname
+                                                        == target {
+                                                        proven.push(
+                                                            cands[c4]);
+                                                    }
+                                                    c4 += 1;
+                                                }
+                                            }
+                                            c3 += 1;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            _ => {}
+                        }
+                        // narrowing ladder (oracle order)
+                        let ladders: Vec<(Vec<i64>, i64)> = vec![
+                            (proven, 1),
+                            (taken_cands.clone(), 0),
+                            (cands.clone(), 0),
+                            (taken_cands, 1),
+                            (cands.clone(), 1),
+                        ];
+                        let mut pick: Option<(Vec<u8>, Vec<u8>)> =
+                            None;
+                        let mut li: usize = 0;
+                        while li < ladders.len() && pick.is_none() {
+                            let keys = cand_keys(
+                                ctx, m, &ladders[li].0, &hints,
+                                has_dst, ladders[li].1);
+                            if keys.len() == 1 {
+                                pick = Some(keys[0].clone());
+                            }
+                            li += 1;
+                        }
+                        match pick {
+                            Some((p, r)) => {
+                                let fall = r.len() == 2;
+                                Some((p, r, fall))
+                            }
+                            None => {
+                                if cands.is_empty() {
+                                    ctx.err = format!(
+                                        "emit_wasm: call_indirect arity {} has no candidate signature",
+                                        nargs);
+                                } else {
+                                    let keys = cand_keys(
+                                        ctx, m, &cands, &hints,
+                                        has_dst, 1);
+                                    ctx.err = format!(
+                                        "emit_wasm: call_indirect arity {} signature ambiguous ({} types); add a carried_sig",
+                                        nargs, keys.len());
+                                }
+                                return false;
+                            }
+                        }
+                    }
+                };
+            let (params, results, fallible) = match resolved {
+                Some(v) => v,
+                None => return false,
+            };
+            if dst.is_some() && results.is_empty() {
+                ctx.err = String::from(
+                    "emit_wasm: call_indirect dst for void signature");
+                return false;
+            }
+            let ret_ty = if results.is_empty() { 0 }
+                else { results[results.len() - 1] };
+            let type_idx = type_id(ctx, &params, &results);
+            ctx.indirect.insert(idx as i64, Indirect {
+                type_idx: type_idx, params: params,
+                results: results, fallible: fallible,
+                ret_ty: ret_ty,
+            });
+            idx += 1;
+        }
+        true
+    }
+
+    pub fn emit_call_indirect(ctx: &Ctx, f: &mut Fctx,
+                              out: &mut Vec<u8>,
+                              dst: &Option<String>, fn_: &Value,
+                              args: &Vec<CallArg>, inst_idx: i64) {
+        let ind = match ctx.indirect.get(&inst_idx) {
+            Some(v) => v.clone(),
+            None => {
+                f.err = String::from(
+                    "emit_wasm: call_indirect signature unresolved");
+                return;
+            }
+        };
+        let mut i: usize = 0;
+        while i < ind.params.len() {
+            if i < args.len() {
+                emit_value(ctx, f, out, &args[i].aval,
+                           ind.params[i]);
+            } else {
+                let zero = Value::Imm(0);
+                emit_value(ctx, f, out, &zero, ind.params[i]);
+            }
+            i += 1;
+        }
+        // code_index = load closure+0, range-checked
+        // against the table (forged closure traps)
+        emit_value(ctx, f, out, fn_, TY_I64);
+        out.push(0xa7); // i32.wrap_i64
+        out.push(0x29); memarg(out, 0); // i64.load
+        out.push(0x21); uleb(out, f.tmp as u64);
+        out.push(0x20); uleb(out, f.tmp as u64);
+        out.push(0x42); sleb(out, 0);
+        out.push(0x53); // i64.lt_s
+        out.push(0x04); out.push(0x40);
+        out.push(0x00); out.push(0x0b);
+        out.push(0x20); uleb(out, f.tmp as u64);
+        out.push(0x42); sleb(out, ctx.table_size);
+        out.push(0x59); // i64.ge_s
+        out.push(0x04); out.push(0x40);
+        out.push(0x00); out.push(0x0b);
+        out.push(0x20); uleb(out, f.tmp as u64);
+        out.push(0xa7);
+        out.push(0x11); // call_indirect
+        uleb(out, ind.type_idx as u64);
+        uleb(out, 0); // table 0
+        match dst {
+            Some(d) => {
+                let dty = if ind.ret_ty == TY_V128 { TY_V128 }
+                    else if ind.ret_ty == TY_F64
+                    || ind.ret_ty == TY_F32 { TY_F64 }
+                    else { TY_I64 };
+                if ind.ret_ty == TY_F32 { out.push(0xbb); }
+                if ind.ret_ty == TY_I32 { out.push(0xad); }
+                set_dst(f, out, d, dty);
+                if ind.fallible {
+                    let shadow = format!("{}$status", d);
+                    set_dst(f, out, &shadow, TY_I64);
+                }
+            }
+            None => {
+                let mut k: usize = 0;
+                while k < ind.results.len() {
+                    out.push(0x1a);
+                    k += 1;
+                }
+            }
+        }
+    }
+
+    // try: status shadow of src decides. Nonzero
+    // propagates out of the current function (fallible:
+    // (status, payload); non-fallible with a result: the
+    // status itself, interp main rc=status). Zero copies
+    // the payload to dst (Try_op) or falls through.
+    pub fn emit_try(ctx: &Ctx, f: &mut Fctx, out: &mut Vec<u8>,
+                    dst: &Option<String>, src: &str,
+                    exit_depth: i64) {
+        let shadow = format!("{}$status", src);
+        let sidx = add_local(f, &shadow, TY_I64);
+        out.push(0x20); uleb(out, sidx as u64);
+        out.push(0x50); // i64.eqz
+        out.push(0x45); // i32.eqz: status != 0
+        out.push(0x04); out.push(0x40); // if
+        if f.fallible {
+            out.push(0x20); uleb(out, sidx as u64);
+            out.push(0x21); uleb(out, f.status_local as u64);
+            let ret_local_ty = if f.ret_ty == 0 { TY_I64 }
+                               else { f.ret_ty };
+            let v = Value::Reg(String::from(src));
+            emit_value(ctx, f, out, &v, ret_local_ty);
+            out.push(0x21); uleb(out, f.ret_local as u64);
+        } else if f.ret_ty != 0 {
+            out.push(0x20); uleb(out, sidx as u64);
+            convert(out, TY_I64, f.ret_ty);
+            out.push(0x21); uleb(out, f.ret_local as u64);
+        }
+        out.push(0x0c); uleb(out, (exit_depth + 1) as u64);
+        out.push(0x0b); // end if
+        match dst {
+            Some(d) => {
+                let st = reg_type(f, src);
+                let src_idx = add_local(f, src, st);
+                out.push(0x20); uleb(out, src_idx as u64);
+                set_dst(f, out, d, st);
+            }
+            None => {}
+        }
+    }
+
+// emit_wasm part 8 (round13): capability naming +
+// native/va/rdtsc shapes + v128 SIMD. Included inside
+// pub mod emit_wasm by patch.py.
+//
+// Capability naming mirrors the OCaml oracle: mask =
+// declared cap_fs/cap_net param tokens on the extern sig
+// | Cap_contract FS/NET prefix table | wasm-side residual
+// table (fd_*/sqlite3_*/dlopen family -> cap_fs; npm_*/
+// sa_js_*/sa_env_*/sa_time_*/sa_modstate_* + exact host
+// names -> cap_host, wasm-only bit 4). Module name is
+// "sa" or "sa" + _cap_fs/_cap_net/_cap_host in that
+// order; requiredCapabilities is the union over imports
+// in cap_fs,cap_net,cap_host order; a sa.capability
+// custom section lists "<name> <caps|none> <module>"
+// per import plus "required=<caps|none>".
+//
+// v128: the oracle/interp/ASM have no v128 semantics
+// (all reject loudly), so wasm defines it: a v128 value
+// is a wasm v128 local/param/result; load/store `as
+// v128` are v128.load/store; add/sub/mul_v128 lane
+// shape comes from target_ty (`as i8|u8` i8x16 (mul:
+// none in wasm, loud), i16|u16 i16x8, i64|u64|ptr
+// i64x2, f32 f32x4, f64 f64x2, absent/i32|u32|v128
+// i32x4); extract_lane v, LANE [as ty] and
+// insert_lane v, x, LANE [as ty] take an immediate lane
+// (signed extract for i8/i16, unsigned for u8/u16);
+// shuffle_v128 a, b, "l0,...,l15" takes a text mask of
+// 16 lane indices 0..31 (i8x16.shuffle). Other shapes
+// fail loudly. Extern sigs carrying v128 fail loudly
+// (JS host cannot pass v128); defined functions may.
+    pub const TY_V128: u8 = 0x7b;
+
+    pub fn cap_starts(name: &str, p: &str) -> bool {
+        name.len() >= p.len() && &name[..p.len()] == p
+    }
+
+    pub fn cap_any_prefix(name: &str, ps: &Vec<&str>) -> bool {
+        let mut i: usize = 0;
+        while i < ps.len() {
+            if cap_starts(name, ps[i]) { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn cap_name_in(name: &str, xs: &Vec<&str>) -> bool {
+        let mut i: usize = 0;
+        while i < xs.len() {
+            if name == xs[i] { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // Cap_contract.extern_cap_mask (FS/NET prefix table,
+    // sa_f_ cross-unit prefix unwrapped).
+    pub fn contract_cap_mask(name: &str) -> i64 {
+        let n = if cap_starts(name, "sa_f_") { &name[5..] }
+                else { name };
+        let mut mask: i64 = 0;
+        if cap_any_prefix(n, &vec!["sa_fs_", sa_base::__INTERN_2290,
+                                   "sa_fd_"]) {
+            mask = mask | 1;
+        }
+        if cap_any_prefix(n, &vec![
+            sa_base::__INTERN_1844, sa_base::__INTERN_1731, sa_base::__INTERN_2036, sa_base::__INTERN_931,
+            sa_base::__INTERN_2258, sa_base::__INTERN_1126, sa_base::__INTERN_471,
+            sa_base::__INTERN_479, sa_base::__INTERN_806, sa_base::__INTERN_1429,
+            "sa_ws_", sa_base::__INTERN_1958, sa_base::__INTERN_2224]) {
+            mask = mask | 2;
+        }
+        mask
+    }
+
+    // Wasm-side residual classification (oracle cluster
+    // 13): true-host surface cap-dump leaves unclassified.
+    pub fn wasm_cap_mask(name: &str) -> i64 {
+        let mut mask: i64 = 0;
+        if cap_starts(name, "fd_") || cap_starts(name, sa_base::__INTERN_2041)
+            || cap_name_in(name, &vec![
+                sa_base::__INTERN_1518, sa_base::__INTERN_1675, sa_base::__INTERN_1359,
+                sa_base::__INTERN_627, sa_base::__INTERN_953, sa_base::__INTERN_1598, sa_base::__INTERN_1318,
+                sa_base::__INTERN_1460, sa_base::__INTERN_1461, sa_base::__INTERN_1469, sa_base::__INTERN_985,
+                sa_base::__INTERN_1607, sa_base::__INTERN_939, sa_base::__INTERN_530,
+                sa_base::__INTERN_321,
+                sa_base::__INTERN_151, sa_base::__INTERN_263]) {
+            mask = mask | 1;
+        }
+        if cap_starts(name, "npm_") || cap_starts(name, "sa_js_")
+            || cap_starts(name, "sa_env_")
+            || cap_starts(name, sa_base::__INTERN_2394)
+            || cap_starts(name, "sa_modstate_")
+            || cap_name_in(name, &vec![
+                sa_base::__INTERN_1750, sa_base::__INTERN_1704, sa_base::__INTERN_2080, sa_base::__INTERN_1835,
+                sa_base::__INTERN_594, sa_base::__INTERN_948,
+                sa_base::__INTERN_1135, sa_base::__INTERN_1454, sa_base::__INTERN_1413,
+                sa_base::__INTERN_1099, sa_base::__INTERN_1196, sa_base::__INTERN_366,
+                sa_base::__INTERN_294, sa_base::__INTERN_295, sa_base::__INTERN_490,
+                sa_base::__INTERN_1199, "time"]) {
+            mask = mask | 4;
+        }
+        mask
+    }
+
+    pub fn extern_cap_mask(s: &FuncSig) -> i64 {
+        let mut mask: i64 = 0;
+        let mut i: usize = 0;
+        while i < s.params.len() {
+            match &s.params[i].pnominal {
+                Some(n) if n == sa_base::__INTERN_545 => { mask = mask | 1; }
+                Some(n) if n == sa_base::__INTERN_395 => { mask = mask | 2; }
+                _ => {}
+            }
+            i += 1;
+        }
+        mask | contract_cap_mask(&s.fname)
+            | wasm_cap_mask(&s.fname)
+    }
+
+    pub fn cap_module_name(mask: i64) -> String {
+        if mask == 0 { return String::from(sa_base::__INTERN_2219); }
+        let mut s = String::from(sa_base::__INTERN_2219);
+        if mask & 1 != 0 { s.push_str("_cap_fs"); }
+        if mask & 2 != 0 { s.push_str("_cap_net"); }
+        if mask & 4 != 0 { s.push_str("_cap_host"); }
+        s
+    }
+
+    pub fn cap_mask_names(mask: i64) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        if mask & 1 != 0 { parts.push(sa_base::__INTERN_545); }
+        if mask & 2 != 0 { parts.push(sa_base::__INTERN_395); }
+        if mask & 4 != 0 { parts.push("cap_host"); }
+        if parts.is_empty() { String::from(sa_base::__INTERN_1878) }
+        else { parts.join("+") }
+    }
+
+    // ["cap_fs","cap_net"] JSON-ish list for glue; empty
+    // mask -> "[]".
+    pub fn cap_names_json(mask: i64) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if mask & 1 != 0 { parts.push(String::from("\"cap_fs\"")); }
+        if mask & 2 != 0 { parts.push(String::from("\"cap_net\"")); }
+        if mask & 4 != 0 { parts.push(String::from("\"cap_host\"")); }
+        format!("[{}]", parts.join(","))
+    }
+
+    pub fn required_cap_mask(ctx: &Ctx, m: &Module) -> i64 {
+        let mut mask: i64 = 0;
+        let mut i: usize = 0;
+        while i < ctx.imports.len() {
+            let si = ctx.sig_index[&ctx.imports[i]];
+            mask = mask | extern_cap_mask(&m.sigs[si as usize]);
+            i += 1;
+        }
+        mask
+    }
+
+    // Native escape: empty asm template is a no-op
+    // (interp/ASM/oracle parity); anything else is loud.
+    pub fn native_is_empty(text: &str) -> bool {
+        let t = text.trim();
+        if t.is_empty() { return true; }
+        let b = t.as_bytes();
+        let mut first: i64 = -1;
+        let mut i: usize = 0;
+        while i < b.len() {
+            if b[i] == 34 {
+                if first < 0 { first = i as i64; }
+                else { return (i as i64) == first + 1; }
+            }
+            i += 1;
+        }
+        false
+    }
+
+    // Lane shape for v128 ops: (lanes, kind) where kind
+    // 0=i8 1=i16 2=i32 3=i64 4=f32 5=f64, signed flag
+    // for extract. None = unsupported target_ty.
+    pub fn v128_shape(target_ty: Option<PrimType>)
+        -> Option<(i64, i64, bool)> {
+        match target_ty {
+            None => Some((4, 2, true)),
+            Some(PrimType::I8) => Some((16, 0, true)),
+            Some(PrimType::U8) | Some(PrimType::I1) =>
+                Some((16, 0, false)),
+            Some(PrimType::I16) => Some((8, 1, true)),
+            Some(PrimType::U16) => Some((8, 1, false)),
+            Some(PrimType::I32) | Some(PrimType::V128) =>
+                Some((4, 2, true)),
+            Some(PrimType::U32) => Some((4, 2, false)),
+            Some(PrimType::I64) | Some(PrimType::U64)
+            | Some(PrimType::Ptr) | Some(PrimType::Blob_handle) =>
+                Some((2, 3, true)),
+            Some(PrimType::F32) => Some((4, 4, true)),
+            Some(PrimType::F64) => Some((2, 5, true)),
+            Some(_) => None,
+        }
+    }
+
+    // fd-prefixed SIMD opcode for add/sub/mul by shape
+    // kind; 0 = no such wasm instruction (i8x16.mul).
+    pub fn v128_arith_opcode(op: OpKind, kind: i64) -> i64 {
+        // add: i8x16 110, i16x8 142, i32x4 174, i64x2
+        // 206, f32x4 228, f64x2 240 (Node-verified).
+        // sub = add+3 (int) / add+1 (float); mul =
+        // i16x8 149, i32x4 181, i64x2 213, f32x4 230,
+        // f64x2 242.
+        let add: i64 = match kind {
+            0 => 110, 1 => 142, 2 => 174, 3 => 206,
+            4 => 228, _ => 240,
+        };
+        match op {
+            OpKind::Op_add_v128 => add,
+            OpKind::Op_sub_v128 =>
+                if kind >= 4 { add + 1 } else { add + 3 },
+            OpKind::Op_mul_v128 => match kind {
+                0 => 0, 1 => 149, 2 => 181, 3 => 213,
+                4 => 230, _ => 242,
+            },
+            _ => 0,
+        }
+    }
+
+    pub fn v128_lane_imm(f: &mut Fctx, v: &Option<Value>,
+                         lanes: i64, what: &str) -> i64 {
+        match v {
+            Some(Value::Imm(n)) | Some(Value::Imm_u(n)) => {
+                if *n < 0 || *n >= lanes {
+                    f.err = format!(
+                        "emit_wasm: {} lane {} out of range 0..{}",
+                        what, n, lanes - 1);
+                    0
+                } else { *n }
+            }
+            _ => {
+                f.err = format!(
+                    "emit_wasm: {} lane must be an immediate",
+                    what);
+                0
+            }
+        }
+    }
+
+    pub fn emit_v128_op(ctx: &Ctx, f: &mut Fctx,
+                        out: &mut Vec<u8>, dst: &str,
+                        op: OpKind, a: &Value,
+                        b: &Option<Value>, c: &Option<Value>,
+                        target_ty: Option<PrimType>) {
+        let shape = match v128_shape(target_ty) {
+            Some(s) => s,
+            None => {
+                f.err = String::from(
+                    "emit_wasm: v128 op target type unsupported");
+                out.push(0x42); sleb(out, 0);
+                set_dst(f, out, dst, TY_I64);
+                return;
+            }
+        };
+        let (lanes, kind, signed) = shape;
+        match op {
+            OpKind::Op_add_v128 | OpKind::Op_sub_v128
+            | OpKind::Op_mul_v128 => {
+                let opcode = v128_arith_opcode(op, kind);
+                if opcode == 0 {
+                    f.err = String::from(
+                        "emit_wasm: mul_v128 as i8 has no wasm i8x16.mul; use as i16");
+                    emit_value(ctx, f, out, a, TY_V128);
+                    set_dst(f, out, dst, TY_V128);
+                    return;
+                }
+                emit_value(ctx, f, out, a, TY_V128);
+                match b {
+                    Some(bv) => emit_value(ctx, f, out, bv, TY_V128),
+                    None => {
+                        f.err = format!("emit_wasm: op {} missing operand",
+                                        op_kind_name(op));
+                        emit_value(ctx, f, out, a, TY_V128);
+                    }
+                }
+                out.push(0xfd); uleb(out, opcode as u64);
+                set_dst(f, out, dst, TY_V128);
+            }
+            OpKind::Op_extract_lane => {
+                let lane = v128_lane_imm(f, b, lanes,
+                                         sa_base::__INTERN_1305);
+                emit_value(ctx, f, out, a, TY_V128);
+                // i8x16.extract_lane_s 21/_u 22, i16x8
+                // 24/25, i32x4 27, i64x2 29, f32x4 31,
+                // f64x2 33.
+                let opcode: i64 = match kind {
+                    0 => if signed { 21 } else { 22 },
+                    1 => if signed { 24 } else { 25 },
+                    2 => 27, 3 => 29, 4 => 31, _ => 33,
+                };
+                out.push(0xfd); uleb(out, opcode as u64);
+                out.push(lane as u8);
+                // scalar slot: narrow/i32 extract yields
+                // i32 -> extend to i64 slot; f32 -> f64.
+                match kind {
+                    0 | 1 | 2 => {
+                        // u32 lane zero-extends; narrow
+                        // unsigned extracts already yield
+                        // a non-negative i32
+                        out.push(if kind == 2 && !signed {
+                            0xad } else { 0xac });
+                        set_dst(f, out, dst, TY_I64);
+                    }
+                    3 => set_dst(f, out, dst, TY_I64),
+                    4 => {
+                        out.push(0xbb);
+                        set_dst(f, out, dst, TY_F64);
+                    }
+                    _ => set_dst(f, out, dst, TY_F64),
+                }
+            }
+            OpKind::Op_insert_lane => {
+                let lane = v128_lane_imm(f, c, lanes,
+                                         sa_base::__INTERN_1414);
+                emit_value(ctx, f, out, a, TY_V128);
+                // lane value in its scalar slot shape
+                match b {
+                    Some(bv) => {
+                        match kind {
+                            0 | 1 | 2 => {
+                                emit_value(ctx, f, out, bv, TY_I64);
+                                out.push(0xa7);
+                            }
+                            3 => emit_value(ctx, f, out, bv, TY_I64),
+                            4 => {
+                                emit_value(ctx, f, out, bv, TY_F64);
+                                out.push(0xb6);
+                            }
+                            _ => emit_value(ctx, f, out, bv, TY_F64),
+                        }
+                    }
+                    None => {
+                        f.err = String::from(
+                            "emit_wasm: insert_lane missing value");
+                        out.push(0x41); sleb(out, 0);
+                    }
+                }
+                // replace_lane: i8x16 23, i16x8 26,
+                // i32x4 28, i64x2 30, f32x4 32, f64x2 34.
+                let opcode: i64 = match kind {
+                    0 => 23, 1 => 26, 2 => 28, 3 => 30,
+                    4 => 32, _ => 34,
+                };
+                out.push(0xfd); uleb(out, opcode as u64);
+                out.push(lane as u8);
+                set_dst(f, out, dst, TY_V128);
+            }
+            OpKind::Op_shuffle_v128 => {
+                // mask: text literal "l0,...,l15", each
+                // 0..31 (0..15 from a, 16..31 from b).
+                let mut mask: Vec<u8> = Vec::new();
+                match c {
+                    Some(Value::Text_lit(t)) => {
+                        let parts: Vec<&str> =
+                            t.split(',').collect();
+                        let mut i: usize = 0;
+                        while i < parts.len() {
+                            let p = parts[i].trim();
+                            match p.parse::<i64>() {
+                                Ok(n) if n >= 0 && n < 32 => {
+                                    mask.push(n as u8);
+                                }
+                                _ => {
+                                    f.err = format!(
+                                        "emit_wasm: shuffle_v128 mask lane '{}' not in 0..31",
+                                        p);
+                                }
+                            }
+                            i += 1;
+                        }
+                        if mask.len() != 16 && f.err.is_empty() {
+                            f.err = format!(
+                                "emit_wasm: shuffle_v128 mask wants 16 lanes, got {}",
+                                mask.len());
+                        }
+                    }
+                    _ => {
+                        f.err = String::from(
+                            "emit_wasm: shuffle_v128 mask must be a text literal \"l0,...,l15\"");
+                    }
+                }
+                while mask.len() < 16 { mask.push(0); }
+                emit_value(ctx, f, out, a, TY_V128);
+                match b {
+                    Some(bv) => emit_value(ctx, f, out, bv, TY_V128),
+                    None => {
+                        f.err = String::from(
+                            "emit_wasm: shuffle_v128 missing operand");
+                        emit_value(ctx, f, out, a, TY_V128);
+                    }
+                }
+                out.push(0xfd); uleb(out, 13);
+                let mut i: usize = 0;
+                while i < 16 { out.push(mask[i]); i += 1; }
+                set_dst(f, out, dst, TY_V128);
+            }
+            _ => {
+                f.err = format!("emit_wasm: op {} not spliced yet",
+                                op_kind_name(op));
+                out.push(0x42); sleb(out, 0);
+                set_dst(f, out, dst, TY_I64);
+            }
+        }
+    }
+
+// emit_wasm part 9: free-list memory helpers + release
+// provenance (round20 line5). Heap Alloc lowers to a call
+// to sa_wasm_mem_alloc and Release of a provenance root to
+// sa_wasm_mem_give, mirroring the oracle boundary
+// (lib/emit_wasm.ml rewrite_mem_body + Release_prov):
+// single-def heap Alloc roots plus home-slot loads that
+// inherit provenance, multi-release alias groups pruned
+// (ABA). Stack/arena alloc stays inline bump (27), every
+// other Release stays a no-op: leak but safe.
+//
+// Block layout: [hdr cap|magic|freebit][payload cap],
+// magic 0x5a in bits 56..62 (r21 line7: forged interior
+// headers, seq648, fail give/realloc validation),
+// ptr = hdr+8, cap = align8(max(size,16)) minimum so a
+// free block holds the list node {next, cap} in its first
+// 16 payload bytes. round21 line4: free blocks sit in 14
+// size-class buckets (heads globals 5..18, mask 19); push
+// coalesces physically adjacent free blocks with a
+// bounded single-pass scan (<=16 nodes/bucket),
+// take first-fits from bucket(eff) upward (<=64
+// nodes/bucket) and splits when the remainder can hold
+// a header + minimum block (>=24). Bounds trade reuse
+// for O(1)-ish alloc/free under fragmentation. No
+// munmap pool (oracle has one; sart has no mmap runtime).
+// give validates: null, already-free (hdr sign bit) and
+// cap<16 are no-ops, so double release cannot reinsert.
+// arena_restore drops free nodes not fully below the
+// restore point before rewinding the heap, so rewound
+// bump space never aliases a stale free node.
+    // r21 line7 (r22 renumbered): C allocation externs
+    // lowered to helpers 8 malloc, 9 free, 10 realloc,
+    // 11 calloc; -1 = import.
+    pub fn wasm_builtin_kind(name: &str, nparams: i64) -> i64 {
+        if name == sa_base::__INTERN_1148 && nparams == 1 { return 8; }
+        if name == sa_base::__INTERN_1592 && nparams == 1 { return 9; }
+        if name == sa_base::__INTERN_774 && nparams == 2 { return 10; }
+        if name == sa_base::__INTERN_1703 && nparams == 2 { return 11; }
+        -1
+    }
+    pub fn w_get(c: &mut Vec<u8>, l: u64) {
+        c.push(0x20); uleb(c, l);
+    }
+    pub fn w_set(c: &mut Vec<u8>, l: u64) {
+        c.push(0x21); uleb(c, l);
+    }
+    pub fn w_const(c: &mut Vec<u8>, v: i64) {
+        c.push(0x42); sleb(c, v);
+    }
+    // i64.load at local ptr + off (ptr held as i64)
+    pub fn w_load(c: &mut Vec<u8>, ptr: u64, off: u64) {
+        w_get(c, ptr); c.push(0xa7);
+        c.push(0x29); uleb(c, 0); uleb(c, off);
+    }
+    // i64.store val local at local ptr + off
+    pub fn w_store(c: &mut Vec<u8>, ptr: u64, off: u64,
+                   val: u64) {
+        w_get(c, ptr); c.push(0xa7);
+        w_get(c, val);
+        c.push(0x37); uleb(c, 0); uleb(c, off);
+    }
+    // unlink free node: prev==0 means the bucket head slot
+    // (prev/nxt/bucket are locals; nxt already loaded;
+    // round21 line4 bucket_set is helper base+6)
+    pub fn w_unlink(c: &mut Vec<u8>, prev: u64, nxt: u64,
+                    bucket: u64, base: i64) {
+        w_get(c, prev); c.push(0x50); // eqz
+        c.push(0x04); c.push(0x40); // if
+        w_get(c, bucket); w_get(c, nxt);
+        c.push(0x10); uleb(c, (base + 6) as u64);
+        c.push(0x05); // else
+        w_store(c, prev, 0, nxt);
+        c.push(0x0b);
+    }
+    // eff local = align8(max(size local, 16))
+    pub fn w_eff(c: &mut Vec<u8>, size: u64, eff: u64) {
+        w_get(c, size);
+        w_const(c, 7); c.push(0x7c); // add
+        w_const(c, -8); c.push(0x83); // and
+        w_set(c, eff);
+        w_const(c, 16);
+        w_get(c, eff);
+        w_get(c, eff); w_const(c, 16); c.push(0x53); // lt_s
+        c.push(0x1c); uleb(c, 1); c.push(TY_I64); // select
+        w_set(c, eff);
+    }

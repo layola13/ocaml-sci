@@ -4,11 +4,27 @@ use sa_base::sa_types::*;
 use sa_base::syntax::*;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
+
+// ---- mirror_copy (3199-3450) ----
+// Mirror-slot liveness elimination: available-copies dataflow
+// over the CFG (meet = intersect; a write of dst or src kills
+// the copy; Try/Panic/Return are exit edges, Try fallthrough is
+// the success edge). Only copies out of a mem2reg scalar (#m2r)
+// or a parameter, and store copies into a mem2reg scalar,
+// participate. Value uses where the copy is available on every
+// path are rewritten to src; the copy assign is deleted (turned
+// into dst = dst) only when every value read of dst reachable
+// from the copy without an intervening dst redefinition was
+// rewritten. Native/Va_op bail. Gates: mem2reg_on, size >= 8,
+// <= 62 copies.
+pub fn ends_with_str(s: &str, suf: &str) -> bool {
+    s.len() >= suf.len() && &s[s.len() - suf.len()..] == suf
+}
 pub fn is_m2r(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut i: usize = 0;
     while i + 4 <= bytes.len() {
-        if &s[i..i + 4] == sa_base::__INTERN_2320 {
+        if &s[i..i + 4] == sa_base::__INTERN_2346 {
             return true;
         }
         i += 1;
@@ -97,16 +113,18 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
                     && (is_m2r(src) || str_mem(&params, src))
                     && !is_m2r(dst)
                     && !str_mem(&params, dst)
-                    && !ends_with_str(dst, sa_base::__INTERN_1798) => {
+                    && !ends_with_str(dst, sa_base::__INTERN_1810) => {
                 copies.push((i, dst.clone(), src.clone(), true));
+                if copies.len() > 62 { return None; }
             }
             Body::Assign { dst, src: Value::Reg(src) }
                 if dst != src && is_m2r(dst) && !is_m2r(src)
-                    && !ends_with_str(src, sa_base::__INTERN_1798) => {
+                    && !ends_with_str(src, sa_base::__INTERN_1810) => {
                 // store copy x#m2r = src: later src reads may use
                 // x#m2r (the assign itself is the loop-carried
                 // update and is never deleted)
                 copies.push((i, src.clone(), dst.clone(), false));
+                if copies.len() > 62 { return None; }
             }
             _ => {}
         }
@@ -256,10 +274,10 @@ pub fn mirror_copy(fsig: &FuncSig, insts: &Vec<Instruction>,
                     base: mirror_sub_name(&copies, &in_mask, lo, i, base,
                                           &mut changed),
                     offset: *offset,
-                    expected: mirror_sub_val(&copies, &in_mask, lo, i,
-                                             expected, &mut changed),
-                    new_value: mirror_sub_val(&copies, &in_mask, lo, i,
-                                              new_value, &mut changed),
+                    expected: Box::new(mirror_sub_val(&copies, &in_mask, lo, i,
+                                             expected, &mut changed)),
+                    new_value: Box::new(mirror_sub_val(&copies, &in_mask, lo, i,
+                                              new_value, &mut changed)),
                     ty: *ty, succ_ordering: *succ_ordering,
                     fail_ordering: *fail_ordering,
                 }

@@ -96,7 +96,7 @@ pub fn str_mem(xs: &Vec<String>, x: &str) -> bool {
 
 // ---- mem2reg_on (2475), dependency, already round5 ----
 pub static MEM2REG_ON: LazyLock<bool> = LazyLock::new(|| {
-    match std::env::var(sa_base::__INTERN_1853) {
+    match std::env::var(sa_base::__INTERN_1865) {
         Ok(v) => v != "0",
         Err(_) => true,
     }
@@ -349,8 +349,8 @@ pub fn env_is(name: &str, v: &str) -> bool {
     match std::env::var(name) { Ok(x) => x == v, Err(_) => false }
 }
 pub static ZERO_ELIDE_ON: LazyLock<bool> = LazyLock::new(|| {
-    !env_is(sa_base::__INTERN_1233, "0")
-        && (env_is(sa_base::__INTERN_392, "1") || env_is(sa_base::__INTERN_1233, "1"))
+    !env_is(sa_base::__INTERN_1240, "0")
+        && (env_is(sa_base::__INTERN_393, "1") || env_is(sa_base::__INTERN_1240, "1"))
 });
 pub fn zero_elide_on() -> bool {
     *ZERO_ELIDE_ON
@@ -652,7 +652,7 @@ pub fn int_of_string_opt(s: &str) -> Option<i64> {
     Some(if neg { -acc } else { acc })
 }
 pub fn me_move_n(func: &str) -> Option<i64> {
-    let pre = sa_base::__INTERN_1772;
+    let pre = sa_base::__INTERN_1783;
     if func.len() > pre.len() && &func[..pre.len()] == pre {
         int_of_string_opt(&func[pre.len()..])
     } else {

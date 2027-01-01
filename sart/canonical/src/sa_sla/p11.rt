@@ -1,0 +1,802 @@
+// sart round17 line5 regen: app::sla_front piece 11/17
+use super::*;
+use std::collections::HashMap;
+
+    // ---- round14: async / future / task ----
+    // A future<T> is a heap block: [kind, state, result, sub,
+    // sub2, scratch, locals...]. state 999 = done. Builtin
+    // kinds: 1 ready, 2 defer_ready (one pending poll),
+    // 3 pending, 4 join2, 5 select2; async fns get kinds
+    // >= 100 dispatched to a generated poll fn. The async fn
+    // itself compiles to a constructor that allocates the
+    // block and stores arguments into local slots; the poll
+    // fn is a state machine split at statement-level awaits,
+    // locals live in the block so they survive suspension.
+    // Poll counts match the oracle: ready awaits do not
+    // suspend, each defer_ready await costs one pending poll.
+    impl Lower {
+        pub fn fut_new(&mut self, kind: i64, state: i64,
+                       elem: &str) -> Val {
+            self.need_async = true;
+            let r = self.fresh();
+            self.emit(&format!("{} = alloc 48", r));
+            self.emit(&format!("store {}+0, {} as i64", r,
+                               kind));
+            self.emit(&format!("store {}+8, {} as i64", r,
+                               state));
+            self.emit(&format!("store {}+16, 0 as i64", r));
+            self.emit(&format!("store {}+24, 0 as i64", r));
+            self.emit(&format!("store {}+32, 0 as i64", r));
+            let mut o = val(r, TY_FUTURE);
+            o.sname = format!("future<{}>", elem);
+            o.owned = false;
+            o
+        }
+        pub fn gen_async_path(&mut self, nd: i64, node: &Node,
+                              head: &str, variant: &str)
+            -> Val {
+            let key = format!("{}::{}", head, variant);
+            let mut arg = |lo: &mut Lower, i: usize| -> Val {
+                if i < node.kids.len() {
+                    lo.gen_expr(node.kids[i])
+                } else {
+                    lo.fail(nd, format!(
+                        "{}: missing argument", key));
+                    let r = lo.fresh();
+                    lo.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+            };
+            match key.as_str() {
+                sa_base::__INTERN_1656 | sa_base::__INTERN_1904 => {
+                    let v = arg(self, 0);
+                    self.check_fut_arg(nd, v.ty, &v.sname);
+                    let elem = tstr_of(v.ty, &v.sname, v.elem,
+                                       v.len);
+                    let (kind, state) =
+                        if key == sa_base::__INTERN_1656 {
+                            (1, 999)
+                        } else { (2, 0) };
+                    let f = self.fut_new(kind, state, &elem);
+                    let v = self.materialize(v);
+                    self.emit(&format!(
+                        "store {}+16, {} as i64", f.reg, v.reg));
+                    self.release_val(&v);
+                    f
+                }
+                "future::pending" => {
+                    let elem = if node.c >= 0 {
+                        self.nodes[node.c as usize].s.clone()
+                    } else { String::from(sa_base::__INTERN_547) };
+                    self.check_pending(nd, &elem);
+                    self.fut_new(3, 0, &elem)
+                }
+                sa_base::__INTERN_2156 | "future::select2" => {
+                    let a = arg(self, 0);
+                    let b = arg(self, 1);
+                    if a.ty != TY_FUTURE || b.ty != TY_FUTURE {
+                        self.fail(nd, format!(
+                            "{} expects two futures", key));
+                    }
+                    let (kind, elem) =
+                        if key == sa_base::__INTERN_2156 {
+                            (4, "pair")
+                        } else { (5, "either") };
+                    let f = self.fut_new(kind, 0, elem);
+                    self.emit(&format!(
+                        "store {}+24, {} as i64", f.reg, a.reg));
+                    self.emit(&format!(
+                        "store {}+32, {} as i64", f.reg, b.reg));
+                    f
+                }
+                "future::pair_left" | sa_base::__INTERN_1942
+                | "future::either_side"
+                | sa_base::__INTERN_1905
+                | sa_base::__INTERN_1872 => {
+                    let p = arg(self, 0);
+                    let off = match key.as_str() {
+                        sa_base::__INTERN_1942 => 1,
+                        sa_base::__INTERN_1905 => 1,
+                        sa_base::__INTERN_1872 => 2,
+                        _ => 0,
+                    };
+                    self.load_word(&p.reg, off, TY_I64)
+                }
+                "task::new" => {
+                    let f = arg(self, 0);
+                    if f.ty != TY_FUTURE {
+                        self.fail(nd, String::from(
+                            "task::new expects a future"));
+                    }
+                    self.need_async = true;
+                    let r = self.fresh();
+                    self.emit(&format!("{} = alloc 24", r));
+                    self.emit(&format!(
+                        "store {}+0, {} as i64", r, f.reg));
+                    self.emit(&format!(
+                        "store {}+8, 0 as i64", r));
+                    self.emit(&format!(
+                        "store {}+16, 0 as i64", r));
+                    let mut o = val(r, TY_TASK);
+                    o.sname = format!("task<{}>",
+                                      elem_tstr(&f.sname));
+                    o.owned = false;
+                    o
+                }
+                "task::poll" => {
+                    let t = arg(self, 0);
+                    self.need_async = true;
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = call @sla_task_poll({})", r,
+                        t.reg));
+                    val(r, TY_BOOL)
+                }
+                sa_base::__INTERN_2144 | "task::state" => {
+                    let t = arg(self, 0);
+                    let ty = if key == sa_base::__INTERN_2144 {
+                        TY_BOOL
+                    } else { TY_I64 };
+                    self.load_word(&t.reg, 1, ty)
+                }
+                "task::result" => {
+                    let t = arg(self, 0);
+                    let elem = elem_tstr(&t.sname);
+                    let ety = ty_of_tstr(&elem);
+                    let mut o = self.load_word(&t.reg, 2, ety);
+                    o.sname = elem;
+                    if ety == TY_FUTURE || ety == TY_TASK {
+                        o.owned = false;
+                    }
+                    o
+                }
+                "poll::ready" => {
+                    let v = arg(self, 0);
+                    let elem = tstr_of(v.ty, &v.sname, v.elem,
+                                       v.len);
+                    let r = self.fresh();
+                    self.emit(&format!("{} = alloc 16", r));
+                    self.emit(&format!(
+                        "store {}+0, 1 as i64", r));
+                    let v = self.materialize(v);
+                    self.emit(&format!(
+                        "store {}+8, {} as i64", r, v.reg));
+                    self.release_val(&v);
+                    let mut o = val(r, TY_POLL);
+                    o.sname = format!("poll<{}>", elem);
+                    o.owned = false;
+                    o
+                }
+                "poll::pending" => {
+                    let elem = if node.c >= 0 {
+                        self.nodes[node.c as usize].s.clone()
+                    } else { String::from(sa_base::__INTERN_547) };
+                    let r = self.fresh();
+                    self.emit(&format!("{} = alloc 16", r));
+                    self.emit(&format!(
+                        "store {}+0, 0 as i64", r));
+                    self.emit(&format!(
+                        "store {}+8, 0 as i64", r));
+                    let mut o = val(r, TY_POLL);
+                    o.sname = format!("poll<{}>", elem);
+                    o.owned = false;
+                    o
+                }
+                sa_base::__INTERN_2137 | "poll::is_pending" => {
+                    let p = arg(self, 0);
+                    let v = self.load_word(&p.reg, 0, TY_BOOL);
+                    if key == sa_base::__INTERN_2137 {
+                        v
+                    } else {
+                        let r = self.fresh();
+                        self.emit(&format!(
+                            "{} = xor {}, 1", r, v.reg));
+                        self.release_val(&v);
+                        val(r, TY_BOOL)
+                    }
+                }
+                "poll::value" => {
+                    let p = arg(self, 0);
+                    let elem = elem_tstr(&p.sname);
+                    let ety = ty_of_tstr(&elem);
+                    let mut o = self.load_word(&p.reg, 1, ety);
+                    o.sname = elem;
+                    o
+                }
+                "executor::new" => {
+                    let t = arg(self, 0);
+                    self.need_async = true;
+                    let (src, nreg) = if t.ty == TY_VEC {
+                        let buf = self.load_word(&t.reg, 0,
+                                                 TY_PTR);
+                        let len = self.load_word(&t.reg, 1,
+                                                 TY_I64);
+                        (buf.reg, len.reg)
+                    } else if t.ty == TY_ARRAY {
+                        let n = self.fresh();
+                        self.emit(&format!(
+                            "{} = add {}, 0", n, t.len));
+                        (t.reg.clone(), n)
+                    } else {
+                        self.fail(nd, String::from(
+                            "executor::new expects an array \\
+                             or Vec of tasks"));
+                        (t.reg.clone(), String::from("0"))
+                    };
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = call @sla_executor_new({}, {})",
+                        r, src, nreg));
+                    let mut o = val(r, TY_EXECUTOR);
+                    o.sname = String::from(sa_base::__INTERN_1453);
+                    o.owned = false;
+                    o
+                }
+                "executor::poll_one" => {
+                    let e = arg(self, 0);
+                    let i = arg(self, 1);
+                    let i = self.materialize(i);
+                    self.need_async = true;
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = call @sla_executor_poll_one\
+                         ({}, {})", r, e.reg, i.reg));
+                    self.release_val(&i);
+                    val(r, TY_BOOL)
+                }
+                "executor::poll_ready_count" => {
+                    let e = arg(self, 0);
+                    self.need_async = true;
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = call @sla_executor_count({})",
+                        r, e.reg));
+                    val(r, TY_I64)
+                }
+                _ => {
+                    self.fail(nd, format!(
+                        "'{}' is outside the sart build-sla \\
+                         async subset", key));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+            }
+        }
+        // sync .await: block-on poll loop
+        pub fn gen_await_expr(&mut self, nd: i64,
+                              node: &Node) -> Val {
+            if self.in_poll {
+                // deep await atom: result was extracted into
+                // its prescanned future-block slot
+                if let Some(si) =
+                    self.let_slot.get(&nd).cloned() {
+                    let slot = self.slots[si as usize].clone();
+                    if slot.ty == TY_VOID {
+                        let mut o = val(String::new(), TY_VOID);
+                        o.owned = false;
+                        return o;
+                    }
+                    let mut o = self.load_val(
+                        &slot.reg, 0, slot.ty, &slot.sname,
+                        slot.elem, slot.len);
+                    if slot.ty == TY_FUTURE
+                        || slot.ty == TY_TASK {
+                        o.owned = false;
+                    }
+                    return o;
+                }
+                self.fail(nd, String::from(
+                    "async: await in this position is not \\
+                     in the async subset (await a future \\
+                     in statement position)"));
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let f = self.gen_expr(node.a);
+            if f.ty != TY_FUTURE {
+                self.fail(nd, String::from(
+                    sa_base::__INTERN_521));
+                self.release_val(&f);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            self.need_async = true;
+            let l_loop = self.fresh_label("AWAIT_LOOP");
+            let l_ready = self.fresh_label("AWAIT_READY");
+            let l_again = self.fresh_label("AWAIT_AGAIN");
+            self.emit(&format!("jmp {}", l_loop));
+            self.emit_label(&l_loop);
+            let r = self.fresh();
+            self.emit(&format!(
+                "{} = call @sla_future_poll({})", r, f.reg));
+            let c = self.fresh();
+            self.emit(&format!("{} = eq {}, 1", c, r));
+            self.emit(&format!("br {} -> {}, {}", c, l_ready,
+                               l_again));
+            self.emit_label(&l_again);
+            self.emit(&format!("!{}", c));
+            self.emit(&format!("!{}", r));
+            self.emit(&format!("jmp {}", l_loop));
+            self.emit_label(&l_ready);
+            self.emit(&format!("!{}", c));
+            self.emit(&format!("!{}", r));
+            let elem = elem_tstr(&f.sname);
+            let ety = ty_of_tstr(&elem);
+            if ety == TY_VOID {
+                let mut o = val(String::new(), TY_VOID);
+                o.owned = false;
+                return o;
+            }
+            let mut o = self.load_word(&f.reg, 2, ety);
+            o.sname = elem;
+            if ety == TY_FUTURE || ety == TY_TASK {
+                o.owned = false;
+            }
+            o
+        }
+        pub fn contains_await(&self, nd: i64) -> bool {
+            if nd < 0 { return false; }
+            let node = self.nodes[nd as usize].clone();
+            if node.kind == K_AWAIT { return true; }
+            if node.kind == K_SWARM {
+                return self.contains_await(node.a);
+            }
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                if self.contains_await(node.kids[i]) {
+                    return true;
+                }
+                i += 1;
+            }
+            let ab = matches!(node.kind,
+                K_BIN | K_UN | K_FIELD | K_INDEX | K_IF
+                | K_WHILE | K_FOR | K_LET | K_ASSIGN | K_RETURN
+                | K_EXPRSTMT | K_MATCH | K_ARM | K_METHOD
+                | K_REF | K_DEREF | K_APPLY | K_LAMBDA
+                | K_CAST);
+            if ab && (self.contains_await(node.a)
+                || self.contains_await(node.b)) {
+                return true;
+            }
+            if matches!(node.kind, K_IF | K_FOR)
+                && self.contains_await(node.c) {
+                return true;
+            }
+            false
+        }
+        // await form: FUT.await | FUT.await <op> e | e <op>
+        // FUT.await; returns (future expr, binop node or -1)
+        pub fn await_form(&self, nd: i64) -> (i64, i64) {
+            let node = self.nodes[nd as usize].clone();
+            if node.kind == K_AWAIT {
+                return (node.a, -1);
+            }
+            if node.kind == K_BIN
+                && matches!(node.s.as_str(),
+                    "+" | "-" | "*" | "/" | "%" | sa_base::__INTERN_1863 | sa_base::__INTERN_1929
+                    | "<" | sa_base::__INTERN_1932 | ">" | sa_base::__INTERN_2014) {
+                let l = self.nodes[node.a as usize].clone();
+                let r = self.nodes[node.b as usize].clone();
+                if l.kind == K_AWAIT
+                    && !self.contains_await(node.b) {
+                    return (l.a, nd);
+                }
+                if r.kind == K_AWAIT
+                    && !self.contains_await(node.a) {
+                    return (r.a, nd);
+                }
+            }
+            (-1, -1)
+        }
+        // suspension point: evaluate future, store state,
+        // poll; pending returns 0 from the poll fn, ready
+        // falls through with the result value
+        pub fn gen_await_point(&mut self, nd: i64,
+                               fut_node: i64) -> Val {
+            let f = self.gen_expr(fut_node);
+            self.gen_await_point_val(nd, f)
+        }
+        pub fn gen_await_point_val(&mut self, nd: i64,
+                                   f: Val) -> Val {
+            if f.ty != TY_FUTURE {
+                self.fail(nd, String::from(
+                    sa_base::__INTERN_521));
+                self.release_val(&f);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_I64);
+            }
+            let fut = self.poll_fut.clone();
+            self.emit(&format!("store {}+24, {} as i64",
+                               fut, f.reg));
+            let state = self.async_state;
+            self.async_state += 1;
+            self.emit(&format!("store {}+8, {} as i64",
+                               fut, state));
+            let l_check = format!("L_AWAIT_{}", state);
+            let l_pend = self.fresh_label("AWAIT_PEND");
+            let l_ready = self.fresh_label("AWAIT_OK");
+            self.emit(&format!("jmp {}", l_check));
+            self.emit_label(&l_check);
+            let sub = self.load_word(&fut, 3, TY_PTR);
+            let r = self.fresh();
+            self.emit(&format!(
+                "{} = call @sla_future_poll({})", r, sub.reg));
+            let c = self.fresh();
+            self.emit(&format!("{} = eq {}, 1", c, r));
+            self.emit(&format!("br {} -> {}, {}", c, l_ready,
+                               l_pend));
+            self.emit_label(&l_pend);
+            self.emit(&format!("!{}", c));
+            self.emit(&format!("!{}", r));
+            self.emit(sa_base::__INTERN_1200);
+            self.emit_label(&l_ready);
+            self.emit(&format!("!{}", c));
+            self.emit(&format!("!{}", r));
+            let elem = elem_tstr(&f.sname);
+            let ety = ty_of_tstr(&elem);
+            if ety == TY_VOID {
+                let mut o = val(String::new(), TY_VOID);
+                o.owned = false;
+                return o;
+            }
+            let mut o = self.load_word(&sub.reg, 2, ety);
+            o.sname = elem;
+            if ety == TY_FUTURE || ety == TY_TASK {
+                o.owned = false;
+            }
+            o
+        }
+        pub fn gen_await_value(&mut self, nd: i64, expr: i64)
+            -> Val {
+            let (fut_node, bin) = self.await_form(expr);
+            let v = self.gen_await_point(nd, fut_node);
+            if bin < 0 { return v; }
+            // combine with the other operand (evaluated
+            // after resume, matching statement position)
+            let bnode = self.nodes[bin as usize].clone();
+            let l = self.nodes[bnode.a as usize].clone();
+            let (other, await_first) = if l.kind == K_AWAIT {
+                (bnode.b, true)
+            } else {
+                (bnode.a, false)
+            };
+            let o = self.gen_expr(other);
+            let (a, b) = if await_first { (v, o) }
+                else { (o, v) };
+            let a = self.materialize(a);
+            let b = self.materialize(b);
+            let sa_op = match bnode.s.as_str() {
+                "+" => sa_base::__INTERN_944, "-" => sa_base::__INTERN_863, "*" => sa_base::__INTERN_2083,
+                "/" => sa_base::__INTERN_1894, "%" => sa_base::__INTERN_1895,
+                sa_base::__INTERN_1863 => sa_base::__INTERN_1705, sa_base::__INTERN_1929 => sa_base::__INTERN_1877,
+                "<" => sa_base::__INTERN_2228, sa_base::__INTERN_1932 => sa_base::__INTERN_2334,
+                ">" => sa_base::__INTERN_2333, _ => sa_base::__INTERN_2332,
+            };
+            let r = self.fresh();
+            self.emit(&format!("{} = {} {}, {}", r, sa_op,
+                               a.reg, b.reg));
+            self.release_val(&a);
+            self.release_val(&b);
+            let ty = if matches!(bnode.s.as_str(),
+                sa_base::__INTERN_1863 | sa_base::__INTERN_1929 | "<" | sa_base::__INTERN_1932 | ">" | sa_base::__INTERN_2014) {
+                TY_BOOL
+            } else { a.ty };
+            val(r, ty)
+        }
+        pub fn gen_async_return(&mut self, nd: i64,
+                                expr: i64) {
+            let fut = self.poll_fut.clone();
+            if expr >= 0 {
+                let v = if !self.deep_contains(expr) {
+                    self.gen_expr(expr)
+                } else if self.await_fast(expr) {
+                    self.gen_await_value(nd, expr)
+                } else if self.deep_allowed(expr) {
+                    self.gen_deep_expr(nd, expr)
+                } else {
+                    self.fail(nd, String::from(
+                        "async: await in this position is \\
+                         not in the async subset"));
+                    self.gen_expr(expr)
+                };
+                if self.ret_ty != TY_VOID {
+                    let v = self.coerce(nd, v, self.ret_ty,
+                                        &self.ret_name.clone());
+                    let v = self.materialize(v);
+                    self.emit(&format!(
+                        "store {}+16, {} as i64", fut, v.reg));
+                    self.release_val(&v);
+                } else {
+                    self.release_val(&v);
+                }
+            }
+            self.emit(&format!("store {}+8, 999 as i64", fut));
+            self.emit(sa_base::__INTERN_2033);
+        }
+        pub fn gen_async_block(&mut self, nd: i64,
+                               fn_body: bool) {
+            let node = self.nodes[nd as usize].clone();
+            self.depth += 1;
+            let mark = self.vars.len();
+            let cmark = self.closures.len();
+            let mut i: usize = 0;
+            while i < node.kids.len() {
+                let kid = node.kids[i];
+                let kn = self.nodes[kid as usize].clone();
+                let last = i + 1 == node.kids.len();
+                if fn_body && last
+                    && kn.kind == K_EXPRSTMT && kn.n == 1
+                    && !self.terminated {
+                    self.gen_async_return(kid, kn.a);
+                } else {
+                    self.gen_async_stmt(kid);
+                }
+                i += 1;
+            }
+            self.vars.truncate(mark);
+            self.closures.truncate(cmark);
+            self.depth -= 1;
+        }
+        pub fn gen_async_stmt(&mut self, nd: i64) {
+            let node = self.nodes[nd as usize].clone();
+            match node.kind {
+                K_BLOCK => self.gen_async_block(nd, false),
+                K_RETURN => {
+                    self.gen_async_return(nd, node.a)
+                }
+                K_LET => {
+                    // oracle: let bound from a Type::path
+                    // (assoc fn/enum ctor/default) inside an
+                    // async fn loses the binding
+                    let init = self.nodes[node.a as usize]
+                        .clone();
+                    if init.kind == K_PATH {
+                        let head = match init.s.find(sa_base::__INTERN_1655) {
+                            Some(x) => String::from(
+                                &init.s[0..x]),
+                            None => init.s.clone(),
+                        };
+                        if head != sa_base::__INTERN_1520 && head != sa_base::__INTERN_2043
+                            && head != sa_base::__INTERN_2032
+                            && head != sa_base::__INTERN_1453
+                            && head != sa_base::__INTERN_2071 {
+                            self.fail(nd, format!(
+                                "undefined variable '{}'",
+                                node.s));
+                            return;
+                        }
+                    }
+                    if !self.deep_contains(node.a) {
+                        self.gen_let(nd, &node);
+                        return;
+                    }
+                    if !self.await_fast(node.a)
+                        && !self.deep_allowed(node.a) {
+                        self.fail(nd, String::from(
+                            "async: await in this \\
+                             position is not in the \\
+                             async subset"));
+                        self.gen_let(nd, &node);
+                        return;
+                    }
+                    // let x = FUT.await [op e] | deep expr
+                    let si = match self.let_slot.get(&nd) {
+                        Some(i) => *i,
+                        None => -1,
+                    };
+                    if si < 0 {
+                        self.fail(nd, String::from(
+                            sa_base::__INTERN_1945));
+                        return;
+                    }
+                    let v = if self.await_fast(node.a) {
+                        self.gen_await_value(nd, node.a)
+                    } else {
+                        self.gen_deep_expr(nd, node.a)
+                    };
+                    if node.ty == TY_UNKNOWN {
+                        let sl = &mut self.slots[si as usize];
+                        sl.ty = v.ty;
+                        sl.sname = v.sname.clone();
+                        sl.elem = v.elem;
+                        sl.len = v.len;
+                    } else {
+                        let ty = self.resolve_ty(
+                            node.ty,
+                            &self.slots[si as usize]
+                                .sname.clone());
+                        self.slots[si as usize].ty = ty;
+                    }
+                    let slot = self.slots[si as usize].clone();
+                    self.store_val(nd, &slot.reg, 0, v,
+                                   slot.ty,
+                                   &slot.sname.clone(),
+                                   slot.elem, slot.len);
+                    self.vars.push((node.s.clone(), si,
+                                    self.depth));
+                }
+                K_ASSIGN => {
+                    let tgt = self.nodes[node.a as usize]
+                        .clone();
+                    if tgt.kind == K_VAR
+                        && self.deep_contains(node.b)
+                        && self.deep_allowed(node.b)
+                        && node.s != "="
+                        && matches!(node.s.as_str(),
+                            "+=" | "-=" | "*=" | "/=" | "%="
+                            | "&=" | "|=" | "^=") {
+                        self.gen_deep_compound(nd, &node);
+                    } else if node.s == "="
+                        && self.deep_contains(node.b) {
+                        if tgt.kind != K_VAR {
+                            self.fail(nd, String::from(
+                                "async: await assignment \\
+                                 target outside the subset \\
+                                 (plain variable only)"));
+                            return;
+                        }
+                        if !self.await_fast(node.b)
+                            && !self.deep_allowed(node.b) {
+                            self.fail(nd, String::from(
+                                sa_base::__INTERN_113));
+                            return;
+                        }
+                        let si = self.lookup_var(&tgt.s);
+                        if si < 0 {
+                            self.fail(nd, format!(
+                                "undefined variable '{}'",
+                                tgt.s));
+                            return;
+                        }
+                        let v = if self.await_fast(node.b) {
+                            self.gen_await_value(nd, node.b)
+                        } else {
+                            self.gen_deep_expr(nd, node.b)
+                        };
+                        let slot =
+                            self.slots[si as usize].clone();
+                        self.store_val(nd, &slot.reg, 0, v,
+                                       slot.ty,
+                                       &slot.sname.clone(),
+                                       slot.elem, slot.len);
+                    } else if self.deep_contains(nd) {
+                        self.fail(nd, String::from(
+                            sa_base::__INTERN_298));
+                    } else {
+                        self.gen_assign(nd, &node);
+                    }
+                }
+                K_EXPRSTMT => {
+                    let an = self.nodes[node.a as usize]
+                        .clone();
+                    if an.kind == K_IF {
+                        self.gen_async_if(node.a, &an);
+                    } else if self.deep_contains(node.a) {
+                        if self.await_fast(node.a) {
+                            let v = self.gen_await_value(
+                                nd, node.a);
+                            self.release_val(&v);
+                        } else if self.deep_allowed(node.a) {
+                            let v = self.gen_deep_expr(
+                                nd, node.a);
+                            self.release_val(&v);
+                        } else {
+                            self.fail(nd, String::from(
+                                sa_base::__INTERN_113));
+                        }
+                    } else {
+                        self.gen_stmt(nd);
+                    }
+                }
+                K_IF => self.gen_async_if(nd, &node),
+                K_WHILE => {
+                    if self.contains_await(node.a) {
+                        self.fail(nd, String::from(
+                            "async: await in a while \\
+                             condition is not in the async \\
+                             subset"));
+                    } else if self.contains_await(node.b) {
+                        self.gen_async_while(nd, &node);
+                    } else {
+                        self.gen_stmt(nd);
+                    }
+                }
+                K_FOR => {
+                    if self.contains_await(nd) {
+                        self.fail(nd, String::from(
+                            "async: await inside a for loop \\
+                             is not in the async subset \\
+                             (use a while loop)"));
+                    } else {
+                        self.gen_stmt(nd);
+                    }
+                }
+                _ => {
+                    if self.contains_await(nd) {
+                        self.fail(nd, String::from(
+                            sa_base::__INTERN_298));
+                    } else {
+                        self.gen_stmt(nd);
+                    }
+                }
+            }
+        }
+        pub fn gen_async_if(&mut self, nd: i64, node: &Node) {
+            if self.contains_await(node.a) {
+                self.fail(nd, String::from(
+                    "async: await in an if condition is not \\
+                     in the async subset"));
+                return;
+            }
+            let cond = self.gen_expr(node.a);
+            let cond = self.coerce(nd, cond, TY_BOOL, "");
+            let l_then = self.fresh_label("AIF_THEN");
+            let l_else = self.fresh_label("AIF_ELSE");
+            let l_join = self.fresh_label("AIF_JOIN");
+            self.emit(&format!("br {} -> {}, {}", cond.reg,
+                               l_then, l_else));
+            self.emit_label(&l_then);
+            self.emit(&format!("!{}", cond.reg));
+            self.gen_async_branch(node.b);
+            let then_term = self.terminated;
+            if !then_term {
+                self.emit(&format!("jmp {}", l_join));
+            }
+            self.emit_label(&l_else);
+            self.emit(&format!("!{}", cond.reg));
+            if node.c >= 0 {
+                self.gen_async_branch(node.c);
+            }
+            let else_term = self.terminated;
+            if then_term && else_term {
+                self.terminated = true;
+                return;
+            }
+            if !else_term {
+                self.emit(&format!("jmp {}", l_join));
+            }
+            self.emit_label(&l_join);
+        }
+        pub fn gen_async_branch(&mut self, nd: i64) {
+            let node = self.nodes[nd as usize].clone();
+            if node.kind == K_BLOCK {
+                self.gen_async_block(nd, false);
+            } else if node.kind == K_IF {
+                self.gen_async_if(nd, &node);
+            } else if self.contains_await(nd) {
+                self.fail(nd, String::from(
+                    sa_base::__INTERN_369));
+            } else {
+                let v = self.gen_expr(nd);
+                self.release_val(&v);
+            }
+        }
+        pub fn gen_async_while(&mut self, nd: i64,
+                               node: &Node) {
+            let l_cond = self.fresh_label("AWHILE_COND");
+            let l_body = self.fresh_label("AWHILE_BODY");
+            let l_exit = self.fresh_label("AWHILE_EXIT");
+            let l_break = self.fresh_label("AWHILE_BRK");
+            self.emit(&format!("jmp {}", l_cond));
+            self.emit_label(&l_cond);
+            let cond = self.gen_expr(node.a);
+            let cond = self.coerce(nd, cond, TY_BOOL, "");
+            self.emit(&format!("br {} -> {}, {}", cond.reg,
+                               l_body, l_exit));
+            self.emit_label(&l_body);
+            self.emit(&format!("!{}", cond.reg));
+            self.loops.push((l_break.clone(), l_cond.clone()));
+            self.gen_async_block(node.b, false);
+            self.loops.pop();
+            if !self.terminated {
+                self.emit(&format!("jmp {}", l_cond));
+            }
+            self.emit_label(&l_exit);
+            self.emit(&format!("!{}", cond.reg));
+            self.emit_label(&l_break);
+        }
+    }
