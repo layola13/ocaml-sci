@@ -17707,6 +17707,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_udp_multicast_ttl_v4"
         when n >= 2 ->
           Some ([ "sa_cx_net_opt_get_arm" ], false)
+      (* segment219 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_udp_only_v6/
+         sa_std_net_udp_peek/
+         sa_std_net_udp_peek_from/
+         sa_std_net_udp_peer_addr/
+         sa_std_net_udp_read_timeout/
+         sa_std_net_udp_recv/
+         sa_std_net_udp_recv_buffer_size/
+         sa_std_net_udp_recv_from/
+         sa_std_net_udp_recv_from_vectored/
+         sa_std_net_udp_recv_msg
+         (10 names, residual order after
+         sa_std_net_udp_multicast_ttl_v4),
+         the segment164-218 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_udp_only_v6"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_udp_peek"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_udp_recv" ], false)
+      | "sa_std_net_udp_peek_from"
+        when n >= 5 ->
+          Some ([ "sa_cx_net_udp_recv_from" ], false)
+      | "sa_std_net_udp_peer_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_peer_addr" ], false)
+      | "sa_std_net_udp_read_timeout"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_udp_recv"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_udp_recv" ], false)
+      | "sa_std_net_udp_recv_buffer_size"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_udp_recv_from"
+        when n >= 5 ->
+          Some ([ "sa_cx_net_udp_recv_from" ], false)
+      | "sa_std_net_udp_recv_from_vectored"
+        when n >= 5 ->
+          Some ([ "sa_cx_net_udp_vectored" ], false)
+      | "sa_std_net_udp_recv_msg"
+        when n >= 9 ->
+          Some ([ "sa_cx_net_udp_recv_msg" ], false)
       | _ -> None
     in
     match arm with
