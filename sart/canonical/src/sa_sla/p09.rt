@@ -209,6 +209,13 @@ use std::collections::HashMap;
                     self.gen_opt_method(nd, node, recv),
                 TY_STRUCT | TY_ENUM =>
                     self.gen_user_method(nd, node, recv),
+                TY_F32 | TY_F64 =>
+                    self.gen_float_method(nd, node, recv),
+                _ if node.s == "clone" && node.kids.is_empty()
+                    && (ty_is_int(recv.ty)
+                        || recv.ty == TY_BOOL) => {
+                    self.materialize(recv)
+                }
                 TY_STR if node.s == sa_base::__INTERN_2210 && node.kids.is_empty() => {
                     let o = val(recv.reg2.clone(), TY_I64);
                     self.emit(&format!("!{}", recv.reg));

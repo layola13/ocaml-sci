@@ -479,6 +479,10 @@ use std::collections::HashMap;
                 return self.gen_async_path(nd, node, &head,
                                            &variant);
             }
+            if head == "f64" || head == "f32" {
+                return self.gen_float_assoc(nd, node,
+                                            &head, &variant);
+            }
             if head == sa_base::__INTERN_2071 && variant == "new" {
                 return self.gen_vec_new(nd);
             }

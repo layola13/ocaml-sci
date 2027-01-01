@@ -215,7 +215,10 @@ pub fn emit_alloc(ctx: &mut FnCtx, opts: &EmitOpts,
                 emit_fresh(ctx, "", sa_base::__INTERN_65, l_slow, ":");
             }
             load_op(ctx, sa_base::__INTERN_919, &size, imm32);
-            if (ctx.object_mode && opts.alloc_die_on) || ctx.alloc_outline != 0 {
+            // size129: alloc_die also in whole mode (helper
+            // sa_heap_alloc_die is always emitted; the inline
+            // test/jz/jmp/mov/call fail block cost 17B/site).
+            if opts.alloc_die_on || ctx.alloc_outline != 0 {
                 let call = if ctx.alloc_outline != 0 {
                     let mut s = String::from(sa_base::__INTERN_1077)
                         + if ctx.object_mode { sa_base::__INTERN_2219 } else { ".Lsa" }

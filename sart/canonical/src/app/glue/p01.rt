@@ -230,6 +230,12 @@ pub fn shipping_opts(m: &syntax::Module, dynamic: bool, object_mode: bool,
     emit_function::set_alloc_st_census_on(env_set("SA_ALLOC_ST_CENSUS"));
     emit_function::alloc_st_census_reset();
     o.alloc_die_on = env_is(sa_base::__INTERN_2181, "1");
+    // size129: wire alloc/clear outline tiers (were dead: helpers
+    // emitted under SA_ALLOC_OUTLINE/SA_CLEAR_OUTLINE but opts
+    // never set, so no call sites). Tier 1 outline all, 2 keep
+    // inline in loops of small fns, 3 keep inline in loops.
+    o.alloc_outline = inline_asm::env_int("SA_ALLOC_OUTLINE", 0, 0, 3);
+    o.clear_outline = inline_asm::env_int("SA_CLEAR_OUTLINE", 0, 0, 3);
     o.zero_elide_on = !env_is(sa_base::__INTERN_1254, "0")
         && (env_is(sa_base::__INTERN_412, "1") || env_is(sa_base::__INTERN_1254, "1"));
     o.constprop = constprop_asm::enabled();

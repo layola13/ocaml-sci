@@ -250,6 +250,549 @@ use std::collections::HashMap;
             }
             None
         }
+
+        // ---- next3 line1: f32/f64 scalar methods ----
+        // f64 carrier (f32 loose as elsewhere); bits/
+        // consts width-exact. No libm (sqrt/exp/...).
+        pub fn fbits(&mut self, v: &Val) -> Val {
+            let r = self.fresh();
+            self.emit(&format!("{} = bitcast {} as u64", r, v.reg));
+            val(r, TY_U64)
+        }
+        pub fn fdup(&mut self, v: &Val) -> Val {
+            let b = self.fbits(v);
+            let r = self.fresh();
+            self.emit(&format!("{} = bitcast {} as f64", r, b.reg));
+            self.release_val(&b);
+            val(r, v.ty)
+        }
+        pub fn fabs_val(&mut self, v: &Val) -> Val {
+            let b = self.fbits(v);
+            let m = self.fresh();
+            self.emit(&format!("{} = and {}, 9223372036854775807", m, b.reg));
+            self.release_val(&b);
+            let r = self.fresh();
+            self.emit(&format!("{} = bitcast {} as f64", r, m));
+            self.emit(&format!("!{}", m));
+            val(r, v.ty)
+        }
+        pub fn fimm(&mut self, s: &str, ty: i64) -> Val {
+            let r = self.fresh();
+            self.emit(&format!("{} = fadd {}, 0.0", r, s));
+            val(r, ty)
+        }
+        // branch select; consumes cond/a/b (owned temps)
+        pub fn fselect(&mut self, cond: Val, a: Val,
+                       b: Val) -> Val {
+            let ty = a.ty;
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc 8", slot));
+            self.push_exit(&slot);
+            let l_then = self.fresh_label("FSEL_THEN");
+            let l_else = self.fresh_label("FSEL_ELSE");
+            let l_join = self.fresh_label("FSEL_JOIN");
+            self.emit(&format!("br {} -> {}, {}", cond.reg, l_then, l_else));
+            self.emit_label(&l_then);
+            self.emit(&format!("!{}", cond.reg));
+            self.emit(&format!("store {}+0, {} as f64", slot, a.reg));
+            self.emit(&format!("!{}", a.reg));
+            self.emit(&format!("!{}", b.reg));
+            self.emit(&format!("jmp {}", l_join));
+            self.terminated = true;
+            self.emit_label(&l_else);
+            self.emit(&format!("!{}", cond.reg));
+            self.emit(&format!("store {}+0, {} as f64", slot, b.reg));
+            self.emit(&format!("!{}", a.reg));
+            self.emit(&format!("!{}", b.reg));
+            self.emit(&format!("jmp {}", l_join));
+            self.terminated = true;
+            self.emit_label(&l_join);
+            let o = self.load_word(&slot, 0, ty);
+            self.emit(&format!("!{}", slot));
+            self.forget_exit(&slot);
+            o
+        }
+        // trunc via fptosi only inside |x| < 2^52 (already
+        // integral beyond, inf/NaN pass through); the
+        // conversion never executes out of range
+        pub fn ftrunc(&mut self, recv: Val) -> Val {
+            let ty = recv.ty;
+            let av = self.fabs_val(&recv);
+            let cond = self.fresh();
+            self.emit(&format!("{} = fcmp_lt {}, 4503599627370496.0", cond, av.reg));
+            self.release_val(&av);
+            let slot = self.fresh();
+            self.emit(&format!("{} = stack_alloc 8", slot));
+            self.push_exit(&slot);
+            let l_then = self.fresh_label("FTRUNC_THEN");
+            let l_else = self.fresh_label("FTRUNC_ELSE");
+            let l_join = self.fresh_label("FTRUNC_JOIN");
+            self.emit(&format!("br {} -> {}, {}", cond, l_then, l_else));
+            self.emit_label(&l_then);
+            self.emit(&format!("!{}", cond));
+            let iv = self.fresh();
+            self.emit(&format!("{} = fptosi {} as i64", iv, recv.reg));
+            let tv = self.fresh();
+            self.emit(&format!("{} = sitofp {} as f64", tv, iv));
+            self.emit(&format!("!{}", iv));
+            // restore sign: trunc(-0.x) is -0, fptosi loses it
+            let rb = self.fresh();
+            self.emit(&format!("{} = bitcast {} as u64", rb, tv));
+            self.emit(&format!("!{}", tv));
+            let xb = self.fresh();
+            self.emit(&format!("{} = bitcast {} as u64", xb, recv.reg));
+            let sb = self.fresh();
+            self.emit(&format!("{} = and {}, -9223372036854775808", sb, xb));
+            self.emit(&format!("!{}", xb));
+            let ob = self.fresh();
+            self.emit(&format!("{} = or {}, {}", ob, rb, sb));
+            self.emit(&format!("!{}", rb));
+            self.emit(&format!("!{}", sb));
+            let fv = self.fresh();
+            self.emit(&format!("{} = bitcast {} as f64", fv, ob));
+            self.emit(&format!("!{}", ob));
+            self.emit(&format!("store {}+0, {} as f64", slot, fv));
+            self.emit(&format!("!{}", fv));
+            self.emit(&format!("!{}", recv.reg));
+            self.emit(&format!("jmp {}", l_join));
+            self.terminated = true;
+            self.emit_label(&l_else);
+            self.emit(&format!("!{}", cond));
+            self.emit(&format!("store {}+0, {} as f64", slot, recv.reg));
+            self.emit(&format!("!{}", recv.reg));
+            self.emit(&format!("jmp {}", l_join));
+            self.terminated = true;
+            self.emit_label(&l_join);
+            let o = self.load_word(&slot, 0, ty);
+            self.emit(&format!("!{}", slot));
+            self.forget_exit(&slot);
+            o
+        }
+        pub fn float_arg(&mut self, nd: i64, node: &Node, idx: usize, ty: i64) -> Val {
+            let v = self.gen_expr(node.kids[idx]);
+            let v = self.coerce(nd, v, ty, "");
+            let v = self.materialize(v);
+            if v.owned { v } else { self.fdup(&v) }
+        }
+        pub fn float_fail(&mut self, nd: i64, msg: String,
+                          recv: &Val) -> Val {
+            self.fail(nd, msg);
+            self.release_val(recv);
+            let r = self.fresh();
+            self.emit(&format!("{} = add 0, 0", r));
+            val(r, TY_I64)
+        }
+        pub fn gen_float_method(&mut self, nd: i64, node: &Node, recv0: Val) -> Val {
+            let recv = self.materialize(recv0);
+            let recv = if recv.owned { recv }
+                else { self.fdup(&recv) };
+            let name = node.s.clone();
+            let nargs = node.kids.len();
+            let want: i64 = match name.as_str() {
+                "min" | "max" | "copysign" => 1,
+                "clamp" => 2,
+                "clone" | "to_bits" | "is_nan" | "is_finite"
+                | "is_infinite" | "is_normal"
+                | "is_sign_negative" | "is_sign_positive"
+                | "abs" | "signum" | "floor" | "ceil"
+                | "trunc" | "round" | "fract" | "recip" => 0,
+                _ => -1,
+            };
+            if want < 0 {
+                return self.float_fail(nd, format!(
+                    "type '{}' has no method '{}' in sla \
+                     unit 10 (libm methods sqrt/exp/ln/\
+                     sin/cos/powf are not provided)",
+                    ty_name(recv.ty), name), &recv);
+            }
+            if nargs as i64 != want {
+                return self.float_fail(nd, format!(
+                    "method '{}' expects {} arguments, \
+                     got {}", name, want, nargs), &recv);
+            }
+            match name.as_str() {
+                "clone" => recv,
+                "to_bits" => {
+                    if recv.ty == TY_F32 {
+                        let h = self.fresh();
+                        self.emit(&format!(
+                            "{} = fptrunc {} as f32", h,
+                            recv.reg));
+                        let r = self.fresh();
+                        self.emit(&format!(
+                            "{} = bitcast {} as u32", r, h));
+                        self.emit(&format!("!{}", h));
+                        self.release_val(&recv);
+                        val(r, TY_U32)
+                    } else {
+                        let b = self.fbits(&recv);
+                        self.release_val(&recv);
+                        b
+                    }
+                }
+                "is_nan" => {
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = fcmp_ne {}, {}", r, recv.reg,
+                        recv.reg));
+                    self.release_val(&recv);
+                    val(r, TY_BOOL)
+                }
+                "is_finite" | "is_infinite" | "is_normal"
+                | "is_sign_negative" | "is_sign_positive"
+                | "abs" => {
+                    let b = self.fbits(&recv);
+                    if name == "is_sign_negative"
+                        || name == "is_sign_positive" {
+                        let r = self.fresh();
+                        let op = if name == "is_sign_negative"
+                            { "slt" } else { "sge" };
+                        self.emit(&format!(
+                            "{} = {} {}, 0", r, op, b.reg));
+                        self.release_val(&b);
+                        self.release_val(&recv);
+                        return val(r, TY_BOOL);
+                    }
+                    let m = self.fresh();
+                    self.emit(&format!(
+                        "{} = and {}, 9223372036854775807",
+                        m, b.reg));
+                    self.release_val(&b);
+                    if name == "abs" {
+                        let r = self.fresh();
+                        self.emit(&format!(
+                            "{} = bitcast {} as f64", r, m));
+                        self.emit(&format!("!{}", m));
+                        let ty = recv.ty;
+                        self.release_val(&recv);
+                        return val(r, ty);
+                    }
+                    let r = self.fresh();
+                    if name == "is_finite" {
+                        self.emit(&format!(
+                            "{} = slt {}, 9218868437227405312",
+                            r, m));
+                        self.emit(&format!("!{}", m));
+                    } else if name == "is_infinite" {
+                        self.emit(&format!(
+                            "{} = eq {}, 9218868437227405312",
+                            r, m));
+                        self.emit(&format!("!{}", m));
+                    } else {
+                        // is_normal: 0 < exp < 0x7ff
+                        let c1 = self.fresh();
+                        self.emit(&format!(
+                            "{} = slt {}, 9218868437227405312",
+                            c1, m));
+                        let c2 = self.fresh();
+                        self.emit(&format!(
+                            "{} = sge {}, 4503599627370496",
+                            c2, m));
+                        self.emit(&format!("!{}", m));
+                        self.emit(&format!(
+                            "{} = and {}, {}", r, c1, c2));
+                        self.emit(&format!("!{}", c1));
+                        self.emit(&format!("!{}", c2));
+                    }
+                    self.release_val(&recv);
+                    val(r, TY_BOOL)
+                }
+                "recip" => {
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = fdiv 1.0, {}", r, recv.reg));
+                    let ty = recv.ty;
+                    self.release_val(&recv);
+                    val(r, ty)
+                }
+                "signum" => {
+                    let nan = self.fresh();
+                    self.emit(&format!(
+                        "{} = fcmp_ne {}, {}", nan, recv.reg,
+                        recv.reg));
+                    let b = self.fbits(&recv);
+                    let neg = self.fresh();
+                    self.emit(&format!(
+                        "{} = slt {}, 0", neg, b.reg));
+                    self.release_val(&b);
+                    let ty = recv.ty;
+                    let neg_one = self.fimm("-1.0", ty);
+                    let pos_one = self.fimm("1.0", ty);
+                    let inner = self.fselect(
+                        val(neg, TY_BOOL), neg_one, pos_one);
+                    self.fselect(val(nan, TY_BOOL), recv,
+                                 inner)
+                }
+                "trunc" => self.ftrunc(recv),
+                "floor" | "ceil" => {
+                    let dup = self.fdup(&recv);
+                    let t = self.ftrunc(dup);
+                    let adj = self.fresh();
+                    let aop = if name == "floor" { "fsub" }
+                        else { "fadd" };
+                    self.emit(&format!(
+                        "{} = {} {}, 1.0", adj, aop, t.reg));
+                    let cond = self.fresh();
+                    let cop = if name == "floor" {
+                        "fcmp_gt"
+                    } else { "fcmp_lt" };
+                    self.emit(&format!(
+                        "{} = {} {}, {}", cond, cop, t.reg,
+                        recv.reg));
+                    let tdup = self.fdup(&t);
+                    self.release_val(&t);
+                    self.release_val(&recv);
+                    self.fselect(val(cond, TY_BOOL),
+                                 val(adj, tdup.ty), tdup)
+                }
+                "round" => {
+                    let dup = self.fdup(&recv);
+                    let t = self.ftrunc(dup);
+                    let frac = self.fresh();
+                    self.emit(&format!(
+                        "{} = fsub {}, {}", frac, recv.reg,
+                        t.reg));
+                    let fv = val(frac, recv.ty);
+                    let af = self.fabs_val(&fv);
+                    self.release_val(&fv);
+                    let cond = self.fresh();
+                    self.emit(&format!(
+                        "{} = fcmp_ge {}, 0.5", cond, af.reg));
+                    self.release_val(&af);
+                    let b = self.fbits(&recv);
+                    let neg = self.fresh();
+                    self.emit(&format!(
+                        "{} = slt {}, 0", neg, b.reg));
+                    self.release_val(&b);
+                    let ty = recv.ty;
+                    let neg_one = self.fimm("-1.0", ty);
+                    let pos_one = self.fimm("1.0", ty);
+                    let step = self.fselect(
+                        val(neg, TY_BOOL), neg_one, pos_one);
+                    let stepped = self.fresh();
+                    self.emit(&format!(
+                        "{} = fadd {}, {}", stepped, t.reg,
+                        step.reg));
+                    self.release_val(&step);
+                    let tdup = self.fdup(&t);
+                    self.release_val(&t);
+                    self.release_val(&recv);
+                    self.fselect(val(cond, TY_BOOL),
+                                 val(stepped, ty), tdup)
+                }
+                "fract" => {
+                    let dup = self.fdup(&recv);
+                    let t = self.ftrunc(dup);
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = fsub {}, {}", r, recv.reg,
+                        t.reg));
+                    let ty = recv.ty;
+                    self.release_val(&t);
+                    self.release_val(&recv);
+                    val(r, ty)
+                }
+                "copysign" => {
+                    let other = self.float_arg(nd, node, 0, recv.ty);
+                    let sb = self.fbits(&recv);
+                    let ob = self.fbits(&other);
+                    let ty = recv.ty;
+                    self.release_val(&other);
+                    self.release_val(&recv);
+                    let a = self.fresh();
+                    self.emit(&format!("{} = and {}, 9223372036854775807", a, sb.reg));
+                    self.release_val(&sb);
+                    let sg = self.fresh();
+                    self.emit(&format!("{} = and {}, -9223372036854775808", sg, ob.reg));
+                    self.release_val(&ob);
+                    let rb = self.fresh();
+                    self.emit(&format!("{} = or {}, {}", rb, a, sg));
+                    self.emit(&format!("!{}", a));
+                    self.emit(&format!("!{}", sg));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = bitcast {} as f64", r, rb));
+                    self.emit(&format!("!{}", rb));
+                    val(r, ty)
+                }
+                "min" | "max" => {
+                    let other = self.float_arg(nd, node, 0,
+                                               recv.ty);
+                    let is_min = name == "min";
+                    let cmp = self.fresh();
+                    self.emit(&format!(
+                        "{} = {} {}, {}", cmp,
+                        if is_min { "fcmp_lt" }
+                        else { "fcmp_gt" },
+                        recv.reg, other.reg));
+                    let eqv = self.fresh();
+                    self.emit(&format!(
+                        "{} = fcmp_eq {}, {}", eqv, recv.reg,
+                        other.reg));
+                    let sb = self.fbits(&recv);
+                    let sneg = self.fresh();
+                    self.emit(&format!(
+                        "{} = slt {}, 0", sneg, sb.reg));
+                    self.release_val(&sb);
+                    let ob = self.fbits(&other);
+                    let oneg = self.fresh();
+                    self.emit(&format!(
+                        "{} = slt {}, 0", oneg, ob.reg));
+                    self.release_val(&ob);
+                    // signed-zero tie: min keeps -0,
+                    // max keeps +0
+                    let zc = self.fresh();
+                    if is_min {
+                        let no = self.fresh();
+                        self.emit(&format!(
+                            "{} = xor {}, 1", no, oneg));
+                        self.emit(&format!(
+                            "{} = and {}, {}", zc, sneg, no));
+                        self.emit(&format!("!{}", no));
+                    } else {
+                        let ns = self.fresh();
+                        self.emit(&format!(
+                            "{} = xor {}, 1", ns, sneg));
+                        self.emit(&format!(
+                            "{} = and {}, {}", zc, ns, oneg));
+                        self.emit(&format!("!{}", ns));
+                    }
+                    self.emit(&format!("!{}", sneg));
+                    self.emit(&format!("!{}", oneg));
+                    let zc2 = self.fresh();
+                    self.emit(&format!(
+                        "{} = and {}, {}", zc2, eqv, zc));
+                    self.emit(&format!("!{}", eqv));
+                    self.emit(&format!("!{}", zc));
+                    let cond = self.fresh();
+                    self.emit(&format!(
+                        "{} = or {}, {}", cond, cmp, zc2));
+                    self.emit(&format!("!{}", cmp));
+                    self.emit(&format!("!{}", zc2));
+                    let rdup = self.fdup(&recv);
+                    let odup = self.fdup(&other);
+                    let inner = self.fselect(
+                        val(cond, TY_BOOL), rdup, odup);
+                    let nan_o = self.fresh();
+                    self.emit(&format!(
+                        "{} = fcmp_ne {}, {}", nan_o,
+                        other.reg, other.reg));
+                    let rdup2 = self.fdup(&recv);
+                    let mid = self.fselect(
+                        val(nan_o, TY_BOOL), rdup2, inner);
+                    let nan_s = self.fresh();
+                    self.emit(&format!(
+                        "{} = fcmp_ne {}, {}", nan_s,
+                        recv.reg, recv.reg));
+                    self.release_val(&recv);
+                    self.fselect(val(nan_s, TY_BOOL), other,
+                                 mid)
+                }
+                "clamp" => {
+                    let lo = self.float_arg(nd, node, 0,
+                                            recv.ty);
+                    let hi = self.float_arg(nd, node, 1,
+                                            recv.ty);
+                    let c_lo = self.fresh();
+                    self.emit(&format!(
+                        "{} = fcmp_lt {}, {}", c_lo,
+                        recv.reg, lo.reg));
+                    let c_hi = self.fresh();
+                    self.emit(&format!(
+                        "{} = fcmp_gt {}, {}", c_hi,
+                        recv.reg, hi.reg));
+                    let hdup = self.fdup(&hi);
+                    let rdup = self.fdup(&recv);
+                    let inner = self.fselect(
+                        val(c_hi, TY_BOOL), hdup, rdup);
+                    self.release_val(&hi);
+                    self.release_val(&recv);
+                    self.fselect(val(c_lo, TY_BOOL), lo,
+                                 inner)
+                }
+                _ => recv,
+            }
+        }
+        pub fn gen_float_assoc(&mut self, nd: i64, node: &Node, head: &str, variant: &str) -> Val {
+            let ty = if head == "f32" { TY_F32 }
+                else { TY_F64 };
+            if variant == "from_bits" {
+                if node.kids.len() != 1 {
+                    self.fail(nd, format!(
+                        "{}::from_bits expects 1 argument, \
+                         got {}", head, node.kids.len()));
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    return val(r, ty);
+                }
+                let uty = if ty == TY_F32 { TY_U32 }
+                    else { TY_U64 };
+                let a = self.float_arg(nd, node, 0, uty);
+                if ty == TY_F32 {
+                    let h = self.fresh();
+                    self.emit(&format!(
+                        "{} = bitcast {} as f32", h, a.reg));
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = fpext {} as f64", r, h));
+                    self.emit(&format!("!{}", h));
+                    self.release_val(&a);
+                    return val(r, ty);
+                }
+                let r = self.fresh();
+                self.emit(&format!(
+                    "{} = bitcast {} as f64", r, a.reg));
+                self.release_val(&a);
+                return val(r, ty);
+            }
+            // assoc consts as exact bit patterns
+            let bits: i64 = if ty == TY_F32 {
+                match variant {
+                    "INFINITY" => 2139095040, "NEG_INFINITY" => -8388608,
+                    "NAN" => 2143289344, "MAX" => 2139095039,
+                    "MIN" => -8388609, "EPSILON" => 872415232,
+                    "MIN_POSITIVE" => 8388608, _ => 0,
+                }
+            } else {
+                match variant {
+                    "INFINITY" => 9218868437227405312,
+                    "NEG_INFINITY" => -4503599627370496,
+                    "NAN" => 9221120237041090560, "MAX" => 9218868437227405311,
+                    "MIN" => -4503599627370497, "EPSILON" => 4372995238176751616,
+                    "MIN_POSITIVE" => 4503599627370496, _ => 0,
+                }
+            };
+            if bits == 0 {
+                self.fail(nd, format!(
+                    "type '{}' has no associated constant \
+                     '{}'", head, variant));
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, ty);
+            }
+            if !node.kids.is_empty() {
+                self.fail(nd, format!(
+                    "'{}::{}' is not a function", head,
+                    variant));
+            }
+            let b = self.fresh();
+            self.emit(&format!("{} = add {}, 0", b, bits));
+            if ty == TY_F32 {
+                let h = self.fresh();
+                self.emit(&format!(
+                    "{} = bitcast {} as f32", h, b));
+                let r = self.fresh();
+                self.emit(&format!(
+                    "{} = fpext {} as f64", r, h));
+                self.emit(&format!("!{}", h));
+                self.emit(&format!("!{}", b));
+                return val(r, ty);
+            }
+            let r = self.fresh();
+            self.emit(&format!(
+                "{} = bitcast {} as f64", r, b));
+            self.emit(&format!("!{}", b));
+            val(r, ty)
+        }
         // deep clone: shallow word copy + fix Vec/struct/
         // enum/array subfields (string shares ptr/len)
         pub fn gen_clone(&mut self, nd: i64, recv: Val)
