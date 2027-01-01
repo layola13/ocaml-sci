@@ -17545,6 +17545,61 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_tcp_stream_set_linger"
         when n >= 3 ->
           Some ([ "sa_cx_net_opt_set_arm" ], false)
+      (* segment216 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_tcp_stream_set_nodelay/
+         sa_std_net_tcp_stream_set_nonblocking/
+         sa_std_net_tcp_stream_set_quickack/
+         sa_std_net_tcp_stream_set_read_timeout/
+         sa_std_net_tcp_stream_set_recv_buffer_size/
+         sa_std_net_tcp_stream_set_send_buffer_size/
+         sa_std_net_tcp_stream_set_ttl/
+         sa_std_net_tcp_stream_set_write_timeout/
+         sa_std_net_tcp_stream_take_error/
+         sa_std_net_tcp_stream_try_clone
+         (10 names, residual order after
+         sa_std_net_tcp_stream_set_linger),
+         the segment164-215 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core.
+         set_nonblocking is a stream145
+         override name; registered with its
+         core helper like prior override
+         names, override shape untouched. *)
+      | "sa_std_net_tcp_stream_set_nodelay"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_nonblocking"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_set_nonblocking" ], false)
+      | "sa_std_net_tcp_stream_set_quickack"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_read_timeout"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_recv_buffer_size"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_send_buffer_size"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_ttl"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_set_write_timeout"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_tcp_stream_take_error"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_take_error" ], false)
+      | "sa_std_net_tcp_stream_try_clone"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_try_clone" ], false)
       | _ -> None
     in
     match arm with
