@@ -5240,10 +5240,57 @@ function __json_str_array(parts) {
   return "[" + parts.map(__json_escape).join(",") + "]";
 }
 function __env_args() {
+  /* js234: raw argument bytes like the interpreter, which
+     reads /proc/self/cmdline and filters empty entries.
+     process.argv is Unicode-decoded: an empty argument was
+     counted and invalid UTF-8 bytes became U+FFFD.  Fall
+     back to argv encoded UTF-8 (empty entries filtered)
+     where /proc is unavailable, e.g. the browser. */
+  try {
+    const fs = __node_fs();
+    if (fs) {
+      const raw = fs.readFileSync("/proc/self/cmdline");
+      const out = [];
+      let start = 0;
+      for (let i = 0; i <= raw.length; i++) {
+        if (i === raw.length || raw[i] === 0) {
+          if (i > start)
+            out.push(new Uint8Array(raw.subarray(start, i)));
+          start = i + 1;
+        }
+      }
+      return out;
+    }
+  } catch (e) { /* fall through to argv */ }
   return (typeof process !== "undefined" && process.argv)
-    ? process.argv.slice() : [];
+    ? process.argv.filter((a) => a !== "")
+        .map((a) => __encoder.encode(a))
+    : [];
 }
-function __env_args_json() { return __desc_text(__json_str_array(__env_args())); }
+function __env_args_json() {
+  /* js234: byte-level escape like json_escape_str. */
+  const parts = [new Uint8Array([0x5b])];
+  __env_args().forEach((seg, idx) => {
+    if (idx > 0) parts.push(new Uint8Array([0x2c]));
+    const out = [0x22];
+    for (const c of seg) {
+      if (c === 0x22) out.push(0x5c, 0x22);
+      else if (c === 0x5c) out.push(0x5c, 0x5c);
+      else if (c === 0x0a) out.push(0x5c, 0x6e);
+      else if (c === 0x0d) out.push(0x5c, 0x72);
+      else if (c === 0x09) out.push(0x5c, 0x74);
+      else if (c < 0x20) {
+        const h = c.toString(16).padStart(4, "0");
+        out.push(0x5c, 0x75);
+        for (let i = 0; i < 4; i++) out.push(h.charCodeAt(i));
+      } else out.push(c);
+    }
+    out.push(0x22);
+    parts.push(new Uint8Array(out));
+  });
+  parts.push(new Uint8Array([0x5d]));
+  return __desc_text(__concat_bytes(parts));
+}
 function __env_argc() { return __env_args().length; }
 function __env_vars_json() {
   /* js233: byte-level like the interpreter's json_kv_array;
