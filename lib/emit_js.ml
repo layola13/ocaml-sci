@@ -2017,7 +2017,10 @@ function __stat_fill(pathPtr, pathLen, out, follow) {
   const fs = __node_fs();
   if (!fs) { __last_errno = 38; return -38; }
   try {
-    const path = __latin1(__mem.subarray(pathPtr, pathPtr + pathLen));
+    /* js241: Buffer raw path like __fs_path (js235); the
+       __latin1 string was UTF-8-encoded by node fs, so a
+       0xff path byte stat'ed the C3 BF-named file. */
+    const path = __fs_path(pathPtr, pathLen);
     const st = follow
       ? fs.statSync(path, { bigint: true })
       : fs.lstatSync(path, { bigint: true });
@@ -2262,9 +2265,7 @@ function __access(pathPtr, pathLen, mode) {
   const fs = __node_fs();
   if (!fs) return -38;
   try {
-    const path = __latin1(__mem.subarray(
-      $t(__num(pathPtr)),
-      $t(__num(pathPtr)) + $t(__num(pathLen))));
+    const path = __fs_path(pathPtr, pathLen);
     fs.accessSync(path, $t(__num(mode)));
     return 0;
   } catch (e) { return __errno_neg(e); }
@@ -2279,9 +2280,7 @@ function __chmod(pathPtr, pathLen, mode) {
   const fs = __node_fs();
   if (!fs) return -38;
   try {
-    const path = __latin1(__mem.subarray(
-      $t(__num(pathPtr)),
-      $t(__num(pathPtr)) + $t(__num(pathLen))));
+    const path = __fs_path(pathPtr, pathLen);
     fs.chmodSync(path, $t(__num(mode)));
     return 0;
   } catch (e) { return __errno_neg(e); }
@@ -3219,7 +3218,7 @@ function __sys_write_file(pathPtr, pathLen, dataPtr, dataLen) {
   try {
     if ($t(pathLen) > 0 && $t(pathPtr) <= 0) return -1;
     if ($t(dataLen) > 0 && $t(dataPtr) <= 0) return -1;
-    const path = __latin1(__bytes(pathPtr, pathLen));
+    const path = __fs_path(pathPtr, pathLen);
     fs.writeFileSync(path, Buffer.from(__bytes(dataPtr, dataLen)));
     return $t(dataLen);
   } catch (e) { return -1; }
@@ -3231,7 +3230,7 @@ function __sys_read_file(pathPtr, pathLen, lenSlot) {
   if (!fs) return 0;
   try {
     if ($t(pathLen) > 0 && $t(pathPtr) <= 0) return 0;
-    const path = __latin1(__bytes(pathPtr, pathLen));
+    const path = __fs_path(pathPtr, pathLen);
     const data = fs.readFileSync(path);
     const p = $m(Math.max(1, data.length));
     __mem.set(data, p);
