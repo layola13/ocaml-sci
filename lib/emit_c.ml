@@ -17342,6 +17342,56 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_net_digest_hex" ], false)
       | "sa_std_net_socket_getsockopt" when n >= 6 ->
           Some ([ "sa_cx_net_getsockopt" ], false)
+      (* segment212 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_socket_getsockopt_int/
+         sa_std_net_socket_setsockopt/
+         sa_std_net_socket_setsockopt_int/
+         sa_std_net_tcp_accept/
+         sa_std_net_tcp_accept_addr/
+         sa_std_net_tcp_connect/
+         sa_std_net_tcp_connect_timeout/
+         sa_std_net_tcp_connect_timeout_addr/
+         sa_std_net_tcp_connect_timeout_all/
+         sa_std_net_tcp_listen
+         (10 names, residual order after
+         sa_std_net_socket_getsockopt),
+         the segment164-211 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_socket_getsockopt_int"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_getsockopt_int" ], false)
+      | "sa_std_net_socket_setsockopt" when n >= 5 ->
+          Some ([ "sa_cx_net_setsockopt" ], false)
+      | "sa_std_net_socket_setsockopt_int"
+        when n >= 4 ->
+          Some ([ "sa_cx_net_setsockopt_int" ], false)
+      | "sa_std_net_tcp_accept" when n >= 2 ->
+          Some ([ "sa_cx_net_accept" ], false)
+      | "sa_std_net_tcp_accept_addr" when n >= 3 ->
+          Some ([ "sa_cx_net_accept" ], false)
+      | "sa_std_net_tcp_connect" when n >= 4 ->
+          Some ([ "sa_cx_net_connect" ], false)
+      | "sa_std_net_tcp_connect_timeout"
+        when n >= 5 ->
+          Some ([ "sa_cx_net_connect_timeout_arm" ],
+                false)
+      | "sa_std_net_tcp_connect_timeout_addr"
+        when n >= 3 ->
+          Some
+            ([ "sa_cx_net_connect_timeout_addr_arm" ],
+             false)
+      | "sa_std_net_tcp_connect_timeout_all"
+        when n >= 5 ->
+          Some ([ "sa_cx_net_connect_timeout_arm" ],
+                false)
+      | "sa_std_net_tcp_listen" when n >= 5 ->
+          Some ([ "sa_cx_net_listen" ], false)
       | _ -> None
     in
     match arm with
