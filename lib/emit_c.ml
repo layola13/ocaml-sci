@@ -16554,6 +16554,40 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_fs_read_fallible" ], true)
       | "sa_fs_set_times_ms" when n >= 4 ->
           Some ([ "sa_cx_fs_set_times" ], false)
+      (* segment194 (user release 2026-12-31 18:30):
+         merged small families
+         sa_fs_watch_add/sa_fs_watch_close/
+         sa_fs_watch_create/sa_fs_watch_next/
+         sa_fs_watch_poll/sa_fs_watch_remove/
+         sa_fs_write_file/sa_fs_write_file_base64/
+         sa_io_buffer_data/sa_io_buffer_free
+         (10 names, residual order after
+         sa_fs_set_times_ms), the segment164-193
+         residual shape (core bodies with no
+         extern_core registration, fam_uncovered=1
+         each off-corpus); 5 single-helper value
+         arms, 5 watch empty-ref arms (emit_core
+         constant body "8", no guard, no helper,
+         guard n >= 0, sa_coop_finish empty shape),
+         no status (no real sa_fr), no conditional
+         ref (parameter forms are int_p/ptr_p/p
+         casts only, no float_p), arity guards
+         mirror emit_core *)
+      | "sa_fs_watch_add" when n >= 0 -> Some ([], false)
+      | "sa_fs_watch_close" when n >= 0 -> Some ([], false)
+      | "sa_fs_watch_create" when n >= 1 ->
+          Some ([ "sa_cx_fs_watch_create" ], false)
+      | "sa_fs_watch_next" when n >= 0 -> Some ([], false)
+      | "sa_fs_watch_poll" when n >= 0 -> Some ([], false)
+      | "sa_fs_watch_remove" when n >= 0 -> Some ([], false)
+      | "sa_fs_write_file" when n >= 4 ->
+          Some ([ "sa_cx_fs_write_file" ], false)
+      | "sa_fs_write_file_base64" when n >= 4 ->
+          Some ([ "sa_cx_fs_write_file_b64" ], false)
+      | "sa_io_buffer_data" when n >= 1 ->
+          Some ([ "sa_fmt_data" ], false)
+      | "sa_io_buffer_free" when n >= 1 ->
+          Some ([ "sa_fmt_free" ], false)
       | _ -> None
     in
     match arm with
