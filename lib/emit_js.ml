@@ -15381,7 +15381,12 @@ function __b64dec(ptr, len, out) {
   if (nch === 2) bytes.push((acc >> 4) & 255);
   else if (nch === 3)
     bytes.push((acc >> 10) & 255, (acc >> 2) & 255);
-  if ($t(out) !== 0 && bytes.length > 0)
+  /* js229: a wild out (negative / past memory) threw an
+     uncaught RangeError from __mem.set; the interpreter
+     skips the write when decode_ptr fails and still
+     answers the decoded length.  An in-memory out whose
+     tail overflows still throws, like its blit. */
+  if ($t(out) > 0 && $t(out) < __mem.length && bytes.length > 0)
     __mem.set(Uint8Array.from(bytes), $t(out));
   return bytes.length;
 }
