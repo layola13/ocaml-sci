@@ -28879,6 +28879,483 @@ function __my_result_value(h, row, col, outPtr, outLen, outNull) {
    (IPv4-only dial, gethostbyname first address); without
    python3 connects fail 7 where the interpreter would
    succeed. */
+/* G7 B-route narrow sqlite externs (js237): Node synchronous
+   binding engine for ocaml_sa_sqlite_open/run/read/close.
+   node:sqlite has no progress handler and a worker thread
+   stuck in a native sqlite call cannot be terminated (the
+   process then hangs at exit), so the engine runs in a Node
+   child process the host can SIGKILL at the 30 s deadline
+   (status 2, loud).  Any non-zero run status mirrors CLI
+   death: the engine process ends even when it could live,
+   the blob is drained host-side first, file databases
+   lazily respawn via a fresh caller open, :memory: cannot
+   reopen.  Host open owns journal_mode=WAL (wal_exempt
+   reported, other pragmas are the caller's connect script)
+   and creates database files owner-only (0600).  Result
+   blobs stay host
+   side (in the worker) and drain in chunks; a fresh run
+   replaces the blob.  Dot commands are consumed host side:
+   .bail on/off, .mode list, .headers on/off, .quit; any
+   other dot command is status 3 naming it, never reaching
+   the engine.  Error text is normalised to the sqlite3 CLI
+   merged-stderr shape (Parse/Runtime error near line N). */
+const __sqlite_handles = new Map();
+let __sqlite_next = 1;
+const __sqlite_worker_src = [
+  "const fs = require('node:fs');",
+  "let DatabaseSync = null;",
+  "try { DatabaseSync = require('node:sqlite').DatabaseSync; }",
+  "catch (e) { DatabaseSync = null; }",
+  "let db = null, blob = Buffer.alloc(0), blobOff = 0;",
+  "let bail = false, headers = false, lineBase = 0;",
+  "function fmtFloat(v) {",
+  "  if (Number.isNaN(v)) return '';",
+  "  if (!Number.isFinite(v)) return v > 0 ? 'Inf' : '-Inf';",
+  "  let s = v.toPrecision(15);",
+  "  let exp = '';",
+  "  const ei = s.indexOf('e');",
+  "  if (ei >= 0) { exp = s.slice(ei); s = s.slice(0, ei); }",
+  "  if (s.includes('.')) s = s.replace(/0+$/, '').replace(/\\.$/, '.0');",
+  "  else s += '.0';",
+  "  if (exp) { const n = parseInt(exp.slice(1), 10);",
+  "    exp = 'e' + (n < 0 ? '-' : '+') + String(Math.abs(n)).padStart(2, '0'); }",
+  "  return s + exp;",
+  "}",
+  "function fmtVal(v) {",
+  "  if (v === null || v === undefined) return Buffer.alloc(0);",
+  "  if (typeof v === 'bigint') return Buffer.from(String(v));",
+  "  if (typeof v === 'number') return Buffer.from(fmtFloat(v));",
+  "  if (v instanceof Uint8Array) return Buffer.from(v);",
+  "  return Buffer.from(String(v));",
+  "}",
+  "function splitScript(script) {",
+  "  const items = [];",
+  "  let buf = '', line = 1, stmtLine = 1, i = 0;",
+  "  const n = script.length;",
+  "  let trigger = false, beginDepth = 0;",
+  "  const flush = () => {",
+  "    if (buf.trim() !== '') items.push({ sql: buf, line: stmtLine + lineBase });",
+  "    buf = ''; trigger = false; beginDepth = 0;",
+  "  };",
+  "  while (i < n) {",
+  "    const c = script[i];",
+  "    if (buf.trim() === '' && (i === 0 || script[i - 1] === '\\n') && c === '.') {",
+  "      let j = i;",
+  "      while (j < n && script[j] !== '\\n') j++;",
+  "      items.push({ dot: script.slice(i, j), line: line + lineBase });",
+  "      buf = ''; i = j; continue;",
+  "    }",
+  "    if (buf.trim() === '' && c !== '\\n' && c !== ' ' && c !== '\\t' && c !== '\\r')",
+  "      stmtLine = line;",
+  "    if (c === '\\n') { line++; buf += c; i++; continue; }",
+  "    if (c === '-' && script[i + 1] === '-') {",
+  "      let j = i; while (j < n && script[j] !== '\\n') j++;",
+  "      buf += script.slice(i, j); i = j; continue;",
+  "    }",
+  "    if (c === '/' && script[i + 1] === '*') {",
+  "      let j = script.indexOf('*/', i + 2);",
+  "      j = j < 0 ? n : j + 2;",
+  "      const seg = script.slice(i, j);",
+  "      line += (seg.match(/\\n/g) || []).length;",
+  "      buf += seg; i = j; continue;",
+  "    }",
+  "    if (c === \"'\" || c === '\"' || c === '`') {",
+  "      let j = i + 1;",
+  "      while (j < n) {",
+  "        if (script[j] === c) {",
+  "          if (script[j + 1] === c) { j += 2; continue; }",
+  "          j++; break;",
+  "        }",
+  "        if (script[j] === '\\n') line++;",
+  "        j++;",
+  "      }",
+  "      buf += script.slice(i, j); i = j; continue;",
+  "    }",
+  "    if (c === '[') {",
+  "      let j = script.indexOf(']', i + 1);",
+  "      j = j < 0 ? n : j + 1;",
+  "      buf += script.slice(i, j); i = j; continue;",
+  "    }",
+  "    if (/[A-Za-z_]/.test(c)) {",
+  "      let j = i;",
+  "      while (j < n && /[A-Za-z0-9_$]/.test(script[j])) j++;",
+  "      const w = script.slice(i, j).toUpperCase();",
+  "      if (w === 'TRIGGER') trigger = true;",
+  "      if (trigger && w === 'BEGIN') beginDepth++;",
+  "      if (trigger && w === 'END' && beginDepth > 0) beginDepth--;",
+  "      buf += script.slice(i, j); i = j; continue;",
+  "    }",
+  "    buf += c; i++;",
+  "    if (c === ';' && !(trigger && beginDepth > 0)) flush();",
+  "  }",
+  "  flush();",
+  "  return items;",
+  "}",
+  "function stripComments(sql) {",
+  "  return sql.replace(/--[^\\n]*/g, '').replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').trim();",
+  "}",
+  "function runScript(script) {",
+  "  const parts = [];",
+  "  let status = 0, quit = false;",
+  "  const items = splitScript(script);",
+  "  for (const item of items) {",
+  "    if (item.dot !== undefined) {",
+  "      const m = /^\\.([A-Za-z]+)\\s*(.*)$/.exec(item.dot.trim());",
+  "      const name = m ? m[1].toLowerCase() : '';",
+  "      const arg = m ? m[2].trim().toLowerCase() : '';",
+  "      if (name === 'bail' && (arg === 'on' || arg === 'off'))",
+  "        bail = arg === 'on';",
+  "      else if (name === 'headers' && (arg === 'on' || arg === 'off'))",
+  "        headers = arg === 'on';",
+  "      else if (name === 'mode' && arg === 'list') { /* list only */ }",
+  "      else if (name === 'quit') { quit = true; break; }",
+  "      else {",
+  "        status = 3;",
+  "        parts.push(Buffer.from('Error: unsupported dot-command: .'"
+  ,
+  "          + (name || item.dot.slice(1)) + '\\n'));",
+  "        break;",
+  "      }",
+  "      continue;",
+  "    }",
+  "    if (stripComments(item.sql) === '' || stripComments(item.sql) === ';')",
+  "      continue;",
+  "    let stmt = null;",
+  "    try { stmt = db.prepare(item.sql); }",
+  "    catch (e) {",
+  "      status = 1;",
+  "      parts.push(Buffer.from('Parse error near line ' + item.line",
+  "        + ': ' + e.message + '\\n'));",
+  "      if (bail) break; else continue;",
+  "    }",
+  "    try {",
+  "      const cols = stmt.columns();",
+  "      if (cols.length === 0) { stmt.run(); }",
+  "      else {",
+  "        stmt.setReadBigInts(true);",
+  "        stmt.setReturnArrays(true);",
+  "        const rows = [];",
+  "        for (const row of stmt.iterate()) {",
+  "          const fields = row.map(fmtVal);",
+  "          const lineParts = [];",
+  "          fields.forEach((f, k) => {",
+  "            if (k > 0) lineParts.push(Buffer.from('|'));",
+  "            lineParts.push(f);",
+  "          });",
+  "          lineParts.push(Buffer.from('\\n'));",
+  "          rows.push(Buffer.concat(lineParts));",
+  "        }",
+  "        if (headers && rows.length > 0)",
+  "          parts.push(Buffer.from(cols.map(c => c.name).join('|') + '\\n'));",
+  "        for (const r of rows) parts.push(r);",
+  "      }",
+  "    } catch (e) {",
+  "      status = 1;",
+  "      const code = (e.errcode || 1) & 0xff;",
+  "      parts.push(Buffer.from('Runtime error near line ' + item.line",
+  "        + ': ' + e.message + ' (' + code + ')\\n'));",
+  "      if (bail) break;",
+  "    } finally { try { stmt.close(); } catch (e) {} }",
+  "  }",
+  "  blob = Buffer.concat(parts);",
+  "  blobOff = 0;",
+  "  return { status, blobLen: blob.length, quit };",
+  "}",
+  "let respPath = null;",
+  "function handle(m) {",
+  "  let a = 0, b = 0, c = 0, payload = Buffer.alloc(0);",
+  "  try {",
+  "    if (m.op === 'open') {",
+  "      respPath = m.resp;",
+  "      if (!DatabaseSync) { a = 38; }",
+  "      else {",
+  "        const memDb = m.path === ':memory:' || m.path === '';",
+  "        if (!memDb && !fs.existsSync(m.path)) {",
+  "          const fd = fs.openSync(m.path, 'a', 0o600);",
+  "          fs.closeSync(fd);",
+  "        }",
+  "        db = new DatabaseSync(m.path === '' ? ':memory:' : m.path);",
+  "        let wal = '';",
+  "        const jm = db.prepare('PRAGMA journal_mode=WAL').all();",
+  "        if (jm.length > 0) wal = String(Object.values(jm[0])[0]);",
+  "        a = 0;",
+  "        b = (!memDb && wal.toLowerCase() !== 'wal') ? 1 : 0;",
+  "      }",
+  "    } else if (m.op === 'run') {",
+  "      const r = runScript(m.script);",
+  "      lineBase += (m.script.match(/\\n/g) || []).length",
+  "        + (m.script.endsWith('\\n') || m.script === '' ? 0 : 1);",
+  "      a = r.status; b = r.blobLen; c = r.quit ? 1 : 0;",
+  "      if (r.quit && db) { try { db.close(); } catch (e) {} db = null; }",
+  "    } else if (m.op === 'read') {",
+  "      const n = Math.min(m.cap, blob.length - blobOff);",
+  "      payload = blob.subarray(blobOff, blobOff + n);",
+  "      blobOff += n;",
+  "      a = n;",
+  "    } else if (m.op === 'close') {",
+  "      if (db) { db.close(); db = null; }",
+  "      a = 0;",
+  "    }",
+  "  } catch (e) {",
+  "    a = -1;",
+  "    b = (e && e.errcode) ? (e.errcode & 0xff)",
+  "      : (e && e.code === 'ENOENT') ? 14",
+  "      : (e && e.code === 'EACCES') ? 13 : 5;",
+  "    payload = Buffer.from(String((e && e.message) || e));",
+  "    c = payload.length;",
+  "  }",
+  "  const head = Buffer.from(JSON.stringify({ a, b, c }) + '\\n');",
+  "  fs.writeFileSync(respPath + '.tmp', Buffer.concat([head, payload]));",
+  "  fs.renameSync(respPath + '.tmp', respPath);",
+  "}",
+  "process.stdin.on('data', () => {",
+  "  const m = JSON.parse(fs.readFileSync(process.argv[1]).toString());",
+  "  handle(m);",
+  "});"
+].join("\n");
+
+function __sqlite_deadline() {
+  try {
+    const v = typeof process !== "undefined" && process.env
+      ? parseInt(process.env.SA_SQLITE_DEADLINE_MS || "", 10) : NaN;
+    if (v > 0) return v;
+  } catch (e) {}
+  return 30000;
+}
+function __sqlite_kill(h) {
+  if (!h.child) return;
+  const ch = h.child;
+  h.child = null;
+  try { ch.kill("SIGKILL"); } catch (e) {}
+  try { ch.unref(); } catch (e) {}
+  if (ch.stdin) { try { ch.stdin.destroy(); } catch (e) {} }
+}
+function __sqlite_spawn(h) {
+  const cp = process.getBuiltinModule
+    ? process.getBuiltinModule("node:child_process") : null;
+  const fs = process.getBuiltinModule("node:fs");
+  const os = process.getBuiltinModule("node:os");
+  if (!cp || !fs || !os) return false;
+  h.dir = fs.mkdtempSync(os.tmpdir() + "/sa-sqlite-");
+  h.resp = h.dir + "/resp";
+  h.req = h.dir + "/req";
+  h.child = cp.spawn(process.execPath,
+    ["-e", __sqlite_worker_src, h.req],
+    { stdio: ["pipe", "ignore", "ignore"] });
+  h.child.unref();
+  if (h.child.stdin) h.child.stdin.unref();
+  return true;
+}
+const __sqlite_sleep_i32 = new Int32Array(new SharedArrayBuffer(4));
+function __sqlite_rpc(h, msg, timeoutMs) {
+  const fs = process.getBuiltinModule("node:fs");
+  try { fs.unlinkSync(h.resp); } catch (e) {}
+  try {
+    fs.writeFileSync(h.req, JSON.stringify(msg));
+    h.child.stdin.write("x");
+  } catch (e) { return { a: -1, b: 5, c: 0, payload: new Uint8Array(0) }; }
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let data = null;
+    try { data = fs.readFileSync(h.resp); } catch (e) {}
+    if (data !== null) {
+      const nl = data.indexOf(10);
+      const head = JSON.parse(data.subarray(0, nl).toString());
+      return { a: head.a, b: head.b, c: head.c,
+               payload: data.subarray(nl + 1) };
+    }
+    if (Date.now() >= deadline) return null;
+    Atomics.wait(__sqlite_sleep_i32, 0, 0, 1);
+  }
+}
+function __sqlite_errno(code) {
+  if (code === 14) return 2;
+  if (code === 10 || code === 11) return 5;
+  if (code === 13) return 28;
+  if (code === 8) return 30;
+  return code > 0 ? code : 5;
+}
+function __sqlite_cleanup_dir(h) {
+  if (!h.dir) return;
+  try {
+    process.getBuiltinModule("node:fs")
+      .rmSync(h.dir, { recursive: true, force: true });
+  } catch (e) {}
+  h.dir = null;
+}
+function __sqlite_open(pathPtr, pathLen, out) {
+  out = $t(__num(out));
+  if (!__out_ok(out, 16)) return 14;
+  $w(out, "i64", -1);
+  $w(out + 8, "i64", 0);
+  let path;
+  try {
+    path = new TextDecoder().decode(__bytes(pathPtr, pathLen));
+  } catch (e) { return 14; }
+  if (typeof process === "undefined" || !process.getBuiltinModule)
+    return 38;
+  const h = { path, child: null, dir: null, resp: null,
+              closed: false, dead: false, localBlob: null,
+              localOff: 0, cache: null, cacheOff: 0 };
+  try {
+    if (!__sqlite_spawn(h)) return 38;
+  } catch (e) { return 38; }
+  const r = __sqlite_rpc(h, { op: "open", path, resp: h.resp },
+                         __sqlite_deadline());
+  if (r === null) {
+    __sqlite_kill(h);
+    __sqlite_cleanup_dir(h);
+    return 110;
+  }
+  if (r.a !== 0) {
+    __sqlite_kill(h);
+    __sqlite_cleanup_dir(h);
+    if (r.a === 38) return 38;
+    return __sqlite_errno(r.b || 14);
+  }
+  const id = __sqlite_next++;
+  __sqlite_handles.set(id, h);
+  $w(out, "i64", id);
+  $w(out + 8, "i64", r.b ? 1 : 0);
+  return 0;
+}
+/* Mirror CLI death: any non-zero run status (or .quit) ends
+   the engine process even when it could live; the blob is
+   drained host-side first so sqlite_read still returns it,
+   run answers -9 afterwards, close answers 0 once.  File
+   databases lazily respawn via a fresh open by the caller;
+   :memory: cannot reopen. */
+function __sqlite_die(h, blobLen, quit) {
+  const chunks = [];
+  let got = 0;
+  while (got < blobLen) {
+    const rr = __sqlite_rpc(h, { op: "read", cap: 1024 * 1024 },
+                            __sqlite_deadline());
+    if (rr === null || rr.a <= 0) break;
+    chunks.push(rr.payload.slice(0, rr.a));
+    got += rr.a;
+  }
+  h.localBlob = new Uint8Array(got);
+  let off = 0;
+  for (const ch of chunks) { h.localBlob.set(ch, off); off += ch.length; }
+  h.localOff = 0;
+  __sqlite_kill(h);
+  h.dead = true;
+  if (quit) h.closed = true;
+}
+function __sqlite_run(handle, scriptPtr, scriptLen, outLen) {
+  handle = $t(__num(handle));
+  outLen = $t(__num(outLen));
+  if (!__out_ok(outLen, 8)) return -14;
+  const h = __sqlite_handles.get(handle);
+  if (!h || h.closed || h.dead) {
+    $w(outLen, "i64", 0);
+    return -9;
+  }
+  let script;
+  try {
+    script = new TextDecoder().decode(__bytes(scriptPtr, scriptLen));
+  } catch (e) {
+    h.localBlob = new TextEncoder()
+      .encode("Error: script pointer out of bounds\n");
+    h.localOff = 0;
+    $w(outLen, "i64", h.localBlob.length);
+    __sqlite_die(h, 0);
+    h.localBlob = new TextEncoder()
+      .encode("Error: script pointer out of bounds\n");
+    h.localOff = 0;
+    return 1;
+  }
+  h.localBlob = null;
+  h.localOff = 0;
+  h.cache = null;
+  h.cacheOff = 0;
+  const deadline = __sqlite_deadline();
+  const r = __sqlite_rpc(h, { op: "run", script }, deadline);
+  if (r === null) {
+    __sqlite_kill(h);
+    h.dead = true;
+    h.localBlob = new TextEncoder().encode(
+      "Error: sqlite script timed out after " + deadline + " ms\n");
+    h.localOff = 0;
+    $w(outLen, "i64", h.localBlob.length);
+    return 2;
+  }
+  if (r.a === -1) {
+    const msg = new TextEncoder().encode(
+      "Error: " + new TextDecoder().decode(r.payload.slice(0, r.c))
+      + "\n");
+    $w(outLen, "i64", msg.length);
+    __sqlite_die(h, 0);
+    h.localBlob = msg;
+    h.localOff = 0;
+    return 1;
+  }
+  $w(outLen, "i64", r.b);
+  if (r.a !== 0 || r.c === 1) __sqlite_die(h, r.b, r.c === 1);
+  return r.a;
+}
+function __sqlite_read(handle, buf, cap) {
+  handle = $t(__num(handle));
+  buf = $t(__num(buf));
+  cap = __num(cap);
+  const h = __sqlite_handles.get(handle);
+  if (!h || (h.closed && h.localBlob === null)) return -9;
+  if (typeof cap === "bigint") cap = Number(cap);
+  if (!Number.isFinite(cap) || cap < 0 || cap > 2147483647)
+    return -22;
+  cap = Math.trunc(cap);
+  if (cap === 0) return 0;
+  if (!__io_dest_ok(buf, cap)) return -14;
+  if (h.localBlob !== null) {
+    const n = Math.min(cap, h.localBlob.length - h.localOff);
+    if (n > 0) __mem.set(h.localBlob.subarray(h.localOff,
+                                              h.localOff + n), buf);
+    h.localOff += n;
+    return n;
+  }
+  if (h.dead || !h.child) return 0;
+  /* Read-ahead cache: small-cap drains (down to 1 byte) must
+     not cost one RPC per byte.  Cache holds bytes already
+     drained from the engine but not yet delivered; a fresh
+     run invalidates it. */
+  let total = 0;
+  while (total < cap) {
+    if (h.cache === null || h.cacheOff >= h.cache.length) {
+      const want = Math.min(Math.max(cap - total, 65536),
+                            1024 * 1024);
+      const r = __sqlite_rpc(h, { op: "read", cap: want },
+                             __sqlite_deadline());
+      if (r === null) {
+        __sqlite_kill(h);
+        h.dead = true;
+        return total > 0 ? total : -110;
+      }
+      if (r.a <= 0) { h.cache = null; h.cacheOff = 0; break; }
+      h.cache = r.payload.slice(0, r.a);
+      h.cacheOff = 0;
+    }
+    const n = Math.min(cap - total, h.cache.length - h.cacheOff);
+    __mem.set(h.cache.subarray(h.cacheOff, h.cacheOff + n),
+              buf + total);
+    h.cacheOff += n;
+    total += n;
+  }
+  return total;
+}
+function __sqlite_close(handle) {
+  handle = $t(__num(handle));
+  const h = __sqlite_handles.get(handle);
+  if (!h || h.closed) return -9;
+  h.closed = true;
+  h.localBlob = null;
+  if (h.child && !h.dead) {
+    __sqlite_rpc(h, { op: "close" }, __sqlite_deadline());
+  }
+  __sqlite_kill(h);
+  __sqlite_cleanup_dir(h);
+  return 0;
+}
 const __pg_conns = new Map();
 const __pg_stmts = new Map();
 function __pg_err(code) { const e = new Error("sa-js: pg " + code); e.pg = code; return e; }
@@ -57712,6 +58189,14 @@ let call_js ctx dst func args =
            assign (Printf.sprintf "__my_result_num(%s, 5)" (arg 0))
        | "sa_mysql_result_warnings" ->
            assign (Printf.sprintf "__my_result_num(%s, 6)" (arg 0))
+       | "ocaml_sa_sqlite_open" ->
+           assign (Printf.sprintf "__sqlite_open(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "ocaml_sa_sqlite_run" ->
+           assign (Printf.sprintf "__sqlite_run(%s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3))
+       | "ocaml_sa_sqlite_read" ->
+           assign (Printf.sprintf "__sqlite_read(%s, %s, %s)" (arg 0) (arg 1) (arg 2))
+       | "ocaml_sa_sqlite_close" ->
+           assign (Printf.sprintf "__sqlite_close(%s)" (arg 0))
        | "sa_pg_connect" ->
            assign (Printf.sprintf "__pg_connect(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)" (arg 0) (arg 1) (arg 2) (arg 3) (arg 4) (arg 5) (arg 6) (arg 7) (arg 8) (arg 9) (arg 10) (arg 11))
        | "sa_pg_close" ->
