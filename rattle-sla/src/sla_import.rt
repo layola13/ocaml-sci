@@ -37,14 +37,24 @@
 // - A missing [.sla] import is a loud [FileNotFound] error at the import
 //   span (the referee's neg_file_not_found shape), never a silent skip.
 
-// TODO-RS: cross-module names/shapes assumed from the OCaml modules
-// (sla_ast Decl/Program/FuncDecl/ImplDecl/Block/Expr/ExprDesc, sla_error
-// Span + error/warn, sla_lexer Token/Kind/Symbol, sla_parser
-// parse_source/parse_program/scan_type_surface/macro_def_tokens +
-// TypeSurface seed tuple, sla_decl_target Target/materialize,
-// sla_rattle_mod expand); align with the sibling transcriptions.
-// TODO-RS: assumes Decl/Program/FuncDecl/ImplDecl/Token/TypeSurface are
-// Clone and Span is Copy (OCaml values are freely shared).
+// Cross-module shapes aligned with the sibling transcriptions
+// (2027-01-01 fix phase F7): sla_ast Decl/Program/FuncDecl/ImplDecl/
+// Block (tail: Option<Box<Expr>>) / ExprDesc::Unsafe_expr(Block),
+// sla_error Span (Copy, id minted by Span::new) + error/warn,
+// sla_lexer Token{kind,lexeme,span}/Kind::String_lit/Symbol::At,
+// sla_parser parse_source(Option<TypeSurface>, Option<Env>,
+// Option<bool>, String) -> Program and parse_program(Option<
+// TypeSurface>, Option<Env>, bool, Vec<Token>, Vec<Token>) ->
+// Program (both raise via sla_error::error, no Result),
+// scan_type_surface(Vec<Token>) / macro_def_tokens(Vec<Token>)
+// owned-token inputs, TypeSurface = (Vec<String>, Vec<String>,
+// Vec<String>, Vec<(String, String, PayloadKind)>),
+// sla_decl_target Target/materialize. Decl/Program/FuncDecl/
+// ImplDecl/Token/TypeSurface are Clone in the siblings, Span Copy.
+// sla_rattle_mod::expand still carries Todo=() parameters in the
+// sibling; the call below keeps the OCaml shape
+// expand(dir, filename, src) -> Option<Program> for its owner to
+// type.
 use crate::sla_ast::{Block, Decl, Expr, ExprDesc, FuncDecl, ImplDecl, Program};
 use crate::sla_decl_target::{self, Target};
 use crate::sla_error::{self, Span};
@@ -248,7 +258,17 @@ fn extern_decl_of_line(span: Span, line: &str) -> Option<Decl> {
     };
     let src = format!("extern fn {name}({params}) -> {ret_s};");
     // try Some (Sla_parser.parse_source src) with Sla_error.Error _ -> None
-    match sla_parser::parse_source(&src) {
+    // TODO-RS: sla_parser::parse_source raises via panic_any and
+    // catch_unwind does not catch it under --unproved (measured,
+    // sla_error.rt note / STATUS Q1), so a malformed seeded extern
+    // or modelled macro traps instead of yielding None until BEAR
+    // rules on the exception mechanism. Shape kept faithful.
+    let parsed = std::panic::catch_unwind(
+        std::panic::AssertUnwindSafe(|| {
+            sla_parser::parse_source(None, None, None, src)
+        }),
+    );
+    match parsed {
         Ok(Program { decls }) if decls.len() == 1 => match decls.into_iter().next() {
             Some(Decl::Func(mut f)) => {
                 f.fspan = span;
@@ -270,9 +290,8 @@ fn extern_decl_of_line(span: Span, line: &str) -> Option<Decl> {
 // externs seeded from the next, surfacing as a duplicate
 // [sa_str_is_ascii]). Diagnostics still point at the import line
 // through the span's line/col fields.
-// TODO-RS: OCaml `ref 0` is a plain mutable cell; an AtomicI64 keeps the
-// same single counter if Rattle std exposes it, otherwise this becomes
-// a thread_local Cell or state threaded through the expander.
+// OCaml `ref 0` is a plain mutable cell; an AtomicI64 keeps the same
+// single counter (Rattle std exposes it; bodies+build verified).
 static SEEDED_SPAN_COUNTER: AtomicI64 = AtomicI64::new(0);
 
 fn distinct_spans(span: Span, decls: Vec<Decl>) -> Vec<Decl> {
@@ -282,11 +301,10 @@ fn distinct_spans(span: Span, decls: Vec<Decl>) -> Vec<Decl> {
             Decl::Func(mut f) => {
                 let n = SEEDED_SPAN_COUNTER.fetch_add(1, Ordering::SeqCst) + 1;
                 let start = 1_000_000_000 + n;
-                f.fspan = Span {
-                    start,
-                    stop: start + 1,
-                    ..span
-                };
+                // Span::new mints a fresh identity id; a struct
+                // update would share the import span's id and
+                // collide in sla_error's span_sources table.
+                f.fspan = Span::new(start, start + 1, span.line, span.col);
                 Decl::Func(f)
             }
             d => d,
@@ -2074,8 +2092,11 @@ fn parse_modelled_macros(span: Span, sources: &[&str]) -> Vec<Decl> {
         " ".repeat(span.start as usize),
         sources.join("\n")
     );
-    // match (try Some (parse_source src) with Error _ -> None)
-    match sla_parser::parse_source(&src) {
+    // match (try Some (parse_source src) with Error _ -> None);
+    // catch_unwind caveat at extern_decl_of_line.
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sla_parser::parse_source(None, None, None, src)
+    })) {
         Ok(Program { decls }) => decls,
         Err(_) => Vec::new(),
     }
@@ -2114,7 +2135,7 @@ fn imports_of_tokens(toks: &[Token]) -> Vec<(String, Span)> {
                 (
                     Kind::Symbol(Symbol::At),
                     Kind::Ident(name),
-                    Kind::StringLit(raw),
+                    Kind::String_lit(raw),
                 ) if name == "import" => {
                     acc.push((decode_path(raw), toks[i].span));
                 }
@@ -13747,7 +13768,7 @@ fn walk_import_graph(
     surfaces: &mut Vec<sla_parser::TypeSurface>,
 ) -> Vec<Token> {
     let toks = crate::sla_lexer::tokenize(src);
-    surfaces.push(sla_parser::scan_type_surface(&toks));
+    surfaces.push(sla_parser::scan_type_surface(toks.clone()));
     for (path, span) in imports_of_tokens(&toks) {
         if has_suffix(&path, ".sla") {
             match resolve(dir, &path) {
@@ -13969,15 +13990,12 @@ impl Expander {
                                     FuncDecl {
                                         body: Block {
                                             stmts: Vec::new(),
-                                            tail: Some(Expr {
-                                                // TODO-RS: Unsafe_expr
-                                                // payload assumed
-                                                // Box<Block>.
-                                                edesc: ExprDesc::UnsafeExpr(
-                                                    Box::new(f.body.clone()),
+                                            tail: Some(Box::new(Expr {
+                                                edesc: ExprDesc::Unsafe_expr(
+                                                    f.body.clone(),
                                                 ),
                                                 espan,
-                                            }),
+                                            })),
                                         },
                                         ..f
                                     }
@@ -14078,20 +14096,22 @@ impl Expander {
     }
 }
 
-// OCaml parse_program raises Sla_error.Error; the Rattle parser is
-// assumed to return it as Err, re-raised here so callers that do not
-// catch keep the OCaml behaviour.
-// TODO-RS: if sla_parser::parse_program returns Program directly
-// (panicking inside), drop this wrapper.
+// OCaml parse_program ~seed ~macro_seed toks; the Rattle parser
+// takes the optional arguments positionally (const_seed None,
+// seed_complete false, as in OCaml) and raises Sla_error.Error
+// directly, returning Program.
 fn parse_program_or_raise(
     seed: &sla_parser::TypeSurface,
     macro_seed: &[Token],
     toks: &[Token],
 ) -> Program {
-    match sla_parser::parse_program(seed, macro_seed, toks) {
-        Ok(p) => p,
-        Err(e) => sla_error::error(e.0, e.1),
-    }
+    sla_parser::parse_program(
+        Some(seed.clone()),
+        None,
+        false,
+        macro_seed.to_vec(),
+        toks.to_vec(),
+    )
 }
 
 // Parse [src] (the file living in [dir]) with its whole import graph
@@ -14146,7 +14166,7 @@ pub fn expand_source_import(
             dedup_by_key(|n: &String| n.clone(), &enums),
             dedup_by_key(|n: &String| n.clone(), &generic_fns),
             dedup_by_key(
-                |(en, vn, _): &(String, String, sla_parser::VariantKind)| {
+                |(en, vn, _): &(String, String, sla_parser::PayloadKind)| {
                     (en.clone(), vn.clone())
                 },
                 &variants,
@@ -14172,7 +14192,7 @@ pub fn expand_source_import(
         let mut out: Vec<Token> = Vec::new();
         for (_, toks) in entries {
             for (mname, _exported, dtoks) in
-                sla_parser::macro_def_tokens(toks)
+                sla_parser::macro_def_tokens(toks.to_vec())
             {
                 let key = format!(
                     "{mname}\x00{}",

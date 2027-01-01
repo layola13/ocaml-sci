@@ -1,0 +1,486 @@
+// Transcribed from lib/sa_types.ml (188 lines) -- F1, 2027-01-01.
+// Mapping: OCaml type names kept as the canonical Rattle enum names
+// (prim_type/cap/func_kind/atomic_ordering/atomic_rmw_op) with
+// PascalCase aliases (PrimType/Cap/FuncKind/AtomicOrdering/
+// AtomicRmwOp), because sibling modules use both spellings
+// (sla_ast: PrimType::I64, sla_async: sa_types::prim_type::I64).
+// int -> i64, string -> String/&str, char -> u8 byte (OCaml string
+// indexing is byte indexing).
+
+// Primitive types, capability prefixes, function kinds and atomic
+// orderings.  Variant order matches the sci enum tags exactly
+// (src/common/signature.zig, src/common/instruction.zig,
+// src/common/atomic.zig) so the SAB layer can emit the tag byte
+// directly.  Do NOT reorder.
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum prim_type {
+    Void,
+    I1,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
+    F64,
+    Ptr,
+    Blob_handle,
+    V128,
+}
+
+pub type PrimType = prim_type;
+
+pub fn prim_type_tag(ty: prim_type) -> i64 {
+    match ty {
+        prim_type::Void => 0,
+        prim_type::I1 => 1,
+        prim_type::I8 => 2,
+        prim_type::I16 => 3,
+        prim_type::I32 => 4,
+        prim_type::I64 => 5,
+        prim_type::U8 => 6,
+        prim_type::U16 => 7,
+        prim_type::U32 => 8,
+        prim_type::U64 => 9,
+        prim_type::F32 => 10,
+        prim_type::F64 => 11,
+        prim_type::Ptr => 12,
+        prim_type::Blob_handle => 13,
+        prim_type::V128 => 14,
+    }
+}
+
+pub fn prim_type_of_tag(tag: i64) -> Option<prim_type> {
+    match tag {
+        0 => Some(prim_type::Void),
+        1 => Some(prim_type::I1),
+        2 => Some(prim_type::I8),
+        3 => Some(prim_type::I16),
+        4 => Some(prim_type::I32),
+        5 => Some(prim_type::I64),
+        6 => Some(prim_type::U8),
+        7 => Some(prim_type::U16),
+        8 => Some(prim_type::U32),
+        9 => Some(prim_type::U64),
+        10 => Some(prim_type::F32),
+        11 => Some(prim_type::F64),
+        12 => Some(prim_type::Ptr),
+        13 => Some(prim_type::Blob_handle),
+        14 => Some(prim_type::V128),
+        _ => None,
+    }
+}
+
+pub fn prim_type_name(ty: prim_type) -> &'static str {
+    match ty {
+        prim_type::Void => "void",
+        prim_type::I1 => "i1",
+        prim_type::I8 => "i8",
+        prim_type::I16 => "i16",
+        prim_type::I32 => "i32",
+        prim_type::I64 => "i64",
+        prim_type::U8 => "u8",
+        prim_type::U16 => "u16",
+        prim_type::U32 => "u32",
+        prim_type::U64 => "u64",
+        prim_type::F32 => "f32",
+        prim_type::F64 => "f64",
+        prim_type::Ptr => "ptr",
+        prim_type::Blob_handle => "blob_handle",
+        prim_type::V128 => "v128",
+    }
+}
+
+// Signature aliases accepted by sci (signature.zig parsePrimType):
+// string -> ptr, bool -> i1.
+pub fn parse_prim_type(s: &str) -> Option<prim_type> {
+    match s.trim() {
+        "void" => Some(prim_type::Void),
+        "i1" => Some(prim_type::I1),
+        "i8" => Some(prim_type::I8),
+        "i16" => Some(prim_type::I16),
+        "i32" => Some(prim_type::I32),
+        "i64" => Some(prim_type::I64),
+        "u8" => Some(prim_type::U8),
+        "u16" => Some(prim_type::U16),
+        "u32" => Some(prim_type::U32),
+        "u64" => Some(prim_type::U64),
+        "f32" => Some(prim_type::F32),
+        "f64" => Some(prim_type::F64),
+        "ptr" => Some(prim_type::Ptr),
+        "blob_handle" => Some(prim_type::Blob_handle),
+        "v128" => Some(prim_type::V128),
+        "string" => Some(prim_type::Ptr),
+        "bool" => Some(prim_type::I1),
+        _ => None,
+    }
+}
+
+pub fn prim_type_bits(ty: prim_type) -> i64 {
+    match ty {
+        prim_type::Void => 0,
+        prim_type::I1 => 1,
+        prim_type::I8 | prim_type::U8 => 8,
+        prim_type::I16 | prim_type::U16 => 16,
+        prim_type::I32 | prim_type::U32 | prim_type::F32 => 32,
+        prim_type::I64 | prim_type::U64 | prim_type::F64 | prim_type::Ptr
+        | prim_type::Blob_handle => 64,
+        prim_type::V128 => 128,
+    }
+}
+
+pub fn prim_type_bytes(ty: prim_type) -> i64 {
+    let bits = prim_type_bits(ty) / 8;
+    if bits > 1 { bits } else { 1 }
+}
+
+// _scalar_: pure values with no ownership obligation
+// (signature.zig isScalarPrimType).  Ptr/blob_handle are owning,
+// their obligation is decided by the capability prefix.
+pub fn is_scalar(ty: prim_type) -> bool {
+    match ty {
+        prim_type::I1
+        | prim_type::I8
+        | prim_type::I16
+        | prim_type::I32
+        | prim_type::I64
+        | prim_type::U8
+        | prim_type::U16
+        | prim_type::U32
+        | prim_type::U64
+        | prim_type::F32
+        | prim_type::F64
+        | prim_type::V128 => true,
+        prim_type::Void | prim_type::Ptr | prim_type::Blob_handle => false,
+    }
+}
+
+pub fn is_integer(ty: prim_type) -> bool {
+    match ty {
+        prim_type::I1
+        | prim_type::I8
+        | prim_type::I16
+        | prim_type::I32
+        | prim_type::I64
+        | prim_type::U8
+        | prim_type::U16
+        | prim_type::U32
+        | prim_type::U64 => true,
+        _ => false,
+    }
+}
+
+pub fn is_float(ty: prim_type) -> bool {
+    match ty {
+        prim_type::F32 | prim_type::F64 => true,
+        _ => false,
+    }
+}
+
+pub fn find_char(s: &str, c: u8) -> Option<i64> {
+    let bytes = s.as_bytes();
+    let n = bytes.len() as i64;
+    let mut i: i64 = 0;
+    loop {
+        if i >= n {
+            break None;
+        } else if bytes[i as usize] == c {
+            break Some(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+pub fn is_ident_start(c: u8) -> bool {
+    (c >= b'A' && c <= b'Z') || (c >= b'a' && c <= b'z') || c == b'_'
+}
+
+pub fn is_ident_char(c: u8) -> bool {
+    is_ident_start(c) || (c >= b'0' && c <= b'9')
+}
+
+// Nominal wrappers: [Fd(i32)] parses as (I32, Some "Fd").
+// Mirrors signature.zig parseNominalType.
+pub fn parse_nominal_type(s: &str) -> Result<(prim_type, Option<String>), String> {
+    let s = s.trim();
+    match find_char(s, b'(') {
+        None => match parse_prim_type(s) {
+            Some(ty) => Ok((ty, None)),
+            None => Err(s.to_string()),
+        },
+        Some(open_idx) => {
+            let n = s.len() as i64;
+            if n == 0 || s.as_bytes()[(n - 1) as usize] != b')' {
+                Err(s.to_string())
+            } else {
+                let nm = s[..open_idx as usize].trim();
+                let inner = s[(open_idx + 1) as usize..(n - 1) as usize].trim();
+                let valid = !nm.is_empty()
+                    && is_ident_start(nm.as_bytes()[0])
+                    && {
+                        let mut i: i64 = 1;
+                        let mut ok = true;
+                        while i < nm.len() as i64 {
+                            if !is_ident_char(nm.as_bytes()[i as usize]) {
+                                ok = false;
+                                break;
+                            }
+                            i += 1;
+                        }
+                        ok
+                    };
+                if !valid {
+                    Err(s.to_string())
+                } else {
+                    match parse_prim_type(inner) {
+                        Some(ty) => Ok((ty, Some(nm.to_string()))),
+                        None => Err(s.to_string()),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum cap {
+    By_value,
+    Borrow,
+    Move,
+    Raw,
+}
+
+pub type Cap = cap;
+
+pub fn cap_tag(c: cap) -> i64 {
+    match c {
+        cap::By_value => 0,
+        cap::Borrow => 1,
+        cap::Move => 2,
+        cap::Raw => 3,
+    }
+}
+
+pub fn cap_of_tag(tag: i64) -> Option<cap> {
+    match tag {
+        0 => Some(cap::By_value),
+        1 => Some(cap::Borrow),
+        2 => Some(cap::Move),
+        3 => Some(cap::Raw),
+        _ => None,
+    }
+}
+
+pub fn cap_text(c: cap) -> &'static str {
+    match c {
+        cap::By_value => "",
+        cap::Borrow => "&",
+        cap::Move => "^",
+        cap::Raw => "*",
+    }
+}
+
+pub fn parse_cap_prefix(s: &str) -> (cap, String) {
+    let s = s.trim();
+    if s.is_empty() {
+        (cap::By_value, s.to_string())
+    } else {
+        match s.as_bytes()[0] {
+            b'&' => (cap::Borrow, s[1..].trim().to_string()),
+            b'^' => (cap::Move, s[1..].trim().to_string()),
+            b'*' => (cap::Raw, s[1..].trim().to_string()),
+            _ => (cap::By_value, s.to_string()),
+        }
+    }
+}
+
+// Exported_decl: colon-less @export declaration -- a cross-unit SA
+// function defined in another unit (muse 78808: reuse @export, no
+// new token).  Bodiless like External, but references emit the
+// sa_f_ definition label; External stays bare (builtin / true
+// foreign C symbol).  Exported (with colon) is a definition that
+// intentionally keeps a bare-name alias escape hatch.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum func_kind {
+    Normal,
+    Ffi_wrapper,
+    External,
+    Exported,
+    Test_func,
+    Gpu,
+    Exported_decl,
+}
+
+pub type FuncKind = func_kind;
+
+pub fn func_kind_tag(k: func_kind) -> i64 {
+    match k {
+        func_kind::Normal => 0,
+        func_kind::Ffi_wrapper => 1,
+        func_kind::External => 2,
+        func_kind::Exported => 3,
+        func_kind::Test_func => 4,
+        func_kind::Gpu => 5,
+        func_kind::Exported_decl => 6,
+    }
+}
+
+pub fn func_kind_of_tag(tag: i64) -> Option<func_kind> {
+    match tag {
+        0 => Some(func_kind::Normal),
+        1 => Some(func_kind::Ffi_wrapper),
+        2 => Some(func_kind::External),
+        3 => Some(func_kind::Exported),
+        4 => Some(func_kind::Test_func),
+        5 => Some(func_kind::Gpu),
+        6 => Some(func_kind::Exported_decl),
+        _ => None,
+    }
+}
+
+pub fn func_kind_prefix(k: func_kind) -> &'static str {
+    match k {
+        func_kind::Normal => "@",
+        func_kind::Ffi_wrapper => "@ffi_wrapper ",
+        func_kind::External => "@extern ",
+        func_kind::Exported | func_kind::Exported_decl => "@export ",
+        func_kind::Test_func => "@test ",
+        func_kind::Gpu => "@gpu ",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum atomic_ordering {
+    Relaxed,
+    Acquire,
+    Release,
+    Acq_rel,
+    Seq_cst,
+}
+
+pub type AtomicOrdering = atomic_ordering;
+
+pub fn ordering_tag(o: atomic_ordering) -> i64 {
+    match o {
+        atomic_ordering::Relaxed => 0,
+        atomic_ordering::Acquire => 1,
+        atomic_ordering::Release => 2,
+        atomic_ordering::Acq_rel => 3,
+        atomic_ordering::Seq_cst => 4,
+    }
+}
+
+pub fn ordering_of_tag(tag: i64) -> Option<atomic_ordering> {
+    match tag {
+        0 => Some(atomic_ordering::Relaxed),
+        1 => Some(atomic_ordering::Acquire),
+        2 => Some(atomic_ordering::Release),
+        3 => Some(atomic_ordering::Acq_rel),
+        4 => Some(atomic_ordering::Seq_cst),
+        _ => None,
+    }
+}
+
+pub fn ordering_name(o: atomic_ordering) -> &'static str {
+    match o {
+        atomic_ordering::Relaxed => "relaxed",
+        atomic_ordering::Acquire => "acquire",
+        atomic_ordering::Release => "release",
+        atomic_ordering::Acq_rel => "acq_rel",
+        atomic_ordering::Seq_cst => "seq_cst",
+    }
+}
+
+pub fn parse_ordering(s: &str) -> Option<atomic_ordering> {
+    match s {
+        "relaxed" => Some(atomic_ordering::Relaxed),
+        "acquire" => Some(atomic_ordering::Acquire),
+        "release" => Some(atomic_ordering::Release),
+        "acq_rel" => Some(atomic_ordering::Acq_rel),
+        "seq_cst" => Some(atomic_ordering::Seq_cst),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum atomic_rmw_op {
+    Rmw_add,
+    Rmw_sub,
+    Rmw_and,
+    Rmw_or,
+    Rmw_xor,
+    Rmw_xchg,
+    Rmw_min,
+    Rmw_max,
+    Rmw_umin,
+    Rmw_umax,
+}
+
+pub type AtomicRmwOp = atomic_rmw_op;
+
+pub fn rmw_tag(op: atomic_rmw_op) -> i64 {
+    match op {
+        atomic_rmw_op::Rmw_add => 0,
+        atomic_rmw_op::Rmw_sub => 1,
+        atomic_rmw_op::Rmw_and => 2,
+        atomic_rmw_op::Rmw_or => 3,
+        atomic_rmw_op::Rmw_xor => 4,
+        atomic_rmw_op::Rmw_xchg => 5,
+        atomic_rmw_op::Rmw_min => 6,
+        atomic_rmw_op::Rmw_max => 7,
+        atomic_rmw_op::Rmw_umin => 8,
+        atomic_rmw_op::Rmw_umax => 9,
+    }
+}
+
+pub fn rmw_of_tag(tag: i64) -> Option<atomic_rmw_op> {
+    match tag {
+        0 => Some(atomic_rmw_op::Rmw_add),
+        1 => Some(atomic_rmw_op::Rmw_sub),
+        2 => Some(atomic_rmw_op::Rmw_and),
+        3 => Some(atomic_rmw_op::Rmw_or),
+        4 => Some(atomic_rmw_op::Rmw_xor),
+        5 => Some(atomic_rmw_op::Rmw_xchg),
+        6 => Some(atomic_rmw_op::Rmw_min),
+        7 => Some(atomic_rmw_op::Rmw_max),
+        8 => Some(atomic_rmw_op::Rmw_umin),
+        9 => Some(atomic_rmw_op::Rmw_umax),
+        _ => None,
+    }
+}
+
+pub fn rmw_name(op: atomic_rmw_op) -> &'static str {
+    match op {
+        atomic_rmw_op::Rmw_add => "add",
+        atomic_rmw_op::Rmw_sub => "sub",
+        atomic_rmw_op::Rmw_and => "and",
+        atomic_rmw_op::Rmw_or => "or",
+        atomic_rmw_op::Rmw_xor => "xor",
+        atomic_rmw_op::Rmw_xchg => "xchg",
+        atomic_rmw_op::Rmw_min => "min",
+        atomic_rmw_op::Rmw_max => "max",
+        atomic_rmw_op::Rmw_umin => "umin",
+        atomic_rmw_op::Rmw_umax => "umax",
+    }
+}
+
+pub fn parse_rmw_op(s: &str) -> Option<atomic_rmw_op> {
+    match s {
+        "add" => Some(atomic_rmw_op::Rmw_add),
+        "sub" => Some(atomic_rmw_op::Rmw_sub),
+        "and" => Some(atomic_rmw_op::Rmw_and),
+        "or" => Some(atomic_rmw_op::Rmw_or),
+        "xor" => Some(atomic_rmw_op::Rmw_xor),
+        "xchg" => Some(atomic_rmw_op::Rmw_xchg),
+        "min" | "smin" => Some(atomic_rmw_op::Rmw_min),
+        "max" | "smax" => Some(atomic_rmw_op::Rmw_max),
+        "umin" => Some(atomic_rmw_op::Rmw_umin),
+        "umax" => Some(atomic_rmw_op::Rmw_umax),
+        _ => None,
+    }
+}

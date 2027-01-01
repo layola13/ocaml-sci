@@ -3,16 +3,32 @@
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
 // exception try/with=catch_unwind shape (see TODO-RS), record literal
-// struct name taken from context in fix phase, param/return types only
-// where OCaml annotates (inferred types to fill in fix phase), globals
-// are `pub static` + interior mutation (Rattle: static mut unsupported).
-// Cross-module names (Sla_ast via open, Sa_types, Sla_error, ...) keep
-// OCaml spelling pending BEAR naming alignment.
+// struct name taken from context in fix phase. F8 fix phase: type
+// names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
+// param/return types from OCaml inferred interface (ocamlc -i on
+// sla_lower.ml; ctx=&mut Ctx, env=&Env, AST nodes borrowed, optional
+// params Option<T> positional), globals OnceLock<Mutex<..>> /
+// Global<..> cells behind accessor fns (static mut unsupported),
+// resolved_imports a const &[&str] slice (vec! is not const).
 use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use crate::sa_types::{self, PrimType};
 use crate::sla_ast::*;
+use crate::sla_ast::{Binop::*, CollKind::*, Decl::*, ExprDesc::*,
+    PatternDesc::*, RcKind::*, SelfKind::*, StmtDesc::*, Ty::*, Unop::*};
+use crate::sla_error::{self, Span};
+use crate::sla_lower_part1::{ConstVal::*, Operand::*};
+use crate::sla_lower_part2::{MacroParamClass::*, MacroSubst::*};
+use crate::sla_lower_part1::*;
+use crate::sla_lower_part2::*;
+use crate::sla_lower_part3::*;
+use crate::sla_lower_part4::*;
+use crate::sla_lower_part6::*;
+use crate::sla_lower_part7::*;
+use crate::sla_lower_part8::*;
 
 // OCaml line 25388
-pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mname, args) -> (operand, ty) {
+pub fn lower_result_method(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, tname: String, ((ok_ty, err_ty)): (Ty, Ty), mname: String, args: Vec<Expr>) -> (Operand, Ty) {
     let ((home, _ty)) = aggregate_home(ctx, env, recv);
     (match mname {
         /* [Result] method surface (unit 14), mirroring the SA
@@ -83,10 +99,10 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
      payload slot (unit payloads bind a dummy), and read a
      closure literal/binding like [opt_closure].
 */
-            Prim(Sa_types::Void) => {
+            Prim(PrimType::Void) => {
                 ()
             }
-            Prim(Sa_types::Ptr) | Slice_ty(_) => {
+            Prim(PrimType::Ptr) | Slice_ty(_) => {
                 copy_bytes(ctx, (addr_of(ctx, dst_home, dst_off)), (addr_of(ctx, src_home, src_off)), 16)
             }
             Prim(t) => {
@@ -127,8 +143,8 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
        [Arc::try_unwrap(m)]); the outer move mark must not
        reject reads of the parameter.
 */
-            Prim(Sa_types::Void) => {
-                { let mut v = vec![(pname, ("0".to_string(), Prim(Sa_types::Void), false))]; v.extend(denv); v }
+            Prim(PrimType::Void) => {
+                { let mut v = vec![(pname, ("0".to_string(), Prim(PrimType::Void), false))]; v.extend(denv); v }
             }
             _ => {
                 bind_payload_field(ctx, denv, e.espan, home, ty, off, pname)
@@ -184,7 +200,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
     };
     let bind_default = |d| {
         match ok_ty {
-            Prim(Sa_types::Ptr) => {
+            Prim(PrimType::Ptr) => {
                 let ((text, len_text)) = string_operand(ctx, env, d);
                 ctx.str_lens.insert(text, len_text);
                 { let mut v = vec![("__sla_res_default".to_string(), (text, ok_ty, false))]; v.extend(env); v }
@@ -234,21 +250,21 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
             emit(ctx, (format!("{}{}", (tag), format!("{}{}", " = load ".to_string(), format!("{}{}", (home), "+0 as i64".to_string())))));
             let mut c = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (c), format!("{}{}", " = eq ".to_string(), format!("{}{}", (tag), format!("{}{}", ", ".to_string(), (ok_disc).to_string()))))));
-            (Reg(c), Prim(Sa_types::I1))
+            (Reg(c), Prim(PrimType::I1))
         }
         ("is_err", []) => {
             let mut tag = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (tag), format!("{}{}", " = load ".to_string(), format!("{}{}", (home), "+0 as i64".to_string())))));
             let mut c = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (c), format!("{}{}", " = eq ".to_string(), format!("{}{}", (tag), format!("{}{}", ", ".to_string(), (err_disc).to_string()))))));
-            (Reg(c), Prim(Sa_types::I1))
+            (Reg(c), Prim(PrimType::I1))
         }
         ("is_ok", _) | ("is_err", _) => {
             err(e.espan, (format!("{}{}", (mname), " takes no arguments".to_string())))
         }
         ("unwrap", []) => {
             (match ok_ty {
-                Prim(Sa_types::Ptr) => {
+                Prim(PrimType::Ptr) => {
                     let mut pair = fresh_reg(ctx);
                     emit(ctx, (format!("{}{}", (pair), " = stack_alloc 16".to_string())));
                     let ((l_ok, l_err, l_end)) = branch_on_tag(());
@@ -264,7 +280,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                     emit(ctx, (format!("{}{}", (l), format!("{}{}", " = load ".to_string(), format!("{}{}", (pair), "+8 as u64".to_string())))));
                     ctx.str_lens.insert(p, l);
                     ctx.str_durable.insert(p, false);
-                    (Reg(p), Prim(Sa_types::Ptr))
+                    (Reg(p), Prim(PrimType::Ptr))
                 }
                 _ => {
                     let mut result = make_result_slot(ctx, e.espan, ok_ty, 1);
@@ -286,7 +302,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
         ("unwrap_or", [d]) => {
             let mut env_d = bind_default(d);
             (match ok_ty {
-                Prim(Sa_types::Ptr) => {
+                Prim(PrimType::Ptr) => {
                     let mut pair = fresh_reg(ctx);
                     emit(ctx, (format!("{}{}", (pair), " = stack_alloc 16".to_string())));
                     let ((l_ok, l_err, l_end)) = branch_on_tag(());
@@ -305,7 +321,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                     emit(ctx, (format!("{}{}", (l), format!("{}{}", " = load ".to_string(), format!("{}{}", (pair), "+8 as u64".to_string())))));
                     ctx.str_lens.insert(p, l);
                     ctx.str_durable.insert(p, false);
-                    (Reg(p), Prim(Sa_types::Ptr))
+                    (Reg(p), Prim(PrimType::Ptr))
                 }
                 _ => {
                     let mut result = make_result_slot(ctx, e.espan, ok_ty, 1);
@@ -328,19 +344,19 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
         /* slabob r8a: Result combinators, rattle only (plain SLA
      keeps the unit-14 surface above and this rejection).
 */
-        ("unwrap_or_default", []) if Sla_error::is_rattle_compat(()) => {
+        ("unwrap_or_default", []) if sla_error::is_rattle_compat(()) => {
             let mut d = match ok_ty {
                 /* slabob bob-feed: [read_bytes(..).unwrap_or_default()]
          (bob cli.rt memory); the default is the zero value
          of the ok payload.
 */
-                Prim(Sa_types::Ptr) => {
+                Prim(PrimType::Ptr) => {
                     { edesc: Assoc_call(("String".to_string(), "new".to_string(), Vec::new())), espan: e.espan } /* record literal: struct name from context */
                 }
-                Prim(Sa_types::I1) => {
+                Prim(PrimType::I1) => {
                     { edesc: Bool_lit(false), espan: e.espan } /* record literal: struct name from context */
                 }
-                Prim((Sa_types::F32 | Sa_types::F64)) => {
+                Prim((PrimType::F32 | PrimType::F64)) => {
                     { edesc: Float_lit((0.0, None)), espan: e.espan } /* record literal: struct name from context */
                 }
                 Vec_ty(_) => {
@@ -366,8 +382,8 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
             emit_label(ctx, l_end);
             result_operand(result)
         }
-        ("expect", [_msg]) if Sla_error::is_rattle_compat(()) => {
-            Sla_error::warn(e.espan, "Result.expect panics without printing its message \
+        ("expect", [_msg]) if sla_error::is_rattle_compat(()) => {
+            sla_error::warn(e.espan, "Result.expect panics without printing its message \
          (downgrade)".to_string());
             let mut result = make_result_slot(ctx, e.espan, ok_ty, 1);
             let ((l_ok, l_err, l_end)) = branch_on_tag(());
@@ -384,7 +400,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
          the error payload here); the panic code matches
          [unwrap].
 */
-        ("unwrap_or_else", [c]) if Sla_error::is_rattle_compat(()) => {
+        ("unwrap_or_else", [c]) if sla_error::is_rattle_compat(()) => {
             let ((params, body, denv)) = res_closure(c);
             let mut pname = match params {
                 [p] => {
@@ -429,7 +445,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
          afterwards so the outer binding is not dropped a
          second time at function exit.
 */
-        ("map", [c]) if Sla_error::is_rattle_compat(()) => {
+        ("map", [c]) if sla_error::is_rattle_compat(()) => {
             let mut u = match opt_closure_result_ty(ctx, env, ok_ty, c) {
                 Some(u) => {
                     u
@@ -461,7 +477,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                 emit_label(ctx, l_ok);
                 let mut env_prime = bind_param(denv, ok_ty, ok_off, pname);
                 (match u {
-                    Prim(Sa_types::Void) => {
+                    Prim(PrimType::Void) => {
                         let ((_opnd, _ty)) = lower_expr(ctx, env_prime, None, body);
                         ()
                     }
@@ -480,7 +496,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                 (Reg(result_home), Enum_ty(rname))
             }
         }
-        ("map_err", [c]) if Sla_error::is_rattle_compat(()) => {
+        ("map_err", [c]) if sla_error::is_rattle_compat(()) => {
             let mut f = match opt_closure_result_ty(ctx, env, err_ty, c) {
                 Some(f) => {
                     f
@@ -516,7 +532,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                 emit_label(ctx, l_err);
                 let mut env_prime = bind_param(denv, err_ty, err_off, pname);
                 (match f {
-                    Prim(Sa_types::Void) => {
+                    Prim(PrimType::Void) => {
                         let ((_opnd, _ty)) = lower_expr(ctx, env_prime, None, body);
                         ()
                     }
@@ -531,7 +547,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                 (Reg(result_home), Enum_ty(rname))
             }
         }
-        ("and_then", [c]) if Sla_error::is_rattle_compat(()) => {
+        ("and_then", [c]) if sla_error::is_rattle_compat(()) => {
             let mut rty = match opt_closure_result_ty(ctx, env, ok_ty, c) {
                 Some((Enum_ty(rname))) if res_payloads_ty(ctx, rname) != None => {
                     let ((_, f)) = (res_payloads_ty(ctx, rname)).expect("Option.get");
@@ -608,7 +624,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                 }
             }
         }
-        ("map_or", [d, c]) if Sla_error::is_rattle_compat(()) => {
+        ("map_or", [d, c]) if sla_error::is_rattle_compat(()) => {
             let mut u = match opt_closure_result_ty(ctx, env, ok_ty, c) {
                 /* slabob r9r: Result [map_or(default, f)] like the
          Option arm.
@@ -643,7 +659,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
            subset (inline expansion limit 64)".to_string());
                 ctx.closure_depth = ctx.closure_depth + 1;
                 let mut result = match u {
-                    Prim(Sa_types::Ptr) => {
+                    Prim(PrimType::Ptr) => {
                         let mut pair = fresh_reg(ctx);
                         emit(ctx, (format!("{}{}", pair, " = stack_alloc 16".to_string())));
                         let ((l_ok, l_err, l_end)) = branch_on_tag(());
@@ -665,7 +681,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                         emit(ctx, (format!("{}{}", l, format!("{}{}", " = load ".to_string(), format!("{}{}", pair, "+8 as u64".to_string())))));
                         ctx.str_lens.insert(p, l);
                         ctx.str_durable.insert(p, false);
-                        (Reg(p), Prim(Sa_types::Ptr))
+                        (Reg(p), Prim(PrimType::Ptr))
                     }
                     _ => {
                         let mut result = make_result_slot(ctx, e.espan, u, 1);
@@ -685,7 +701,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
                 result
             }
         }
-        ("as_ref", []) if Sla_error::is_rattle_compat(()) => {
+        ("as_ref", []) if sla_error::is_rattle_compat(()) => {
             let mut rname = res_enum_name((Ref_ty(ok_ty)), (Ref_ty(err_ty)));
             let ((rel, r_ok_disc, r_ok_off)) = variant_layout(rname, "Ok".to_string());
             let ((_, r_err_disc, r_err_off)) = variant_layout(rname, "Err".to_string());
@@ -704,7 +720,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
             emit_label(ctx, l_end);
             (Reg(result_home), Enum_ty(rname))
         }
-        (("ok" | "err"), []) if Sla_error::is_rattle_compat(()) => {
+        (("ok" | "err"), []) if sla_error::is_rattle_compat(()) => {
             let mut payload = if mname == "ok".to_string() {
                 ok_ty
             } else {
@@ -743,7 +759,7 @@ pub fn lower_result_method(ctx, env, e: expr, recv, tname, ((ok_ty, err_ty)), mn
 }
 
 // OCaml line 26096
-pub fn aggregate_clone(ctx, env, e: expr, recv, ty) -> (operand, ty) {
+pub fn aggregate_clone(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, ty: Ty) -> (Operand, Ty) {
     (match place_of_expr(recv) {
         /* Unit 19: builtin aggregate [clone()] — a fresh home filled
    by [copy_aggregate], whose deep fixup gives every Vec field
@@ -765,8 +781,8 @@ pub fn aggregate_clone(ctx, env, e: expr, recv, ty) -> (operand, ty) {
 }
 
 // OCaml line 26117
-pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname, args) -> (operand, ty) {
-    let mut width = Sa_types::prim_type_bits(t);
+pub fn lower_prim_builtin(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, t: PrimType, mname: String, args: Vec<Expr>) -> (Operand, Ty) {
+    let mut width = sa_types::prim_type_bits(t);
     let mut signed = is_signed_ty(t);
     let emit_op = |op, a, b| {
         let mut r = fresh_reg(ctx);
@@ -1046,7 +1062,7 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
             None
         }
     };
-    if t == Sa_types::F64 {
+    if t == PrimType::F64 {
         {
             let mut a = eval_recv(());
             match mname {
@@ -1088,19 +1104,19 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                 }
                 "is_nan" => {
                     arity(0);
-                    (Reg((emit_op("fcmp_ne".to_string(), a, a))), Prim(Sa_types::I1))
+                    (Reg((emit_op("fcmp_ne".to_string(), a, a))), Prim(PrimType::I1))
                 }
                 "is_finite" => {
                     arity(0);
                     let mut d = emit_op("fsub".to_string(), a, a);
-                    (Reg((emit_op("fcmp_eq".to_string(), d, "0.0".to_string()))), Prim(Sa_types::I1))
+                    (Reg((emit_op("fcmp_eq".to_string(), d, "0.0".to_string()))), Prim(PrimType::I1))
                 }
                 "is_infinite" => {
                     arity(0);
                     let mut d = emit_op("fsub".to_string(), a, a);
                     let mut not_finite = emit_op("fcmp_ne".to_string(), d, "0.0".to_string());
                     let mut not_nan = emit_op("fcmp_eq".to_string(), a, a);
-                    (Reg((emit_op("and".to_string(), not_finite, not_nan))), Prim(Sa_types::I1))
+                    (Reg((emit_op("and".to_string(), not_finite, not_nan))), Prim(PrimType::I1))
                 }
                 _ => {
                     err(e.espan, (format!("f64 has no method '{}' in the slabob subset \\
@@ -1146,7 +1162,7 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                         }))(__acc, __x.clone()))
                     }
                 };
-                (Reg(r), Prim(Sa_types::I1))
+                (Reg(r), Prim(PrimType::I1))
             }
         } else {
             if is_integer_ty(t) && (mname == "to_ascii_lowercase".to_string() || mname == "to_ascii_uppercase".to_string()) {
@@ -1183,7 +1199,7 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                 arity(1);
                                 let mut a = eval_recv(());
                                 let mut b = if op == "shl".to_string() || op == "shr".to_string() {
-                                    eval_arg((args[0].clone()), (Prim(Sa_types::I64)))
+                                    eval_arg((args[0].clone()), (Prim(PrimType::I64)))
                                 } else {
                                     eval_arg((args[0].clone()), (Prim(t)))
                                 };
@@ -1314,7 +1330,7 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                     "wrapping_shl" | "wrapping_shr" => {
                                         arity(1);
                                         let mut a = eval_recv(());
-                                        let mut n = eval_arg((args[0].clone()), (Prim(Sa_types::I64)));
+                                        let mut n = eval_arg((args[0].clone()), (Prim(PrimType::I64)));
                                         let mut masked = emit_op("and".to_string(), n, ((width - 1).to_string()));
                                         let mut sa_op = if mname == "wrapping_shl".to_string() {
                                             "shl".to_string()
@@ -1330,7 +1346,7 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                     "rotate_left" | "rotate_right" => {
                                         arity(1);
                                         let mut a = eval_recv(());
-                                        let mut n = eval_arg((args[0].clone()), (Prim(Sa_types::I64)));
+                                        let mut n = eval_arg((args[0].clone()), (Prim(PrimType::I64)));
                                         let mut n = emit_op("urem".to_string(), n, (width.to_string()));
                                         let mut bits = if width >= 64 {
                                             a
@@ -1352,17 +1368,17 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                         let mut neg = emit_un("neg".to_string(), a);
                                         let mut cond = emit_op("slt".to_string(), a, "0".to_string());
                                         let mut uty = match t {
-                                            Sa_types::I8 => {
-                                                Sa_types::U8
+                                            PrimType::I8 => {
+                                                PrimType::U8
                                             }
-                                            Sa_types::I16 => {
-                                                Sa_types::U16
+                                            PrimType::I16 => {
+                                                PrimType::U16
                                             }
-                                            Sa_types::I32 => {
-                                                Sa_types::U32
+                                            PrimType::I32 => {
+                                                PrimType::U32
                                             }
                                             _ => {
-                                                Sa_types::U64
+                                                PrimType::U64
                                             }
                                         };
                                         (Reg((select(cond, neg, a, uty))), Prim(uty))
@@ -1375,17 +1391,17 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                ([fd.cast_unsigned()] in bob path_key); the
                wrap to the unsigned width zero-extends.
 */
-                                            Sa_types::I8 => {
-                                                Sa_types::U8
+                                            PrimType::I8 => {
+                                                PrimType::U8
                                             }
-                                            Sa_types::I16 => {
-                                                Sa_types::U16
+                                            PrimType::I16 => {
+                                                PrimType::U16
                                             }
-                                            Sa_types::I32 => {
-                                                Sa_types::U32
+                                            PrimType::I32 => {
+                                                PrimType::U32
                                             }
                                             _ => {
-                                                Sa_types::U64
+                                                PrimType::U64
                                             }
                                         };
                                         (wrap(ctx, e.espan, (Reg(a)), uty), Prim(uty))
@@ -1394,17 +1410,17 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                         arity(0);
                                         let mut a = eval_recv(());
                                         let mut sty = match t {
-                                            Sa_types::U8 => {
-                                                Sa_types::I8
+                                            PrimType::U8 => {
+                                                PrimType::I8
                                             }
-                                            Sa_types::U16 => {
-                                                Sa_types::I16
+                                            PrimType::U16 => {
+                                                PrimType::I16
                                             }
-                                            Sa_types::U32 => {
-                                                Sa_types::I32
+                                            PrimType::U32 => {
+                                                PrimType::I32
                                             }
                                             _ => {
-                                                Sa_types::I64
+                                                PrimType::I64
                                             }
                                         };
                                         (wrap(ctx, e.espan, (Reg(a)), sty), Prim(sty))
@@ -1440,7 +1456,7 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                         let mut a = eval_recv(());
                                         let mut lo = emit_op((cmp_op(Ge)), a, "48".to_string());
                                         let mut hi = emit_op((cmp_op(Le)), a, "57".to_string());
-                                        (Reg((emit_op("and".to_string(), lo, hi))), Prim(Sa_types::I1))
+                                        (Reg((emit_op("and".to_string(), lo, hi))), Prim(PrimType::I1))
                                     }
                                     "to_le_bytes" | "to_be_bytes" => {
                                         arity(0);
@@ -1461,7 +1477,7 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                             let mut byte = emit_op("and".to_string(), shifted, "255".to_string());
                                             emit(ctx, (format!("store {}+{}, {} as u8", home, i, byte)))
                                         };
-                                        (Reg(home), Array_ty((Prim(Sa_types::U8), n)))
+                                        (Reg(home), Array_ty((Prim(PrimType::U8), n)))
                                     }
                                     "leading_zeros" | "trailing_zeros" | "count_ones" => {
                                         arity(0);
@@ -1507,10 +1523,10 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                                     } else {
                                                         k.to_string()
                                                     };
-                                                    *result = select(cond, value, *result, Sa_types::U32)
+                                                    *result = select(cond, value, *result, PrimType::U32)
                                                 }))(__x.clone()) }
                                             };
-                                            (wrap(ctx, e.espan, (Reg(*result)), Sa_types::U32), Prim(Sa_types::U32))
+                                            (wrap(ctx, e.espan, (Reg(*result)), PrimType::U32), Prim(PrimType::U32))
                                         }
                                     }
                                     /* slabob bob-feed: bit counts (bob lang.rt twice);
@@ -1534,12 +1550,12 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
                                             };
                                             let mut bit = emit_op("and".to_string(), shifted, "1".to_string());
                                             let mut is_one = emit_op("eq".to_string(), bit, "1".to_string());
-                                            *lz = select(is_one, ((width - 1 - k).to_string()), *lz, Sa_types::U64)
+                                            *lz = select(is_one, ((width - 1 - k).to_string()), *lz, PrimType::U64)
                                         };
                                         let mut shift = emit_op("sub".to_string(), (width.to_string()), *lz);
                                         let mut pow2 = emit_op("shl".to_string(), "1".to_string(), shift);
                                         let mut le_one = emit_op("ule".to_string(), masked, "1".to_string());
-                                        let mut result = select(le_one, "1".to_string(), pow2, Sa_types::U64);
+                                        let mut result = select(le_one, "1".to_string(), pow2, PrimType::U64);
                                         (Reg((wrap_text(result))), Prim(t))
                                     }
                                     "reverse_bits" | "swap_bytes" => {
@@ -1658,7 +1674,7 @@ pub fn lower_prim_builtin(ctx, env, e: expr, recv, t: Sa_types::prim_type, mname
 }
 
 // OCaml line 26845
-pub fn lower_float_trunc(ctx, span, x) {
+pub fn lower_float_trunc(ctx: &mut Ctx, span: Span, x: String) -> String {
     let mut ge = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", ge, format!("{}{}", " = fcmp_ge ".to_string(), format!("{}{}", x, ", 0.0".to_string())))));
     let mut result = fresh_reg(ctx);
@@ -1685,12 +1701,12 @@ pub fn lower_float_trunc(ctx, span, x) {
 }
 
 // OCaml line 26872
-pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand, ty) {
-    let ((ropnd, _rty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::F64)))), recv);
-    let mut x = operand_text((ensure_reg(ctx, ropnd, Sa_types::F64)));
+pub fn lower_float_method(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, ft: PrimType, mname: String, args: Vec<Expr>) -> (Operand, Ty) {
+    let ((ropnd, _rty)) = lower_expr(ctx, env, (Some((Prim(PrimType::F64)))), recv);
+    let mut x = operand_text((ensure_reg(ctx, ropnd, PrimType::F64)));
     let arg_f64 = |a| {
-        let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::F64)))), a);
-        operand_text((ensure_reg(ctx, opnd, Sa_types::F64)))
+        let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::F64)))), a);
+        operand_text((ensure_reg(ctx, opnd, PrimType::F64)))
     };
     let math1 = |sym| {
         if !(ctx.need_math.contains(&sym)) {
@@ -1755,19 +1771,19 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
    externs; the rest is exact bit/branch arithmetic.
 */
         ("is_nan", []) => {
-            (Reg((is_nan_r(()))), Prim(Sa_types::I1))
+            (Reg((is_nan_r(()))), Prim(PrimType::I1))
         }
         ("is_finite", []) => {
             let mut m = masked_bits(());
             let mut r = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", r, format!("{}{}", " = ult ".to_string(), format!("{}{}", m, ", 9218868437227405312".to_string())))));
-            (Reg(r), Prim(Sa_types::I1))
+            (Reg(r), Prim(PrimType::I1))
         }
         ("is_infinite", []) => {
             let mut m = masked_bits(());
             let mut r = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", r, format!("{}{}", " = eq ".to_string(), format!("{}{}", m, ", 9218868437227405312".to_string())))));
-            (Reg(r), Prim(Sa_types::I1))
+            (Reg(r), Prim(PrimType::I1))
         }
         ("is_sign_negative", []) => {
             let mut b = bits(());
@@ -1775,7 +1791,7 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
             emit(ctx, (format!("{}{}", m, format!("{}{}", " = and ".to_string(), format!("{}{}", b, ", 9223372036854775808".to_string())))));
             let mut r = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", r, format!("{}{}", " = ne ".to_string(), format!("{}{}", m, ", 0".to_string())))));
-            (Reg(r), Prim(Sa_types::I1))
+            (Reg(r), Prim(PrimType::I1))
         }
         ("is_sign_positive", []) => {
             let mut b = bits(());
@@ -1783,7 +1799,7 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
             emit(ctx, (format!("{}{}", m, format!("{}{}", " = and ".to_string(), format!("{}{}", b, ", 9223372036854775808".to_string())))));
             let mut r = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", r, format!("{}{}", " = eq ".to_string(), format!("{}{}", m, ", 0".to_string())))));
-            (Reg(r), Prim(Sa_types::I1))
+            (Reg(r), Prim(PrimType::I1))
         }
         ("abs", []) => {
             let mut m = masked_bits(());
@@ -1792,14 +1808,14 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
             (Reg(r), Prim(ft))
         }
         ("to_bits", []) => {
-            if ft == Sa_types::F32 {
+            if ft == PrimType::F32 {
                 {
                     let mut r = fresh_reg(ctx);
                     emit(ctx, (format!("{}{}", r, format!("{}{}", " = bitcast ".to_string(), format!("{}{}", x, " as u32".to_string())))));
-                    (Reg(r), Prim(Sa_types::U32))
+                    (Reg(r), Prim(PrimType::U32))
                 }
             } else {
-                (Reg((bits(()))), Prim(Sa_types::U64))
+                (Reg((bits(()))), Prim(PrimType::U64))
             }
         }
         ("sqrt", []) => {
@@ -1893,8 +1909,8 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
             math2("sa_math_atan2".to_string(), (arg_f64(a)))
         }
         ("powi", [a]) => {
-            let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), a);
-            let mut n = operand_text((ensure_reg(ctx, opnd, Sa_types::I64)));
+            let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), a);
+            let mut n = operand_text((ensure_reg(ctx, opnd, PrimType::I64)));
             let mut neg = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", neg, format!("{}{}", " = slt ".to_string(), format!("{}{}", n, ", 0".to_string())))));
             let mut exp_r = fresh_reg(ctx);
@@ -1990,7 +2006,7 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
         }
         (("next_up" | "next_down"), []) => {
             let mut down = mname == "next_down".to_string();
-            let ((sign_bit, inf_bits, bit_ty)) = if ft == Sa_types::F32 {
+            let ((sign_bit, inf_bits, bit_ty)) = if ft == PrimType::F32 {
                 ("2147483648".to_string(), "2139095040".to_string(), "u32".to_string())
             } else {
                 ("9223372036854775808".to_string(), "9218868437227405312".to_string(), "u64".to_string())
@@ -2000,7 +2016,7 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
             let mut sign = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", sign, format!("{}{}", " = and ".to_string(), format!("{}{}", b, format!("{}{}", ", ".to_string(), sign_bit))))));
             let mut masked = fresh_reg(ctx);
-            emit(ctx, (format!("{}{}", masked, format!("{}{}", " = and ".to_string(), format!("{}{}", b, format!("{}{}", ", ".to_string(), (if ft == Sa_types::F32 {
+            emit(ctx, (format!("{}{}", masked, format!("{}{}", " = and ".to_string(), format!("{}{}", b, format!("{}{}", ", ".to_string(), (if ft == PrimType::F32 {
                 "2147483647".to_string()
             } else {
                 "9223372036854775807".to_string()
@@ -2056,7 +2072,7 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
             let mut r2 = isel(is_inf, inf_bits_prime, r1);
             let mut r3 = isel(is_nan, b, r2);
             let mut v = fresh_reg(ctx);
-            emit(ctx, (format!("{}{}", v, format!("{}{}", " = bitcast ".to_string(), format!("{}{}", r3, format!("{}{}", " as ".to_string(), (if ft == Sa_types::F32 {
+            emit(ctx, (format!("{}{}", v, format!("{}{}", " = bitcast ".to_string(), format!("{}{}", r3, format!("{}{}", " as ".to_string(), (if ft == PrimType::F32 {
                 "f32".to_string()
             } else {
                 "f64".to_string()
@@ -2066,7 +2082,7 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
         // Rust next_up/next_down via bit pattern step
         // step away/toward zero by direction and sign
         // toward finite: max finite; away: stays inf
-        ((opname @ (("op_add" | "op_sub" | "op_mul" | "op_div" | "op_rem" | "add" | "sub" | "mul" | "div" | "rem"))), [a]) if Sla_error::is_rattle_compat(()) => {
+        ((opname @ (("op_add" | "op_sub" | "op_mul" | "op_div" | "op_rem" | "add" | "sub" | "mul" | "div" | "rem"))), [a]) if sla_error::is_rattle_compat(()) => {
             (match static_ty(ctx, env, a) {
                 Some((Struct_ty(sname))) => {
                     let ((home, _ty)) = aggregate_home(ctx, env, a);
@@ -2124,7 +2140,7 @@ pub fn lower_float_method(ctx, env, e: expr, recv, ft, mname, args) -> (operand,
 }
 
 // OCaml line 27252
-pub fn lower_get_value(ctx, env, e: expr, recv, mname, args) -> Option<(operand, ty)> {
+pub fn lower_get_value(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, mname: String, args: Vec<Expr>) -> Option<(Operand, Ty)> {
     let mut elem_opt = match static_ty(ctx, env, recv) {
         /* slabob P0-E [Vec::get]/[get_mut]/[first]/[last] and the
    slice/array/str forms as Option values: synthesise the
@@ -2138,8 +2154,8 @@ pub fn lower_get_value(ctx, env, e: expr, recv, mname, args) -> Option<(operand,
         Some((Ref_ty((Vec_ty(elem))))) | Some((Mut_ref_ty((Vec_ty(elem))))) | Some((Ref_ty((Slice_ty(elem))))) | Some((Mut_ref_ty((Slice_ty(elem))))) | Some((Ref_ty((Array_ty(((elem, _))))))) | Some((Mut_ref_ty((Array_ty(((elem, _))))))) => {
             Some(elem)
         }
-        Some((Prim(Sa_types::Ptr))) => {
-            Some((Prim(Sa_types::U8)))
+        Some((Prim(PrimType::Ptr))) => {
+            Some((Prim(PrimType::U8)))
         }
         _ => {
             None
@@ -2154,7 +2170,7 @@ pub fn lower_get_value(ctx, env, e: expr, recv, mname, args) -> Option<(operand,
             let mut len_e = { edesc: Method_call((recv, "len".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */;
             let mut mutable_get = vec!["get_mut".to_string(), "first_mut".to_string(), "last_mut".to_string()].contains(&mname);
             let mut is_str = match static_ty(ctx, env, recv) {
-                Some((Prim(Sa_types::Ptr))) => {
+                Some((Prim(PrimType::Ptr))) => {
                     true
                 }
                 _ => {
@@ -2174,7 +2190,7 @@ pub fn lower_get_value(ctx, env, e: expr, recv, mname, args) -> Option<(operand,
                         }
                     };
                     (vec![{ sdesc: Let((lon, None, lo)), sspan: sp } /* record literal: struct name from context */, { sdesc: Let((hin, None, hi_e)), sspan: sp } /* record literal: struct name from context */], { edesc: Binary((And, { edesc: Binary((Le, ident(lon), ident(hin))), espan: sp } /* record literal: struct name from context */, { edesc: Binary((Le, ident(hin), len_e)), espan: sp } /* record literal: struct name from context */)), espan: sp } /* record literal: struct name from context */, { edesc: Call(("__str_slice".to_string(), vec![recv, ident(lon), ident(hin)])), espan: sp } /* record literal: struct name from context */, if is_str {
-                        Prim(Sa_types::Ptr)
+                        Prim(PrimType::Ptr)
                     } else {
                         Slice_ty(elem)
                     })
@@ -2259,8 +2275,8 @@ pub fn lower_get_value(ctx, env, e: expr, recv, mname, args) -> Option<(operand,
                         false
                     }
                 });
-                if mut_range && Sla_error::is_rattle_compat(()) {
-                    Sla_error::warn(sp, "get_mut(range) mutable slice view is inlined in \
+                if mut_range && sla_error::is_rattle_compat(()) {
+                    sla_error::warn(sp, "get_mut(range) mutable slice view is inlined in \
            the slabob subset (writes land in the receiver; \
            view mutability and borrow lifetime are not \
            modelled, proof omitted)".to_string());
@@ -2296,7 +2312,7 @@ pub fn lower_get_value(ctx, env, e: expr, recv, mname, args) -> Option<(operand,
 }
 
 // OCaml line 27430
-pub fn lower_atomic_method(ctx, env, e: expr, recv, mname, args) -> Option<(operand, ty)> {
+pub fn lower_atomic_method(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, mname: String, args: Vec<Expr>) -> Option<(Operand, Ty)> {
     let mut atomic_name = match static_ty(ctx, env, recv) {
         /* Slabob R8-C/D: AtomicUsize slot operations.  The slot is
    a plain u64 home; load/store/fetch_* lower to plain
@@ -2326,7 +2342,7 @@ pub fn lower_atomic_method(ctx, env, e: expr, recv, mname, args) -> Option<(oper
                     operand_text(opnd)
                 };
                 let warn = |()| {
-                    Sla_error::warn(e.espan, (format!("{}::{} lowers to plain load/store (scalar \
+                    sla_error::warn(e.espan, (format!("{}::{} lowers to plain load/store (scalar \
                 fallback: no atomic instruction; under true \
                 parallelism this races and fetch_add can lose \
                 counts)", name, mname)))
@@ -2350,21 +2366,21 @@ pub fn lower_atomic_method(ctx, env, e: expr, recv, mname, args) -> Option<(oper
                         warn(());
                         let mut h = home(());
                         drop_ordering(vec![ord]);
-                        (Option::some)((Reg((load_old(h))), Prim(Sa_types::U64)))
+                        (Option::some)((Reg((load_old(h))), Prim(PrimType::U64)))
                     }
                     ("store", [v, ord]) => {
                         warn(());
                         let mut h = home(());
-                        let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), v);
+                        let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), v);
                         drop_ordering(vec![ord]);
                         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", h, format!("{}{}", "+0, ".to_string(), format!("{}{}", operand_text(opnd), " as u64".to_string()))))));
-                        (Option::some)((Imm("0".to_string()), Prim(Sa_types::Void)))
+                        (Option::some)((Imm("0".to_string()), Prim(PrimType::Void)))
                     }
                     (("fetch_add" | "fetch_sub" | "swap"), [v, ord]) => {
                         warn(());
                         let mut h = home(());
                         let mut old = load_old(h);
-                        let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), v);
+                        let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), v);
                         drop_ordering(vec![ord]);
                         let mut nv = match mname {
                             "swap" => {
@@ -2379,7 +2395,7 @@ pub fn lower_atomic_method(ctx, env, e: expr, recv, mname, args) -> Option<(oper
                             }
                         };
                         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", h, format!("{}{}", "+0, ".to_string(), format!("{}{}", nv, " as u64".to_string()))))));
-                        (Option::some)((Reg(old), Prim(Sa_types::U64)))
+                        (Option::some)((Reg(old), Prim(PrimType::U64)))
                     }
                     _ => {
                         err(e.espan, (format!("{}::{} is not in the slabob atomic subset \
@@ -2393,8 +2409,8 @@ pub fn lower_atomic_method(ctx, env, e: expr, recv, mname, args) -> Option<(oper
 }
 
 // OCaml line 27516
-pub fn lower_method_call(ctx, env, e: expr, recv, mname, args) -> (operand, ty) {
-    if Sla_error::is_rattle_compat(()) {
+pub fn lower_method_call(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, mname: String, args: Vec<Expr>) -> (Operand, Ty) {
+    if sla_error::is_rattle_compat(()) {
         {
             match (recv.edesc, mname, args) {
                 /* demo-95: VecDeque surface over the Vec home:
@@ -2430,13 +2446,13 @@ pub fn lower_method_call(ctx, env, e: expr, recv, mname, args) -> (operand, ty) 
                     };
                     let mut n = (struct_layout(ctx, e.espan, sname)).sl_fields.len() as i64;
                     if mname == "len".to_string() {
-                        (Imm((n.to_string())), Prim(Sa_types::I32))
+                        (Imm((n.to_string())), Prim(PrimType::I32))
                     } else {
                         (Imm((if n == 0 {
                             "1".to_string()
                         } else {
                             "0".to_string()
-                        })), Prim(Sa_types::I1))
+                        })), Prim(PrimType::I1))
                     }
                 }
                 (_, _, _) if (match static_ty(ctx, env, recv) {
@@ -2475,7 +2491,7 @@ pub fn lower_method_call(ctx, env, e: expr, recv, mname, args) -> (operand, ty) 
                             fty
                         }
                         [] => {
-                            Prim(Sa_types::I64)
+                            Prim(PrimType::I64)
                         }
                     };
                     let ((home, _)) = aggregate_home(ctx, env, recv);
@@ -2563,7 +2579,7 @@ pub fn lower_method_call(ctx, env, e: expr, recv, mname, args) -> (operand, ty) 
                             fty
                         }
                         [] => {
-                            Prim(Sa_types::I64)
+                            Prim(PrimType::I64)
                         }
                     };
                     (Reg((packed_iter_make(ctx, e.espan, home, ((sl.sl_fields.len() as i64).to_string()), elem, (array_elem_stride(ctx, e.espan, elem))))), Iter_ty(elem))
@@ -2625,7 +2641,7 @@ pub fn lower_method_call(ctx, env, e: expr, recv, mname, args) -> (operand, ty) 
                     lower_expr(ctx, env, None, { edesc: Call(("format".to_string(), { let mut v = vec![{ edesc: String_lit(fmt), espan: e.espan } /* record literal: struct name from context */]; v.extend(args); v })), espan: e.espan } /* record literal: struct name from context */)
                 }
                 (_, "chars", []) if (match static_ty(ctx, env, recv) {
-                    Some((Prim(Sa_types::Ptr))) => {
+                    Some((Prim(PrimType::Ptr))) => {
                         true
                     }
                     _ => {
@@ -2637,13 +2653,13 @@ pub fn lower_method_call(ctx, env, e: expr, recv, mname, args) -> (operand, ty) 
                         { edesc: Ident(n), espan: sp } /* record literal: struct name from context */
                     };
                     let int = |n| {
-                        { edesc: Int_lit((n.to_string(), Some(Sa_types::U32))), espan: sp } /* record literal: struct name from context */
+                        { edesc: Int_lit((n.to_string(), Some(PrimType::U32))), espan: sp } /* record literal: struct name from context */
                     };
                     let bin = |op, a, b| {
                         { edesc: Binary((op, a, b)), espan: sp } /* record literal: struct name from context */
                     };
                     let byte_at = |k| {
-                        { edesc: Cast(({ edesc: Index(({ edesc: Method_call((ident("__chars_s".to_string()), "as_bytes".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */, bin(Add, (ident("__chars_i".to_string())), { edesc: Int_lit((k.to_string(), None)), espan: sp } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */, Prim(Sa_types::U32))), espan: sp } /* record literal: struct name from context */
+                        { edesc: Cast(({ edesc: Index(({ edesc: Method_call((ident("__chars_s".to_string()), "as_bytes".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */, bin(Add, (ident("__chars_i".to_string())), { edesc: Int_lit((k.to_string(), None)), espan: sp } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */, Prim(PrimType::U32))), espan: sp } /* record literal: struct name from context */
                     };
                     let push = |v| {
                         { sdesc: Expr_stmt({ edesc: Method_call((ident("__chars_out".to_string()), "push".to_string(), vec![v])), espan: sp } /* record literal: struct name from context */), sspan: sp } /* record literal: struct name from context */
@@ -2658,7 +2674,7 @@ pub fn lower_method_call(ctx, env, e: expr, recv, mname, args) -> (operand, ty) 
                         { sdesc: Expr_stmt({ edesc: If_expr((cond, { stmts: stmts, tail: None } /* record literal: struct name from context */, Some({ stmts: else_stmts, tail: None } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */), sspan: sp } /* record literal: struct name from context */
                     };
                     let mut decode = branch((bin(Lt, (byte_at(0)), (int(128)))), vec![push((byte_at(0))), adv(1)], vec![branch((bin(Lt, (byte_at(0)), (int(224)))), vec![push((bin(Bit_or, (cont(0, 31, 6)), (bin(Bit_and, (byte_at(1)), (int(63))))))), adv(2)], vec![branch((bin(Lt, (byte_at(0)), (int(240)))), vec![push((bin(Bit_or, (bin(Bit_or, (cont(0, 15, 12)), (cont(1, 63, 6)))), (bin(Bit_and, (byte_at(2)), (int(63))))))), adv(3)], vec![push((bin(Bit_or, (bin(Bit_or, (cont(0, 7, 18)), (cont(1, 63, 12)))), (bin(Bit_or, (cont(2, 63, 6)), (bin(Bit_and, (byte_at(3)), (int(63))))))))), adv(4)])])]);
-                    let mut synth = { edesc: If_expr(({ edesc: Bool_lit(true), espan: sp } /* record literal: struct name from context */, { stmts: vec![{ sdesc: Let(("__chars_s".to_string(), None, recv)), sspan: sp } /* record literal: struct name from context */, { sdesc: Let(("__chars_out".to_string(), Some((Vec_ty((Prim(Sa_types::U32))))), { edesc: Assoc_call(("Vec".to_string(), "new".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Let(("__chars_i".to_string(), None, { edesc: Int_lit(("0".to_string(), None)), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: While((bin(Lt, (ident("__chars_i".to_string())), { edesc: Method_call((ident("__chars_s".to_string()), "len".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */), { stmts: vec![decode], tail: None } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */], tail: Some((ident("__chars_out".to_string()))) } /* record literal: struct name from context */, None)), espan: sp } /* record literal: struct name from context */;
+                    let mut synth = { edesc: If_expr(({ edesc: Bool_lit(true), espan: sp } /* record literal: struct name from context */, { stmts: vec![{ sdesc: Let(("__chars_s".to_string(), None, recv)), sspan: sp } /* record literal: struct name from context */, { sdesc: Let(("__chars_out".to_string(), Some((Vec_ty((Prim(PrimType::U32))))), { edesc: Assoc_call(("Vec".to_string(), "new".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Let(("__chars_i".to_string(), None, { edesc: Int_lit(("0".to_string(), None)), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: While((bin(Lt, (ident("__chars_i".to_string())), { edesc: Method_call((ident("__chars_s".to_string()), "len".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */), { stmts: vec![decode], tail: None } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */], tail: Some((ident("__chars_out".to_string()))) } /* record literal: struct name from context */, None)), espan: sp } /* record literal: struct name from context */;
                     lower_expr(ctx, env, None, synth)
                 }
                 /* [s.chars()] (bob export.rt Xml): materialise the
@@ -2676,7 +2692,7 @@ pub fn lower_method_call(ctx, env, e: expr, recv, mname, args) -> (operand, ty) 
 }
 
 // OCaml line 27888
-pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand, ty) {
+pub fn lower_method_call_rest(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, mname: String, args: Vec<Expr>) -> (Operand, Ty) {
     if (mname == "try_into".to_string() || (mname.len() as i64 > 9 && mname[0 as usize..(0 + 9) as usize].to_string() == "try_into<".to_string())) && !(match static_ty(ctx, env, recv) {
         Some(ty) => {
             let mut strip = |__arg| match __arg {
@@ -2757,37 +2773,37 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                 let mut target = Prim((match mname {
                                                     // slabob P0-E conv-trait surface
                                                     "f64" | "f" => {
-                                                        Sa_types::F64
+                                                        PrimType::F64
                                                     }
                                                     "f32" => {
-                                                        Sa_types::F32
+                                                        PrimType::F32
                                                     }
                                                     "i64" | "isize" => {
-                                                        Sa_types::I64
+                                                        PrimType::I64
                                                     }
                                                     "i32" => {
-                                                        Sa_types::I32
+                                                        PrimType::I32
                                                     }
                                                     "u64" | "usize" => {
-                                                        Sa_types::U64
+                                                        PrimType::U64
                                                     }
                                                     "u32" => {
-                                                        Sa_types::U32
+                                                        PrimType::U32
                                                     }
                                                     "u8" => {
-                                                        Sa_types::U8
+                                                        PrimType::U8
                                                     }
                                                     _ => {
-                                                        Sa_types::I8
+                                                        PrimType::I8
                                                     }
                                                 }));
                                                 lower_expr(ctx, env, (Some(target)), { edesc: Cast((recv, target)), espan: e.espan } /* record literal: struct name from context */)
                                             }
-                                            Some((Prim((ft @ (Sa_types::F64 | Sa_types::F32))))) => {
+                                            Some((Prim((ft @ (PrimType::F64 | PrimType::F32))))) => {
                                                 lower_float_method(ctx, env, e, recv, ft, mname, args)
                                             }
                                             Some((Ref_ty(inner))) | Some((Mut_ref_ty(inner))) if (match inner {
-                                                Vec_ty(_) | Slice_ty(_) | Array_ty(_) | Struct_ty(_) | Enum_ty(_) | Prim(Sa_types::Ptr) | Prim(Sa_types::F64) | Prim(Sa_types::F32) | Box_ty(_) | Rc_ty(_) | Refcell_ty(_) => {
+                                                Vec_ty(_) | Slice_ty(_) | Array_ty(_) | Struct_ty(_) | Enum_ty(_) | Prim(PrimType::Ptr) | Prim(PrimType::F64) | Prim(PrimType::F32) | Box_ty(_) | Rc_ty(_) | Refcell_ty(_) => {
                                                     true
                                                 }
                                                 _ => {
@@ -2797,7 +2813,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                 lower_method_call(ctx, env, e, { edesc: Deref(recv), ..recv } /* record update */, mname, args)
                                             }
                                             _ if mname == "is_empty".to_string() && args == Vec::new() => {
-                                                lower_expr(ctx, env, (Some((Prim(Sa_types::I1)))), { edesc: Binary((Eq, { edesc: Method_call((recv, "len".to_string(), Vec::new())), espan: e.espan } /* record literal: struct name from context */, { edesc: Int_lit(("0".to_string(), None)), espan: e.espan } /* record literal: struct name from context */)), espan: e.espan } /* record literal: struct name from context */)
+                                                lower_expr(ctx, env, (Some((Prim(PrimType::I1)))), { edesc: Binary((Eq, { edesc: Method_call((recv, "len".to_string(), Vec::new())), espan: e.espan } /* record literal: struct name from context */, { edesc: Int_lit(("0".to_string(), None)), espan: e.espan } /* record literal: struct name from context */)), espan: e.espan } /* record literal: struct name from context */)
                                             }
                                             _ if (mname == "as_slice".to_string() || mname == "as_mut_slice".to_string()) && args == Vec::new() => {
                                                 lower_expr(ctx, env, None, { edesc: Call(("__str_slice".to_string(), vec![recv, { edesc: Int_lit(("0".to_string(), None)), espan: e.espan } /* record literal: struct name from context */, { edesc: Method_call((recv, "len".to_string(), Vec::new())), espan: e.espan } /* record literal: struct name from context */])), espan: e.espan } /* record literal: struct name from context */)
@@ -2835,9 +2851,9 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                 let ((opnd, _ty)) = lower_expr(ctx, env, None, hrecv);
                                                                 let ((base, _mat)) = ptr_reg_of(ctx, opnd);
                                                                 let mut wide = if is_signed_ty(t) {
-                                                                    Sa_types::I64
+                                                                    PrimType::I64
                                                                 } else {
-                                                                    Sa_types::U64
+                                                                    PrimType::U64
                                                                 };
                                                                 let mut r = fresh_reg(ctx);
                                                                 emit(ctx, (format!("{}{}", r, format!("{}{}", " = load ".to_string(), format!("{}{}", base, format!("{}{}", "+0 as ".to_string(), prim_name(wide)))))));
@@ -2917,12 +2933,12 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                         };
                                                         let ((opnd, _ty)) = coll_contains(ctx, env, e, home, true, kind, keyref, k);
                                                         if qname == "is_some".to_string() {
-                                                            (opnd, Prim(Sa_types::I1))
+                                                            (opnd, Prim(PrimType::I1))
                                                         } else {
                                                             {
                                                                 let mut r = fresh_reg(ctx);
                                                                 emit(ctx, (format!("{}{}", (r), format!("{}{}", " = eq ".to_string(), format!("{}{}", (operand_text(opnd)), ", 0".to_string())))));
-                                                                (Reg(r), Prim(Sa_types::I1))
+                                                                (Reg(r), Prim(PrimType::I1))
                                                             }
                                                         }
                                                     }
@@ -3057,13 +3073,13 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
 */
                                                     (Method_call(((brecv, "iter", []))), "collect<ptr>", []) => {
                                                         let ((src, len_text, maxlen)) = match static_ty(ctx, env, brecv) {
-                                                            Some((Array_ty(((Prim(Sa_types::U8), _))))) => {
+                                                            Some((Array_ty(((Prim(PrimType::U8), _))))) => {
                                                                 let ((home, _elem, n)) = lower_array_value(ctx, env, brecv);
                                                                 (home, n.to_string(), Some(n))
                                                             }
-                                                            Some((Vec_ty((Prim(Sa_types::U8))))) => {
+                                                            Some((Vec_ty((Prim(PrimType::U8))))) => {
                                                                 let ((home, _elem)) = lower_vec_value(ctx, env, brecv);
-                                                                let ((ptr, len, _e)) = vec_slice_pair(ctx, home, (Prim(Sa_types::U8)));
+                                                                let ((ptr, len, _e)) = vec_slice_pair(ctx, home, (Prim(PrimType::U8)));
                                                                 (ptr, len, None)
                                                             }
                                                             /* Vec primitive slots are 8-byte words; the packed
@@ -3071,7 +3087,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                string sees the bytes, not the slot padding
                (z3: contiguous copy read [h,0,0] for "hi!").
 */
-                                                            Some((Slice_ty((Prim(Sa_types::U8))))) => {
+                                                            Some((Slice_ty((Prim(PrimType::U8))))) => {
                                                                 let ((ptr, len, _elem)) = slice_pair(ctx, env, brecv);
                                                                 (ptr, len, None)
                                                             }
@@ -3094,7 +3110,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                 ()
                                                             }
                                                         });
-                                                        (Reg(buf), Prim(Sa_types::Ptr))
+                                                        (Reg(buf), Prim(PrimType::Ptr))
                                                     }
                                                     (Method_call(((_, "iter", []))), mname, _) if mname.len() as i64 > 8 && mname[0 as usize..(0 + 8) as usize].to_string() == "collect<".to_string() && !(mname.len() as i64 > 12 && mname[0 as usize..(0 + 12) as usize].to_string() == "collect<vec_".to_string()) => {
                                                         err(e.espan, (format!("iter().{}() is not in the sla subset (only \
@@ -3133,14 +3149,14 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     }
                                                                     ("clear", []) => {
                                                                         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (home), "+8, 0 as u64".to_string()))));
-                                                                        (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                        (Imm("0".to_string()), Prim(PrimType::Void))
                                                                     }
                                                                     ("clear", _) => {
                                                                         err(e.espan, "clear takes no arguments".to_string())
                                                                     }
                                                                     ("len", []) => {
                                                                         let mut len = vec_load_len(ctx, home);
-                                                                        (wrap(ctx, e.espan, (Reg(len)), Sa_types::I32), Prim(Sa_types::I32))
+                                                                        (wrap(ctx, e.espan, (Reg(len)), PrimType::I32), Prim(PrimType::I32))
                                                                     }
                                                                     ("len", _) => {
                                                                         err(e.espan, "len takes no arguments".to_string())
@@ -3207,14 +3223,14 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     }
                                                                     ("clear", []) => {
                                                                         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (home), "+8, 0 as u64".to_string()))));
-                                                                        (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                        (Imm("0".to_string()), Prim(PrimType::Void))
                                                                     }
                                                                     ("clear", _) => {
                                                                         err(e.espan, "clear takes no arguments".to_string())
                                                                     }
                                                                     ("len", []) => {
                                                                         let mut len = vec_load_len(ctx, home);
-                                                                        (wrap(ctx, e.espan, (Reg(len)), Sa_types::I32), Prim(Sa_types::I32))
+                                                                        (wrap(ctx, e.espan, (Reg(len)), PrimType::I32), Prim(PrimType::I32))
                                                                     }
                                                                     ("len", _) => {
                                                                         err(e.espan, "len takes no arguments".to_string())
@@ -3290,7 +3306,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
          result is consumed.  Iterator/as_ptr results
          borrow the buffer, so those keep the root.
 */
-                                                                            (("push" | "push_back" | "put"), [arg]) if mname != "put".to_string() || Sla_error::is_rattle_compat(()) => {
+                                                                            (("push" | "push_back" | "put"), [arg]) if mname != "put".to_string() || sla_error::is_rattle_compat(()) => {
                                                                                 let mut coerced = is_str_view_ty(ctx, arg.espan, elem) && is_string_like(ctx, env, arg);
                                                                                 let mut entries = match (place_of_expr(recv), place_root_of_expr(recv)) {
                                                                                     /* Element view origins register collapsed under
@@ -3329,13 +3345,13 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     r
                                                                                 }
                                                                             }
-                                                                            ("push_within_capacity", [arg]) if Sla_error::is_rattle_compat(()) => {
-                                                                                Sla_error::warn(e.espan, "Vec.push_within_capacity always pushes in the \
+                                                                            ("push_within_capacity", [arg]) if sla_error::is_rattle_compat(()) => {
+                                                                                sla_error::warn(e.espan, "Vec.push_within_capacity always pushes in the \
               slabob subset (downgrade: capacity bound not \
               modelled)".to_string());
                                                                                 let mut _r = vec_push(ctx, env, e, home, elem, arg);
                                                                                 consume_place_expr(ctx, env, arg, "by the push".to_string(), true);
-                                                                                let mut rname = res_enum_name((Prim(Sa_types::Void)), elem);
+                                                                                let mut rname = res_enum_name((Prim(PrimType::Void)), elem);
                                                                                 let mut rel = enum_layout(ctx, e.espan, rname);
                                                                                 let ((_, ok_disc, _, _)) = rel.el_variants.iter().find(|__x| ((|((n, _, _, _))| {
                                                                                     n == "Ok".to_string()
@@ -3416,7 +3432,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit(ctx, (format!("{}{}", i, format!("{}{}", " = add ".to_string(), format!("{}{}", i, ", 1".to_string())))));
                                                                                 emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_cond)));
                                                                                 emit_label(ctx, l_end);
-                                                                                (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                (Imm("0".to_string()), Prim(PrimType::Void))
                                                                             }
                                                                             /* slabob r9q: [v.reverse()] (bob csg.rt:3136
               [parts.reverse()] over [Vec<BoxMesh>], flat/
@@ -3430,8 +3446,8 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                             ("swap", [ia, ja]) => {
                                                                                 let mut stride = vec_elem_stride(ctx, e.espan, elem);
                                                                                 let idx_of = |a| {
-                                                                                    let ((o, t)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), a);
-                                                                                    let mut o = coerce(ctx, a.espan, o, t, (Prim(Sa_types::U64)));
+                                                                                    let ((o, t)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), a);
+                                                                                    let mut o = coerce(ctx, a.espan, o, t, (Prim(PrimType::U64)));
                                                                                     (ptr_reg_of(ctx, o)).0
                                                                                 };
                                                                                 let mut ireg = idx_of(ia);
@@ -3468,7 +3484,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit(ctx, (format!("{}{}", "^".to_string(), ja2)));
                                                                                 emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_end)));
                                                                                 emit_label(ctx, l_end);
-                                                                                (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                (Imm("0".to_string()), Prim(PrimType::Void))
                                                                             }
                                                                             /* slabob r9q: [v.swap(i, j)] slot byte swap
               (bob csg/mesh/lang faces/rings swaps);
@@ -3479,8 +3495,8 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                             }
                                                                             ("swap_remove", [arg]) => {
                                                                                 let mut stride = vec_elem_stride(ctx, e.espan, elem);
-                                                                                let ((o, t)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), arg);
-                                                                                let mut o = coerce(ctx, arg.espan, o, t, (Prim(Sa_types::U64)));
+                                                                                let ((o, t)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), arg);
+                                                                                let mut o = coerce(ctx, arg.espan, o, t, (Prim(PrimType::U64)));
                                                                                 let mut ireg = (ptr_reg_of(ctx, o)).0;
                                                                                 let mut len = vec_load_len(ctx, home);
                                                                                 let mut inb = fresh_reg(ctx);
@@ -3544,8 +3560,8 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 err(e.espan, "pop_front() returns an Option; use               pop_front().unwrap() in the sla subset".to_string())
                                                                             }
                                                                             (("rotate_left" | "rotate_right"), [karg]) => {
-                                                                                let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), karg);
-                                                                                let mut kopnd = coerce(ctx, karg.espan, kopnd, kty, (Prim(Sa_types::U64)));
+                                                                                let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), karg);
+                                                                                let mut kopnd = coerce(ctx, karg.espan, kopnd, kty, (Prim(PrimType::U64)));
                                                                                 let mut kreg = (ptr_reg_of(ctx, kopnd)).0;
                                                                                 let mut len0 = vec_load_len(ctx, home);
                                                                                 let mut nonempty = fresh_reg(ctx);
@@ -3622,7 +3638,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit(ctx, (format!("{}{}", i, format!("{}{}", " = add ".to_string(), format!("{}{}", i, ", 1".to_string())))));
                                                                                 emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_cond)));
                                                                                 emit_label(ctx, l_done);
-                                                                                (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                (Imm("0".to_string()), Prim(PrimType::Void))
                                                                             }
                                                                             /* VecDeque rotate: repeated remove-front/push-back
               (left) or remove-back/push-front via slot shifts
@@ -3693,7 +3709,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                             ("count", _) => {
                                                                                 err(e.espan, "count takes no arguments".to_string())
                                                                             }
-                                                                            ("max", []) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("max", []) if sla_error::is_rattle_compat(()) => {
                                                                                 iter_max(ctx, e, (vec_iter_make(ctx, home)), elem)
                                                                             }
                                                                             /* slabob bob-feed: [iter().map(..).max()] -- map
@@ -3702,7 +3718,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                             ("max", _) => {
                                                                                 err(e.espan, "max takes no arguments".to_string())
                                                                             }
-                                                                            (("at" | "far"), [idx]) if Sla_error::is_rattle_compat(()) => {
+                                                                            (("at" | "far"), [idx]) if sla_error::is_rattle_compat(()) => {
                                                                                 lower_expr(ctx, env, (Some((Ref_ty(elem)))), { edesc: Ref({ edesc: Index((recv, idx)), espan: e.espan } /* record literal: struct name from context */), espan: e.espan } /* record literal: struct name from context */)
                                                                             }
                                                                             /* slabob bob-feed: [xs.at(i)] where xs is
@@ -3710,10 +3726,10 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
               (bob lang.rt at_path); mono's at-inline only
               fires on a plain Vec receiver.
 */
-                                                                            (("at_mut" | "far_mut"), [idx]) if Sla_error::is_rattle_compat(()) => {
+                                                                            (("at_mut" | "far_mut"), [idx]) if sla_error::is_rattle_compat(()) => {
                                                                                 lower_expr(ctx, env, (Some((Mut_ref_ty(elem)))), { edesc: Ref_mut({ edesc: Index((recv, idx)), espan: e.espan } /* record literal: struct name from context */), espan: e.espan } /* record literal: struct name from context */)
                                                                             }
-                                                                            ("fold", [init, c]) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("fold", [init, c]) if sla_error::is_rattle_compat(()) => {
                                                                                 iter_fold(ctx, env, e, (vec_iter_make(ctx, home)), elem, init, c)
                                                                             }
                                                                             ("fold", _) => {
@@ -3733,17 +3749,17 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 err(e.espan, "position takes exactly one argument (a closure)".to_string())
                                                                             }
                                                                             ("capacity", []) => {
-                                                                                (Reg((vec_load_cap(ctx, home))), Prim(Sa_types::U64))
+                                                                                (Reg((vec_load_cap(ctx, home))), Prim(PrimType::U64))
                                                                             }
                                                                             ("capacity", _) => {
                                                                                 err(e.espan, "capacity takes no arguments".to_string())
                                                                             }
-                                                                            (("reserve" | "reserve_exact" | "try_reserve" | "try_reserve_exact"), [arg]) if mname == "reserve".to_string() || mname == "reserve_exact".to_string() || Sla_error::is_rattle_compat(()) => {
+                                                                            (("reserve" | "reserve_exact" | "try_reserve" | "try_reserve_exact"), [arg]) if mname == "reserve".to_string() || mname == "reserve_exact".to_string() || sla_error::is_rattle_compat(()) => {
                                                                                 let mut exact = mname == "reserve_exact".to_string() || mname == "try_reserve_exact".to_string();
                                                                                 let mut is_try = mname == "try_reserve".to_string() || mname == "try_reserve_exact".to_string();
-                                                                                let mut bounded_u8 = exact && is_try && elem == Prim(Sa_types::U8);
+                                                                                let mut bounded_u8 = exact && is_try && elem == Prim(PrimType::U8);
                                                                                 if bounded_u8 {
-                                                                                    Sla_error::warn(e.espan, (format!("{} really reserves the capacity in the \
+                                                                                    sla_error::warn(e.espan, (format!("{} really reserves the capacity in the \
                    slabob subset, bounded to a 32MiB buffer \
                    (a larger reservation is capped and \
                    capacity() may report less than \
@@ -3752,16 +3768,16 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                    u64 word)", mname)))
                                                                                 } else {
                                                                                     if is_try {
-                                                                                        Sla_error::warn(e.espan, "TryReserveError payload is modelled as a u64 word (downgrade)".to_string())
+                                                                                        sla_error::warn(e.espan, "TryReserveError payload is modelled as a u64 word (downgrade)".to_string())
                                                                                     } else {
                                                                                         if exact {
-                                                                                            Sla_error::warn(e.espan, (format!("{} really reserves the capacity in the \
+                                                                                            sla_error::warn(e.espan, (format!("{} really reserves the capacity in the \
                    slabob subset, bounded to a 32MiB buffer \
                    (a larger reservation is capped and \
                    capacity() may report less than \
                    requested; pushes grow on demand)", mname)));
-                                                                                            let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), arg);
-                                                                                            let mut kopnd = coerce(ctx, arg.espan, kopnd, kty, (Prim(Sa_types::U64)));
+                                                                                            let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), arg);
+                                                                                            let mut kopnd = coerce(ctx, arg.espan, kopnd, kty, (Prim(PrimType::U64)));
                                                                                             let mut kreg = (ptr_reg_of(ctx, kopnd)).0;
                                                                                             let mut failure = if is_try {
                                                                                                 Some((fresh_reg(ctx)))
@@ -3771,7 +3787,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                             vec_reserve_gen(failure, ctx, home, (vec_elem_stride(ctx, e.espan, elem)), kreg, exact, (exact && (!is_try || bounded_u8)));
                                                                                             if is_try {
                                                                                                 {
-                                                                                                    let mut rname = res_enum_name((Prim(Sa_types::I64)), (Prim(Sa_types::U64)));
+                                                                                                    let mut rname = res_enum_name((Prim(PrimType::I64)), (Prim(PrimType::U64)));
                                                                                                     let mut rel = enum_layout(ctx, e.espan, rname);
                                                                                                     let ((_, ok_disc, _, _)) = rel.el_variants.iter().find(|__x| ((|((n, _, _, _))| {
                                                                                                         n == "Ok".to_string()
@@ -3789,7 +3805,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                                     (Reg(result_home), Enum_ty(rname))
                                                                                                 }
                                                                                             } else {
-                                                                                                (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                                (Imm("0".to_string()), Prim(PrimType::Void))
                                                                                             }
                                                                                         }
                                                                                     }
@@ -3808,7 +3824,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
               with the payload preserved.
 */
                                                                             (("reserve" | "reserve_exact" | "try_reserve" | "try_reserve_exact"), _) => {
-                                                                                err(e.espan, (if (mname == "try_reserve".to_string() || mname == "try_reserve_exact".to_string()) && !(Sla_error::is_rattle_compat(())) {
+                                                                                err(e.espan, (if (mname == "try_reserve".to_string() || mname == "try_reserve_exact".to_string()) && !(sla_error::is_rattle_compat(())) {
                                                                                     format!("Vec.{} is only modelled under \
                    @rattle_compat in the slabob subset", mname)
                                                                                 } else {
@@ -3816,8 +3832,8 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 }))
                                                                             }
                                                                             ("truncate", [arg]) => {
-                                                                                let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), arg);
-                                                                                let mut kopnd = coerce(ctx, arg.espan, kopnd, kty, (Prim(Sa_types::U64)));
+                                                                                let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), arg);
+                                                                                let mut kopnd = coerce(ctx, arg.espan, kopnd, kty, (Prim(PrimType::U64)));
                                                                                 let mut kreg = (ptr_reg_of(ctx, kopnd)).0;
                                                                                 let mut len = vec_load_len(ctx, home);
                                                                                 let mut l_done = fresh_label(ctx, "VTRUNC_DONE".to_string());
@@ -3852,7 +3868,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     };
                                                                                     emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", home, format!("{}{}", "+8, ".to_string(), format!("{}{}", kreg, " as u64".to_string()))))));
                                                                                     emit_label(ctx, l_done);
-                                                                                    (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                    (Imm("0".to_string()), Prim(PrimType::Void))
                                                                                 }
                                                                             }
                                                                             /* Drop every releasable tail interior before cutting the
@@ -3882,7 +3898,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 let mut tmp = fresh_reg(ctx);
                                                                                 emit(ctx, (format!("{}{}", tmp, format!("{}{}", " = stack_alloc ".to_string(), stride.to_string()))));
                                                                                 (match elem {
-                                                                                    Prim(Sa_types::Ptr) | Ref_ty((Prim(Sa_types::Ptr))) => {
+                                                                                    Prim(PrimType::Ptr) | Ref_ty((Prim(PrimType::Ptr))) => {
                                                                                         let ((text, len_text)) = string_operand(ctx, env, elem_expr);
                                                                                         emit(ctx, (format!("store {}+0, {} as ptr", tmp, text)));
                                                                                         emit(ctx, (format!("store {}+8, {} as u64", tmp, len_text)))
@@ -3894,12 +3910,12 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                             t
                                                                                         } else {
                                                                                             if is_signed_ty(t) {
-                                                                                                Sa_types::I64
+                                                                                                PrimType::I64
                                                                                             } else {
-                                                                                                Sa_types::U64
+                                                                                                PrimType::U64
                                                                                             }
                                                                                         };
-                                                                                        let mut v = if t == Sa_types::I1 || is_float_prim_ty(t) {
+                                                                                        let mut v = if t == PrimType::I1 || is_float_prim_ty(t) {
                                                                                             opnd
                                                                                         } else {
                                                                                             convert(ctx, arg.espan, opnd, t, wide)
@@ -3979,12 +3995,12 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit(ctx, (format!("{}{}", i, format!("{}{}", " = add ".to_string(), format!("{}{}", i, ", 1".to_string())))));
                                                                                 emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_cond)));
                                                                                 emit_label(ctx, l_done);
-                                                                                (Reg(result), Prim(Sa_types::I1))
+                                                                                (Reg(result), Prim(PrimType::I1))
                                                                             }
                                                                             ("contains", _) => {
                                                                                 err(e.espan, "Vec.contains takes exactly one argument".to_string())
                                                                             }
-                                                                            ("clear", []) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("clear", []) if sla_error::is_rattle_compat(()) => {
                                                                                 if has_releasable_interior(ctx, elem) {
                                                                                     {
                                                                                         let mut len = vec_load_len(ctx, home);
@@ -3992,14 +4008,14 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                         release_elems_loop(ctx, buf, len, elem)
                                                                                     };
                                                                                     emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", home, "+8, 0 as u64".to_string()))));
-                                                                                    (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                    (Imm("0".to_string()), Prim(PrimType::Void))
                                                                                 }
                                                                             }
                                                                             /* [clear] retains capacity but drops every owned element
               interior before resetting length. Borrowed [&T] elements
               have no releasable interior and never drop a pointee.
 */
-                                                                            ("clear", _) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("clear", _) if sla_error::is_rattle_compat(()) => {
                                                                                 err(e.espan, "Vec.clear takes no arguments".to_string())
                                                                             }
                                                                             ("insert", [idx, arg]) => {
@@ -4044,8 +4060,8 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     }
                                                                                 };
                                                                                 let mut stride = vec_elem_stride(ctx, e.espan, elem);
-                                                                                let ((iopnd, ity)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), idx);
-                                                                                let mut iopnd = coerce(ctx, idx.espan, iopnd, ity, (Prim(Sa_types::U64)));
+                                                                                let ((iopnd, ity)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), idx);
+                                                                                let mut iopnd = coerce(ctx, idx.espan, iopnd, ity, (Prim(PrimType::U64)));
                                                                                 let mut ireg = (ptr_reg_of(ctx, iopnd)).0;
                                                                                 let mut len0 = vec_load_len(ctx, home);
                                                                                 let mut inb = fresh_reg(ctx);
@@ -4104,28 +4120,28 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit(ctx, (format!("{}{}", "^".to_string(), iaddr)));
                                                                                 emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_end)));
                                                                                 emit_label(ctx, l_end);
-                                                                                (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                (Imm("0".to_string()), Prim(PrimType::Void))
                                                                             }
                                                                             ("insert", _) => {
                                                                                 err(e.espan, "Vec.insert takes exactly two arguments".to_string())
                                                                             }
-                                                                            ("retain", [c]) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("retain", [c]) if sla_error::is_rattle_compat(()) => {
                                                                                 lower_vec_retain(ctx, env, e, home, elem, c)
                                                                             }
-                                                                            ("binary_search", [k]) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("binary_search", [k]) if sla_error::is_rattle_compat(()) => {
                                                                                 let mut buf = vec_load_buf(ctx, home);
                                                                                 let mut len = vec_load_len(ctx, home);
                                                                                 let mut wide = match elem {
                                                                                     Prim(t) if is_signed_ty(t) => {
-                                                                                        Sa_types::I64
+                                                                                        PrimType::I64
                                                                                     }
                                                                                     _ => {
-                                                                                        Sa_types::U64
+                                                                                        PrimType::U64
                                                                                     }
                                                                                 };
                                                                                 lower_binary_search(ctx, env, e, buf, len, elem, (vec_elem_stride(ctx, e.espan, elem)), wide, k)
                                                                             }
-                                                                            ("debug", []) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("debug", []) if sla_error::is_rattle_compat(()) => {
                                                                                 let mut sp = e.espan;
                                                                                 let ident = |n| {
                                                                                     { edesc: Ident(n), espan: sp } /* record literal: struct name from context */
@@ -4133,7 +4149,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 let mut synth = { edesc: If_expr(({ edesc: Bool_lit(true), espan: sp } /* record literal: struct name from context */, { stmts: vec![{ sdesc: Let(("__dbg_out".to_string(), None, { edesc: String_lit("[".to_string()), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: For(("__dbg_i".to_string(), { edesc: Int_lit(("0".to_string(), None)), espan: sp } /* record literal: struct name from context */, { edesc: Method_call((recv, "len".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */, { stmts: vec![{ sdesc: Place_assign((ident("__dbg_out".to_string()), None, { edesc: Call(("format".to_string(), vec![{ edesc: String_lit("{}{:?},".to_string()), espan: sp } /* record literal: struct name from context */, ident("__dbg_out".to_string()), { edesc: Index((recv, ident("__dbg_i".to_string()))), espan: sp } /* record literal: struct name from context */])), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */], tail: None } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Place_assign((ident("__dbg_out".to_string()), None, { edesc: Call(("format".to_string(), vec![{ edesc: String_lit("{}]".to_string()), espan: sp } /* record literal: struct name from context */, ident("__dbg_out".to_string())])), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */], tail: Some((ident("__dbg_out".to_string()))) } /* record literal: struct name from context */, None)), espan: sp } /* record literal: struct name from context */;
                                                                                 lower_expr(ctx, env, None, synth)
                                                                             }
-                                                                            ("partition_point", [c]) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("partition_point", [c]) if sla_error::is_rattle_compat(()) => {
                                                                                 let mut lo = fresh_reg(ctx);
                                                                                 emit(ctx, (format!("{}{}", lo, " = 0 as u64".to_string())));
                                                                                 let mut hi = fresh_reg(ctx);
@@ -4152,7 +4168,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit(ctx, (format!("{}{}", sum, format!("{}{}", " = add ".to_string(), format!("{}{}", lo, format!("{}{}", ", ".to_string(), hi))))));
                                                                                 let mut mid = fresh_reg(ctx);
                                                                                 emit(ctx, (format!("{}{}", mid, format!("{}{}", " = div ".to_string(), format!("{}{}", sum, ", 2".to_string())))));
-                                                                                let mut env_prime = { let mut v = vec![("__pp_mid".to_string(), (mid, Prim(Sa_types::U64), false))]; v.extend(env); v };
+                                                                                let mut env_prime = { let mut v = vec![("__pp_mid".to_string(), (mid, Prim(PrimType::U64), false))]; v.extend(env); v };
                                                                                 let mut arg = { edesc: Ref({ edesc: Index((recv, { edesc: Ident("__pp_mid".to_string()), espan: e.espan } /* record literal: struct name from context */)), espan: e.espan } /* record literal: struct name from context */), espan: e.espan } /* record literal: struct name from context */;
                                                                                 let ((params, body)) = match c.edesc {
                                                                                     Closure(((params, body))) => {
@@ -4163,7 +4179,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     }
                                                                                 };
                                                                                 let ((opnd, _ty)) = lower_closure_call(ctx, env_prime, e, params, body, env, vec![arg]);
-                                                                                let mut cond = operand_text((ensure_reg(ctx, opnd, Sa_types::I1)));
+                                                                                let mut cond = operand_text((ensure_reg(ctx, opnd, PrimType::I1)));
                                                                                 let mut l_lo = fresh_label(ctx, "PP_LO".to_string());
                                                                                 let mut l_hi = fresh_label(ctx, "PP_HI".to_string());
                                                                                 emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", cond, format!("{}{}", " -> ".to_string(), format!("{}{}", l_lo, format!("{}{}", ", ".to_string(), l_hi)))))));
@@ -4174,19 +4190,19 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit(ctx, (format!("{}{}", hi, format!("{}{}", " = ".to_string(), mid))));
                                                                                 emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_cond)));
                                                                                 emit_label(ctx, l_end);
-                                                                                (Reg(lo), Prim(Sa_types::U64))
+                                                                                (Reg(lo), Prim(PrimType::U64))
                                                                             }
-                                                                            ("starts_with", [a]) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("starts_with", [a]) if sla_error::is_rattle_compat(()) => {
                                                                                 let ((ptr, len, _e)) = vec_slice_pair(ctx, home, elem);
                                                                                 let ((pptr, plen, _pe)) = slice_pair(ctx, env, a);
                                                                                 lower_starts_with(ctx, e, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)), pptr, plen)
                                                                             }
-                                                                            ("to_vec", []) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("to_vec", []) if sla_error::is_rattle_compat(()) => {
                                                                                 let mut dst = vec_home_alloc(ctx);
                                                                                 vec_copy_into(ctx, e.espan, dst, home, elem);
                                                                                 (Reg(dst), Vec_ty(elem))
                                                                             }
-                                                                            ("collect<ptr>", []) if elem == Prim(Sa_types::U8) && (match recv.edesc {
+                                                                            ("collect<ptr>", []) if elem == Prim(PrimType::U8) && (match recv.edesc {
                                                                                 Method_call(((_, ("map" | "filter"), _))) => {
                                                                                     true
                                                                                 }
@@ -4204,7 +4220,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit_str_nul(ctx, buf, len_text);
                                                                                 let mut len_reg = len_reg_of(ctx, len_text);
                                                                                 ctx.str_lens.insert(buf, len_reg);
-                                                                                (Reg(buf), Prim(Sa_types::Ptr))
+                                                                                (Reg(buf), Prim(PrimType::Ptr))
                                                                             }
                                                                             /* [iter().map(f).collect<String>()]: the map/filter
               receiver materialised a Vec<u8>; pack its bytes
@@ -4236,12 +4252,12 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     }
                                                                                 })
                                                                             }
-                                                                            ("as_flattened", []) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("as_flattened", []) if sla_error::is_rattle_compat(()) => {
                                                                                 let mut buf = vec_load_buf(ctx, home);
                                                                                 let mut len = vec_load_len(ctx, home);
                                                                                 lower_as_flattened(ctx, e, buf, len, elem, (vec_elem_stride(ctx, e.espan, elem)))
                                                                             }
-                                                                            ("copy_from_slice", [_]) if Sla_error::is_rattle_compat(()) => {
+                                                                            ("copy_from_slice", [_]) if sla_error::is_rattle_compat(()) => {
                                                                                 err(e.espan, "copy_from_slice needs a slice/array receiver in               the slabob subset (a Vec slice view is a packed               copy for narrow elements, so the write would               not land)".to_string())
                                                                             }
                                                                             _ => {
@@ -4261,9 +4277,9 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         let ((_ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut is_digits = len.len() as i64 > 0 && len[0 as usize] >= '0' && len[0 as usize] <= '9';
                                                                         if is_digits {
-                                                                            (int_operand(e.espan, len, None, Sa_types::I32, false), Prim(Sa_types::I32))
+                                                                            (int_operand(e.espan, len, None, PrimType::I32, false), Prim(PrimType::I32))
                                                                         } else {
-                                                                            (wrap(ctx, e.espan, (Reg(len)), Sa_types::I32), Prim(Sa_types::I32))
+                                                                            (wrap(ctx, e.espan, (Reg(len)), PrimType::I32), Prim(PrimType::I32))
                                                                         }
                                                                     }
                                                                     ("len", _) => {
@@ -4282,7 +4298,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     }
                                                                     (("iter" | "into_iter" | "iter_mut"), []) => {
                                                                         if mname == "iter_mut".to_string() {
-                                                                            Sla_error::warn(e.espan, "slice iter_mut() walks a snapshot copy in the \
+                                                                            sla_error::warn(e.espan, "slice iter_mut() walks a snapshot copy in the \
                 slabob subset (downgrade: writes through the \
                 elements do not land in the slice source; \
                 proof omitted)".to_string());
@@ -4293,7 +4309,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     (("iter" | "into_iter" | "iter_mut"), _) => {
                                                                         err(e.espan, "iter takes no arguments".to_string())
                                                                     }
-                                                                    (("skip" | "take"), [arg]) if Sla_error::is_rattle_compat(()) => {
+                                                                    (("skip" | "take"), [arg]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut desc = packed_iter_make(ctx, e.espan, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)));
                                                                         (Reg((if mname == "skip".to_string() {
@@ -4315,42 +4331,42 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     ("as_str", []) => {
                                                                         let ((text, len_text)) = string_operand(ctx, env, recv);
                                                                         ctx.str_lens.insert(text, len_text);
-                                                                        (Reg(text), Prim(Sa_types::Ptr))
+                                                                        (Reg(text), Prim(PrimType::Ptr))
                                                                     }
                                                                     ("as_str", _) => {
                                                                         err(e.espan, "as_str takes no arguments".to_string())
                                                                     }
-                                                                    ("binary_search", [k]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("binary_search", [k]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut load_ty = match elem {
                                                                             Prim(t) => {
                                                                                 t
                                                                             }
                                                                             _ => {
-                                                                                Sa_types::U64
+                                                                                PrimType::U64
                                                                             }
                                                                         };
                                                                         lower_binary_search(ctx, env, e, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)), load_ty, k)
                                                                     }
-                                                                    ("starts_with", [a]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("starts_with", [a]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let ((pptr, plen, _pe)) = slice_pair(ctx, env, a);
                                                                         lower_starts_with(ctx, e, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)), pptr, plen)
                                                                     }
-                                                                    ("to_vec", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("to_vec", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         lower_to_vec(ctx, env, e, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)))
                                                                     }
-                                                                    ("copy_from_slice", [a]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("copy_from_slice", [a]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let ((sptr, slen, _se)) = slice_pair(ctx, env, a);
                                                                         lower_copy_from_slice(ctx, e, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)), sptr, slen)
                                                                     }
-                                                                    ("as_flattened", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("as_flattened", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         lower_as_flattened(ctx, e, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)))
                                                                     }
-                                                                    ((("any" | "all"), [c]) | (("position" | "rposition"), [c]) | ("find", [c]) | ("map", [c]) | ("filter", [c]) | ("take_while", [c])) if Sla_error::is_rattle_compat(()) => {
+                                                                    ((("any" | "all"), [c]) | (("position" | "rposition"), [c]) | ("find", [c]) | ("map", [c]) | ("filter", [c]) | ("take_while", [c])) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut desc = packed_iter_make(ctx, e.espan, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)));
                                                                         (match mname {
@@ -4378,26 +4394,26 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                             }
                                                                         })
                                                                     }
-                                                                    ("fold", [init, c]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("fold", [init, c]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut desc = packed_iter_make(ctx, e.espan, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)));
                                                                         iter_fold(ctx, env, e, desc, elem, init, c)
                                                                     }
-                                                                    ("count", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("count", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut desc = packed_iter_make(ctx, e.espan, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)));
                                                                         iter_count(ctx, e, desc)
                                                                     }
-                                                                    ("sum", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("sum", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut desc = packed_iter_make(ctx, e.espan, ptr, len, elem, (slice_elem_stride(ctx, e.espan, elem)));
                                                                         iter_sum(ctx, e, desc, elem)
                                                                     }
-                                                                    (("split_at" | "split_at_mut"), [arg]) if Sla_error::is_rattle_compat(()) => {
+                                                                    (("split_at" | "split_at_mut"), [arg]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut stride = slice_elem_stride(ctx, e.espan, elem);
-                                                                        let ((o, t)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), arg);
-                                                                        let mut o = coerce(ctx, arg.espan, o, t, (Prim(Sa_types::U64)));
+                                                                        let ((o, t)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), arg);
+                                                                        let mut o = coerce(ctx, arg.espan, o, t, (Prim(PrimType::U64)));
                                                                         let mut ireg = (ptr_reg_of(ctx, o)).0;
                                                                         let mut len_reg = len_reg_of(ctx, len);
                                                                         let mut ok = fresh_reg(ctx);
@@ -4425,12 +4441,12 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         emit_label(ctx, l_end);
                                                                         (Reg(home), Array_ty((Slice_ty(elem), 2)))
                                                                     }
-                                                                    ("swap", [ia, ja]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("swap", [ia, ja]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut stride = slice_elem_stride(ctx, e.espan, elem);
                                                                         let idx_of = |a| {
-                                                                            let ((o, t)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), a);
-                                                                            let mut o = coerce(ctx, a.espan, o, t, (Prim(Sa_types::U64)));
+                                                                            let ((o, t)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), a);
+                                                                            let mut o = coerce(ctx, a.espan, o, t, (Prim(PrimType::U64)));
                                                                             (ptr_reg_of(ctx, o)).0
                                                                         };
                                                                         let mut ireg = idx_of(ia);
@@ -4464,14 +4480,14 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         copy_bytes(ctx, ja2, tmp, stride);
                                                                         emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_end)));
                                                                         emit_label(ctx, l_end);
-                                                                        (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                        (Imm("0".to_string()), Prim(PrimType::Void))
                                                                     }
-                                                                    (("span" | "span_mut"), [lo_a, hi_a]) if Sla_error::is_rattle_compat(()) => {
+                                                                    (("span" | "span_mut"), [lo_a, hi_a]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut stride = slice_elem_stride(ctx, e.espan, elem);
                                                                         let idx_of = |a| {
-                                                                            let ((o, t)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), a);
-                                                                            let mut o = coerce(ctx, a.espan, o, t, (Prim(Sa_types::U64)));
+                                                                            let ((o, t)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), a);
+                                                                            let mut o = coerce(ctx, a.espan, o, t, (Prim(PrimType::U64)));
                                                                             (ptr_reg_of(ctx, o)).0
                                                                         };
                                                                         let mut lo = idx_of(lo_a);
@@ -4503,7 +4519,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         emit_label(ctx, l_end);
                                                                         (Reg(home), Slice_ty(elem))
                                                                     }
-                                                                    ("next", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("next", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut rname = opt_enum_name(elem);
                                                                         let mut el = enum_layout(ctx, e.espan, rname);
@@ -4652,7 +4668,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     ("filter", [c]) => {
                                                                         iter_filter(ctx, env, e, desc, elem, c)
                                                                     }
-                                                                    ("take_while", [c]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("take_while", [c]) if sla_error::is_rattle_compat(()) => {
                                                                         iter_take_while(ctx, env, e, desc, elem, c)
                                                                     }
                                                                     ("take_while", _) => {
@@ -4667,7 +4683,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     ("copied", _) => {
                                                                         err(e.espan, "copied takes no arguments".to_string())
                                                                     }
-                                                                    ("contains", [v]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("contains", [v]) if sla_error::is_rattle_compat(()) => {
                                                                         let mut value = match v.edesc {
                                                                             /* slabob bob-feed: [Range::contains(&k)] (bob
               cli.rt [(10..25).contains(&k)]) and the general
@@ -4747,7 +4763,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                     collect(), collect<Vec<{}>>() and \
                     collect<String>() over u8 are)", mname, (ty_name(elem)))))
                                                                         });
-                                                                        (if want_string && elem != Prim(Sa_types::U8) {
+                                                                        (if want_string && elem != Prim(PrimType::U8) {
                                                                             err(e.espan, "collect<String>() needs a u8 iterator in the \
                  sla subset".to_string())
                                                                         });
@@ -4765,7 +4781,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 emit_str_nul(ctx, buf, len_text);
                                                                                 let mut len_reg = len_reg_of(ctx, len_text);
                                                                                 ctx.str_lens.insert(buf, len_reg);
-                                                                                (Reg(buf), Prim(Sa_types::Ptr))
+                                                                                (Reg(buf), Prim(PrimType::Ptr))
                                                                             }
                                                                         } else {
                                                                             (Reg(dst), Vec_ty(elem))
@@ -4800,7 +4816,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                 } else {
                                                                     "1".to_string()
                                                                 })))))));
-                                                                (Reg(c), Prim(Sa_types::I1))
+                                                                (Reg(c), Prim(PrimType::I1))
                                                             }
                                                             /* [push_within_capacity(..).is_ok()]: Result<(), T>
          layout may not be registered in lowering ctx; tag
@@ -4822,8 +4838,8 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                             Some((Enum_ty(tname))) if opt_payload_ty(ctx, tname) != None => {
                                                                 lower_option_method(ctx, env, e, recv, tname, ((opt_payload_ty(ctx, tname)).expect("Option.get")), mname, args)
                                                             }
-                                                            Some((Struct_ty(tname))) if Sla_error::is_rattle_compat(()) && tname.len() as i64 > 10 && tname[0 as usize..(0 + 10) as usize].to_string() == "__BtMutex_".to_string() && (mname == "lock".to_string() || mname == "try_lock".to_string()) => {
-                                                                Sla_error::warn(e.espan, "Mutex lock is a serial downgrade in the slabob subset \
+                                                            Some((Struct_ty(tname))) if sla_error::is_rattle_compat(()) && tname.len() as i64 > 10 && tname[0 as usize..(0 + 10) as usize].to_string() == "__BtMutex_".to_string() && (mname == "lock".to_string() || mname == "try_lock".to_string()) => {
+                                                                sla_error::warn(e.espan, "Mutex lock is a serial downgrade in the slabob subset \
          (no real locking; proof omitted)".to_string());
                                                                 let ((home, _ty)) = aggregate_home(ctx, env, recv);
                                                                 let mut guard = aggregate_alloc(ctx, 16);
@@ -4831,7 +4847,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                 let mut suffix = tname[10 as usize..(10 + (tname.len() as i64 - 10)) as usize].to_string();
                                                                 (Reg(guard), Struct_ty((format!("{}{}", "__BtGuard_".to_string(), suffix))))
                                                             }
-                                                            Some((Struct_ty(tname))) if Sla_error::is_rattle_compat(()) && tname.len() as i64 > 10 && tname[0 as usize..(0 + 10) as usize].to_string() == "__BtGuard_".to_string() => {
+                                                            Some((Struct_ty(tname))) if sla_error::is_rattle_compat(()) && tname.len() as i64 > 10 && tname[0 as usize..(0 + 10) as usize].to_string() == "__BtGuard_".to_string() => {
                                                                 let mut suffix = tname[10 as usize..(10 + (tname.len() as i64 - 10)) as usize].to_string();
                                                                 let parse_suffix = |s| {
                                                                     if s.len() as i64 > 4 && s[0 as usize..(0 + 4) as usize].to_string() == "vec_".to_string() {
@@ -4839,25 +4855,25 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     } else {
                                                                         match s {
                                                                             "f32" => {
-                                                                                Prim(Sa_types::F32)
+                                                                                Prim(PrimType::F32)
                                                                             }
                                                                             "f64" => {
-                                                                                Prim(Sa_types::F64)
+                                                                                Prim(PrimType::F64)
                                                                             }
                                                                             "u64" | "usize" => {
-                                                                                Prim(Sa_types::U64)
+                                                                                Prim(PrimType::U64)
                                                                             }
                                                                             "i64" | "isize" => {
-                                                                                Prim(Sa_types::I64)
+                                                                                Prim(PrimType::I64)
                                                                             }
                                                                             "u32" => {
-                                                                                Prim(Sa_types::U32)
+                                                                                Prim(PrimType::U32)
                                                                             }
                                                                             "i32" => {
-                                                                                Prim(Sa_types::I32)
+                                                                                Prim(PrimType::I32)
                                                                             }
                                                                             "u8" => {
-                                                                                Prim(Sa_types::U8)
+                                                                                Prim(PrimType::U8)
                                                                             }
                                                                             _ => {
                                                                                 Struct_ty(s)
@@ -4874,7 +4890,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                 lower_method_call(ctx, env_prime, e, { edesc: Ident(tmp), espan: e.espan } /* record literal: struct name from context */, mname, args)
                                                             }
                                                             Some((Struct_ty(tname))) | Some((Enum_ty(tname))) => {
-                                                                let mut mname = if Sla_error::is_rattle_compat(()) && mname.len() as i64 > 9 && mname[0 as usize..(0 + 9) as usize].to_string() == "__bt_dyn_".to_string() && slabob_user_methods(ctx, tname, mname) == Vec::new() {
+                                                                let mut mname = if sla_error::is_rattle_compat(()) && mname.len() as i64 > 9 && mname[0 as usize..(0 + 9) as usize].to_string() == "__bt_dyn_".to_string() && slabob_user_methods(ctx, tname, mname) == Vec::new() {
                                                                     match mname.rfind('_').map(|__i| __i as i64) {
                                                                         /* Slabob P0-D: concrete trait dispatch falls back to
          the trait-renamed impl when the async pass could not
@@ -5057,18 +5073,18 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         };
                                                                         (Reg(nb), Rc_ty((kind, elem)))
                                                                     }
-                                                                    ("as_ref", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("as_ref", []) if sla_error::is_rattle_compat(()) => {
                                                                         (Reg((addr_of(ctx, base, 16))), Ref_ty(elem))
                                                                     }
                                                                     ("strong_count", []) => {
                                                                         let mut r = fresh_reg(ctx);
                                                                         emit(ctx, (format!("{} = load {}+0 as i64", r, base)));
-                                                                        (wrap(ctx, e.espan, (Reg(r)), Sa_types::I32), Prim(Sa_types::I32))
+                                                                        (wrap(ctx, e.espan, (Reg(r)), PrimType::I32), Prim(PrimType::I32))
                                                                     }
                                                                     ("weak_count", []) => {
                                                                         let mut r = fresh_reg(ctx);
                                                                         emit(ctx, (format!("{} = load {}+8 as i64", r, base)));
-                                                                        (wrap(ctx, e.espan, (Reg(r)), Sa_types::I32), Prim(Sa_types::I32))
+                                                                        (wrap(ctx, e.espan, (Reg(r)), PrimType::I32), Prim(PrimType::I32))
                                                                     }
                                                                     ("downgrade", []) => {
                                                                         if kind == Weak {
@@ -5146,7 +5162,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     }
                                                                                 })
                                                                             }
-                                                                            _ if Sla_error::is_rattle_compat(()) && smart_slot_home_pure(elem) => {
+                                                                            _ if sla_error::is_rattle_compat(()) && smart_slot_home_pure(elem) => {
                                                                                 (let mut strip_ty = |__arg| match __arg {
                                                                                     /* slabob bob-feed: [m.dup()] through
                    [Arc<Box<Mesh>>] (bob cli.rt film) --
@@ -5207,7 +5223,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
               [take] leaves the default, [replace] returns the
               old value, [get] copies (Copy payloads).
 */
-                                                                            Prim(Sa_types::Ptr) | Slice_ty(_) => {
+                                                                            Prim(PrimType::Ptr) | Slice_ty(_) => {
                                                                                 16
                                                                             }
                                                                             Prim(t) => {
@@ -5233,7 +5249,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                             }
                                                                             ("take", []) => {
                                                                                 (match elem {
-                                                                                    Prim(Sa_types::Ptr) => {
+                                                                                    Prim(PrimType::Ptr) => {
                                                                                         let mut ptr = string_const(ctx, "".to_string());
                                                                                         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", base, format!("{}{}", "+0, ".to_string(), format!("{}{}", ptr, " as ptr".to_string()))))));
                                                                                         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", base, "+8, 0 as u64".to_string()))))
@@ -5291,7 +5307,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                             }
                                                                         });
                                                                         (match elem {
-                                                                            Prim(Sa_types::Ptr) | Slice_ty(_) => {
+                                                                            Prim(PrimType::Ptr) | Slice_ty(_) => {
                                                                                 let ((ptr, _l)) = slice_pair_load(ctx, old);
                                                                                 ctx.str_durable.insert(ptr, true);
                                                                                 (Reg(ptr), elem)
@@ -5312,7 +5328,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 let ((opnd, _ty)) = lower_expr(ctx, env, None, recv);
                                                                                 let ((base, _mat)) = ptr_reg_of(ctx, opnd);
                                                                                 store_value_at(ctx, env, v.espan, base, 0, elem, v);
-                                                                                (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                (Imm("0".to_string()), Prim(PrimType::Void))
                                                                             }
                                                                             _ => {
                                                                                 err(e.espan, "set takes exactly one argument".to_string())
@@ -5388,9 +5404,9 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 let ((opnd, _ty)) = lower_expr(ctx, env, None, recv);
                                                                                 let ((base, _mat)) = ptr_reg_of(ctx, opnd);
                                                                                 let mut wide = if is_signed_ty(t) {
-                                                                                    Sa_types::I64
+                                                                                    PrimType::I64
                                                                                 } else {
-                                                                                    Sa_types::U64
+                                                                                    PrimType::U64
                                                                                 };
                                                                                 let mut r = fresh_reg(ctx);
                                                                                 emit(ctx, (format!("{}{}", r, format!("{}{}", " = load ".to_string(), format!("{}{}", base, format!("{}{}", "+0 as ".to_string(), prim_name(wide)))))));
@@ -5455,7 +5471,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     }
                                                                                 })
                                                                             }
-                                                                            Vec_ty(_) | Prim(Sa_types::Ptr) | Array_ty(_) => {
+                                                                            Vec_ty(_) | Prim(PrimType::Ptr) | Array_ty(_) => {
                                                                                 lower_method_call(ctx, env, e, { edesc: Deref(recv), ..recv } /* record update */, mname, args)
                                                                             }
                                                                             _ => {
@@ -5491,7 +5507,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", addr, format!("{}{}", "+0, ".to_string(), format!("{}{}", operand_text(opnd), format!("{}{}", " as ".to_string(), prim_name(t))))))));
                                                                                     emit(ctx, (format!("{}{}", "!".to_string(), addr)))
                                                                                 };
-                                                                                (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                                (Imm("0".to_string()), Prim(PrimType::Void))
                                                                             }
                                                                             _ => {
                                                                                 err(e.espan, "array fill of non-primitive elements is not                    in the sla subset".to_string())
@@ -5511,11 +5527,11 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 ()
                                                                             }
                                                                         });
-                                                                        (Imm((n.to_string())), Prim(Sa_types::I32))
+                                                                        (Imm((n.to_string())), Prim(PrimType::I32))
                                                                     }
                                                                     (("iter" | "iter_mut"), []) => {
                                                                         if mname == "iter_mut".to_string() {
-                                                                            Sla_error::warn(e.espan, "array iter_mut() walks a snapshot copy in the \
+                                                                            sla_error::warn(e.espan, "array iter_mut() walks a snapshot copy in the \
                 slabob subset (downgrade: writes through the \
                 elements do not land in the array source; \
                 proof omitted)".to_string());
@@ -5591,37 +5607,37 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     ("as_ptr", _) => {
                                                                         err(e.espan, "as_ptr takes no arguments".to_string())
                                                                     }
-                                                                    ("binary_search", [k]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("binary_search", [k]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let mut load_ty = match elem {
                                                                             Prim(t) => {
                                                                                 t
                                                                             }
                                                                             _ => {
-                                                                                Sa_types::U64
+                                                                                PrimType::U64
                                                                             }
                                                                         };
                                                                         lower_binary_search(ctx, env, e, ptr, len, elem, (array_elem_stride(ctx, e.espan, elem)), load_ty, k)
                                                                     }
-                                                                    ("starts_with", [a]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("starts_with", [a]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let ((pptr, plen, _pe)) = slice_pair(ctx, env, a);
                                                                         lower_starts_with(ctx, e, ptr, len, elem, (array_elem_stride(ctx, e.espan, elem)), pptr, plen)
                                                                     }
-                                                                    ("to_vec", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("to_vec", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         lower_to_vec(ctx, env, e, ptr, len, elem, (array_elem_stride(ctx, e.espan, elem)))
                                                                     }
-                                                                    ("copy_from_slice", [a]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("copy_from_slice", [a]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         let ((sptr, slen, _se)) = slice_pair(ctx, env, a);
                                                                         lower_copy_from_slice(ctx, e, ptr, len, elem, (array_elem_stride(ctx, e.espan, elem)), sptr, slen)
                                                                     }
-                                                                    ("as_flattened", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("as_flattened", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((ptr, len, _e)) = slice_pair(ctx, env, recv);
                                                                         lower_as_flattened(ctx, e, ptr, len, elem, (array_elem_stride(ctx, e.espan, elem)))
                                                                     }
-                                                                    ("each_ref", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("each_ref", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((home, _elem, _n)) = lower_array_value(ctx, env, recv);
                                                                         (match elem {
                                                                             Ref_ty(_) | Mut_ref_ty(_) => {
@@ -5649,7 +5665,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                             }
                                                                         })
                                                                     }
-                                                                    ("map", [f]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("map", [f]) if sla_error::is_rattle_compat(()) => {
                                                                         (match elem {
                                                                             /* slabob bob-feed: [z.to_array().map(u32::swap_bytes)]
               (bob math.rt Rng::round): unrolled prim map.
@@ -5717,7 +5733,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                     let mut addr = addr_of(ctx, home, (i * stride));
                                                                                     let mut tmp = "__sla_array_map_elem".to_string();
                                                                                     let mut value = match elem {
-                                                                                        Ref_ty((Slice_ty(_) | Prim(Sa_types::Ptr))) | Mut_ref_ty((Slice_ty(_))) => {
+                                                                                        Ref_ty((Slice_ty(_) | Prim(PrimType::Ptr))) | Mut_ref_ty((Slice_ty(_))) => {
                                                                                             addr
                                                                                         }
                                                                                         Ref_ty(_) | Mut_ref_ty(_) => {
@@ -5779,7 +5795,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     }
                                                                 })
                                                             }
-                                                            Some((Prim(Sa_types::Ptr))) => {
+                                                            Some((Prim(PrimType::Ptr))) => {
                                                                 (match (mname, args) {
                                                                     /* String [len()] (referee type_checker isStringLikeType
          len): the byte length as usize, the STR_LEN value.
@@ -5788,9 +5804,9 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         let ((_text, len_text)) = string_operand(ctx, env, recv);
                                                                         let mut is_digits = len_text.len() as i64 > 0 && len_text[0 as usize] >= '0' && len_text[0 as usize] <= '9';
                                                                         if is_digits {
-                                                                            (Imm(len_text), Prim(Sa_types::U64))
+                                                                            (Imm(len_text), Prim(PrimType::U64))
                                                                         } else {
-                                                                            (wrap(ctx, e.espan, (Reg(len_text)), Sa_types::U64), Prim(Sa_types::U64))
+                                                                            (wrap(ctx, e.espan, (Reg(len_text)), PrimType::U64), Prim(PrimType::U64))
                                                                         }
                                                                     }
                                                                     ("len", _) => {
@@ -5799,7 +5815,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     (("as_bytes" | "bytes"), []) => {
                                                                         let ((text, len_text)) = string_operand(ctx, env, recv);
                                                                         ctx.str_lens.insert(text, len_text);
-                                                                        (Reg(text), Slice_ty((Prim(Sa_types::U8))))
+                                                                        (Reg(text), Slice_ty((Prim(PrimType::U8))))
                                                                     }
                                                                     /* Face6: [s.as_bytes()] / [s.bytes()] (referee
               STRING_BUF_AS_BYTES / STR_AS_BYTES): a byte-slice
@@ -5810,15 +5826,15 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     }
                                                                     ("as_ptr", []) => {
                                                                         let ((text, _len)) = string_operand(ctx, env, recv);
-                                                                        (Reg(text), Ref_ty((Prim(Sa_types::U8))))
+                                                                        (Reg(text), Ref_ty((Prim(PrimType::U8))))
                                                                     }
                                                                     ("as_ptr", _) => {
                                                                         err(e.espan, "as_ptr takes no arguments".to_string())
                                                                     }
-                                                                    ("as_str", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("as_str", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((text, len_text)) = string_operand(ctx, env, recv);
                                                                         ctx.str_lens.insert(text, len_text);
-                                                                        (Reg(text), Prim(Sa_types::Ptr))
+                                                                        (Reg(text), Prim(PrimType::Ptr))
                                                                     }
                                                                     /* slabob bob-feed: [String::as_str] is the identity
               view (bob cli.rt [cli.as_str().span(4, n)]).
@@ -5826,15 +5842,15 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     ("as_str", _) => {
                                                                         err(e.espan, "as_str takes no arguments".to_string())
                                                                     }
-                                                                    ("starts_with", [a]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("starts_with", [a]) if sla_error::is_rattle_compat(()) => {
                                                                         let ((text, len_text)) = string_operand(ctx, env, recv);
                                                                         let ((ptext, plen_text)) = string_operand(ctx, env, a);
-                                                                        lower_starts_with(ctx, e, text, len_text, (Prim(Sa_types::U8)), 1, ptext, plen_text)
+                                                                        lower_starts_with(ctx, e, text, len_text, (Prim(PrimType::U8)), 1, ptext, plen_text)
                                                                     }
-                                                                    ("clear", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("clear", []) if sla_error::is_rattle_compat(()) => {
                                                                         lower_method_call(ctx, env, e, recv, "truncate".to_string(), vec![{ edesc: Int_lit(("0".to_string(), None)), espan: e.espan } /* record literal: struct name from context */])
                                                                     }
-                                                                    ("truncate", [n]) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("truncate", [n]) if sla_error::is_rattle_compat(()) => {
                                                                         let mut home = match recv.edesc {
                                                                             /* slabob bob-feed: [t.name.truncate(len - 5)] (bob
               cli.rt film) -- shorten the pair length in
@@ -5866,7 +5882,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                         register at the truncated length.
 */
                                                                             Field(_) | Index(_) => {
-                                                                                let mut dummy: param = { pname: "__sla_truncate".to_string(), pty: Prim(Sa_types::Ptr), pref: true, pmut: true, pborrow: false, pstr: false } /* record literal: struct name from context */;
+                                                                                let mut dummy: Param = { pname: "__sla_truncate".to_string(), pty: Prim(PrimType::Ptr), pref: true, pmut: true, pborrow: false, pstr: false } /* record literal: struct name from context */;
                                                                                 ref_place_addr(ctx, env, dummy, recv)
                                                                             }
                                                                             _ => {
@@ -5874,8 +5890,8 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                     slabob subset".to_string())
                                                                             }
                                                                         };
-                                                                        let ((nopnd, nty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), n);
-                                                                        let mut nreg = operand_text((coerce(ctx, n.espan, nopnd, nty, (Prim(Sa_types::U64)))));
+                                                                        let ((nopnd, nty)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), n);
+                                                                        let mut nreg = operand_text((coerce(ctx, n.espan, nopnd, nty, (Prim(PrimType::U64)))));
                                                                         let mut cur = fresh_reg(ctx);
                                                                         emit(ctx, (format!("{}{}", cur, format!("{}{}", " = load ".to_string(), format!("{}{}", home, "+8 as u64".to_string())))));
                                                                         let mut lt = fresh_reg(ctx);
@@ -5894,7 +5910,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         emit(ctx, (format!("{}{}", newlen, format!("{}{}", " = load ".to_string(), format!("{}{}", len_home, "+0 as u64".to_string())))));
                                                                         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", home, format!("{}{}", "+8, ".to_string(), format!("{}{}", newlen, " as u64".to_string()))))));
                                                                         drain_pending(ctx);
-                                                                        (Imm("0".to_string()), Prim(Sa_types::Void))
+                                                                        (Imm("0".to_string()), Prim(PrimType::Void))
                                                                     }
                                                                     /* Keep the length explicitly numeric. Untyped select
               operands can be flattened as string constants, writing
@@ -5907,7 +5923,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
               drain), so drain here or the SA carries an
               unknown IDX_MISS label.
 */
-                                                                    ("pop", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("pop", []) if sla_error::is_rattle_compat(()) => {
                                                                         let mut sp = e.espan;
                                                                         let ident = |n| {
                                                                             { edesc: Ident(n), espan: sp } /* record literal: struct name from context */
@@ -5921,22 +5937,22 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         let int = |n| {
                                                                             { edesc: Int_lit((n.to_string(), None)), espan: sp } /* record literal: struct name from context */
                                                                         };
-                                                                        let mut body = vec![{ sdesc: Let(("__pop_i".to_string(), None, bin(Sub, (meth(recv, "len".to_string(), Vec::new())), (int(1))))), sspan: sp } /* record literal: struct name from context */, { sdesc: While((bin(And, (bin(Gt, (ident("__pop_i".to_string())), (int(0)))), (bin(Eq, (bin(Bit_and, { edesc: Cast(({ edesc: Index((meth(recv, "as_bytes".to_string(), Vec::new()), ident("__pop_i".to_string()))), espan: sp } /* record literal: struct name from context */, Prim(Sa_types::U32))), espan: sp } /* record literal: struct name from context */, { edesc: Int_lit(("192".to_string(), Some(Sa_types::U32))), espan: sp } /* record literal: struct name from context */)), { edesc: Int_lit(("128".to_string(), Some(Sa_types::U32))), espan: sp } /* record literal: struct name from context */))), { stmts: vec![{ sdesc: Place_assign((ident("__pop_i".to_string()), Some(Sub), int(1))), sspan: sp } /* record literal: struct name from context */], tail: None } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Let(("__pop_c".to_string(), None, let byte = |k| {
-                                                                            { edesc: Cast(({ edesc: Index((meth(recv, "as_bytes".to_string(), Vec::new()), bin(Add, (ident("__pop_i".to_string())), (int(k))))), espan: sp } /* record literal: struct name from context */, Prim(Sa_types::U32))), espan: sp } /* record literal: struct name from context */
+                                                                        let mut body = vec![{ sdesc: Let(("__pop_i".to_string(), None, bin(Sub, (meth(recv, "len".to_string(), Vec::new())), (int(1))))), sspan: sp } /* record literal: struct name from context */, { sdesc: While((bin(And, (bin(Gt, (ident("__pop_i".to_string())), (int(0)))), (bin(Eq, (bin(Bit_and, { edesc: Cast(({ edesc: Index((meth(recv, "as_bytes".to_string(), Vec::new()), ident("__pop_i".to_string()))), espan: sp } /* record literal: struct name from context */, Prim(PrimType::U32))), espan: sp } /* record literal: struct name from context */, { edesc: Int_lit(("192".to_string(), Some(PrimType::U32))), espan: sp } /* record literal: struct name from context */)), { edesc: Int_lit(("128".to_string(), Some(PrimType::U32))), espan: sp } /* record literal: struct name from context */))), { stmts: vec![{ sdesc: Place_assign((ident("__pop_i".to_string()), Some(Sub), int(1))), sspan: sp } /* record literal: struct name from context */], tail: None } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Let(("__pop_c".to_string(), None, let byte = |k| {
+                                                                            { edesc: Cast(({ edesc: Index((meth(recv, "as_bytes".to_string(), Vec::new()), bin(Add, (ident("__pop_i".to_string())), (int(k))))), espan: sp } /* record literal: struct name from context */, Prim(PrimType::U32))), espan: sp } /* record literal: struct name from context */
                                                                         };
                                                                         let cont = |k, mask, shift| {
-                                                                            bin(Shl, (bin(Bit_and, (byte(k)), { edesc: Int_lit((mask.to_string(), Some(Sa_types::U32))), espan: sp } /* record literal: struct name from context */)), (int(shift)))
+                                                                            bin(Shl, (bin(Bit_and, (byte(k)), { edesc: Int_lit((mask.to_string(), Some(PrimType::U32))), espan: sp } /* record literal: struct name from context */)), (int(shift)))
                                                                         };
                                                                         let mut n = bin(Sub, (meth(recv, "len".to_string(), Vec::new())), (ident("__pop_i".to_string())));
-                                                                        { edesc: If_expr((bin(Eq, n, (int(1))), { stmts: Vec::new(), tail: Some((byte(0))) } /* record literal: struct name from context */, Some({ stmts: Vec::new(), tail: Some({ edesc: If_expr((bin(Eq, n, (int(2))), { stmts: Vec::new(), tail: Some((bin(Bit_or, (cont(0, 31, 6)), (bin(Bit_and, (byte(1)), { edesc: Int_lit(("63".to_string(), Some(Sa_types::U32))), espan: sp } /* record literal: struct name from context */))))) } /* record literal: struct name from context */, Some({ stmts: Vec::new(), tail: Some({ edesc: If_expr((bin(Eq, n, (int(3))), { stmts: Vec::new(), tail: Some((bin(Bit_or, (bin(Bit_or, (cont(0, 15, 12)), (cont(1, 63, 6)))), (bin(Bit_and, (byte(2)), { edesc: Int_lit(("63".to_string(), Some(Sa_types::U32))), espan: sp } /* record literal: struct name from context */))))) } /* record literal: struct name from context */, Some({ stmts: Vec::new(), tail: Some((bin(Bit_or, (bin(Bit_or, (cont(0, 7, 18)), (cont(1, 63, 12)))), (bin(Bit_or, (cont(2, 63, 6)), (bin(Bit_and, (byte(3)), { edesc: Int_lit(("63".to_string(), Some(Sa_types::U32))), espan: sp } /* record literal: struct name from context */))))))) } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */) } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */) } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Expr_stmt((meth(recv, "truncate".to_string(), vec![ident("__pop_i".to_string())]))), sspan: sp } /* record literal: struct name from context */, { sdesc: Place_assign((ident("__pop_out".to_string()), None, { edesc: Enum_lit((opt_enum_name((Prim(Sa_types::U32))), "Some".to_string(), vec![("0".to_string(), ident("__pop_c".to_string()))])), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */];
-                                                                        let mut synth = { edesc: If_expr(({ edesc: Bool_lit(true), espan: sp } /* record literal: struct name from context */, { stmts: vec![{ sdesc: Let(("__pop_out".to_string(), Some((Enum_ty((opt_enum_name((Prim(Sa_types::U32))))))), { edesc: Enum_lit((opt_enum_name((Prim(Sa_types::U32))), "None".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Expr_stmt({ edesc: If_expr((bin(Gt, (meth(recv, "len".to_string(), Vec::new())), (int(0))), { stmts: body, tail: None } /* record literal: struct name from context */, None)), espan: sp } /* record literal: struct name from context */), sspan: sp } /* record literal: struct name from context */], tail: Some((ident("__pop_out".to_string()))) } /* record literal: struct name from context */, None)), espan: sp } /* record literal: struct name from context */;
-                                                                        lower_expr(ctx, env, (Some((Enum_ty((opt_enum_name((Prim(Sa_types::U32)))))))), synth)
+                                                                        { edesc: If_expr((bin(Eq, n, (int(1))), { stmts: Vec::new(), tail: Some((byte(0))) } /* record literal: struct name from context */, Some({ stmts: Vec::new(), tail: Some({ edesc: If_expr((bin(Eq, n, (int(2))), { stmts: Vec::new(), tail: Some((bin(Bit_or, (cont(0, 31, 6)), (bin(Bit_and, (byte(1)), { edesc: Int_lit(("63".to_string(), Some(PrimType::U32))), espan: sp } /* record literal: struct name from context */))))) } /* record literal: struct name from context */, Some({ stmts: Vec::new(), tail: Some({ edesc: If_expr((bin(Eq, n, (int(3))), { stmts: Vec::new(), tail: Some((bin(Bit_or, (bin(Bit_or, (cont(0, 15, 12)), (cont(1, 63, 6)))), (bin(Bit_and, (byte(2)), { edesc: Int_lit(("63".to_string(), Some(PrimType::U32))), espan: sp } /* record literal: struct name from context */))))) } /* record literal: struct name from context */, Some({ stmts: Vec::new(), tail: Some((bin(Bit_or, (bin(Bit_or, (cont(0, 7, 18)), (cont(1, 63, 12)))), (bin(Bit_or, (cont(2, 63, 6)), (bin(Bit_and, (byte(3)), { edesc: Int_lit(("63".to_string(), Some(PrimType::U32))), espan: sp } /* record literal: struct name from context */))))))) } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */) } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */) } /* record literal: struct name from context */))), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Expr_stmt((meth(recv, "truncate".to_string(), vec![ident("__pop_i".to_string())]))), sspan: sp } /* record literal: struct name from context */, { sdesc: Place_assign((ident("__pop_out".to_string()), None, { edesc: Enum_lit((opt_enum_name((Prim(PrimType::U32))), "Some".to_string(), vec![("0".to_string(), ident("__pop_c".to_string()))])), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */];
+                                                                        let mut synth = { edesc: If_expr(({ edesc: Bool_lit(true), espan: sp } /* record literal: struct name from context */, { stmts: vec![{ sdesc: Let(("__pop_out".to_string(), Some((Enum_ty((opt_enum_name((Prim(PrimType::U32))))))), { edesc: Enum_lit((opt_enum_name((Prim(PrimType::U32))), "None".to_string(), Vec::new())), espan: sp } /* record literal: struct name from context */)), sspan: sp } /* record literal: struct name from context */, { sdesc: Expr_stmt({ edesc: If_expr((bin(Gt, (meth(recv, "len".to_string(), Vec::new())), (int(0))), { stmts: body, tail: None } /* record literal: struct name from context */, None)), espan: sp } /* record literal: struct name from context */), sspan: sp } /* record literal: struct name from context */], tail: Some((ident("__pop_out".to_string()))) } /* record literal: struct name from context */, None)), espan: sp } /* record literal: struct name from context */;
+                                                                        lower_expr(ctx, env, (Some((Enum_ty((opt_enum_name((Prim(PrimType::U32)))))))), synth)
                                                                     }
                                                                     /* [s.pop()] Option<char>: walk back over UTF-8
               continuation bytes, decode via chars(), then
               truncate.
 */
-                                                                    ("into_bytes", []) if Sla_error::is_rattle_compat(()) => {
+                                                                    ("into_bytes", []) if sla_error::is_rattle_compat(()) => {
                                                                         let ((text, len_text)) = string_operand(ctx, env, recv);
                                                                         (match recv.edesc {
                                                                             Ident(name) if env.iter().any(|(__k, _)| *__k == name) => {
@@ -5946,7 +5962,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                                 ()
                                                                             }
                                                                         });
-                                                                        lower_to_vec(ctx, env, e, text, len_text, (Prim(Sa_types::U8)), 1)
+                                                                        lower_to_vec(ctx, env, e, text, len_text, (Prim(PrimType::U8)), 1)
                                                                     }
                                                                     _ => {
                                                                         err(e.espan, (format!("ptr/string has no method '{}' in the sla subset \
@@ -5960,8 +5976,8 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                         require_unsafe(ctx, e.espan, "typed pointer arithmetic (.add/.sub)".to_string());
                                                                         let ((opnd, _ty)) = lower_expr(ctx, env, None, recv);
                                                                         let ((base, _mat)) = ptr_reg_of(ctx, opnd);
-                                                                        let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), karg);
-                                                                        let mut kopnd = coerce(ctx, karg.espan, kopnd, kty, (Prim(Sa_types::I64)));
+                                                                        let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), karg);
+                                                                        let mut kopnd = coerce(ctx, karg.espan, kopnd, kty, (Prim(PrimType::I64)));
                                                                         let mut kreg = (ptr_reg_of(ctx, kopnd)).0;
                                                                         let mut stride = array_elem_stride(ctx, e.espan, elem);
                                                                         let mut off = fresh_reg(ctx);
@@ -5985,10 +6001,10 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     }
                                                                     _ => {
                                                                         (match elem {
-                                                                            Prim(Sa_types::Ptr) => {
+                                                                            Prim(PrimType::Ptr) => {
                                                                                 lower_method_call(ctx, env, e, { edesc: Deref(recv), espan: recv.espan } /* record literal: struct name from context */, mname, args)
                                                                             }
-                                                                            Prim(t) if is_integer_ty(t) || t == Sa_types::F64 => {
+                                                                            Prim(t) if is_integer_ty(t) || t == PrimType::F64 => {
                                                                                 lower_method_call(ctx, env, e, { edesc: Deref(recv), espan: recv.espan } /* record literal: struct name from context */, mname, args)
                                                                             }
                                                                             /* Slabob P0-D: [&u8] receiver auto-derefs to
@@ -6002,7 +6018,7 @@ pub fn lower_method_call_rest(ctx, env, e: expr, recv, mname, args) -> (operand,
                                                                     }
                                                                 })
                                                             }
-                                                            Some((Prim(t))) if is_integer_ty(t) || t == Sa_types::F64 || t == Sa_types::I1 => {
+                                                            Some((Prim(t))) if is_integer_ty(t) || t == PrimType::F64 || t == PrimType::I1 => {
                                                                 (match (if is_char_expr(ctx, env, recv) {
                                                                     slabob_user_methods(ctx, "char".to_string(), mname)
                                                                 } else {

@@ -3,16 +3,33 @@
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
 // exception try/with=catch_unwind shape (see TODO-RS), record literal
-// struct name taken from context in fix phase, param/return types only
-// where OCaml annotates (inferred types to fill in fix phase), globals
-// are `pub static` + interior mutation (Rattle: static mut unsupported).
-// Cross-module names (Sla_ast via open, Sa_types, Sla_error, ...) keep
-// OCaml spelling pending BEAR naming alignment.
+// struct name taken from context in fix phase. F8 fix phase: type
+// names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
+// param/return types from OCaml inferred interface (ocamlc -i on
+// sla_lower.ml; ctx=&mut Ctx, env=&Env, AST nodes borrowed, optional
+// params Option<T> positional), globals OnceLock<Mutex<..>> /
+// Global<..> cells behind accessor fns (static mut unsupported),
+// resolved_imports a const &[&str] slice (vec! is not const).
 use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use crate::sa_types::{self, PrimType};
 use crate::sla_ast::*;
+use crate::sla_ast::{Binop::*, CollKind::*, Decl::*, ExprDesc::*,
+    PatternDesc::*, RcKind::*, SelfKind::*, StmtDesc::*, Ty::*, Unop::*};
+use crate::sla_error::{self, Span};
+use crate::sla_lower_part1::{ConstVal::*, Operand::*};
+use crate::sla_lower_part2::{MacroParamClass::*, MacroSubst::*};
+use crate::sla_lower_part1::*;
+use crate::sla_lower_part2::*;
+use crate::sla_lower_part3::*;
+use crate::sla_lower_part4::*;
+use crate::sla_lower_part5::*;
+use crate::sla_lower_part6::*;
+use crate::sla_lower_part7::*;
 
 // OCaml line 44200
-pub struct vec_infer_rec {
+#[derive(Clone, Debug)]
+pub struct VecInferRec {
     /* Unit 21 d23 (DEF-D23): Vec element inference for
    unannotated [Vec::new()] bindings.
 
@@ -54,17 +71,17 @@ pub struct vec_infer_rec {
    own sites, as for annotated bindings.
 */
     pub vi_key: String,
-    pub vi_elem: Box<Option<ty>>,
-    pub vi_bare: Box<Option<ty>>,
+    pub vi_elem: Box<Option<Ty>>,
+    pub vi_bare: Box<Option<Ty>>,
 }
 
 // OCaml line 44204
-pub fn vec_infer_key(fname, span: Sla_error::span) {
+pub fn vec_infer_key(fname: String, span: Span) -> String {
     format!("{}:{}:{}", fname, span.start, span.stop)
 }
 
 // OCaml line 44207
-pub fn vec_push_arg_ty(ctx, tenv, arg: expr) -> Option<ty> {
+pub fn vec_push_arg_ty(ctx: &mut Ctx, tenv: Vec<(String, (String, Ty, bool))>, arg: &Expr) -> Option<Ty> {
     match static_ty(ctx, tenv, arg) {
         Some(t) => {
             Some(t)
@@ -72,10 +89,10 @@ pub fn vec_push_arg_ty(ctx, tenv, arg: expr) -> Option<ty> {
         None => {
             (match arg.edesc {
                 Int_lit(((_, None))) => {
-                    Some((Prim(Sa_types::I64)))
+                    Some((Prim(PrimType::I64)))
                 }
                 Unary(((Neg, { edesc: Int_lit(((_, None))), _ }))) => {
-                    Some((Prim(Sa_types::I64)))
+                    Some((Prim(PrimType::I64)))
                 }
                 _ => {
                     None
@@ -86,7 +103,7 @@ pub fn vec_push_arg_ty(ctx, tenv, arg: expr) -> Option<ty> {
 }
 
 // OCaml line 44221
-pub fn vec_scan_value_ty(ctx, tenv, e: expr) -> Option<ty> {
+pub fn vec_scan_value_ty(ctx: &mut Ctx, tenv: Vec<(String, (String, Ty, bool))>, e: &Expr) -> Option<Ty> {
     vec_push_arg_ty(ctx, tenv, e)
 }
 
@@ -97,7 +114,7 @@ pub fn vec_scan_value_ty(ctx, tenv, e: expr) -> Option<ty> {
 */
 
 // OCaml line 44228
-pub fn vec_arg_is_bare_int_lit(arg: expr) {
+pub fn vec_arg_is_bare_int_lit(arg: &Expr) -> bool {
     match arg.edesc {
         /* A bare (unsuffixed) integer literal argument adapts to
    the element type at lowering; only a typed argument
@@ -117,7 +134,7 @@ pub fn vec_arg_is_bare_int_lit(arg: expr) {
 }
 
 // OCaml line 44234
-pub fn vec_ty_has_var(__arg) {
+pub fn vec_ty_has_var(__arg: Ty) -> bool {
     match __arg {
         Ty_var(_) | Generic_ty(_) | Future_ty(_) | Task_ty(_) => {
             true
@@ -135,8 +152,8 @@ pub fn vec_ty_has_var(__arg) {
 }
 
 // OCaml line 44242
-pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
-    let mut recs_by_key: HashMap<String, vec_infer_rec> = HashMap::with_capacity(8 as usize);
+pub fn vec_infer_scan(ctx: &mut Ctx, fname: String, ret_ty: Ty, params: Vec<Param>, body: &Block) {
+    let mut recs_by_key: HashMap<String, VecInferRec> = HashMap::with_capacity(8 as usize);
     let refined_count = |()| {
         recs_by_key.iter().fold(0, |__acc, (__k, __v)| ((|_, r, acc| {
             if *(r.vi_elem) != None {
@@ -147,11 +164,11 @@ pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
         }))(__k.clone(), __v.clone(), __acc))
     };
     let run_pass = |()| {
-        let mut tenv: Box<env> = Box::new((params.iter().map(|__x| ((|p0| {
+        let mut tenv: Box<Env> = Box::new((params.iter().map(|__x| ((|p0| {
             let mut p = norm_param(p0);
             (p.pname, ("".to_string(), p.pty, false))
         }))(__x.clone())).collect::<Vec<_>>()));
-        let mut records: Box<Vec<(String, vec_infer_rec, bool)>> = Box::new(Vec::new());
+        let mut records: Box<Vec<(String, VecInferRec, bool)>> = Box::new(Vec::new());
         let tenv_add = |name, ty| {
             *tenv = { let mut v = vec![(name, ("".to_string(), ty, false))]; v.extend(*tenv.iter().filter(|(__k, _)| *__k != name).cloned().collect::<Vec<_>>()); v }
         };
@@ -401,8 +418,8 @@ pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
                             is rejected here; a bare integer
                             literal adapts and never conflicts.
 */
-                                                Some(elem) if elem != t && !(vec_ty_has_var(elem)) && !(vec_ty_has_var(t)) && !(vec_arg_is_bare_int_lit(arg)) && !(Sla_error::is_rattle_compat(()) && (match (elem, t) {
-                                                    (Prim(a), Prim(b)) if (is_integer_ty(a) || a == Sa_types::I1) && (is_integer_ty(b) || b == Sa_types::I1) => {
+                                                Some(elem) if elem != t && !(vec_ty_has_var(elem)) && !(vec_ty_has_var(t)) && !(vec_arg_is_bare_int_lit(arg)) && !(sla_error::is_rattle_compat(()) && (match (elem, t) {
+                                                    (Prim(a), Prim(b)) if (is_integer_ty(a) || a == PrimType::I1) && (is_integer_ty(b) || b == PrimType::I1) => {
                                                         true
                                                     }
                                                     /* [out.put(
@@ -510,7 +527,7 @@ pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
              [Vec::new()] element from the value type
              (bob lang.rt show)
 */
-                        [{ edesc: Method_call((({ edesc: Ident(vname), _ }, ("at_mut" | "far_mut" | "at" | "far"), _))), _ }, value] if Sla_error::is_rattle_compat(()) => {
+                        [{ edesc: Method_call((({ edesc: Ident(vname), _ }, ("at_mut" | "far_mut" | "at" | "far"), _))), _ }, value] if sla_error::is_rattle_compat(()) => {
                             (match (record_of(vname), static_ty(ctx, *tenv, value)) {
                                 (Some(r), Some(t)) => {
                                     refine(r, t)
@@ -818,7 +835,7 @@ pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
             match s.sdesc {
                 Let(((name, ann, value))) | Let_const(((name, ann, value))) => {
                     (match (ann, value.edesc) {
-                        (((None | Some((Prim(Sa_types::Ptr)))), (Assoc_call(((("Vec" | "VecDeque" | "GrowVec"), "new", []))) | Assoc_call(((("Vec" | "GrowVec"), "with_capacity", [_])))))) if ann == None || Sla_error::is_rattle_compat(()) => {
+                        (((None | Some((Prim(PrimType::Ptr)))), (Assoc_call(((("Vec" | "VecDeque" | "GrowVec"), "new", []))) | Assoc_call(((("Vec" | "GrowVec"), "with_capacity", [_])))))) if ann == None || sla_error::is_rattle_compat(()) => {
                             let mut r = rec_for_span(value.espan);
                             *records = { let mut v = vec![(name, r, false)]; v.extend(*records); v };
                             (match *(r.vi_elem) {
@@ -934,7 +951,7 @@ pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
                         }
                     });
                     (match ann {
-                        Some((Prim(Sa_types::Ptr))) if Sla_error::is_rattle_compat(()) && (match value.edesc {
+                        Some((Prim(PrimType::Ptr))) if sla_error::is_rattle_compat(()) && (match value.edesc {
                             Assoc_call(((("Vec" | "GrowVec"), _, _))) => {
                                 true
                             }
@@ -1002,7 +1019,7 @@ pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
                             t
                         }
                         None => {
-                            Prim(Sa_types::I64)
+                            Prim(PrimType::I64)
                         }
                     }));
                     for __x in b.stmts.iter() { (walk_stmt)(__x.clone()) };
@@ -1025,15 +1042,15 @@ pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
                         Some((Map_ty(((_, key))))) | Some((Set_ty(((_, key))))) => {
                             (match *key {
                                 Some(I32_key) => {
-                                    Prim(Sa_types::I32)
+                                    Prim(PrimType::I32)
                                 }
                                 Some(Str_key) | None => {
-                                    Prim(Sa_types::Ptr)
+                                    Prim(PrimType::Ptr)
                                 }
                             })
                         }
                         _ => {
-                            Prim(Sa_types::Ptr)
+                            Prim(PrimType::Ptr)
                         }
                     }));
                     for __x in b.stmts.iter() { (walk_stmt)(__x.clone()) };
@@ -1096,7 +1113,7 @@ pub fn vec_infer_scan(ctx, fname, ret_ty, params: Vec<param>, body: block) {
 }
 
 // OCaml line 44836
-pub fn lower_func_body(ctx, f: func_decl) {
+pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
     ctx.str_moved.clear();
     ctx.str_literal.clear();
     ctx.place_moved.clear();
@@ -1159,7 +1176,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                its borrow return with [{}], which is not one \
                of its parameters)", (display_fname(f.fname)), origin)));
                 (match f.ret_ty {
-                    Slice_ty((Prim(Sa_types::U8))) => {
+                    Slice_ty((Prim(PrimType::U8))) => {
                         ()
                     }
                     _ => {
@@ -1291,7 +1308,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
 */
         Mut_ref_ty(_) => {
             if mut_return_compat_ok_full(f) {
-                Sla_error::warn(f.fspan, "&mut return sourced from the &mut self receiver \
+                sla_error::warn(f.fspan, "&mut return sourced from the &mut self receiver \
             is accepted as a rattle_compat downgrade \
             (downgrade: &mut return stays frozen in native \
             SLA; exclusivity beyond the receiver borrow is \
@@ -1368,7 +1385,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
             }
         }
     }))(__x.clone()) };
-    (if f.fname == "main".to_string() && f.ret_ty == Prim(Sa_types::Ptr) {
+    (if f.fname == "main".to_string() && f.ret_ty == Prim(PrimType::Ptr) {
         err(f.fspan, "main must return an integer in sla unit 7 \
         (a string-returning main is outside the subset)".to_string())
     });
@@ -1376,7 +1393,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
         err(f.fspan, "main must return an integer in sla unit 8 \
         (a Vec-returning main is outside the subset)".to_string())
     });
-    (if f.fname == "main".to_string() && f.ret_ty == Prim(Sa_types::F64) {
+    (if f.fname == "main".to_string() && f.ret_ty == Prim(PrimType::F64) {
         err(f.fspan, "main must return an integer in sla unit 9 \
         (a float-returning main is outside the subset)".to_string())
     });
@@ -1479,8 +1496,8 @@ pub fn lower_func_body(ctx, f: func_decl) {
         }
     }))(__x.clone())).collect::<Vec<_>>();
     ctx.fn_params.clear();
-    owned_homes.clear();
-    str_owned_homes.clear();
+    owned_homes().clear();
+    str_owned_homes().clear();
     for __x in f.params.iter() { ((|p| {
         ctx.fn_params.insert(p.pname, ())
     }))(__x.clone()) };
@@ -1512,7 +1529,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
         }
     }))(__x.clone()) };
     let mut agg_ret = is_aggregate_ty(f.ret_ty) || is_vec_ty(f.ret_ty) || is_array_ty(f.ret_ty) || is_coll_ty(f.ret_ty);
-    let mut str_ret = f.ret_ty == Prim(Sa_types::Ptr);
+    let mut str_ret = f.ret_ty == Prim(PrimType::Ptr);
     let mut slice_ret = is_slice_ty(f.ret_ty);
     ctx.cur_out = (if agg_ret {
         Some("__sla_out".to_string())
@@ -1524,7 +1541,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
         }
     });
     let mut sa_ret_name = match f.ret_ty {
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             "void".to_string()
         }
         Raw_ptr => {
@@ -1593,7 +1610,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                    caller slot pointer for scalars, strings
                    and slices.
 */
-                Prim(Sa_types::Ptr) => {
+                Prim(PrimType::Ptr) => {
                     vec![format!("&{}: ptr", p.pname), format!("{}__sla_len: u64", p.pname)]
                 }
                 Slice_ty(_) => {
@@ -1653,7 +1670,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                 }
                 Enum_ty(n) if res_payloads_ty(ctx, n) != None => {
                     (match (res_payloads_ty(ctx, n)).expect("Option.get") {
-                        (Prim(Sa_types::Ptr), _) => {
+                        (Prim(PrimType::Ptr), _) => {
                             err(f.fspan, "fallible extern string payloads are not in \
                  the sla unit 21 subset".to_string())
                         }
@@ -1675,7 +1692,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                     err(f.fspan, "extern fn Vec return values are not in the sla \
             unit 8 subset".to_string())
                 }
-                Prim(Sa_types::Ptr) => {
+                Prim(PrimType::Ptr) => {
                     err(f.fspan, "extern fn string return values are not in the sla \
             unit 7 subset (the ptr+len pair has no extern surface)".to_string())
                 }
@@ -1740,7 +1757,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                             err(f.fspan, "extern fn iterator parameters are not in the \
                 sla unit 20 subset".to_string())
                         }
-                        Prim(Sa_types::Ptr) => {
+                        Prim(PrimType::Ptr) => {
                             err(f.fspan, "extern fn string parameters are not in the sla \
                 unit 7 subset (the ptr+len pair has no extern \
                 surface)".to_string())
@@ -1820,7 +1837,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                         Struct_ty(_) | Enum_ty(_) => {
                             if is_str_view_ty(ctx, f.fspan, p.pty) {
                                 ctx.str_durable.insert(p.pname, true);
-                                if p.pref && Sla_error::is_rattle_compat(()) {
+                                if p.pref && sla_error::is_rattle_compat(()) {
                                     {
                                         let mut r = fresh_reg(ctx);
                                         emit(ctx, (format!("{} = ptr_add {}, 0", r, p.pname)));
@@ -1834,7 +1851,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                                         {
                                             let mut home = aggregate_alloc(ctx, (aggregate_size(ctx, f.fspan, p.pty)));
                                             copy_aggregate(ctx, f.fspan, home, p.pname, p.pty);
-                                            owned_homes.insert(home, ());
+                                            owned_homes().insert(home, ());
                                             (p.pname, (home, p.pty, true))
                                         }
                                     }
@@ -1855,7 +1872,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                                 {
                                     let mut home = vec_home_alloc(ctx);
                                     vec_copy_into(ctx, f.fspan, home, p.pname, elem);
-                                    owned_homes.insert(home, ());
+                                    owned_homes().insert(home, ());
                                     (p.pname, (home, p.pty, true))
                                 }
                             }
@@ -1871,7 +1888,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                                 {
                                     let mut home = vec_home_alloc(ctx);
                                     coll_copy_into(ctx, f.fspan, home, p.pname, p.pty);
-                                    owned_homes.insert(home, ());
+                                    owned_homes().insert(home, ());
                                     (p.pname, (home, p.pty, true))
                                 }
                             }
@@ -1879,14 +1896,14 @@ pub fn lower_func_body(ctx, f: func_decl) {
                         /* Map/set parameters copy at entry (value
                     semantics, like Vec parameters).
 */
-                        Prim(Sa_types::Ptr) if p.pref => {
+                        Prim(PrimType::Ptr) if p.pref => {
                             (p.pname, (p.pname, p.pty, true))
                         }
                         /* String [&] parameter: the SA register is the
                   caller's pair-slot pointer; reads and writes
                   go through [ref_slots].
 */
-                        Prim(Sa_types::Ptr) => {
+                        Prim(PrimType::Ptr) => {
                             ctx.str_lens.insert(p.pname, (format!("{}{}", p.pname, "__sla_len".to_string())));
                             ctx.str_durable.insert(p.pname, true);
                             (p.pname, (p.pname, p.pty, false))
@@ -1971,7 +1988,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                     }
                     None => {
                         (match { let mut __v = f.body.stmts.clone(); __v.reverse(); __v } {
-                            [(last @ ({ sdesc: Expr_stmt(e), _ })), ..rest] /* cons */ if f.ret_ty != Prim(Sa_types::Void) && (match e.edesc {
+                            [(last @ ({ sdesc: Expr_stmt(e), _ })), ..rest] /* cons */ if f.ret_ty != Prim(PrimType::Void) && (match e.edesc {
                                 Match_expr(_) | Switch_expr(_) | If_expr(_) => {
                                     true
                                 }
@@ -2065,7 +2082,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                                     }
                                 };
                                 if sty != ret {
-                                    if Sla_error::is_rattle_compat(()) && (match (res_payloads_ty(ctx, (match sty {
+                                    if sla_error::is_rattle_compat(()) && (match (res_payloads_ty(ctx, (match sty {
                                         Enum_ty(n) => {
                                             n
                                         }
@@ -2080,7 +2097,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                                             "".to_string()
                                         }
                                     }))) {
-                                        (Some(((Prim(Sa_types::Void), e1))), Some(((Prim(Sa_types::I64), e2)))) if e1 == e2 => {
+                                        (Some(((Prim(PrimType::Void), e1))), Some(((Prim(PrimType::I64), e2)))) if e1 == e2 => {
                                             true
                                         }
                                         _ => {
@@ -2088,7 +2105,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                                         }
                                     }) {
                                         {
-                                            Sla_error::warn(t.espan, "function tail Result<(), _> copied into the \
+                                            sla_error::warn(t.espan, "function tail Result<(), _> copied into the \
                  i64 unit payload slot in the slabob subset \
                  (downgrade: unit payload width)".to_string());
                                             copy_bytes(ctx, out, src, (std::cmp::min((aggregate_size(ctx, t.espan, sty)), (aggregate_size(ctx, t.espan, ret)))))
@@ -2111,7 +2128,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                  unit payload as an [i64] word, the map
                  closure as [void] (bob cli.rt eval_with).
 */
-                            (Some(t), Prim(Sa_types::Ptr)) => {
+                            (Some(t), Prim(PrimType::Ptr)) => {
                                 lower_string_return(ctx, env_prime, t)
                             }
                             (Some(t), _) if stmt_diverges(ctx, env_prime, { sdesc: Expr_stmt(t), sspan: t.espan } /* record literal: struct name from context */) => {
@@ -2263,7 +2280,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                                     emit_terminator(ctx, (format!("{}{}", "return ".to_string(), ((operand_text(opnd))))))
                                 }
                             }
-                            (Some(t), Prim(ret)) if ret != Sa_types::Void => {
+                            (Some(t), Prim(ret)) if ret != PrimType::Void => {
                                 let ((opnd, ty)) = lower_expr(ctx, env_prime, (Some((Prim(ret)))), t);
                                 let mut opnd = coerce(ctx, t.espan, opnd, ty, (Prim(ret)));
                                 let mut wrapped = wrap(ctx, t.espan, opnd, ret);
@@ -2275,7 +2292,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
                                 release_for_return(ctx, env_prime, (Some(t)));
                                 emit_terminator(ctx, "return".to_string())
                             }
-                            (None, Prim(Sa_types::Void)) => {
+                            (None, Prim(PrimType::Void)) => {
                                 release_for_return(ctx, env_prime, None);
                                 emit_terminator(ctx, "return".to_string())
                             }
@@ -2293,7 +2310,7 @@ pub fn lower_func_body(ctx, f: func_decl) {
 }
 
 // OCaml line 45760
-pub fn lower_func(ctx, f: func_decl) {
+pub fn lower_func(ctx: &mut Ctx, f: &FuncDecl) {
     match f.body {
         /* Unsafe boundary (2026-12-26): a body that is exactly one
    [unsafe { ... }] tail — the Sla_import wrap of modelled-std
@@ -2320,7 +2337,7 @@ pub fn lower_func(ctx, f: func_decl) {
 }
 
 // OCaml line 45769
-pub fn lower_test(ctx, t: test_decl) {
+pub fn lower_test(ctx: &mut Ctx, t: TestDecl) {
     ctx.str_moved.clear();
     ctx.str_literal.clear();
     ctx.place_moved.clear();
@@ -2350,8 +2367,8 @@ pub fn lower_test(ctx, t: test_decl) {
     ctx.packed_slots = Vec::new();
     ctx.mutable_slice_depth = 0;
     ctx.fn_params.clear();
-    owned_homes.clear();
-    str_owned_homes.clear();
+    owned_homes().clear();
+    str_owned_homes().clear();
     ctx.ref_slots.clear();
     ctx.borrow_regs.clear();
     ctx.pair_writeback.clear();
@@ -2360,10 +2377,10 @@ pub fn lower_test(ctx, t: test_decl) {
     ctx.pending_miss = Vec::new();
     ctx.active_borrows = Vec::new();
     ctx.borrow_write_stack = Vec::new();
-    ctx.cur_ret = Prim(Sa_types::Void);
+    ctx.cur_ret = Prim(PrimType::Void);
     ctx.cur_out = None;
     ctx.cur_fname = t.tname;
-    vec_infer_scan(ctx, t.tname, (Prim(Sa_types::Void)), Vec::new(), t.tbody);
+    vec_infer_scan(ctx, t.tname, (Prim(PrimType::Void)), Vec::new(), t.tbody);
     let mut escaped = let mut b = String::with_capacity((t.tname.len() as i64) as usize);
     for __c in t.tname.chars() { ((|c| {
         match c {
@@ -2412,7 +2429,8 @@ pub fn lower_test(ctx, t: test_decl) {
 }
 
 // OCaml line 45860
-pub static resolved_imports: Vec<String> = vec!["sa_std/fmt.sai".to_string(), "sa_std/io/print.sai".to_string(), "sa_std/string.sa".to_string(), "sa_std/math.sai".to_string(), "sa_std/num.sai".to_string(), "sa_std/modstate.sai".to_string(), "sa_std/ts_host.sai".to_string(), "sa_std/env.sai".to_string(), "sa_std/io.sai".to_string(), "sa_std/text/regex.sai".to_string(), "sa_std/thread.sai".to_string(), "sa_std/testing/assert.sai".to_string(), "sa_std/string_format.sa".to_string(), "sa_std/core/slice.sa".to_string(), "sa_std/vec.sa".to_string(), "sa_std/hashmap.sa".to_string(), "sa_std/btree_map.sa".to_string(), "sa_std/hashset.sa".to_string(), "sa_std/btree_set.sa".to_string(), "sa_std/core/option.sa".to_string(), "sa_std/core/result.sa".to_string(), "sa_std/ptr.sa".to_string(), "sa_std/core/box.sa".to_string(), "sa_std/core/refcell.sa".to_string(), "sa_std/core/mem.sa".to_string(), "sa_std/mem.sa".to_string(), "sa_std/core/cell.sa".to_string(), "sa_std/core/rc.sa".to_string(), "sa_std/core/arc.sa".to_string(), "sa_std/sync/once.sa".to_string(), "sa_std/pin.sa".to_string(), "sa_std/future.sa".to_string(), "sa_std/core/panic.sa".to_string(), "sa_std/option.sa".to_string(), "sa_std/vec_deque.sa".to_string(), "sa_std/thread.sa".to_string(), "sa_std/crypto/ssh.sai".to_string(), "sa_std/ssh.sai".to_string(), "sa_std/tree_sitter/tree_sitter.sai".to_string(), "sa_std/tree_sitter.sai".to_string(), "sa_std/db/core/mysql_client.sai".to_string(), "sa_std/mysql_client.sai".to_string(), "sa_std/db/core/postgres.sai".to_string(), "sa_std/postgres.sai".to_string(), "sa_std/net/quic.sai".to_string(), "sa_std/quic.sai".to_string(), "sa_std/compress.sai".to_string(), "sa_std/crypto/encoding/compress.sai".to_string(), "sa_std/crypto/crypto.sai".to_string(), "sa_std/crypto.sai".to_string(), "sa_std/net/dtls.sai".to_string(), "sa_std/dtls.sai".to_string(), "sa_std/core/runtime/globals.sai".to_string(), "sa_std/globals.sai".to_string(), "sa_std/growvec.sai".to_string(), "sa_std/collections/growvec/growvec.sai".to_string(), "sa_std/http/http2.sai".to_string(), "sa_std/http2.sai".to_string(), "sa_std/http/client/http_client.sai".to_string(), "sa_std/http_client.sai".to_string(), "sa_std/http/http_cookie.sai".to_string(), "sa_std/http_cookie.sai".to_string(), "sa_std/http/server/http_server.sai".to_string(), "sa_std/http_server.sai".to_string(), "sa_std/core/runtime/identity.sai".to_string(), "sa_std/identity.sai".to_string(), "sa_std/http/request/multipart.sai".to_string(), "sa_std/multipart.sai".to_string(), "sa_std/net/socket/net.sai".to_string(), "sa_std/net.sai".to_string(), "sa_std/net/net_info.sai".to_string(), "sa_std/net_info.sai".to_string(), "sa_std/net/netx.sai".to_string(), "sa_std/netx.sai".to_string(), "sa_std/task.sai".to_string(), "sa_std/task/spawn/thread_local.sai".to_string(), "sa_std/thread_local.sai".to_string(), "sa_std/net/tls_client.sai".to_string(), "sa_std/tls_client.sai".to_string(), "sa_std/net/tls_server.sai".to_string(), "sa_std/tls_server.sai".to_string(), "sa_std/tree_sitter/ts_unicode.sai".to_string(), "sa_std/ts_unicode.sai".to_string(), "sa_std/net/ws_client.sai".to_string(), "sa_std/ws_client.sai".to_string(), "sa_std/status.sla".to_string(), "sa_std/future.sa".to_string(), "sa_std/core/task.sa".to_string(), "sa_std/pin.sa".to_string(), "sa_std/core/waker.sa".to_string(), "sa_std/sync/mutex.sa".to_string(), "sa_std/core/trait_object.sa".to_string(), "sa_std/thread.sa".to_string(), "sa_std/core/thread.sa".to_string(), "sa_std/timer.sla".to_string(), "sa_std/time.sla".to_string()]; // OCaml global (static mut unsupported in Rattle; interior mutation, BEAR question)
+// OCaml global: const slice (vec! in static is not const-evaluable).
+pub static resolved_imports: &[&str] = &["sa_std/fmt.sai", "sa_std/io/print.sai", "sa_std/string.sa", "sa_std/math.sai", "sa_std/num.sai", "sa_std/modstate.sai", "sa_std/ts_host.sai", "sa_std/env.sai", "sa_std/io.sai", "sa_std/text/regex.sai", "sa_std/thread.sai", "sa_std/testing/assert.sai", "sa_std/string_format.sa", "sa_std/core/slice.sa", "sa_std/vec.sa", "sa_std/hashmap.sa", "sa_std/btree_map.sa", "sa_std/hashset.sa", "sa_std/btree_set.sa", "sa_std/core/option.sa", "sa_std/core/result.sa", "sa_std/ptr.sa", "sa_std/core/box.sa", "sa_std/core/refcell.sa", "sa_std/core/mem.sa", "sa_std/mem.sa", "sa_std/core/cell.sa", "sa_std/core/rc.sa", "sa_std/core/arc.sa", "sa_std/sync/once.sa", "sa_std/pin.sa", "sa_std/future.sa", "sa_std/core/panic.sa", "sa_std/option.sa", "sa_std/vec_deque.sa", "sa_std/thread.sa", "sa_std/crypto/ssh.sai", "sa_std/ssh.sai", "sa_std/tree_sitter/tree_sitter.sai", "sa_std/tree_sitter.sai", "sa_std/db/core/mysql_client.sai", "sa_std/mysql_client.sai", "sa_std/db/core/postgres.sai", "sa_std/postgres.sai", "sa_std/net/quic.sai", "sa_std/quic.sai", "sa_std/compress.sai", "sa_std/crypto/encoding/compress.sai", "sa_std/crypto/crypto.sai", "sa_std/crypto.sai", "sa_std/net/dtls.sai", "sa_std/dtls.sai", "sa_std/core/runtime/globals.sai", "sa_std/globals.sai", "sa_std/growvec.sai", "sa_std/collections/growvec/growvec.sai", "sa_std/http/http2.sai", "sa_std/http2.sai", "sa_std/http/client/http_client.sai", "sa_std/http_client.sai", "sa_std/http/http_cookie.sai", "sa_std/http_cookie.sai", "sa_std/http/server/http_server.sai", "sa_std/http_server.sai", "sa_std/core/runtime/identity.sai", "sa_std/identity.sai", "sa_std/http/request/multipart.sai", "sa_std/multipart.sai", "sa_std/net/socket/net.sai", "sa_std/net.sai", "sa_std/net/net_info.sai", "sa_std/net_info.sai", "sa_std/net/netx.sai", "sa_std/netx.sai", "sa_std/task.sai", "sa_std/task/spawn/thread_local.sai", "sa_std/thread_local.sai", "sa_std/net/tls_client.sai", "sa_std/tls_client.sai", "sa_std/net/tls_server.sai", "sa_std/tls_server.sai", "sa_std/tree_sitter/ts_unicode.sai", "sa_std/ts_unicode.sai", "sa_std/net/ws_client.sai", "sa_std/ws_client.sai", "sa_std/status.sla", "sa_std/future.sa", "sa_std/core/task.sa", "sa_std/pin.sa", "sa_std/core/waker.sa", "sa_std/sync/mutex.sa", "sa_std/core/trait_object.sa", "sa_std/thread.sa", "sa_std/core/thread.sa", "sa_std/timer.sla", "sa_std/time.sla"];
 
 /* Referee stdlib import surfaces the subset implements:
    [fmt.sai] and [string_format.sa] (the [format] surface, as
@@ -2453,7 +2471,7 @@ pub static resolved_imports: Vec<String> = vec!["sa_std/fmt.sai".to_string(), "s
 */
 
 // OCaml line 45964
-pub fn slabob_self_assoc_rewrite(prog: program) -> program {
+pub fn slabob_self_assoc_rewrite(prog: Program) -> Program {
     let mut structs = HashMap::with_capacity(16 as usize);
     let mut enums = HashMap::with_capacity(16 as usize);
     for __x in prog.decls.iter() { ((|__arg| match __arg {
@@ -2552,7 +2570,7 @@ pub fn slabob_self_assoc_rewrite(prog: program) -> program {
                 match assoc_kind(m.fname) {
                     Some(((Type, aname))) => {
                         (match m.ret_ty {
-                            Prim(Sa_types::Void) => {
+                            Prim(PrimType::Void) => {
                                 ()
                             }
                             bound => {
@@ -2578,7 +2596,7 @@ pub fn slabob_self_assoc_rewrite(prog: program) -> program {
                 match assoc_kind(m.fname) {
                     Some(((Type, aname))) => {
                         (match m.ret_ty {
-                            Prim(Sa_types::Void) => {
+                            Prim(PrimType::Void) => {
                                 ()
                             }
                             bound => {
@@ -3367,7 +3385,7 @@ pub fn slabob_self_assoc_rewrite(prog: program) -> program {
                                 match assoc_kind(m.fname) {
                                     Some(((Type, aname))) => {
                                         (match m.ret_ty {
-                                            Prim(Sa_types::Void) => {
+                                            Prim(PrimType::Void) => {
                                                 None
                                             }
                                             bound => {
@@ -3554,7 +3572,7 @@ pub fn slabob_self_assoc_rewrite(prog: program) -> program {
 }
 
 // OCaml line 46980
-pub fn rewrite_tuple_struct_ctors(prog: program) -> program {
+pub fn rewrite_tuple_struct_ctors(prog: Program) -> Program {
     let mut prog = slabob_self_assoc_rewrite(prog);
     let is_numeric_name = |n| {
         n != "".to_string() && (let go = |i| {
@@ -3669,25 +3687,25 @@ pub fn rewrite_tuple_struct_ctors(prog: program) -> program {
         }
     }))(__x.clone())).collect::<Vec<_>>()));
     let mut ty_tag = |__arg| match __arg {
-        Prim(Sa_types::F64) => {
+        Prim(PrimType::F64) => {
             "f64".to_string()
         }
-        Prim(Sa_types::F32) => {
+        Prim(PrimType::F32) => {
             "f32".to_string()
         }
-        Prim(Sa_types::I64) => {
+        Prim(PrimType::I64) => {
             "i64".to_string()
         }
-        Prim(Sa_types::I32) => {
+        Prim(PrimType::I32) => {
             "i32".to_string()
         }
-        Prim(Sa_types::U64) => {
+        Prim(PrimType::U64) => {
             "u64".to_string()
         }
-        Prim(Sa_types::U32) => {
+        Prim(PrimType::U32) => {
             "u32".to_string()
         }
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             "str".to_string()
         }
         Struct_ty(n) | Enum_ty(n) => {
@@ -3874,17 +3892,17 @@ pub fn rewrite_tuple_struct_ctors(prog: program) -> program {
                     (Some(("Array" | "Slice" | "RefSlice" | "RefMutSlice")), [elem]) => {
                         Slice_ty(elem)
                     }
-                    (Some("Ref"), [Prim(Sa_types::Ptr)]) => {
-                        Prim(Sa_types::Ptr)
+                    (Some("Ref"), [Prim(PrimType::Ptr)]) => {
+                        Prim(PrimType::Ptr)
                     }
                     (Some("Ref"), [Struct_ty("String")]) => {
-                        Ref_ty((Prim(Sa_types::Ptr)))
+                        Ref_ty((Prim(PrimType::Ptr)))
                     }
                     (Some("Ref"), [elem]) => {
                         Ref_ty(elem)
                     }
                     (Some("RefMut"), [Struct_ty("String")]) => {
-                        Mut_ref_ty((Prim(Sa_types::Ptr)))
+                        Mut_ref_ty((Prim(PrimType::Ptr)))
                     }
                     (Some("RefMut"), [elem]) => {
                         Mut_ref_ty(elem)
@@ -4011,7 +4029,7 @@ pub fn rewrite_tuple_struct_ctors(prog: program) -> program {
                                                                         Vec_ty(_) => {
                                                                             vec![{ pname: "self".to_string(), pty: Ref_ty(self_ty), pref: true, pmut: false, pstr: false, pborrow: false } /* record literal: struct name from context */]
                                                                         }
-                                                                        Slice_ty(_) | Prim(Sa_types::Ptr) => {
+                                                                        Slice_ty(_) | Prim(PrimType::Ptr) => {
                                                                             vec![{ pname: "self".to_string(), pty: self_ty, pref: false, pmut: false, pstr: false, pborrow: false } /* record literal: struct name from context */]
                                                                         }
                                                                         Ref_ty(_) | Mut_ref_ty(_) => {
@@ -4030,7 +4048,7 @@ pub fn rewrite_tuple_struct_ctors(prog: program) -> program {
                                                                         Slice_ty(_) => {
                                                                             vec![{ pname: "self".to_string(), pty: self_ty, pref: false, pmut: false, pstr: false, pborrow: false } /* record literal: struct name from context */]
                                                                         }
-                                                                        Prim(Sa_types::Ptr) => {
+                                                                        Prim(PrimType::Ptr) => {
                                                                             err(m.fspan, "&mut self on a &str impl target \
                                      is not in the sla subset yet \
                                      (slabob P0-E recorded blocker)".to_string())
@@ -4100,28 +4118,28 @@ pub fn rewrite_tuple_struct_ctors(prog: program) -> program {
                            [impl Add<Real> for f64]
 */
                                                                 "f64" => {
-                                                                    Sa_types::F64
+                                                                    PrimType::F64
                                                                 }
                                                                 "f32" => {
-                                                                    Sa_types::F32
+                                                                    PrimType::F32
                                                                 }
                                                                 "i64" => {
-                                                                    Sa_types::I64
+                                                                    PrimType::I64
                                                                 }
                                                                 "i32" => {
-                                                                    Sa_types::I32
+                                                                    PrimType::I32
                                                                 }
                                                                 "u64" => {
-                                                                    Sa_types::U64
+                                                                    PrimType::U64
                                                                 }
                                                                 "u32" => {
-                                                                    Sa_types::U32
+                                                                    PrimType::U32
                                                                 }
                                                                 "usize" => {
-                                                                    Sa_types::U64
+                                                                    PrimType::U64
                                                                 }
                                                                 _ => {
-                                                                    Sa_types::I1
+                                                                    PrimType::I1
                                                                 }
                                                             };
                                                             let mut self_param = match has_self {
@@ -4156,7 +4174,7 @@ pub fn rewrite_tuple_struct_ctors(prog: program) -> program {
                                                                 Ref_ty(_) | Slice_ty(_) => {
                                                                     check_borrow_return(never, m, has_self)
                                                                 }
-                                                                Prim(Sa_types::Ptr) if declared => {
+                                                                Prim(PrimType::Ptr) if declared => {
                                                                     check_borrow_return(never, m, has_self)
                                                                 }
                                                                 _ => {
@@ -4497,20 +4515,20 @@ pub fn rewrite_tuple_struct_ctors(prog: program) -> program {
 }
 
 // OCaml line 47705
-pub fn lower_program(prog: program) -> String {
+pub fn lower_program(prog: Program) -> String {
     let mut prog = rewrite_tuple_struct_ctors(prog);
-    relelems_helpers.clear();
-    *relelems_helper_order = Vec::new();
-    move_helpers.clear();
-    *move_helper_order = Vec::new();
-    vcopy_helpers.clear();
-    *vcopy_helper_order = Vec::new();
-    owned_homes.clear();
-    str_owned_homes.clear();
-    fresh_home_seq.clear();
-    *fresh_home_ctr = 0;
-    *vgrow_used = false;
-    let mut prog = Sla_mono::monomorphize((Sla_async::transform_program(prog)));
+    relelems_helpers().as_mut().unwrap().clear();
+    *relelems_helper_order() = Vec::new();
+    move_helpers().clear();
+    *move_helper_order() = Vec::new();
+    vcopy_helpers().as_mut().unwrap().clear();
+    *vcopy_helper_order() = Vec::new();
+    owned_homes().clear();
+    str_owned_homes().clear();
+    fresh_home_seq().clear();
+    *fresh_home_ctr() = 0;
+    *vgrow_used() = false;
+    let mut prog = sla_mono::monomorphize((sla_async::transform_program(prog)));
     let ((structs, enums)) = build_layouts(prog);
     let mut ndecls = prog.decls.len() as i64;
     let mut sigs = HashMap::with_capacity((std::cmp::max(16, ndecls)) as usize);
@@ -4607,7 +4625,7 @@ pub fn lower_program(prog: program) -> String {
      is UnknownCheckHook, never a silent no-op.
 */
             Check_hook(((name, span))) => {
-                Sla_check_hooks::run(span, name, macros)
+                sla_check_hooks::run(span, name, macros)
             }
             _ => {
                 ()
@@ -4617,7 +4635,7 @@ pub fn lower_program(prog: program) -> String {
     for __x in prog.decls.iter() { ((|d| {
         match d {
             Import(((path, span))) => {
-                if !(resolved_imports.contains(&path)) {
+                if !(resolved_imports.contains(&path.as_str())) {
                     err(span, (format!("import \"{}\" is not resolved in sla unit 7 \
                    (resolved imports: {}); symbols from unresolved \
                    imports are outside the subset", path, (resolved_imports.join(&", ".to_string())))))
@@ -4628,7 +4646,7 @@ pub fn lower_program(prog: program) -> String {
             }
         }
     }))(__x.clone()) };
-    let mut ctx = { sigs: sigs, structs: structs, enums: enums, methods: methods, const_values: HashMap::with_capacity(16 as usize), out: String::with_capacity((std::cmp::max(4096, (std::cmp::min((1 << 24), (ndecls * 2048))))) as usize), reg_counter: 0, label_counter: 0, cur_ret: Prim(Sa_types::Void), cur_out: None, cur_fname: "".to_string(), diverged: false, cur_fcaps: None, cur_ffails: None, cap_used: HashMap::with_capacity(4 as usize), contract_regs: Vec::new(), consts: HashMap::with_capacity((std::cmp::max(16, (ndecls / 2))) as usize), const_order: Vec::new(), str_info: HashMap::with_capacity((std::cmp::max(16, (ndecls / 2))) as usize), str_lens: HashMap::with_capacity(16 as usize), str_len_slots: HashMap::with_capacity(16 as usize), str_slots: HashMap::with_capacity(16 as usize), str_heap_slots: HashMap::with_capacity(16 as usize), str_pair_homes: HashMap::with_capacity(16 as usize), slice_binding_homes: HashMap::with_capacity(16 as usize), str_maxlen: HashMap::with_capacity(16 as usize), str_durable: HashMap::with_capacity(16 as usize), str_moved: HashMap::with_capacity(16 as usize), str_literal: HashMap::with_capacity(16 as usize), place_moved: HashMap::with_capacity(16 as usize), in_return: false, loop_frames: Vec::new(), need_print_extern: false, bt_spawn_entries: Vec::new(), bt_need_thr_join: false, dyn_vt_entries: Vec::new(), need_mem_free_extern: false, need_malloc_extern: false, need_str_free_extern: false, need_str_retain_extern: false, pending_temp_roots: Vec::new(), packed_slice_copies: Vec::new(), packed_copy_homes: Vec::new(), readonly_vec_params: HashMap::with_capacity(16 as usize), stable_pack_home: None, computed_str_bufs: Vec::new(), adopted_str_bufs: Vec::new(), need_str_eq_helper: false, need_str_cmp_helper: false, need_cstr_len_helper: false, raw_ptr_add_regs: HashMap::with_capacity(16 as usize), raw_ptr_alloc_regs: HashMap::with_capacity(16 as usize), handle_regs: HashMap::with_capacity(16 as usize), raw_ptr_owned: HashMap::with_capacity(16 as usize), vec_roots: HashMap::with_capacity(16 as usize), vec_infer: HashMap::with_capacity(16 as usize), addr_canon: HashMap::with_capacity(16 as usize), canon_memo1: None, canon_memo2: None, need_print_i64: false, need_print_u64: false, need_print_bool: false, need_str_build: false, simd_helpers: HashMap::with_capacity(16 as usize), simd_helper_order: Vec::new(), need_fmt_f64: false, need_char_fmt: false, need_radix_fmt: false, need_f32_fmt: false, need_i128_fmt: false, need_f64_fmt: false, char_vars: HashMap::with_capacity(16 as usize), need_math: Vec::new(), loops: Vec::new(), borrow_params: HashMap::with_capacity(8 as usize), ref_params: HashMap::with_capacity(8 as usize), may_write: HashMap::with_capacity((std::cmp::max(64, ndecls)) as usize), may_write_ready: false, ret_view: HashMap::with_capacity((std::cmp::max(64, ndecls)) as usize), ret_view_ready: false, active_borrows: Vec::new(), borrow_group_counter: 0, immutable_locals: Vec::new(), mutable_slice_locals: Vec::new(), packed_mut_views: Vec::new(), packed_slots: Vec::new(), mutable_slice_depth: 0, view_origins: Vec::new(), view_invalidated: HashMap::with_capacity(8 as usize), cur_ret_origin: None, borrow_write_stack: Vec::new(), fn_params: HashMap::with_capacity(8 as usize), ref_slots: HashMap::with_capacity(8 as usize), borrow_regs: HashMap::with_capacity(8 as usize), lit_slots: HashMap::with_capacity(16 as usize), pair_writeback: HashMap::with_capacity(8 as usize), slice_homes: HashMap::with_capacity(8 as usize), pending_writebacks: Vec::new(), pending_writeback_floors: Vec::new(), pending_miss: Vec::new(), va_cursors: HashMap::with_capacity(4 as usize), closure_lits: HashMap::with_capacity(16 as usize), closure_depth: 0, closure_ret: Vec::new(), match_borrow_depth: 0, unsafe_depth: 0, copy_expanding: Vec::new(), copy_helpers: HashMap::with_capacity(4 as usize), dc_heavy_cache: HashMap::with_capacity(64 as usize), copy_helper_order: Vec::new(), release_expanding: Vec::new(), release_helpers: HashMap::with_capacity(4 as usize), release_helper_order: Vec::new(), reldup_expanding: Vec::new(), reldup_helpers: HashMap::with_capacity(4 as usize), reldup_helper_order: Vec::new(), macros: macros, macro_depth: 0, macro_counter: 0 } /* record literal: struct name from context */;
+    let mut ctx = { sigs: sigs, structs: structs, enums: enums, methods: methods, const_values: HashMap::with_capacity(16 as usize), out: String::with_capacity((std::cmp::max(4096, (std::cmp::min((1 << 24), (ndecls * 2048))))) as usize), reg_counter: 0, label_counter: 0, cur_ret: Prim(PrimType::Void), cur_out: None, cur_fname: "".to_string(), diverged: false, cur_fcaps: None, cur_ffails: None, cap_used: HashMap::with_capacity(4 as usize), contract_regs: Vec::new(), consts: HashMap::with_capacity((std::cmp::max(16, (ndecls / 2))) as usize), const_order: Vec::new(), str_info: HashMap::with_capacity((std::cmp::max(16, (ndecls / 2))) as usize), str_lens: HashMap::with_capacity(16 as usize), str_len_slots: HashMap::with_capacity(16 as usize), str_slots: HashMap::with_capacity(16 as usize), str_heap_slots: HashMap::with_capacity(16 as usize), str_pair_homes: HashMap::with_capacity(16 as usize), slice_binding_homes: HashMap::with_capacity(16 as usize), str_maxlen: HashMap::with_capacity(16 as usize), str_durable: HashMap::with_capacity(16 as usize), str_moved: HashMap::with_capacity(16 as usize), str_literal: HashMap::with_capacity(16 as usize), place_moved: HashMap::with_capacity(16 as usize), in_return: false, loop_frames: Vec::new(), need_print_extern: false, bt_spawn_entries: Vec::new(), bt_need_thr_join: false, dyn_vt_entries: Vec::new(), need_mem_free_extern: false, need_malloc_extern: false, need_str_free_extern: false, need_str_retain_extern: false, pending_temp_roots: Vec::new(), packed_slice_copies: Vec::new(), packed_copy_homes: Vec::new(), readonly_vec_params: HashMap::with_capacity(16 as usize), stable_pack_home: None, computed_str_bufs: Vec::new(), adopted_str_bufs: Vec::new(), need_str_eq_helper: false, need_str_cmp_helper: false, need_cstr_len_helper: false, raw_ptr_add_regs: HashMap::with_capacity(16 as usize), raw_ptr_alloc_regs: HashMap::with_capacity(16 as usize), handle_regs: HashMap::with_capacity(16 as usize), raw_ptr_owned: HashMap::with_capacity(16 as usize), vec_roots: HashMap::with_capacity(16 as usize), vec_infer: HashMap::with_capacity(16 as usize), addr_canon: HashMap::with_capacity(16 as usize), canon_memo1: None, canon_memo2: None, need_print_i64: false, need_print_u64: false, need_print_bool: false, need_str_build: false, simd_helpers: HashMap::with_capacity(16 as usize), simd_helper_order: Vec::new(), need_fmt_f64: false, need_char_fmt: false, need_radix_fmt: false, need_f32_fmt: false, need_i128_fmt: false, need_f64_fmt: false, char_vars: HashMap::with_capacity(16 as usize), need_math: Vec::new(), loops: Vec::new(), borrow_params: HashMap::with_capacity(8 as usize), ref_params: HashMap::with_capacity(8 as usize), may_write: HashMap::with_capacity((std::cmp::max(64, ndecls)) as usize), may_write_ready: false, ret_view: HashMap::with_capacity((std::cmp::max(64, ndecls)) as usize), ret_view_ready: false, active_borrows: Vec::new(), borrow_group_counter: 0, immutable_locals: Vec::new(), mutable_slice_locals: Vec::new(), packed_mut_views: Vec::new(), packed_slots: Vec::new(), mutable_slice_depth: 0, view_origins: Vec::new(), view_invalidated: HashMap::with_capacity(8 as usize), cur_ret_origin: None, borrow_write_stack: Vec::new(), fn_params: HashMap::with_capacity(8 as usize), ref_slots: HashMap::with_capacity(8 as usize), borrow_regs: HashMap::with_capacity(8 as usize), lit_slots: HashMap::with_capacity(16 as usize), pair_writeback: HashMap::with_capacity(8 as usize), slice_homes: HashMap::with_capacity(8 as usize), pending_writebacks: Vec::new(), pending_writeback_floors: Vec::new(), pending_miss: Vec::new(), va_cursors: HashMap::with_capacity(4 as usize), closure_lits: HashMap::with_capacity(16 as usize), closure_depth: 0, closure_ret: Vec::new(), match_borrow_depth: 0, unsafe_depth: 0, copy_expanding: Vec::new(), copy_helpers: HashMap::with_capacity(4 as usize), dc_heavy_cache: HashMap::with_capacity(64 as usize), copy_helper_order: Vec::new(), release_expanding: Vec::new(), release_helpers: HashMap::with_capacity(4 as usize), release_helper_order: Vec::new(), reldup_expanding: Vec::new(), reldup_helpers: HashMap::with_capacity(4 as usize), reldup_helper_order: Vec::new(), macros: macros, macro_depth: 0, macro_counter: 0 } /* record literal: struct name from context */;
     ctx.contract_regs = prog.decls.iter().flat_map(|__x| ((|d| {
         match d {
             Func(f) => {
@@ -4721,7 +4739,7 @@ pub fn lower_program(prog: program) -> String {
                     false
                 }
             }) => {
-                Sla_error::warn(f.fspan, (format!("@capability(gpu) on `{}`: the gpu cap token \
+                sla_error::warn(f.fspan, (format!("@capability(gpu) on `{}`: the gpu cap token \
                  is frontend-checked only (the SA cap \
                  contract has no cap_gpu kind yet; downgrade)", f.fname)));
                 if f.is_proto {
@@ -4755,7 +4773,7 @@ pub fn lower_program(prog: program) -> String {
      they lower to no SA (target emission is library code).
 */
             Sublanguage_reg(((kind, span))) => {
-                if !(Sla_sublanguage::is_bound_kind(kind)) {
+                if !(sla_sublanguage::is_bound_kind(kind)) {
                     err(span, (format!("SublanguageNotBound: no sub-parser is registered \
                    for declaration kind `{}`", kind)))
                 }
@@ -4772,7 +4790,7 @@ pub fn lower_program(prog: program) -> String {
                     err(sh.shspan, (format!("Redeclaration: shader `{}` redeclares a top-level \
                    name in sla (the top-level namespace is shared)", sh.shname)));
                     shader_names.insert(sh.shname, ());
-                    Sla_sublanguage::check_shader(sh);
+                    sla_sublanguage::check_shader(sh);
                     if gpu_externs == Vec::new() {
                         err(sh.shspan, (format!("shader `{}` has no extern entry holding \
                    @capability(gpu): shader execution runs \
@@ -4780,7 +4798,7 @@ pub fn lower_program(prog: program) -> String {
                    refusal in the slabob subset (BEAR \
                    caliber; declare an extern gpu entry, a \
                    GPU handle is never a raw ptr)", sh.shname)));
-                        Sla_error::warn(sh.shspan, (format!("shader `{}` is checked only: no \
+                        sla_error::warn(sh.shspan, (format!("shader `{}` is checked only: no \
                  GLSL/WGSL/SPIR-V artifact is emitted by this \
                  compiler and the declaration lowers to no SA \
                  (downgrade; execution is the extern gpu \
@@ -4919,8 +4937,8 @@ pub fn lower_program(prog: program) -> String {
                         ctx.out.push_str(&(format!("{}{}", "@".to_string(), format!("{}{}", ((deepcopy_helper_name(name))), "(sla_cpy_dst: ptr, sla_cpy_src: ptr) -> void:\n".to_string()))));
                         emit_label(ctx, "L_ENTRY".to_string());
                         ctx.copy_expanding = vec![name];
-                        copy_bytes(ctx, "sla_cpy_dst".to_string(), "sla_cpy_src".to_string(), (aggregate_size(ctx, Sla_error::dummy_span, ty)));
-                        deep_fixup(ctx, Sla_error::dummy_span, "sla_cpy_dst".to_string(), "sla_cpy_src".to_string(), ty);
+                        copy_bytes(ctx, "sla_cpy_dst".to_string(), "sla_cpy_src".to_string(), (aggregate_size(ctx, sla_error::dummy_span, ty)));
+                        deep_fixup(ctx, sla_error::dummy_span, "sla_cpy_dst".to_string(), "sla_cpy_src".to_string(), ty);
                         ctx.copy_expanding = Vec::new();
                         if !ctx.diverged {
                             emit_terminator(ctx, "return".to_string());
@@ -4931,15 +4949,15 @@ pub fn lower_program(prog: program) -> String {
                 }
             };
             let emit_vcopy_helpers = |idx| {
-                if idx < *vcopy_helper_order.len() as i64 {
+                if idx < *vcopy_helper_order().len() as i64 {
                     {
-                        let mut hname = *vcopy_helper_order[idx as usize].clone();
-                        let mut elem = vcopy_helpers.get(&hname).cloned().expect("Not_found");
+                        let mut hname = *vcopy_helper_order()[idx as usize].clone();
+                        let mut elem = vcopy_helpers().as_mut().unwrap().get(&hname).cloned().expect("Not_found");
                         ctx.out.push_str(&(format!("{}{}", "@".to_string(), format!("{}{}", (hname), "(sla_cpy_dst: ptr, sla_cpy_src: ptr) -> void:\n".to_string()))));
                         emit_label(ctx, "L_ENTRY".to_string());
                         ctx.copy_expanding = Vec::new();
                         ctx.vec_roots.clear();
-                        vec_copy_into_raw(ctx, Sla_error::dummy_span, "sla_cpy_dst".to_string(), "sla_cpy_src".to_string(), elem);
+                        vec_copy_into_raw(ctx, sla_error::dummy_span, "sla_cpy_dst".to_string(), "sla_cpy_src".to_string(), elem);
                         if !ctx.diverged {
                             emit_terminator(ctx, "return".to_string());
                             ctx.out.push('\n');
@@ -4952,20 +4970,20 @@ pub fn lower_program(prog: program) -> String {
                 emit_copy_helpers(nc);
                 let mut nc_prime = ctx.copy_helper_order.len() as i64;
                 emit_vcopy_helpers(nv);
-                let mut nv_prime = *vcopy_helper_order.len() as i64;
+                let mut nv_prime = *vcopy_helper_order().len() as i64;
                 if ctx.copy_helper_order.len() as i64 > nc_prime {
                     helpers_fix(nc_prime, nv_prime)
                 }
             };
             helpers_fix(0, 0);
-            for __x in *move_helper_order.iter() { ((|size| {
+            for __x in *move_helper_order().iter() { ((|size| {
                 ctx.out.push_str(&(format!("{}{}", "@__sla_move_".to_string(), format!("{}{}", (size).to_string(), "(sla_mv_dst: ptr, sla_mv_src: ptr) -> void:\n".to_string()))));
                 emit_label(ctx, "L_ENTRY".to_string());
                 copy_bytes(ctx, "sla_mv_dst".to_string(), "sla_mv_src".to_string(), size);
                 emit_terminator(ctx, "return".to_string());
                 ctx.out.push('\n')
             }))(__x.clone()) };
-            if *vgrow_used {
+            if *vgrow_used() {
                 {
                     ctx.need_mem_free_extern = true;
                     ctx.out.push_str(&"@__sla_vgrow(sla_vg_h: ptr, sla_vg_stride: u64) -> void:\nL_ENTRY:\n sla_vg_len = load sla_vg_h+8 as u64\n sla_vg_cap = load sla_vg_h+16 as u64\n sla_vg_nc = 4 as u64\n sla_vg_z = eq sla_vg_cap, 0\n br sla_vg_z -> L_VG_DONE, L_VG_DBL\nL_VG_DBL:\n sla_vg_nc = mul sla_vg_cap, 2\nL_VG_DONE:\n sla_vg_bytes = mul sla_vg_nc, sla_vg_stride\n sla_vg_space = udiv sla_vg_bytes, 8\n sla_vg_space = add sla_vg_space, sla_vg_bytes\n sla_vg_space = add sla_vg_space, 8\n sla_vg_nb = alloc sla_vg_space\n sla_vg_old = load sla_vg_h+0 as ptr\n sla_vg_n = mul sla_vg_len, sla_vg_stride\n memcpy sla_vg_nb, sla_vg_old, sla_vg_n\n sla_vg_fr = load sla_vg_h+0 as ptr\n call @sa_mem_free(sla_vg_fr)\n !sla_vg_fr\n store sla_vg_h+0, sla_vg_nb as ptr\n store sla_vg_h+16, sla_vg_nc as u64\n store sla_vg_h+24, 0 as u64\n return\n\n".to_string())
@@ -5002,7 +5020,7 @@ pub fn lower_program(prog: program) -> String {
      calls back into the helper.
 */
                                 Struct_ty(sname) => {
-                                    let mut sl = struct_layout(ctx, Sla_error::dummy_span, sname);
+                                    let mut sl = struct_layout(ctx, sla_error::dummy_span, sname);
                                     for __x in sl.sl_fields.iter() { ((|((_, fty, off))| {
                                         release_at(ctx, (addr_of(ctx, "sla_rel_addr".to_string(), off)), fty)
                                     }))(__x.clone()) }
@@ -5025,10 +5043,10 @@ pub fn lower_program(prog: program) -> String {
                     }
                 };
                 let emit_relelems_helpers = |idx| {
-                    if idx < *relelems_helper_order.len() as i64 {
+                    if idx < *relelems_helper_order().len() as i64 {
                         {
-                            let mut hname = *relelems_helper_order[idx as usize].clone();
-                            let mut elem = relelems_helpers.get(&hname).cloned().expect("Not_found");
+                            let mut hname = *relelems_helper_order()[idx as usize].clone();
+                            let mut elem = relelems_helpers().as_mut().unwrap().get(&hname).cloned().expect("Not_found");
                             ctx.out.push_str(&(format!("{}{}", "@".to_string(), format!("{}{}", (hname), "(sla_rel_buf: ptr, sla_rel_len: u64) -> void:\n".to_string()))));
                             emit_label(ctx, "L_ENTRY".to_string());
                             ctx.release_expanding = Vec::new();
@@ -5045,7 +5063,7 @@ pub fn lower_program(prog: program) -> String {
                     emit_release_helpers(nr);
                     let mut nr_prime = ctx.release_helper_order.len() as i64;
                     emit_relelems_helpers(ne);
-                    let mut ne_prime = *relelems_helper_order.len() as i64;
+                    let mut ne_prime = *relelems_helper_order().len() as i64;
                     if ctx.release_helper_order.len() as i64 > nr_prime {
                         rel_fix(nr_prime, ne_prime)
                     }
@@ -5061,7 +5079,7 @@ pub fn lower_program(prog: program) -> String {
                             ctx.reldup_expanding = vec![name];
                             (match ty {
                                 Struct_ty(sname) => {
-                                    let mut sl = struct_layout(ctx, Sla_error::dummy_span, sname);
+                                    let mut sl = struct_layout(ctx, sla_error::dummy_span, sname);
                                     for __x in sl.sl_fields.iter() { ((|((_, fty, off))| {
                                         release_dup_at(ctx, (addr_of(ctx, "sla_rel_addr".to_string(), off)), fty)
                                     }))(__x.clone()) }
@@ -5320,7 +5338,7 @@ pub fn lower_program(prog: program) -> String {
                                                                                     let ((elem, lanes, sa_op, result_elem)) = ctx.simd_helpers.get(&helper).cloned().expect("Not_found");
                                                                                     let mut stride = elem_stride(elem);
                                                                                     let mut rstride = elem_stride(result_elem);
-                                                                                    let mut bits = Sa_types::prim_type_bits(elem);
+                                                                                    let mut bits = sa_types::prim_type_bits(elem);
                                                                                     head.push_str(&(format!("@{}(dst: ptr, &a: ptr, &b: ptr) -> void:\n\
              L_ENTRY:\n\
              \ i = 0 as u64\n\
@@ -5343,11 +5361,11 @@ pub fn lower_program(prog: program) -> String {
              \ i = add i, 1\n\
              \ jmp L_SIMD_COND\n\
              L_SIMD_END:\n\
-             \ return\n\n", helper, lanes, stride, (prim_name(elem)), (prim_name(elem)), (if elem == Sa_types::F32 {
+             \ return\n\n", helper, lanes, stride, (prim_name(elem)), (prim_name(elem)), (if elem == PrimType::F32 {
                                                                                         " x = fpext x0 as f64\n y = fpext y0 as f64\n".to_string()
                                                                                     } else {
                                                                                         "".to_string()
-                                                                                    }), (let ((xn, yn)) = if elem == Sa_types::F32 {
+                                                                                    }), (let ((xn, yn)) = if elem == PrimType::F32 {
                                                                                         ("x".to_string(), "y".to_string())
                                                                                     } else {
                                                                                         ("x0".to_string(), "y0".to_string())
@@ -5356,11 +5374,11 @@ pub fn lower_program(prog: program) -> String {
                                                                                         format!(" yn = and {}, {}\n r0 = {} {}, yn\n", yn, (bits - 1), sa_op, xn)
                                                                                     } else {
                                                                                         format!(" r0 = {} {}, {}\n", sa_op, xn, yn)
-                                                                                    }), (if result_elem == Sa_types::F32 {
+                                                                                    }), (if result_elem == PrimType::F32 {
                                                                                         " r = fptrunc r0 as f32\n".to_string()
                                                                                     } else {
                                                                                         "".to_string()
-                                                                                    }), rstride, (if result_elem == Sa_types::F32 {
+                                                                                    }), rstride, (if result_elem == PrimType::F32 {
                                                                                         "r".to_string()
                                                                                     } else {
                                                                                         "r0".to_string()

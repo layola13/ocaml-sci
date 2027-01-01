@@ -8,7 +8,12 @@
 // (call-site order must match definition order; verify in type phase),
 // Todo = placeholder for unannotated param/return/value types (infer phase),
 // list_cons/list_append/*_shim = helpers to provide (see TODO-RS markers).
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
+
+pub fn list_cons<T: Drop>(x: T, mut xs: Vec<T>) -> Vec<T> { xs.insert(0, x); xs }
+pub fn list_append<T: Drop>(mut xs: Vec<T>, ys: Vec<T>) -> Vec<T> { xs.extend(ys); xs }
 pub type Todo = ();
 
 // Slabob R6: minimal const evaluation (const-eval wall).
@@ -41,6 +46,7 @@ pub type Todo = ();
 use crate::sla_ast::*;
 
 // lo, hi bit patterns
+#[derive(Clone, Drop, PartialEq, Debug)]
 pub enum Value {
     VInt(i64),
     VU128(i64, i64),
@@ -54,21 +60,21 @@ pub enum Value {
 }
 
 // TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:42)
+#[derive(Clone, Drop, Debug)]
 pub struct Not_const(pub String);
 
 // TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:43)
-pub struct Const_error(crate::sla_error::Span, String);
+#[derive(Clone, Drop, Debug)]
+pub struct Const_error(pub crate::sla_error::Span, pub String);
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:45)
-pub fn not_const(fmt: Todo) -> Todo {
-printf_shim::ksprintf((|s| {std::panic::panic_any((Not_const(s)))
-                                     }), fmt)
+pub fn not_const(msg: String) -> ! {
+    std::panic::panic_any(Not_const(msg))
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:47)
-pub fn hard(span: Todo, fmt: Todo) -> Todo {
-printf_shim::ksprintf((|s| {std::panic::panic_any((Const_error(span,s)))
-                   }), fmt)
+pub fn hard(span: crate::sla_error::Span, msg: String) -> ! {
+    std::panic::panic_any(Const_error(span, msg))
 }
 
 // A const-fn / const declaration plus the module path it was
@@ -78,6 +84,7 @@ printf_shim::ksprintf((|s| {std::panic::panic_any((Const_error(span,s)))
 // the expected array length at a [const] declaration site,
 // bound as the const-generic argument of a [first<const N>]
 // call evaluated there ([const B: [u8; S.1] = first(&S.0)])
+#[derive(Clone, Drop)]
 pub struct Env {
     pub fns: HashMap<String,(FuncDecl, Vec<String>)>,
     pub consts: HashMap<String,(ConstDecl, Vec<String>)>,
@@ -87,27 +94,24 @@ pub struct Env {
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:65)
-pub fn create_env(_unit: ()) -> Todo {
+pub fn create_env(_unit: ()) -> Env {
 Env { fns: HashMap::with_capacity(16 as usize), consts: HashMap::with_capacity(16 as usize), const_cache: HashMap::with_capacity(16 as usize), steps: 0, generic_len: None }
 }
 
 // Merge [src] into [dst]: qualified keys replace, bare names
 // keep the existing (own-file) registration.
 // TODO-RS: infer param/return types (sla_const_eval.ml:74)
-pub fn merge_env(dst: Todo, src: Todo) -> Todo {
-for (__k,__v) in src.fns.iter() { (|k, v| {
-       if k.contains(':') {{ dst.fns.insert(k,v); }
-       } else if !((dst.fns.contains_key(&k))) {{ dst.fns.insert(k,v); }
-       }
-     })(__k,__v) }
-
-           ;
-  for (__k,__v) in src.consts.iter() { (|k, v| {
-       if k.contains(':') {{ dst.consts.insert(k,v); }
-       } else if !((dst.consts.contains_key(&k))) {
-         { dst.consts.insert(k,v); }
-       }
-     })(__k,__v) }
+pub fn merge_env(dst: &mut Env, src: Env) {
+    for (k, v) in src.fns {
+        if k.contains(':') || !dst.fns.contains_key(&k) {
+            dst.fns.insert(k, v);
+        }
+    }
+    for (k, v) in src.consts {
+        if k.contains(':') || !dst.consts.contains_key(&k) {
+            dst.consts.insert(k, v);
+        }
+    }
 }
 
 // Registration keys for an item [name] declared in module
@@ -118,83 +122,78 @@ for (__k,__v) in src.fns.iter() { (|k, v| {
 // before seeded ones where that matters); qualified keys
 // always replace.
 // TODO-RS: infer param/return types (sla_const_eval.ml:94)
-pub fn keys_of(path: Todo, name: Todo) -> Todo {
-match path {
-  [] => {vec![name]
-  }
-  _ => {
-      let q =(list_append(path,vec![name])).join(&"::");
-      vec![name, q, "crate::"+q]
-  }
-  }
+pub fn keys_of(path: &[String], name: &str) -> Vec<String> {
+    if path.is_empty() {
+        vec![name.to_string()]
+    } else {
+        let mut q = path.to_vec();
+        q.push(name.to_string());
+        let q = q.join("::");
+        vec![name.to_string(), q.clone(), "crate::".to_string() + &q]
+    }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:101)
-pub fn register_fn(env: Todo, path: Todo, f: FuncDecl) -> Todo {
-for __x in (keys_of(path, f.fname)).iter() { (|k| {
-       if k==f.fname {{
-         if !((env.fns.contains_key(&k))) {
-           { env.fns.insert(k,(f,path)); }
-         }
-       }} else{{ env.fns.insert(k,(f,path)); }
-       }
-     })(__x) }
+pub fn register_fn(env: &mut Env, path: Vec<String>, f: FuncDecl) {
+    for k in keys_of(&path, &f.fname) {
+        if k == f.fname {
+            if !env.fns.contains_key(&k) {
+                env.fns.insert(k, (f.clone(), path.clone()));
+            }
+        } else {
+            env.fns.insert(k, (f.clone(), path.clone()));
+        }
+    }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:110)
-pub fn register_const(env: Todo, path: Todo, c: ConstDecl) -> Todo {
-for __x in (keys_of(path, c.cname)).iter() { (|k| {
-       if k==c.cname {{
-         if !((env.consts.contains_key(&k))) {
-           { env.consts.insert(k,(c,path)); }
-         }
-       }} else{{ env.consts.insert(k,(c,path)); }
-       }
-     })(__x) }
+pub fn register_const(env: &mut Env, path: Vec<String>, c: ConstDecl) {
+    for k in keys_of(&path, &c.cname) {
+        if k == c.cname {
+            if !env.consts.contains_key(&k) {
+                env.consts.insert(k, (c.clone(), path.clone()));
+            }
+        } else {
+            env.consts.insert(k, (c.clone(), path.clone()));
+        }
+    }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:119)
-pub fn is_const_fn(env: Todo, key: Todo) -> Todo {
-env.fns.contains_key(&key)
+pub fn is_const_fn(env: &Env, key: &str) -> bool {
+env.fns.contains_key(key)
 }
 
 // ---- integer lexemes, including [u128]/[i128] ----
 // TODO-RS: infer param/return types (sla_const_eval.ml:123)
-pub fn strip_underscores(s: Todo) -> Todo {
-let b =String::with_capacity(((s.len() as i64)) as usize);
-  for __c in s.chars() { (|c| {if c!='_' {b.push(c)
-               }
-               })(__c) };
-  b.clone()
+pub fn strip_underscores(s: &str) -> String {
+    let mut b = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c != '_' {
+            b.push(c);
+        }
+    }
+    b
 }
 
 // TODO-RS: top-level value type (sla_const_eval.ml:128)
 pub const suffixes: &'static [&'static str] = &["u128", "i128", "isize", "usize", "i16", "i32", "i64", "u16", "u32", "u64", "i8", "u8", "char", "byte"];
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:132)
-pub fn split_suffix(lexeme: Todo) -> Todo {
-let clean =strip_underscores(lexeme);
-  let n =(clean.len() as i64);
-  fn go(__arg: Todo) -> Todo {match __arg {
-    [] => {(clean,None)
-    }
-    Cons(suf,rest) => {
-        let m =(suf.len() as i64);
-        if n>m&&clean[(n-m) as usize..((n-m)+m) as usize].to_string()==suf {
-          (clean[0 as usize..(0+(n-m)) as usize].to_string(),Some(suf))
-        } else{go(rest)
+pub fn split_suffix(lexeme: &str) -> (String, Option<&'static str>) {
+    let clean = strip_underscores(lexeme);
+    for suf in suffixes {
+        if clean.len() > suf.len() && clean.ends_with(suf) {
+            return (clean[..clean.len() - suf.len()].to_string(), Some(suf));
         }
-  
     }
-  }
-  }
-  go(suffixes)
+    (clean, None)
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:145)
-pub fn is_u128_lexeme(lexeme: Todo) -> Todo {
+pub fn is_u128_lexeme(lexeme: &str) -> bool {
 match split_suffix(lexeme) {
-  _,Some(("u128"|"i128")) => {true
+  (_, Some("u128")) | (_, Some("i128")) => {true
   }
   _ => {false
   }
@@ -205,11 +204,11 @@ match split_suffix(lexeme) {
 // (lo, hi) pair.  Overflow past 128 bits is [Not_const] so
 // the ordinary literal path reports it.
 // TODO-RS: infer param/return types (sla_const_eval.ml:153)
-pub fn u128_of_lexeme(lexeme: Todo) -> (i64, i64) {
+pub fn u128_of_lexeme(lexeme: &str) -> (i64, i64) {
 let (digits,_suf) =split_suffix(lexeme);
   let (radix,body) =
-    if (digits.len() as i64)>2&&digits[0 as usize]=='0' {
-      match digits[1 as usize] {
+    if (digits.len() as i64)>2&&digits.as_bytes()[0]==b'0' {
+      match digits.as_bytes()[1] as char {
       'x'|'X' => {(16,digits[2 as usize..(2+((digits.len() as i64)-2)) as usize].to_string())
       }
       'o'|'O' => {(8,digits[2 as usize..(2+((digits.len() as i64)-2)) as usize].to_string())
@@ -222,24 +221,24 @@ let (digits,_suf) =split_suffix(lexeme);
     } else{(10,digits)
     }
   ;
-  fn digit_val(c: Todo) -> Todo {
+  fn digit_val(c: char) -> i64 {
     if c>='0'&&c<='9' {(c as i64)-('0' as i64)
     } else if c>='a'&&c<='f' {(c as i64)-('a' as i64)+10
     } else if c>='A'&&c<='F' {(c as i64)-('A' as i64)+10
     } else{-1
     }
   }
-  let lo =Box::new(0i64);let hi =Box::new(0i64);
-  for __c in body.chars() { (|c| {
+  let mut lo = 0i64; let mut hi = 0i64;
+  for c in body.chars() { {
        let d =digit_val(c);
        if d<0||d>=radix {
-         not_const("invalid integer literal '%s'", lexeme);
+         not_const(format!("invalid integer literal '{}'", lexeme));
        // (hi,lo) = (hi,lo) * radix + d, with overflow check
 
        }
        let r =(radix as i64);
-       let lo_lo =((*lo)&0xffffffffi64);
-       let lo_hi =((*lo)>>32);
+       let lo_lo =(lo&0xffffffffi64);
+       let lo_hi =(lo>>32);
        let p0 =lo_lo.wrapping_mul(r);
        let p1 =(lo_hi.wrapping_mul(r)).wrapping_add(((p0>>32)))
                                                     ;
@@ -248,32 +247,30 @@ let (digits,_suf) =split_suffix(lexeme);
          (((((p1&0xffffffffi64))<<32))|((p0&0xffffffffi64)))
 
        ;
-       let new_hi =((*hi).wrapping_mul(r)).wrapping_add(carry);
-       if (new_hi as u64).cmp(&((*hi) as u64))<0&&(*hi)!=0i64 {
-         not_const("integer literal '%s' overflows u128", lexeme);
+       let new_hi =(hi.wrapping_mul(r)).wrapping_add(carry);
+       if (new_hi as u64).cmp(&(hi as u64)) == std::cmp::Ordering::Less&&hi!=0i64 {
+         not_const(format!("integer literal '{}' overflows u128", lexeme));
        }
        lo=new_lo;
        hi=new_hi;
-       let lo_prime =(*lo).wrapping_add(((d as i64)));
-       if (lo_prime as u64).cmp(&((*lo) as u64))<0 {
-         hi=(*hi).wrapping_add(1i64);
+       let lo_prime =lo.wrapping_add(((d as i64)));
+       if (lo_prime as u64).cmp(&(lo as u64)) == std::cmp::Ordering::Less {
+         hi=hi.wrapping_add(1i64);
        }
        lo=lo_prime
-     })(__c) }
-
-        ;
-  ((*lo),(*hi))
+     } };
+  (lo, hi)
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:200)
-pub fn int_of_lexeme(lexeme: Todo) -> i64 {
+pub fn int_of_lexeme(lexeme: &str) -> i64 {
 let (lo,_hi) =u128_of_lexeme(lexeme);
   lo
 }
 
 // ---- value helpers ----
 // TODO-RS: infer param/return types (sla_const_eval.ml:206)
-pub fn as_int(span: Todo, __arg: Todo) -> Todo {
+pub fn as_int(span: crate::sla_error::Span, __arg: Value) -> i64 {
 match __arg {
   Value::VInt(v) => {v
   }
@@ -283,25 +280,25 @@ match __arg {
   }
   Value::VU128(lo,_) => {lo
   }
-  _ => {hard(span, "const evaluation: expected an integer value")
+  _ => {hard(span, "const evaluation: expected an integer value".to_string())
   }
                   }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:212)
-pub fn as_bool(span: Todo, __arg: Todo) -> Todo {
+pub fn as_bool(span: crate::sla_error::Span, __arg: Value) -> bool {
 match __arg {
   Value::VBool(b) => {b
   }
   Value::VInt(v) => {v!=0i64
   }
-  _ => {hard(span, "const evaluation: expected a bool value")
+  _ => {hard(span, "const evaluation: expected a bool value".to_string())
   }
                    }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:217)
-pub fn as_u128(__arg: Todo) -> Todo {
+pub fn as_u128(__arg: Value) -> (i64, i64) {
 match __arg {
   Value::VU128(lo,hi) => {(lo,hi)
   }
@@ -311,14 +308,14 @@ match __arg {
   Value::VBool(b) => {((if b {1i64} else{0i64
                  }),0i64)
   }
-  _ => {not_const("const evaluation: expected a u128 value")
+  _ => {not_const("const evaluation: expected a u128 value".to_string())
   }
               }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:223)
-pub fn is_u128_value(__arg: Todo) -> Todo {
-match __arg {Value::VU128(_) => {true
+pub fn is_u128_value(__arg: &Value) -> bool {
+match __arg {Value::VU128(_, _) => {true
                              }
                                              _ => {false
                                              }
@@ -326,18 +323,18 @@ match __arg {Value::VU128(_) => {true
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:225)
-pub fn u128_add(__p0: Todo, __p1: Todo) -> Todo {
+pub fn u128_add(__p0: (i64, i64), __p1: (i64, i64)) -> (i64, i64) {
     let (alo,ahi) = __p0;
     let (blo,bhi) = __p1;
 let lo =alo.wrapping_add(blo);
-  let carry =if (lo as u64).cmp(&(alo as u64))<0 {1i64} else{0i64
+  let carry =if (lo as u64).cmp(&(alo as u64)) == std::cmp::Ordering::Less {1i64} else{0i64
   }
                                                                    ;
   (lo,(ahi.wrapping_add(bhi)).wrapping_add(carry))
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:230)
-pub fn u128_neg(__p0: Todo) -> Todo {
+pub fn u128_neg(__p0: (i64, i64)) -> (i64, i64) {
     let (lo,hi) = __p0;
 let lo_prime =lo.wrapping_neg();
   (lo_prime,(hi.wrapping_add((if lo==0i64 {0i64} else{1i64
@@ -345,28 +342,28 @@ let lo_prime =lo.wrapping_neg();
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:234)
-pub fn u128_sub(a: Todo, b: Todo) -> Todo {
+pub fn u128_sub(a: (i64, i64), b: (i64, i64)) -> (i64, i64) {
 u128_add(a, (u128_neg(b)))
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:236)
-pub fn u128_mul(__p0: Todo, __p1: Todo) -> Todo {
+pub fn u128_mul(__p0: (i64, i64), __p1: (i64, i64)) -> (i64, i64) {
     let (alo,ahi) = __p0;
     let (blo,bhi) = __p1;
 // low 128 bits of the product, via 32-bit limbs
 
-  fn limb(x: Todo, i: Todo) -> Todo {
+  fn limb(x: i64, i: i64) -> i64 {
     (((x>>(32*i)))&0xffffffffi64)
   }
   let a =vec![limb(alo, 0), limb(alo, 1), limb(ahi, 0), limb(ahi, 1)];
   let b =vec![limb(blo, 0), limb(blo, 1), limb(bhi, 0), limb(bhi, 1)];
-  let out =vec![0i64; 4 as usize];
+  let mut out = vec![0i64; 4 as usize];
   for i in 0..=3 {
-    let carry =Box::new(0i64);
+    let mut carry = 0i64;
     for j in 0..=3-i {
       let idx =i+j;
       let cur =
-        out[idx as usize].wrapping_add(((a[i as usize].wrapping_mul(b[j as usize])).wrapping_add((*carry))))
+        out[idx as usize].wrapping_add(((a[i as usize].wrapping_mul(b[j as usize])).wrapping_add(carry)))
 
       ;
       out[idx as usize]=(cur&0xffffffffi64);
@@ -378,7 +375,7 @@ pub fn u128_mul(__p0: Todo, __p1: Todo) -> Todo {
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:259)
-pub fn u128_shl(__p0: Todo, n: Todo) -> Todo {
+pub fn u128_shl(__p0: (i64, i64), n: i64) -> (i64, i64) {
     let (lo,hi) = __p0;
 if n<0||n>=128 {(0i64,0i64)
   } else if n==0 {(lo,hi)
@@ -391,7 +388,7 @@ if n<0||n>=128 {(0i64,0i64)
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:268)
-pub fn u128_shr(__p0: Todo, n: Todo) -> Todo {
+pub fn u128_shr(__p0: (i64, i64), n: i64) -> (i64, i64) {
     let (lo,hi) = __p0;
 if n<0||n>=128 {(0i64,0i64)
   } else if n==0 {(lo,hi)
@@ -405,19 +402,19 @@ if n<0||n>=128 {(0i64,0i64)
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:277)
-pub fn u128_compare(__p0: Todo, __p1: Todo) -> Todo {
+pub fn u128_compare(__p0: (i64, i64), __p1: (i64, i64)) -> std::cmp::Ordering {
     let (alo,ahi) = __p0;
     let (blo,bhi) = __p1;
 let c =(ahi as u64).cmp(&(bhi as u64));
-  if c!=0 {c} else{(alo as u64).cmp(&(blo as u64))
+  if c != std::cmp::Ordering::Equal {c} else{(alo as u64).cmp(&(blo as u64))
   }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:281)
-pub fn u128_divmod(a: Todo, b: Todo) -> Todo {
+pub fn u128_divmod(a: (i64, i64), b: (i64, i64)) -> ((i64, i64), (i64, i64)) {
 // unsigned long division; caller handles a zero divisor
 
-  let q =Box::new((0i64,0i64));let r =Box::new((0i64,0i64));
+  let mut q = (0i64, 0i64); let mut r = (0i64, 0i64);
   for i in (0..=127).rev() {
     let bit =
       if i>=64 {
@@ -425,86 +422,91 @@ pub fn u128_divmod(a: Todo, b: Todo) -> Todo {
       } else{((((a.0)>>i))&1i64)
       }
     ;
-    let (rlo,rhi) =u128_shl((*r), 1);
+    let (rlo,rhi) =u128_shl(r, 1);
     r=((rlo|bit),rhi);
-    if u128_compare((*r), b)>=0 {{
-      r=u128_sub((*r), b);
-      q=u128_add((*q), (u128_shl((1i64,0i64), i)))
+    if u128_compare(r, b) != std::cmp::Ordering::Less {{
+      r=u128_sub(r, b);
+      q=u128_add(q, (u128_shl((1i64,0i64), i)))
     }
     }
   };
-  ((*q),(*r))
+  (q,r)
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:299)
-pub fn leading_zeros64(v: Todo) -> Todo {
-fn go(i: Todo) -> Todo {
-    if i>=64 {64
-    } else if (v&((1i64<<(63-i))))!=0i64 {i
-    } else{go((i+1))
+pub fn leading_zeros64(v: i64) -> i64 {
+    let mut i = 0i64;
+    while i < 64 {
+        if v & (1i64 << (63 - i)) != 0i64 {
+            return i;
+        }
+        i += 1;
     }
-  }
-  go(0)
+    64
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:307)
-pub fn trailing_zeros64(v: Todo) -> Todo {
-fn go(i: Todo) -> Todo {
-    if i>=64 {64
-    } else if (v&((1i64<<i)))!=0i64 {i
-    } else{go((i+1))
+pub fn trailing_zeros64(v: i64) -> i64 {
+    let mut i = 0i64;
+    while i < 64 {
+        if v & (1i64 << i) != 0i64 {
+            return i;
+        }
+        i += 1;
     }
-  }
-  go(0)
+    64
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:315)
-pub fn count_ones64(v: Todo) -> Todo {
-fn go(i: Todo, acc: Todo) -> Todo {
-    if i>=64 {acc
-    } else{
-      go((i+1), (acc+if (v&((1i64<<i)))!=0i64 {1} else{0
-         }))
-
+pub fn count_ones64(v: i64) -> i64 {
+    let mut i = 0i64;
+    let mut acc = 0i64;
+    while i < 64 {
+        if v & (1i64 << i) != 0i64 {
+            acc += 1;
+        }
+        i += 1;
     }
-  }
-  go(0, 0)
+    acc
 }
 
 // ---- the interpreter ----
-pub type Locals = Vec<(String, Box<Value>)>;
+pub type Locals = Vec<(String, Rc<RefCell<Value>>)>;
 
 // TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:328)
+#[derive(Clone, Drop, Debug)]
 pub struct Return_value(pub Value);
 
 // TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:329)
+#[derive(Clone, Drop, Debug)]
 pub struct Break_loop;
 
 // TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:330)
+#[derive(Clone, Drop, Debug)]
 pub struct Continue_loop;
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:332)
-pub fn step(env: Todo, span: Todo) -> Todo {
+pub fn step(env: &mut Env, span: crate::sla_error::Span) {
 env.steps=env.steps+1;
   if env.steps>64_000_000 {
-    hard(span, "const evaluation step limit exceeded (64M steps)")
+    hard(span, "const evaluation step limit exceeded (64M steps)".to_string())
   }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:337)
-pub fn lookup_local(locals: Todo, name: Todo) -> Todo {
-locals.iter().find(|(__k,_)| *__k==name).map(|(_,__v)| __v.clone())
+pub fn lookup_local(locals: &Locals, name: &str) -> Option<Rc<RefCell<Value>>> {
+locals.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:339)
-pub fn eval_expr(env: Todo, home: Todo, locals: Todo, e: Expr) -> Value {
+pub fn eval_expr(env: &mut Env, home: Vec<String>, locals: Locals, e: Expr) -> Value {
 step(env, e.espan);
   match e.edesc {
   ExprDesc::Int_lit(lexeme,_) => {
-      if is_u128_lexeme(lexeme) {
-        let (lo,hi) =u128_of_lexeme(lexeme);
+      if is_u128_lexeme(&lexeme) {
+        let (lo,hi) =u128_of_lexeme(&lexeme);
         Value::VU128(lo,hi)
-      } else{Value::VInt((int_of_lexeme(lexeme)))
+      } else{Value::VInt(int_of_lexeme(&lexeme))
       }
   
   }
@@ -514,16 +516,16 @@ step(env, e.espan);
   }
   ExprDesc::Bool_lit(b) => {Value::VBool(b)
   }
-  ExprDesc::Ident(name) => {(match lookup_local(locals, name) {
-      Some(r) => {(*r)
+  ExprDesc::Ident(name) => {(match lookup_local(&locals, &name) {
+      Some(r) => {r.borrow().clone()
       }
-      None => {eval_const_name(env, home, e.espan, name)
+      None => {eval_const_name(env, home.clone(), e.espan, name)
       }
       })
 
   }
   ExprDesc::Array_lit(elems) => {
-      Value::VArr(((elems.iter().map(|__x| (eval_expr(env, home, locals))(__x)).collect::<Vec<_>>()).clone()))
+      Value::VArr(elems.into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>())
   }
   ExprDesc::Array_repeat(v,n) => {
       let n =
@@ -534,11 +536,11 @@ step(env, e.espan);
 // as a local by [call_const_fn].
 
 
-          match lookup_local(locals, "__sla_const_generic_len") {
-          Some(r) => {((as_int(e.espan, (*r))) as i64)
+          match lookup_local(&locals, "__sla_const_generic_len") {
+          Some(r) => {as_int(e.espan, r.borrow().clone())
           }
           None => {
-              not_const("const-generic array repeat outside const evaluation with a known length")
+              not_const("const-generic array repeat outside const evaluation with a known length".to_string())
 
           }
           }
@@ -546,55 +548,54 @@ step(env, e.espan);
         }
       ;
       if n>65536 {
-        hard(e.espan, "const array repeat of %d elements is too large", n);
+        hard(e.espan, format!("const array repeat of {} elements is too large", n));
       }
-      let v =eval_expr(env, home, locals, v);
-      Value::VArr(((0..n).map(|__i| (|_| {v
-                          })(__i)).collect::<Vec<_>>()))
+      let v =eval_expr(env, home.clone(), locals.clone(), *v);
+      Value::VArr((0..n).map(|_| v.clone()).collect::<Vec<_>>())
   }
-  ExprDesc::Index(target,idx) => {(let t =eval_expr(env, home, locals, target);
-      let i =((as_int(idx.espan, (eval_expr(env, home, locals, idx)))) as i64);
+  ExprDesc::Index(target,idx) => {{ let t =eval_expr(env, home.clone(), locals.clone(), *target);
+      let i =((as_int(idx.espan, (eval_expr(env, home.clone(), locals.clone(), *idx)))) as i64);
       match t {
       Value::VArr(a) => {
           if i<0||i>=(a.len() as i64) {
-            hard(e.espan, "const index %d out of bounds (length %d)", i, ((a.len() as i64)))
+            hard(e.espan, format!("const index {} out of bounds (length {})", i, ((a.len() as i64))))
                               ;
           }
-          a[i as usize]
+          a[i as usize].clone()
       }
       Value::VStr(s) => {
           if i<0||i>=(s.len() as i64) {
-            hard(e.espan, "const string index %d out of bounds", i);
+            hard(e.espan, format!("const string index {} out of bounds", i));
           }
-          Value::VInt(((((s[i as usize] as i64)) as i64)))
+          Value::VInt(((((s.as_bytes()[i as usize] as i64)) as i64)))
       }
       Value::VTuple(vs) => {(match vs.get(i as usize).cloned() {
           Some(v) => {v
           }
-          None => {hard(e.espan, "const tuple index %d out of bounds", i)
+          None => {hard(e.espan, format!("const tuple index {} out of bounds", i))
           }
           })
 
       }
-      _ => {not_const("const index of a non-array value")
+      _ => {not_const("const index of a non-array value".to_string())
       }
-      })
+      }}
 
   }
-  ExprDesc::Field(base,fname) => {(let b =eval_expr(env, home, locals, base);
+  ExprDesc::Field(base,fname) => {{ let b =eval_expr(env, home.clone(), locals.clone(), *base);
       match b {
       Value::VStruct(_,fields) => {(match fields.iter().find(|(__k,_)| *__k==fname).map(|(_,__v)| __v.clone()) {
           Some(v) => {v
           }
-          None => {not_const("const field '%s' not present", fname)
+          None => {not_const(format!("const field '{}' not present", fname))
           }
           })
 
       }
       Value::VArr(a) => {(match fname.parse::<i64>().ok() {
-          Some(i) if i>=0&&i<(a.len() as i64) => {a[i as usize]
+          Some(i) if i>=0&&i<(a.len() as i64) => {a[i as usize].clone()
           }
-          _ => {not_const("const field '%s' on an array/tuple value", fname)
+          _ => {not_const(format!("const field '{}' on an array/tuple value", fname))
           }
           })
 
@@ -603,29 +604,29 @@ step(env, e.espan);
           Some(i) => {(match vs.get(i as usize).cloned() {
               Some(v) => {v
               }
-              None => {hard(e.espan, "const tuple field %d out of bounds", i)
+              None => {hard(e.espan, format!("const tuple field {} out of bounds", i))
               }
               })
 
           }
-          None => {not_const("const field '%s' on a tuple value", fname)
+          None => {not_const(format!("const field '{}' on a tuple value", fname))
           }
           })
 
       }
-      _ => {not_const("const field access on a non-aggregate value")
+      _ => {not_const("const field access on a non-aggregate value".to_string())
       }
-      })
+      }}
 
   }
   ExprDesc::Struct_lit(name,fields,update) => {(match update {
-      Some(_) => {not_const("const struct update (..base) is not modelled")
+      Some(_) => {not_const("const struct update (..base) is not modelled".to_string())
       }
       None => {
           if name=="u128"||name=="i128" {
             let lo =
               match fields.iter().find(|(__k,_)| *__k=="lo").map(|(_,__v)| __v.clone()) {
-              Some(fe) => {as_int(fe.espan, (eval_expr(env, home, locals, fe)))
+              Some(fe) => {as_int(fe.espan, (eval_expr(env, home.clone(), locals.clone(), fe)))
               }
               None => {0i64
               }
@@ -633,7 +634,7 @@ step(env, e.espan);
             ;
             let hi =
               match fields.iter().find(|(__k,_)| *__k=="hi").map(|(_,__v)| __v.clone()) {
-              Some(fe) => {as_int(fe.espan, (eval_expr(env, home, locals, fe)))
+              Some(fe) => {as_int(fe.espan, (eval_expr(env, home.clone(), locals.clone(), fe)))
               }
               None => {0i64
               }
@@ -642,31 +643,29 @@ step(env, e.espan);
             Value::VU128(lo,hi)
           } else{
             Value::VStruct(name,
-                fields.iter().map(|__x| (|__p0| {(n,eval_expr(env, home, locals, fe))
-                   })(__x)).collect::<Vec<_>>())
+                fields.into_iter().map(|(n, fe)| (n, eval_expr(env, home.clone(), locals.clone(), fe))).collect::<Vec<_>>())
           }
       }
       })
 
   }
   ExprDesc::Enum_lit(ename,vname,fields) => {
-      Value::VStruct(ename+"::"+vname,
-          fields.iter().map(|__x| (|__p0| {(n,eval_expr(env, home, locals, fe))
-                    })(__x)).collect::<Vec<_>>())
+      Value::VStruct(ename+"::"+&vname,
+          fields.into_iter().map(|(n, fe)| (n, eval_expr(env, home.clone(), locals.clone(), fe))).collect::<Vec<_>>())
 
   }
   ExprDesc::Some_ctor(inner) => {
-      Value::VStruct("Option::Some",vec![("0",eval_expr(env, home, locals, inner))])
+      Value::VStruct("Option::Some".to_string(),vec![("0".to_string(),eval_expr(env, home.clone(), locals.clone(), *inner))])
   }
-  ExprDesc::None_ctor => {Value::VStruct("Option::None",vec![])
+  ExprDesc::None_ctor => {Value::VStruct("Option::None".to_string(),vec![])
   }
   ExprDesc::Ok_ctor(inner) => {
-      Value::VStruct("Result::Ok",vec![("0",eval_expr(env, home, locals, inner))])
+      Value::VStruct("Result::Ok".to_string(),vec![("0".to_string(),eval_expr(env, home.clone(), locals.clone(), *inner))])
   }
   ExprDesc::Err_ctor(inner) => {
-      Value::VStruct("Result::Err",vec![("0",eval_expr(env, home, locals, inner))])
+      Value::VStruct("Result::Err".to_string(),vec![("0".to_string(),eval_expr(env, home.clone(), locals.clone(), *inner))])
   }
-  ExprDesc::Unary(Unop::Neg,inner) => {(match eval_expr(env, home, locals, inner) {
+  ExprDesc::Unary(Unop::Neg,inner) => {(match eval_expr(env, home.clone(), locals.clone(), *inner) {
       Value::VInt(v) => {Value::VInt((v.wrapping_neg()))
       }
       Value::VU128(lo,hi) => {
@@ -675,48 +674,48 @@ step(env, e.espan);
       }
       Value::VFloat(f) => {Value::VFloat((-f))
       }
-      _ => {not_const("const negation of a non-numeric value")
+      _ => {not_const("const negation of a non-numeric value".to_string())
       }
       })
 
   }
-  ExprDesc::Unary(Unop::Not,inner) => {Value::VBool((!((as_bool(e.espan, (eval_expr(env, home, locals, inner)))))))
+  ExprDesc::Unary(Unop::Not,inner) => {Value::VBool((!((as_bool(e.espan, (eval_expr(env, home.clone(), locals.clone(), *inner)))))))
   }
-  ExprDesc::Unary(Unop::Bit_not,inner) => {(match eval_expr(env, home, locals, inner) {
+  ExprDesc::Unary(Unop::Bit_not,inner) => {(match eval_expr(env, home.clone(), locals.clone(), *inner) {
       Value::VInt(v) => {Value::VInt(((!v)))
       }
       Value::VU128(lo,hi) => {Value::VU128((!lo),(!hi))
       }
-      _ => {not_const("const bitwise-not of a non-integer value")
+      _ => {not_const("const bitwise-not of a non-integer value".to_string())
       }
       })
 
   }
   ExprDesc::Binary(Binop::And,a,b) => {
-      if as_bool(a.espan, (eval_expr(env, home, locals, a))) {
-        Value::VBool((as_bool(b.espan, (eval_expr(env, home, locals, b)))))
+      if as_bool(a.espan, (eval_expr(env, home.clone(), locals.clone(), *a))) {
+        Value::VBool((as_bool(b.espan, (eval_expr(env, home.clone(), locals.clone(), *b)))))
       } else{Value::VBool(false)
       }
   
   }
   ExprDesc::Binary(Binop::Or,a,b) => {
-      if as_bool(a.espan, (eval_expr(env, home, locals, a))) {Value::VBool(true)
-      } else{Value::VBool((as_bool(b.espan, (eval_expr(env, home, locals, b)))))
+      if as_bool(a.espan, (eval_expr(env, home.clone(), locals.clone(), *a))) {Value::VBool(true)
+      } else{Value::VBool((as_bool(b.espan, (eval_expr(env, home.clone(), locals.clone(), *b)))))
       }
   
   }
-  ExprDesc::Binary(op,a,b) => {eval_binary(env, home, locals, e, op, a, b)
+  ExprDesc::Binary(op,a,b) => {eval_binary(env, home.clone(), locals.clone(), e.espan, op, *a, *b)
   }
-  ExprDesc::Cast(inner,ty) => {eval_cast(env, home, locals, e, inner, ty)
+  ExprDesc::Cast(inner,ty) => {eval_cast(env, home.clone(), locals.clone(), e.espan, *inner, ty)
   }
   ExprDesc::Ref(inner)|ExprDesc::Ref_mut(inner)|ExprDesc::Borrow(inner)|ExprDesc::Deref(inner) => {
-      eval_expr(env, home, locals, inner)
+      eval_expr(env, home.clone(), locals.clone(), *inner)
   }
   ExprDesc::If_expr(cond,then_b,else_b) => {
-      if as_bool(cond.espan, (eval_expr(env, home, locals, cond))) {
-        eval_block(env, home, locals, then_b)
+      if as_bool(cond.espan, (eval_expr(env, home.clone(), locals.clone(), *cond))) {
+        eval_block(env, home.clone(), locals.clone(), then_b)
       } else{(match else_b {
-        Some(b) => {eval_block(env, home, locals, b)
+        Some(b) => {eval_block(env, home.clone(), locals.clone(), b)
         }
         None => {Value::VUnit
         }
@@ -725,31 +724,31 @@ step(env, e.espan);
       }
   
   }
-  ExprDesc::Call(name,args) => {(match name {
+  ExprDesc::Call(name,args) => {(match name.as_str() {
       "panic" => {
           let msg =
-            match args {
-            [a] => {(match eval_expr(env, home, locals, a) {
+            match args.as_slice() {
+            [a] => {(match eval_expr(env, home.clone(), locals.clone(), a.clone()) {
                 Value::VStr(s) => {s
                 }
-                _ => {"panic in const evaluation"
+                _ => {"panic in const evaluation".to_string()
                 }
                 })
 
             }
-            _ => {"panic in const evaluation"
+            _ => {"panic in const evaluation".to_string()
             }
             }
           ;
-          hard(e.espan, "const evaluation panicked: %s", msg)
+          hard(e.espan, format!("const evaluation panicked: {}", msg))
       }
       _ => {(match env.fns.get(&name).cloned() {
           Some((f,fhome)) => {
-              let argv =args.iter().map(|__x| (eval_expr(env, home, locals))(__x)).collect::<Vec<_>>();
+              let argv =args.into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>();
               call_const_fn(env, e.espan, f, fhome, argv, None)
           }
           None if (name.len() as i64)>0
-                 &&name[0 as usize]>='A'&&name[0 as usize]<='Z' => {
+                 &&name.as_bytes()[0]>=b'A'&&name.as_bytes()[0]<=b'Z' => {
 
               // tuple-struct constructor ([Real(x)] in
 // [const fn rl]): the parser leaves it a [Call]
@@ -759,53 +758,54 @@ step(env, e.espan);
 
 
               Value::VStruct(name,
-                  args.iter().enumerate().map(|(__i,__x)| (|i, a| {
-                       (i.to_string(),eval_expr(env, home, locals, a))
-                     })(__i as i64,__x)).collect::<Vec<_>>())
+                  args.into_iter().enumerate().map(|(i, a)| (i.to_string(), eval_expr(env, home.clone(), locals.clone(), a))).collect::<Vec<_>>())
 
           }
-          None => {not_const("call to '%s' is not a known const fn", name)
+          None => {not_const(format!("call to '{}' is not a known const fn", name))
           }
           })
       }
       })
 
   }
-  ExprDesc::Assoc_call(qual,member,args) => {(let key =qual+"::"+member;
+  ExprDesc::Assoc_call(qual,member,args) => {{ let key =qual+"::"+&member;
       match env.fns.get(&key).cloned() {
       Some((f,fhome)) => {
-          let argv =args.iter().map(|__x| (eval_expr(env, home, locals))(__x)).collect::<Vec<_>>();
+          let argv =args.into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>();
           call_const_fn(env, e.espan, f, fhome, argv, None)
       }
       None => {(// associated const ([crate::packed::MESSAGES])
 
           match env.consts.get(&key).cloned() {
-          Some(_) if args==vec![] => {eval_const_name(env, home, e.espan, key)
+          Some(_) if args.is_empty() => {eval_const_name(env, home.clone(), e.espan, key)
           }
           _ => {
-              not_const("call to '%s' is not a known const fn", key)
+              not_const(format!("call to '{}' is not a known const fn", key))
           }
           })
       }
-      })
+      }}
 
   }
   ExprDesc::Method_call(recv,mname,args) => {
-      eval_method(env, home, locals, e, recv, mname, args)
+      eval_method(env, home.clone(), locals.clone(), e.espan, *recv, mname, args)
   }
-  ExprDesc::Match_expr(_) => {not_const("match in const evaluation is not modelled")
+  ExprDesc::Match_expr(_, _) => {not_const("match in const evaluation is not modelled".to_string())
   }
-  _ => {not_const("expression form is not modelled in const evaluation")
+  _ => {not_const("expression form is not modelled in const evaluation".to_string())
   }
   }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:525)
-pub fn eval_binary(env: Todo, home: Todo, locals: Todo, e: Expr, op: Todo, a: Todo, b: Todo) -> Value {
-let va =eval_expr(env, home, locals, a);
-  let vb =eval_expr(env, home, locals, b);
-  match (va,vb) {
-  Value::VFloat(x),Value::VFloat(y) => {(match op {
+pub fn eval_binary(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, op: Binop, a: Expr, b: Expr) -> Value {
+let a_span = a.espan;
+  let b_span = b.espan;
+  let va = eval_expr(env, home.clone(), locals.clone(), a);
+  let vb = eval_expr(env, home.clone(), locals.clone(), b);
+  let u128_case = is_u128_value(&va) || is_u128_value(&vb);
+  match (va, vb) {
+  (Value::VFloat(x), Value::VFloat(y)) => {(match op {
       Binop::Add => {Value::VFloat((x+y))
       }
       Binop::Sub => {Value::VFloat((x-y))
@@ -826,24 +826,24 @@ let va =eval_expr(env, home, locals, a);
       }
       Binop::Ge => {Value::VBool((x>=y))
       }
-      _ => {not_const("float operator in const evaluation")
+      _ => {not_const("float operator in const evaluation".to_string())
       }
       })
 
   }
-  Value::VStr(x),Value::VStr(y) => {(match op {
-      Binop::Add => {Value::VStr((x+y))
+  (Value::VStr(x), Value::VStr(y)) => {(match op {
+      Binop::Add => {Value::VStr(x + &y)
       }
       Binop::Eq => {Value::VBool((x==y))
       }
       Binop::Ne => {Value::VBool((x!=y))
       }
-      _ => {not_const("string operator in const evaluation")
+      _ => {not_const("string operator in const evaluation".to_string())
       }
       })
 
   }
-  _ if is_u128_value(va)||is_u128_value(vb) => {(let x =as_u128(va);let y =as_u128(vb);
+  (va, vb) if u128_case => {{ let x =as_u128(va.clone());let y =as_u128(vb.clone());
       match op {
       Binop::Add => {
           let (lo,hi) =u128_add(x, y);
@@ -864,27 +864,27 @@ let va =eval_expr(env, home, locals, a);
       Binop::Bit_xor => {Value::VU128(((x.0)^(y.0)),((x.1)^(y.1)))
       }
       Binop::Shl => {
-          let (lo,hi) =u128_shl(x, (((as_int(b.espan, vb)) as i64)));
+          let (lo,hi) =u128_shl(x, (((as_int(b_span, vb)) as i64)));
           Value::VU128(lo,hi)
       }
       Binop::Shr => {
-          let (lo,hi) =u128_shr(x, (((as_int(b.espan, vb)) as i64)));
+          let (lo,hi) =u128_shr(x, (((as_int(b_span, vb)) as i64)));
           Value::VU128(lo,hi)
       }
-      Binop::Eq => {Value::VBool((u128_compare(x, y)==0))
+      Binop::Eq => {Value::VBool((u128_compare(x, y) == std::cmp::Ordering::Equal))
       }
-      Binop::Ne => {Value::VBool((u128_compare(x, y)!=0))
+      Binop::Ne => {Value::VBool((u128_compare(x, y) != std::cmp::Ordering::Equal))
       }
-      Binop::Lt => {Value::VBool((u128_compare(x, y)<0))
+      Binop::Lt => {Value::VBool((u128_compare(x, y) == std::cmp::Ordering::Less))
       }
-      Binop::Le => {Value::VBool((u128_compare(x, y)<=0))
+      Binop::Le => {Value::VBool((u128_compare(x, y) != std::cmp::Ordering::Greater))
       }
-      Binop::Gt => {Value::VBool((u128_compare(x, y)>0))
+      Binop::Gt => {Value::VBool((u128_compare(x, y) == std::cmp::Ordering::Greater))
       }
-      Binop::Ge => {Value::VBool((u128_compare(x, y)>=0))
+      Binop::Ge => {Value::VBool((u128_compare(x, y) != std::cmp::Ordering::Less))
       }
       Binop::Div|Binop::Rem => {
-          if y==(0i64,0i64) {hard(e.espan, "const division by zero");
+          if y==(0i64,0i64) {hard(span, "const division by zero".to_string());
           }
           let (q,r) =u128_divmod(x, y);
           let (lo,hi) =if op==Binop::Div {q} else{r
@@ -892,13 +892,13 @@ let va =eval_expr(env, home, locals, a);
                                                    ;
           Value::VU128(lo,hi)
       }
-      Binop::And|Binop::Or => {not_const("logical operator on u128 in const evaluation")
+      Binop::And|Binop::Or => {not_const("logical operator on u128 in const evaluation".to_string())
       }
-      })
+      }}
 
   }
-  _ => {
-      let x =as_int(a.espan, va);let y =as_int(b.espan, vb);
+  (va, vb) => {
+      let x =as_int(a_span, va);let y =as_int(b_span, vb);
       (match op {
        Binop::Add => {Value::VInt((x.wrapping_add(y)))
        }
@@ -907,12 +907,12 @@ let va =eval_expr(env, home, locals, a);
        Binop::Mul => {Value::VInt((x.wrapping_mul(y)))
        }
        Binop::Div => {
-           if y==0i64 {hard(e.espan, "const division by zero");
+           if y==0i64 {hard(span, "const division by zero".to_string());
            }
            Value::VInt(((x/y)))
        }
        Binop::Rem => {
-           if y==0i64 {hard(e.espan, "const division by zero");
+           if y==0i64 {hard(span, "const division by zero".to_string());
            }
            Value::VInt(((x%y)))
        }
@@ -931,15 +931,15 @@ let va =eval_expr(env, home, locals, a);
        }
        Binop::Ne => {Value::VBool((x!=y))
        }
-       Binop::Lt => {Value::VBool((x.cmp(&y)<0))
+       Binop::Lt => {Value::VBool((x.cmp(&y) == std::cmp::Ordering::Less))
        }
-       Binop::Le => {Value::VBool((x.cmp(&y)<=0))
+       Binop::Le => {Value::VBool((x.cmp(&y) != std::cmp::Ordering::Greater))
        }
-       Binop::Gt => {Value::VBool((x.cmp(&y)>0))
+       Binop::Gt => {Value::VBool((x.cmp(&y) == std::cmp::Ordering::Greater))
        }
-       Binop::Ge => {Value::VBool((x.cmp(&y)>=0))
+       Binop::Ge => {Value::VBool((x.cmp(&y) != std::cmp::Ordering::Less))
        }
-       Binop::And|Binop::Or => {not_const("logical operator on integers in const evaluation")
+       Binop::And|Binop::Or => {not_const("logical operator on integers in const evaluation".to_string())
        }
        })
   }
@@ -947,14 +947,15 @@ let va =eval_expr(env, home, locals, a);
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:607)
-pub fn eval_cast(env: Todo, home: Todo, locals: Todo, e: Expr, inner: Todo, ty: Todo) -> Value {
-let v =eval_expr(env, home, locals, inner);
+pub fn eval_cast(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, inner: Expr, ty: Ty) -> Value {
+let inner_span = inner.espan;
+  let v = eval_expr(env, home.clone(), locals.clone(), inner);
   match ty {
-  Ty::Struct_ty(("u128"|"i128")) => {
+  Ty::Struct_ty(name) if name=="u128"||name=="i128" => {
       let (lo,hi) =as_u128(v);
       Value::VU128(lo,hi)
   }
-  Ty::Prim(t) => {(let width =crate::sa_types::prim_type_bits(t);
+  Ty::Prim(t) => {{ let width =crate::sa_types::prim_type_bits(t);
       match v {
       Value::VFloat(f) => {Value::VInt(((f as i64)))
       }
@@ -967,7 +968,7 @@ let v =eval_expr(env, home, locals, inner);
       
       }
       _ => {
-          let x =as_int(inner.espan, v);
+          let x =as_int(inner_span, v);
           if width>=64 {Value::VInt(x)
           } else{{
             let masked =
@@ -993,48 +994,44 @@ let v =eval_expr(env, home, locals, inner);
           }
           }
       }
-      })
+      }}
 
   }
   _ => {
-      drop(e);
-      not_const("cast target is not modelled in const evaluation")
+      drop(span);
+      not_const("cast target is not modelled in const evaluation".to_string())
   }
   }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:646)
-pub fn eval_method(env: Todo, home: Todo, locals: Todo, e: Expr, recv: Todo, mname: Todo, args: Todo) -> Value {
-let rv =eval_expr(env, home, locals, recv);
-  fn argv(_unit: ()) -> Todo {args.iter().map(|__x| (eval_expr(env, home, locals))(__x)).collect::<Vec<_>>()}
-  match (mname,rv) {
-  "as_bytes",Value::VStr(s) => {
-      Value::VArr(((0..((s.len() as i64))).map(|__i| (|i| {
-                                       }
-             Value::VInt(((((s[i as usize] as i64)) as i64))))(__i)).collect::<Vec<_>>()))
+pub fn eval_method(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, recv: Expr, mname: String, args: Vec<Expr>) -> Value {
+let rv =eval_expr(env, home.clone(), locals.clone(), recv);
+  let mut argv = || args.clone().into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>();
+  match (mname.as_str(), &rv) {
+  ("as_bytes",Value::VStr(s)) => {
+      Value::VArr(((0..((s.len() as i64))).map(|i| Value::VInt(s.as_bytes()[i as usize] as i64)).collect::<Vec<_>>()))
 
   }
-  "as_bytes",Value::VArr(_) => {rv
+  ("as_bytes",Value::VArr(_)) => {rv.clone()
   }
-  "as_str",Value::VStr(_) => {rv
+  ("as_str",Value::VStr(_)) => {rv.clone()
   }
-  "len",Value::VStr(s) => {Value::VInt(((((s.len() as i64)) as i64)))
+  ("len",Value::VStr(s)) => {Value::VInt(((((s.len() as i64)) as i64)))
   }
-  "len",Value::VArr(a) => {Value::VInt(((((a.len() as i64)) as i64)))
+  ("len",Value::VArr(a)) => {Value::VInt(((((a.len() as i64)) as i64)))
   }
-  "is_empty",Value::VStr(s) => {Value::VBool((s==""))
+  ("is_empty",Value::VStr(s)) => {Value::VBool((s==""))
   }
-  "is_empty",Value::VArr(a) => {Value::VBool(((a.len() as i64)==0))
+  ("is_empty",Value::VArr(a)) => {Value::VBool(((a.len() as i64)==0))
   }
-  "clone",_|"copy",_ => {rv
+  ("clone", _) | ("copy", _) => {rv.clone()
   }
-  ("wrapping_add"|"wrapping_sub"|"wrapping_mul"
-    |"wrapping_div"|"wrapping_rem")
-                                       ,_ => {
-                                              (match argv(()) {
+  ("wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_div" | "wrapping_rem", _) => {
+                                              (match argv().as_slice() {
       [arg] => {
           let op =
-            match mname {
+            match mname.as_str() {
             "wrapping_add" => {Binop::Add
             }
             "wrapping_sub" => {Binop::Sub
@@ -1047,9 +1044,9 @@ let rv =eval_expr(env, home, locals, recv);
             }
             }
           ;
-          (match (rv,arg) {
-           _ if is_u128_value(rv)||is_u128_value(arg) => {
-               let x =as_u128(rv);let y =as_u128(arg);
+          (match (rv.clone(), arg.clone()) {
+           _ if is_u128_value(&rv)||is_u128_value(arg) => {
+               let x =as_u128(rv.clone());let y =as_u128(arg.clone());
                let (lo,hi) =
                  match op {
                  Binop::Add => {u128_add(x, y)
@@ -1058,7 +1055,7 @@ let rv =eval_expr(env, home, locals, recv);
                  }
                  Binop::Div|Binop::Rem => {
                      if y==(0i64,0i64) {
-                       hard(e.espan, "const division by zero");
+                       hard(span, "const division by zero".to_string());
                      }
                      let (q,r) =u128_divmod(x, y);
                      if op==Binop::Div {q} else{r
@@ -1072,7 +1069,7 @@ let rv =eval_expr(env, home, locals, recv);
                Value::VU128(lo,hi)
            }
            _ => {
-               let x =as_int(e.espan, rv);let y =as_int(e.espan, arg);
+               let x =as_int(span, rv.clone());let y =as_int(span, arg.clone());
                Value::VInt((match op {
                   Binop::Add => {x.wrapping_add(y)
                   }
@@ -1080,13 +1077,13 @@ let rv =eval_expr(env, home, locals, recv);
                   }
                   Binop::Div => {
                       if y==0i64 {
-                        hard(e.espan, "const division by zero");
+                        hard(span, "const division by zero".to_string());
                       }
                       (x/y)
                   }
                   Binop::Rem => {
                       if y==0i64 {
-                        hard(e.espan, "const division by zero");
+                        hard(span, "const division by zero".to_string());
                       }
                       (x%y)
                   }
@@ -1097,24 +1094,24 @@ let rv =eval_expr(env, home, locals, recv);
            })
 
       }
-      _ => {not_const("const %s arity", mname)
+      _ => {not_const(format!("const {} arity", mname))
       }
       })
 
   }
-  "wrapping_neg",_ => {(match rv {
+  ("wrapping_neg",_) => {(match rv.clone() {
       Value::VU128(lo,hi) => {
           let (lo,hi) =u128_neg((lo,hi));
           Value::VU128(lo,hi)
       }
-      _ => {Value::VInt(((as_int(e.espan, rv)).wrapping_neg()))
+      _ => {Value::VInt(((as_int(span, rv.clone())).wrapping_neg()))
       }
       })
 
   }
-  ("wrapping_shl"|"wrapping_shr"),_ => {(match argv(()) {
+  ("wrapping_shl" | "wrapping_shr", _) => {(match argv().as_slice() {
       [arg] => {
-          let n =((as_int(e.espan, arg)) as i64);
+          let n = as_int(span, arg.clone());
           (match rv {
            Value::VU128(lo,hi) => {
                let (lo,hi) =
@@ -1125,7 +1122,7 @@ let rv =eval_expr(env, home, locals, recv);
                Value::VU128(lo,hi)
            }
            _ => {
-               let x =as_int(e.espan, rv);
+               let x =as_int(span, rv.clone());
                Value::VInt((if mname=="wrapping_shl" {
                     (x<<(n&63))
                   } else{(x>>(n&63))
@@ -1134,184 +1131,159 @@ let rv =eval_expr(env, home, locals, recv);
            })
 
       }
-      _ => {not_const("const %s arity", mname)
+      _ => {not_const(format!("const {} arity", mname))
       }
       })
 
   }
-  "leading_zeros",Value::VU128(lo,hi) => {
-      Value::VInt((((if hi!=0i64 {leading_zeros64(hi)
-            } else{64+leading_zeros64(lo)
+  ("leading_zeros",Value::VU128(lo,hi)) => {
+      Value::VInt((((if *hi!=0i64 {leading_zeros64(*hi)
+            } else{64+leading_zeros64(*lo)
             }) as i64)))
 
   }
-  "leading_zeros",_ => {
-      Value::VInt((((leading_zeros64((as_int(e.espan, rv)))) as i64)))
+  ("leading_zeros",_) => {
+      Value::VInt((((leading_zeros64((as_int(span, rv.clone())))) as i64)))
   }
-  "trailing_zeros",Value::VU128(lo,hi) => {
-      Value::VInt((((if lo!=0i64 {trailing_zeros64(lo)
-            } else{64+trailing_zeros64(hi)
+  ("trailing_zeros",Value::VU128(lo,hi)) => {
+      Value::VInt((((if *lo!=0i64 {trailing_zeros64(*lo)
+            } else{64+trailing_zeros64(*hi)
             }) as i64)))
 
   }
-  "trailing_zeros",_ => {
-      Value::VInt((((trailing_zeros64((as_int(e.espan, rv)))) as i64)))
+  ("trailing_zeros",_) => {
+      Value::VInt((((trailing_zeros64((as_int(span, rv.clone())))) as i64)))
   }
-  "count_ones",Value::VU128(lo,hi) => {
-      Value::VInt((((count_ones64(lo)+count_ones64(hi)) as i64)))
+  ("count_ones",Value::VU128(lo,hi)) => {
+      Value::VInt((((count_ones64(*lo)+count_ones64(*hi)) as i64)))
   }
-  "count_ones",_ => {
-      Value::VInt((((count_ones64((as_int(e.espan, rv)))) as i64)))
+  ("count_ones",_) => {
+      Value::VInt((((count_ones64((as_int(span, rv.clone())))) as i64)))
   }
-  "to_le_bytes",Value::VU128(lo,hi) => {
-      Value::VArr(((0..16).map(|__i| (|i| {
-                        }
-             let w =if i<8 {lo} else{hi
-             }
-                                              ;
-             Value::VInt(((((w>>((i&7)*8)))&0xffi64))))(__i)).collect::<Vec<_>>()))
+  ("to_le_bytes",Value::VU128(lo,hi)) => {
+      Value::VArr(((0..16).map(|i| { let w = if i < 8 { *lo } else { *hi }; Value::VInt((w >> ((i & 7) * 8)) & 0xffi64) }).collect::<Vec<_>>()))
 
   }
-  "to_le_bytes",_ => {
-      let x =as_int(e.espan, rv);
-      Value::VArr(((0..8).map(|__i| (|i| {
-                       }
-             Value::VInt(((((x>>(i*8)))&0xffi64))))(__i)).collect::<Vec<_>>()))
+  ("to_le_bytes",_) => {
+      let x =as_int(span, rv.clone());
+      Value::VArr(((0..8).map(|i| Value::VInt((x >> (i * 8)) & 0xffi64)).collect::<Vec<_>>()))
 
   }
-  _ => {not_const("method '%s' is not modelled in const evaluation", mname)
+  _ => {not_const(format!("method '{}' is not modelled in const evaluation", mname))
   }
   }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:762)
-pub fn eval_const_name(env: Todo, home: Todo, span: Todo, name: Todo) -> Value {
-let candidates =
-    match home {
-    [] => {vec![name]
-    }
-    _ => {
-        vec![(list_append(home,vec![name])).join(&"::"), "crate::"+(list_append(home,vec![name])).join(&"::"), name]
-
-    }
-    }
-  ;
-  fn find(__arg: Todo) -> Todo {match __arg {
-    [] => {None
-    }
-    Cons(k,rest) => {(match env.consts.get(&k).cloned() {
-        Some(_)/* as */hit => {Some((k,hit))
+pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error::Span, name: String) -> Value {
+    let candidates = if home.is_empty() {
+        vec![name.clone()]
+    } else {
+        let mut q = home.clone();
+        q.push(name.clone());
+        let q = q.join("::");
+        vec![q.clone(), "crate::".to_string() + &q, name.clone()]
+    };
+    let mut hit = None;
+    for k in candidates {
+        if let Some(v) = env.consts.get(&k).cloned() {
+            hit = Some((k, v));
+            break;
         }
-        None => {find(rest)
-        }
-        })
-
     }
-  }
-  }
-  match find(candidates) {
-  Some((key,Some((c,chome)))) => {(match env.const_cache.get(&key).cloned() {
-      Some(v) => {v
-      }
-      None => {
-          // placeholder against const cycles
-
-          { env.const_cache.insert(key,Value::VUnit); };
-          let v =
-            // TODO-RS: try/with -> Result/panic (sla_const_eval.ml:786)
-            { /* try */eval_expr(env, chome, vec![], c.cvalue)
-            } /* catch */ match __exn {exn => {
-                 }
+    match hit {
+        Some((key, (c, chome))) => match env.const_cache.get(&key).cloned() {
+            Some(v) => v,
+            None => {
+                // placeholder against const cycles; try/with kept in
+                // panic_any shape pending BEAR ruling (catch_unwind
+                // does not catch panic_any under --unproved)
+                env.const_cache.insert(key.clone(), Value::VUnit);
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    eval_expr(env, chome, vec![], c.cvalue)
+                }));
+                match r {
+                    Ok(v) => {
+                        env.const_cache.insert(key, v.clone());
+                        v
+                    }
+                    Err(exn) => {
+                        env.const_cache.remove(&key);
+                        std::panic::panic_any(exn)
+                    }
+                }
             }
-              { env.const_cache.remove(&key); };
-              std::panic::panic_any(exn)
-          ;
-          { env.const_cache.insert(key,v); };
-          v
-      }
-      })
-
-  }
-  _ => {
-      drop(span);
-      not_const("'%s' is not a known const", name)
-  }
-  }
+        },
+        None => {
+            drop(span);
+            not_const(format!("'{}' is not a known const", name))
+        }
+    }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:797)
-pub fn call_const_fn(env: Todo, span: Todo, f: FuncDecl, fhome: Todo, argv: Todo, value: Todo) -> Todo {
-if (argv.len() as i64)!=(f.params.len() as i64) {
-    not_const("const fn '%s' called with %d argument(s), takes %d", f.fname, ((argv.len() as i64)), ((f.params.len() as i64)))
-                                               ;
-  }
-  let locals =
-    f.params.iter().zip(argv.iter()).map(|(__x,__y)| (|p, v| {(p.pname,Box::new(v))
-               })(__x,__y)).collect::<Vec<_>>()
-  ;
-  let const_generic_len =
-    match const_generic_len {
-    Some(_)/* as */some => {some
+pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, fhome: Vec<String>, argv: Vec<Value>, const_generic_len: Option<i64>) -> Value {
+    if argv.len() != f.params.len() {
+        not_const(format!("const fn '{}' called with {} argument(s), takes {}", f.fname, argv.len(), f.params.len()));
     }
-    None => {env.generic_len
+    drop(span);
+    let FuncDecl { params, ftparams, body, .. } = f;
+    let mut locals: Locals = params.into_iter().zip(argv).map(|(p, v)| (p.pname, Rc::new(RefCell::new(v)))).collect();
+    let const_generic_len = match const_generic_len {
+        Some(n) => Some(n),
+        None => env.generic_len,
+    };
+    if let Some(n) = const_generic_len {
+        let mut pre: Locals = ftparams.into_iter().map(|tp| (tp, Rc::new(RefCell::new(Value::VInt(n))))).collect();
+        pre.push(("__sla_const_generic_len".to_string(), Rc::new(RefCell::new(Value::VInt(n)))));
+        pre.extend(locals);
+        locals = pre;
     }
+    // try/with Return_value kept in panic_any shape pending BEAR ruling
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        eval_block(env, fhome, locals, body)
+    })) {
+        Ok(v) => v,
+        Err(exn) => match exn.downcast::<Return_value>() {
+            Ok(rv) => rv.0,
+            Err(exn) => std::panic::panic_any(exn),
+        },
     }
-  ;
-  let locals =
-    match const_generic_len {
-    Some(n) => {
-        list_cons(("__sla_const_generic_len",Box::new((Value::VInt(((n as i64)))))),list_append(f.ftparams.iter().map(|__x| (|tp| {(tp,Box::new((Value::VInt(((n as i64))))))
-              })(__x)).collect::<Vec<_>>(),locals))
-
-    }
-    None => {locals
-    }
-    }
-  ;
-  drop(span);
-  // TODO-RS: try/with -> Result/panic (sla_const_eval.ml:821)
-  { /* try */eval_block(env, fhome, locals, f.body)
-  } /* catch */ match __exn {Return_value(v) => {v
-       }
-  }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:824)
-pub fn eval_block(env: Todo, home: Todo, locals: Todo, b: Block) -> Value {
-let locals =Box::new(locals);
-  for __x in b.stmts.iter() { (|s| {locals=eval_stmt(env, home, (*locals), s)
-     })(__x) }
-
-           ;
-  match b.tail {
-  Some(t) => {eval_expr(env, home, (*locals), t)
-  }
-  None => {Value::VUnit
-  }
-  }
+pub fn eval_block(env: &mut Env, home: Vec<String>, locals: Locals, b: Block) -> Value {
+    let mut locals = locals;
+    for s in b.stmts {
+        locals = eval_stmt(env, home.clone(), locals, s);
+    }
+    match b.tail {
+        Some(t) => eval_expr(env, home, locals, *t),
+        None => Value::VUnit,
+    }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:833)
-pub fn eval_stmt(env: Todo, home: Todo, locals: Todo, s: Stmt) -> Locals {
+pub fn eval_stmt(env: &mut Env, home: Vec<String>, locals: Locals, s: Stmt) -> Locals {
 step(env, s.sspan);
   match s.sdesc {
   StmtDesc::Let(name,_,value)|StmtDesc::Let_const(name,_,value) => {
-      let v =eval_expr(env, home, locals, value);
-      list_cons((name,Box::new(v)),locals)
+      let v =eval_expr(env, home.clone(), locals.clone(), *value);
+      list_cons((name, Rc::new(RefCell::new(v))), locals)
   }
   StmtDesc::Place_assign(place,op,value) => {
-      let v =eval_expr(env, home, locals, value);
+      let v =eval_expr(env, home.clone(), locals.clone(), *value);
       let v =
         match op {
-        None => {v
+        None => {v.clone()
         }
         Some(binop) => {
-            let cur =eval_expr(env, home, locals, place);
+            let cur =eval_expr(env, home.clone(), locals.clone(), (*place).clone());
             // binary semantics on evaluated values
 
-            (match (cur,v) {
-             _ if is_u128_value(cur)||is_u128_value(v) => {
-                 let x =as_u128(cur);let y =as_u128(v);
+            (match (cur.clone(), v.clone()) {
+             (cur, v) if is_u128_value(&cur) || is_u128_value(&v) => {
+                 let x =as_u128(cur);let y =as_u128(v.clone());
                  let (lo,hi) =
                    match binop {
                    Binop::Add => {u128_add(x, y)
@@ -1333,13 +1305,13 @@ step(env, s.sspan);
                    }
                    Binop::Shr => {u128_shr(x, (((as_int(s.sspan, v)) as i64)))
                    }
-                   _ => {not_const("compound assignment operator in const evaluation")
+                   _ => {not_const("compound assignment operator in const evaluation".to_string())
                    }
                    }
                  ;
                  Value::VU128(lo,hi)
              }
-             Value::VFloat(x),Value::VFloat(y) => {
+             (Value::VFloat(x), Value::VFloat(y)) => {
                  Value::VFloat((match binop {
                     Binop::Add => {x+y
                     }
@@ -1349,12 +1321,12 @@ step(env, s.sspan);
                     }
                     Binop::Div => {x/y
                     }
-                    _ => {not_const("float compound assignment in const evaluation")
+                    _ => {not_const("float compound assignment in const evaluation".to_string())
                     }
                     }))
 
              }
-             _ => {
+             (cur, v) => {
                  let x =as_int(s.sspan, cur);let y =as_int(s.sspan, v);
                  Value::VInt((match binop {
                     Binop::Add => {x.wrapping_add(y)
@@ -1364,12 +1336,12 @@ step(env, s.sspan);
                     Binop::Mul => {x.wrapping_mul(y)
                     }
                     Binop::Div => {
-                        if y==0i64 {hard(s.sspan, "const division by zero");
+                        if y==0i64 {hard(s.sspan, "const division by zero".to_string());
                         }
                         (x/y)
                     }
                     Binop::Rem => {
-                        if y==0i64 {hard(s.sspan, "const division by zero");
+                        if y==0i64 {hard(s.sspan, "const division by zero".to_string());
                         }
                         (x%y)
                     }
@@ -1385,7 +1357,7 @@ step(env, s.sspan);
                         (x>>((((y&63i64)) as i64)))
 
                     }
-                    _ => {not_const("compound assignment operator in const evaluation")
+                    _ => {not_const("compound assignment operator in const evaluation".to_string())
                     }
                     }))
              }
@@ -1394,13 +1366,13 @@ step(env, s.sspan);
         }
         }
       ;
-      assign_place(env, home, locals, s.sspan, place, v);
+      assign_place(env, home.clone(), locals.clone(), s.sspan, *place, v);
       locals
   }
   StmtDesc::Return(value) => {
       let v =
         match value {
-        Some(e) => {eval_expr(env, home, locals, e)
+        Some(e) => {eval_expr(env, home.clone(), locals.clone(), *e)
         }
         None => {Value::VUnit
         }
@@ -1409,90 +1381,112 @@ step(env, s.sspan);
       std::panic::panic_any((Return_value(v)))
   }
   StmtDesc::Expr_stmt(e) => {
-      drop((eval_expr(env, home, locals, e)));
+      drop(eval_expr(env, home.clone(), locals.clone(), *e));
       locals
   }
   StmtDesc::Block_stmt(b)|StmtDesc::Arena_block(b) => {
-      drop((eval_block(env, home, locals, b)));
+      drop((eval_block(env, home.clone(), locals.clone(), b)));
       locals
   }
   StmtDesc::While(cond,body) => {
-      fn loop(_unit: ()) -> Todo {
-        step(env, s.sspan);
-        if as_bool(cond.espan, (eval_expr(env, home, locals, cond))) {{
-          (// TODO-RS: try/with -> Result/panic (sla_const_eval.ml:915)
-           { /* try */drop((eval_block(env, home, locals, body)))
-           } /* catch */ match __exn {Continue_loop => {()
-                }
-           })
-                                    ;
-          loop(())
-        }
-        }
+      // try/with Break/Continue kept in panic_any shape pending BEAR ruling
+      let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+          loop {
+              step(env, s.sspan);
+              if !as_bool(cond.espan, eval_expr(env, home.clone(), locals.clone(), (*cond).clone())) {
+                  break;
+              }
+              let r2 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                  drop(eval_block(env, home.clone(), locals.clone(), body.clone()));
+              }));
+              match r2 {
+                  Ok(()) => {}
+                  Err(exn) => {
+                      if exn.downcast_ref::<Continue_loop>().is_none() {
+                          std::panic::panic_any(exn);
+                      }
+                  }
+              }
+          }
+      }));
+      match r {
+          Ok(()) => {}
+          Err(exn) => {
+              if exn.downcast_ref::<Break_loop>().is_none() {
+                  std::panic::panic_any(exn);
+              }
+          }
       }
-      (// TODO-RS: try/with -> Result/panic (sla_const_eval.ml:920)
-       { /* try */loop(())} /* catch */ match __exn {Break_loop => {()
-                        }
-       });
       locals
   }
   StmtDesc::For(name,lo_e,hi_e,body) => {
-      let lo =as_int(lo_e.espan, (eval_expr(env, home, locals, lo_e)));
-      let hi =as_int(hi_e.espan, (eval_expr(env, home, locals, hi_e)));
-      let i =Box::new(lo);
-      (// TODO-RS: try/with -> Result/panic (sla_const_eval.ml:926)
-       { /* try */
-         while (*i).cmp(&hi)<0 {
-           step(env, s.sspan);
-           let locals_prime =list_cons((name,Box::new((Value::VInt((*i))))),locals);
-           (// TODO-RS: try/with -> Result/panic (sla_const_eval.ml:930)
-            { /* try */drop((eval_block(env, home, locals_prime, body)))
-            } /* catch */ match __exn {Continue_loop => {()
-                 }
-            })
-                                     ;
-           i=(*i).wrapping_add(1i64)
-         }
-       } /* catch */ match __exn {Break_loop => {()
-            }
-       })
-
-                             ;
+      let lo = as_int(lo_e.espan, eval_expr(env, home.clone(), locals.clone(), *lo_e));
+      let hi = as_int(hi_e.espan, eval_expr(env, home.clone(), locals.clone(), *hi_e));
+      let mut i = lo;
+      let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+          while i < hi {
+              step(env, s.sspan);
+              let locals_prime = list_cons((name.clone(), Rc::new(RefCell::new(Value::VInt(i)))), locals.clone());
+              let r2 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                  drop(eval_block(env, home.clone(), locals_prime, body.clone()));
+              }));
+              match r2 {
+                  Ok(()) => {}
+                  Err(exn) => {
+                      if exn.downcast_ref::<Continue_loop>().is_none() {
+                          std::panic::panic_any(exn);
+                      }
+                  }
+              }
+              i = i.wrapping_add(1i64);
+          }
+      }));
+      match r {
+          Ok(()) => {}
+          Err(exn) => {
+              if exn.downcast_ref::<Break_loop>().is_none() {
+                  std::panic::panic_any(exn);
+              }
+          }
+      }
       locals
   }
   StmtDesc::Break => {std::panic::panic_any(Break_loop)
   }
   StmtDesc::Continue => {std::panic::panic_any(Continue_loop)
   }
-  _ => {not_const("statement form is not modelled in const evaluation")
+  _ => {not_const("statement form is not modelled in const evaluation".to_string())
   }
   }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:940)
-pub fn assign_place(env: Todo, home: Todo, locals: Todo, span: Todo, place: Expr, v: Value) -> () {
+pub fn assign_place(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, place: Expr, v: Value) {
 match place.edesc {
-  ExprDesc::Ident(name) => {(match lookup_local(locals, name) {
-      Some(r) => {r=v
+  ExprDesc::Ident(name) => {(match lookup_local(&locals, &name) {
+      Some(r) => {*r.borrow_mut() = v;
       }
-      None => {not_const("const assignment to unknown local '%s'", name)
+      None => {not_const(format!("const assignment to unknown local '{}'", name))
       }
       })
 
   }
-  ExprDesc::Index(target,idx) => {(let t =eval_expr(env, home, locals, target);
-      let i =((as_int(idx.espan, (eval_expr(env, home, locals, idx)))) as i64);
+  ExprDesc::Index(target,idx) => {{ let t =eval_expr(env, home.clone(), locals.clone(), *target);
+      let i =((as_int(idx.espan, (eval_expr(env, home.clone(), locals.clone(), *idx)))) as i64);
       match t {
-      Value::VArr(a) => {
+      Value::VArr(mut a) => {
           if i<0||i>=(a.len() as i64) {
-            hard(span, "const index %d out of bounds (length %d)", i, ((a.len() as i64)))
-                              ;
+            hard(span, format!("const index {} out of bounds (length {})", i, ((a.len() as i64))));
           }
-          a[i as usize]=v
+          a[i as usize]=v;
+          // NOTE: VArr(Vec) clone semantics: element write does not
+          // propagate to the shared array (OCaml array aliasing);
+          // Rc<RefCell<Vec<Value>>> shape is a BEAR/AST-owner call.
+          drop(a);
       }
-      _ => {not_const("const index assignment to a non-array value")
+      _ => {not_const("const index assignment to a non-array value".to_string())
       }
-      })
+      }}
 
   }
   ExprDesc::Field(base,fname) => {(// struct field assignment needs the place, not a copy:
@@ -1500,65 +1494,59 @@ match place.edesc {
 
 
       match (base.edesc,fname.parse::<i64>().ok()) {
-      ExprDesc::Ident(name),Some(i) => {(match lookup_local(locals, name) {
-          Some(r) => {(match (*r) {
-              Value::VArr(a) => {
+      (ExprDesc::Ident(name), Some(i)) => {(match lookup_local(&locals, &name) {
+          Some(r) => {(match r.borrow().clone() {
+              Value::VArr(mut a) => {
                   if i<0||i>=(a.len() as i64) {
-                    hard(span, "const tuple field %d out of bounds", i);
+                    hard(span, format!("const tuple field {} out of bounds", i));
                   }
-                  a[i as usize]=v
+                  a[i as usize]=v.clone();
+                  *r.borrow_mut() = Value::VArr(a);
               }
               Value::VTuple(vs) => {
-                  r=
-                    Value::VTuple((vs.iter().enumerate().map(|(__i,__x)| (|j, x| {if j==i {v} else{x
-                                  }
-                                  })(__i as i64,__x)).collect::<Vec<_>>()))
+                  *r.borrow_mut() =
+                    Value::VTuple(vs.into_iter().enumerate().map(|(j, x)| if j as i64 == i { v.clone() } else { x }).collect::<Vec<_>>())
 
               }
-              _ => {not_const("const field assignment on a non-tuple value")
+              _ => {not_const("const field assignment on a non-tuple value".to_string())
               }
               })
 
           }
-          None => {not_const("const assignment to unknown local '%s'", name)
+          None => {not_const(format!("const assignment to unknown local '{}'", name))
           }
           })
 
       }
-      _ => {not_const("const struct field assignment is not modelled")
+      _ => {not_const("const struct field assignment is not modelled".to_string())
       }
       })
 
   }
-  ExprDesc::Deref(inner) => {assign_place(env, home, locals, span, inner, v)
+  ExprDesc::Deref(inner) => {assign_place(env, home.clone(), locals.clone(), span, *inner, v)
   }
-  _ => {not_const("const assignment target is not modelled")
+  _ => {not_const("const assignment target is not modelled".to_string())
   }
   }
 }
 
 // ---- materialisation: value -> literal expression ----
 // TODO-RS: infer param/return types (sla_const_eval.ml:980)
-pub fn unsigned_decimal(v: Todo) -> Todo {
-if v==0i64 {"0"
-  } else{{
-    let buf =String::with_capacity(20 as usize);
-    fn go(x: Todo) -> Todo {
-      if x!=0i64 {{
-        let d =((x as u64)%(10i64 as u64)) as i64;
-        go((((x as u64)/(10i64 as u64)) as i64));
-        buf.push((char::from_u32((('0' as i64)+(d as i64)) as u32).unwrap()))
-      }
-      }
+pub fn unsigned_decimal(v: i64) -> String {
+    if v == 0i64 {
+        return "0".to_string();
     }
-    go(v);
-    buf.clone()
-  }
-  }
+    let mut x = v as u64;
+    let mut digits = Vec::new();
+    while x != 0 {
+        digits.push((b'0' + (x % 10) as u8) as char);
+        x /= 10;
+    }
+    digits.iter().rev().collect()
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:995)
-pub fn prim_suffix(__arg: Todo) -> Todo {
+pub fn prim_suffix(__arg: crate::sa_types::PrimType) -> &'static str {
 match __arg {
   crate::sa_types::PrimType::I8 => {"i8"
   }
@@ -1582,97 +1570,91 @@ match __arg {
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:1000)
-pub fn is_signed_prim(__arg: Todo) -> Todo {
-match __arg {
-  crate::sa_types::PrimType::I8|crate::sa_types::PrimType::I16|crate::sa_types::PrimType::I32|crate::sa_types::PrimType::I64
-  |crate::sa_types::PrimType::I1 => {
-  }
-                     }
-                   true
-  |_->false
+pub fn is_signed_prim(__arg: crate::sa_types::PrimType) -> bool {
+    match __arg {
+        crate::sa_types::PrimType::I8
+        | crate::sa_types::PrimType::I16
+        | crate::sa_types::PrimType::I32
+        | crate::sa_types::PrimType::I64
+        | crate::sa_types::PrimType::I1 => true,
+        _ => false,
+    }
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:1005)
-pub fn expr_of_value(ty: Todo, span: Todo, v: Value) -> Expr {
-fn mk(edesc: Todo) -> Todo {Expr { edesc, espan: span }}
+pub fn expr_of_value(ty: Option<Ty>, span: crate::sla_error::Span, v: Value) -> Expr {
+let mk = |edesc: ExprDesc| Expr { edesc, espan: span };
   match v {
   Value::VInt(x) => {(match ty {
       Some((Ty::Prim(t))) if is_signed_prim(t) => {
           if x>=0i64 {
-            mk((ExprDesc::Int_lit(x.to_string(),Some(t))))
+            mk(ExprDesc::Int_lit(x.to_string(),Some(t)))
           } else if x==i64::MIN {
-            mk((ExprDesc::Unary(Unop::Neg,
-                   mk((ExprDesc::Int_lit("9223372036854775808",Some(crate::sa_types::PrimType::I64)))))))
+            mk(ExprDesc::Unary(Unop::Neg, Box::new(mk(ExprDesc::Int_lit("9223372036854775808".to_string(), Some(crate::sa_types::PrimType::I64))))))
 
           } else{
-            mk((ExprDesc::Unary(Unop::Neg,mk((ExprDesc::Int_lit((x.wrapping_neg()).to_string(),Some(t)))))))
+            mk(ExprDesc::Unary(Unop::Neg, Box::new(mk(ExprDesc::Int_lit((x.wrapping_neg()).to_string(), Some(t))))))
 
           }
       
       }
       Some((Ty::Prim(t))) => {
-          mk((ExprDesc::Int_lit(unsigned_decimal(x)+prim_suffix(t),Some(t))))
+          mk(ExprDesc::Int_lit(unsigned_decimal(x)+&prim_suffix(t),Some(t)))
       }
       _ => {
-          if x>=0i64 {mk((ExprDesc::Int_lit(x.to_string(),None)))
+          if x>=0i64 {mk(ExprDesc::Int_lit(x.to_string(),None))
           } else{
-            mk((ExprDesc::Int_lit(unsigned_decimal(x)+"u64",Some(crate::sa_types::PrimType::U64))))
+            mk(ExprDesc::Int_lit(unsigned_decimal(x)+"u64",Some(crate::sa_types::PrimType::U64)))
           }
       }
       })
 
   }
   Value::VU128(lo,hi) => {
-      mk((ExprDesc::Struct_lit("u128",
-             vec![("lo",expr_of_value((Ty::Prim(crate::sa_types::PrimType::U64)), span, (Value::VInt(lo)))), ("hi",expr_of_value((Ty::Prim(crate::sa_types::PrimType::U64)), span, (Value::VInt(hi))))]
-                                                                             ,
-             None)))
+      mk(ExprDesc::Struct_lit("u128".to_string(),
+             vec![("lo".to_string(), expr_of_value(Some(Ty::Prim(crate::sa_types::PrimType::U64)), span, Value::VInt(lo))), ("hi".to_string(), expr_of_value(Some(Ty::Prim(crate::sa_types::PrimType::U64)), span, Value::VInt(hi)))],
+             None))
 
   }
-  Value::VFloat(f) => {mk((ExprDesc::Float_lit(f,None)))
+  Value::VFloat(f) => {mk(ExprDesc::Float_lit(f,None))
   }
-  Value::VBool(b) => {mk((ExprDesc::Bool_lit(b)))
+  Value::VBool(b) => {mk(ExprDesc::Bool_lit(b))
   }
-  Value::VStr(s) => {mk((ExprDesc::String_lit(s)))
+  Value::VStr(s) => {mk(ExprDesc::String_lit(s))
   }
   Value::VArr(a) => {
       let elem_ty =
         match ty {
-        Some((Ty::Array_ty(elem,_))) => {Some(elem)
+        Some(Ty::Array_ty(elem, _)) => {Some(*elem)
         }
-        Some((Ty::Slice_ty(elem))) => {Some(elem)
+        Some(Ty::Slice_ty(elem)) => {Some(*elem)
         }
         _ => {None
         }
         }
       ;
-      mk((ExprDesc::Array_lit(((a.clone()).iter().map(|__x| (|ev| {expr_of_value(elem_ty, span, ev)
-               })(__x)).collect::<Vec<_>>()))))
+      mk(ExprDesc::Array_lit(a.into_iter().map(|ev| expr_of_value(elem_ty.clone(), span, ev)).collect::<Vec<_>>()))
 
   }
   Value::VTuple(vs) => {
       let tys =
         match ty {
-        Some((Ty::Generic_ty("__SlaTuple",tys))) if (tys.len() as i64)==(vs.len() as i64) => {
+        Some(Ty::Generic_ty(name, tys)) if name=="__SlaTuple" && (tys.len() as i64)==(vs.len() as i64) => {
 
-            tys.iter().map(|__x| (|t| {Some(t)
-                      })(__x)).collect::<Vec<_>>()
+            tys.into_iter().map(|t| Some(t)).collect::<Vec<_>>()
         }
-        _ => {vs.iter().map(|__x| (|_| {None
-                         })(__x)).collect::<Vec<_>>()
+        _ => {vs.iter().map(|_| None).collect::<Vec<_>>()
         }
         }
       ;
-      mk((ExprDesc::Array_lit((tys.iter().zip(vs.iter()).map(|(__x,__y)| (|t, ev| {expr_of_value(t, span, ev)
-                       })(__x,__y)).collect::<Vec<_>>()))))
+      mk(ExprDesc::Array_lit(tys.into_iter().zip(vs).map(|(t, ev)| expr_of_value(t, span, ev)).collect::<Vec<_>>()))
 
   }
   Value::VStruct(name,fields) => {
-      mk((ExprDesc::Struct_lit(name,fields.iter().map(|__x| (|__p0| {(n,expr_of_value(span, fv))
-                            })(__x)).collect::<Vec<_>>(),None)))
+      mk(ExprDesc::Struct_lit(name, fields.into_iter().map(|(n, fv)| (n, expr_of_value(None, span, fv))).collect::<Vec<_>>(), None))
 
   }
-  Value::VUnit => {mk((ExprDesc::Bool_lit(true)))
+  Value::VUnit => {mk(ExprDesc::Bool_lit(true))
   }
   }
 }
@@ -1682,38 +1664,37 @@ fn mk(edesc: Todo) -> Todo {Expr { edesc, espan: span }}
 // loudly, never fall back to a runtime call of a function
 // whose body may not lower).
 // TODO-RS: infer param/return types (sla_const_eval.ml:1071)
-pub fn mentions_const_fn(env: Todo, e: Expr) -> bool {
+pub fn mentions_const_fn(env: &Env, e: Expr) -> bool {
 match e.edesc {
   ExprDesc::Call(name,args) => {
-      env.fns.contains_key(&name)||args.iter().any(|__x| (mentions_const_fn(env))(__x))
+      env.fns.contains_key(&name)||args.into_iter().any(|__x| mentions_const_fn(env, __x))
   }
   ExprDesc::Assoc_call(qual,member,args) => {
-      env.fns.contains_key(&(qual+"::"+member))
-      ||args.iter().any(|__x| (mentions_const_fn(env))(__x))
+      env.fns.contains_key(&(qual+"::"+&member))
+      ||args.into_iter().any(|__x| mentions_const_fn(env, __x))
   }
-  ExprDesc::Binary(_,a,b) => {mentions_const_fn(env, a)||mentions_const_fn(env, b)
+  ExprDesc::Binary(_,a,b) => {mentions_const_fn(env, *a)||mentions_const_fn(env, *b)
   }
   ExprDesc::Unary(_,a)|ExprDesc::Cast(a,_)|ExprDesc::Ref(a)|ExprDesc::Ref_mut(a)|ExprDesc::Borrow(a)|ExprDesc::Deref(a)
   |ExprDesc::Try(a)|ExprDesc::Some_ctor(a)|ExprDesc::Ok_ctor(a)|ExprDesc::Err_ctor(a)|ExprDesc::Await(a) => {
 
-      mentions_const_fn(env, a)
+      mentions_const_fn(env, *a)
   }
-  ExprDesc::Index(a,b) => {mentions_const_fn(env, a)||mentions_const_fn(env, b)
+  ExprDesc::Index(a,b) => {mentions_const_fn(env, *a)||mentions_const_fn(env, *b)
   }
-  ExprDesc::Field(a,_) => {mentions_const_fn(env, a)
+  ExprDesc::Field(a,_) => {mentions_const_fn(env, *a)
   }
   ExprDesc::Method_call(r,_,args) => {
-      mentions_const_fn(env, r)||args.iter().any(|__x| (mentions_const_fn(env))(__x))
+      mentions_const_fn(env, *r)||args.into_iter().any(|__x| mentions_const_fn(env, __x))
   }
-  ExprDesc::Array_lit(elems) => {elems.iter().any(|__x| (mentions_const_fn(env))(__x))
+  ExprDesc::Array_lit(elems) => {elems.into_iter().any(|__x| mentions_const_fn(env, __x))
   }
-  ExprDesc::Array_repeat(a,_) => {mentions_const_fn(env, a)
+  ExprDesc::Array_repeat(a,_) => {mentions_const_fn(env, *a)
   }
   ExprDesc::Struct_lit(_,fields,update) => {
-      fields.iter().any(|__x| (|__p0| {mentions_const_fn(env, fe)
-                   })(__x))
+      fields.into_iter().any(|(_, fe)| mentions_const_fn(env, fe))
       ||(match update {
-          Some(u) => {mentions_const_fn(env, u)
+          Some(u) => {mentions_const_fn(env, *u)
           }
           None => {false
           }
@@ -1721,11 +1702,10 @@ match e.edesc {
 
   }
   ExprDesc::Enum_lit(_,_,fields) => {
-      fields.iter().any(|__x| (|__p0| {mentions_const_fn(env, fe)
-                   })(__x))
+      fields.into_iter().any(|(_, fe)| mentions_const_fn(env, fe))
   }
   ExprDesc::If_expr(c,t,el) => {
-      mentions_const_fn(env, c)||mentions_const_fn_block(env, t)
+      mentions_const_fn(env, *c)||mentions_const_fn_block(env, t)
       ||(match el {
           Some(b) => {mentions_const_fn_block(env, b)
           }
@@ -1740,27 +1720,27 @@ match e.edesc {
 }
 
 // TODO-RS: infer param/return types (sla_const_eval.ml:1102)
-pub fn mentions_const_fn_block(env: Todo, b: Block) -> bool {
-b.stmts.iter().any(|__x| (|s| {
+pub fn mentions_const_fn_block(env: &Env, b: Block) -> bool {
+b.stmts.into_iter().any(|s| {
        match s.sdesc {
-       StmtDesc::Let(_,_,v)|StmtDesc::Let_const(_,_,v) => {mentions_const_fn(env, v)
+       StmtDesc::Let(_,_,v)|StmtDesc::Let_const(_,_,v) => {mentions_const_fn(env, *v)
        }
        StmtDesc::Place_assign(p,_,v) => {
-           mentions_const_fn(env, p)||mentions_const_fn(env, v)
+           mentions_const_fn(env, *p)||mentions_const_fn(env, *v)
        }
-       StmtDesc::Return((Some(v)))|StmtDesc::Expr_stmt(v)|StmtDesc::Defer(v) => {mentions_const_fn(env, v)
+       StmtDesc::Return((Some(v)))|StmtDesc::Expr_stmt(v)|StmtDesc::Defer(v) => {mentions_const_fn(env, *v)
        }
-       StmtDesc::While(c,body) => {mentions_const_fn(env, c)||mentions_const_fn_block(env, body)
+       StmtDesc::While(c,body) => {mentions_const_fn(env, *c)||mentions_const_fn_block(env, body)
        }
        StmtDesc::Block_stmt(body)|StmtDesc::Arena_block(body) => {mentions_const_fn_block(env, body)
        }
        _ => {false
        }
        }
-     })(__x))
+     })
 
   ||(match b.tail {
-      Some(t) => {mentions_const_fn(env, t)
+      Some(t) => {mentions_const_fn(env, *t)
       }
       None => {false
       }

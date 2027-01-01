@@ -1,0 +1,905 @@
+// Transcribed from lib/syntax.ml (453 lines) -- F1, 2027-01-01.
+// Mapping: OCaml type names kept (param/func_sig/value/body/...) with
+// PascalCase aliases (Param/FuncSig/Value/Body/Module/...), because
+// sla_frontend uses syntax::Module.  `x list` -> Vec<x>, instruction
+// array -> Vec<Instruction>, int -> i64, int64 -> i64, float -> f64.
+// Keyword fields renamed: Borrow/Assume_borrow `mut` -> `mut_`,
+// Store/Atomic_store `move` -> `move_`, Call_indirect `fn` -> `fn_`.
+// Hashtbl -> HashMap behind Mutex statics; Buffer -> String.
+
+use crate::sa_types::{
+    cap, cap_text, func_kind, func_kind_prefix, prim_type, prim_type_name,
+    atomic_ordering, atomic_rmw_op,
+};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub struct param {
+    pub pname: String,
+    pub pty: prim_type,
+    pub pcap: cap,
+    pub pnominal: Option<String>,
+}
+
+pub type Param = param;
+
+// fails effect kinds (cap-contract unit 3, muse 84953): closed set,
+// bitmask like cap_fs/cap_net.  Signature spelling [fails io,net],
+// empty set [fails none].
+pub const fails_io_bit: i64 = 1;
+pub const fails_net_bit: i64 = 2;
+pub const fails_oom_bit: i64 = 4;
+pub const fails_parse_bit: i64 = 8;
+pub const fails_arith_bit: i64 = 16;
+pub const fails_unknown_bit: i64 = 32;
+pub const fails_all: i64 = fails_io_bit
+    | fails_net_bit
+    | fails_oom_bit
+    | fails_parse_bit
+    | fails_arith_bit
+    | fails_unknown_bit;
+
+pub fn fails_kind_bits() -> Vec<(&'static str, i64)> {
+    vec![
+        ("io", fails_io_bit),
+        ("net", fails_net_bit),
+        ("oom", fails_oom_bit),
+        ("parse", fails_parse_bit),
+        ("arith", fails_arith_bit),
+        ("unknown", fails_unknown_bit),
+    ]
+}
+
+pub fn fails_mask_names(mask: i64) -> String {
+    let parts: Vec<&'static str> = fails_kind_bits()
+        .iter()
+        .filter_map(|(n, b)| if mask & b != 0 { Some(*n) } else { None })
+        .collect();
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts.join("+")
+    }
+}
+
+pub fn fails_mask_csv(mask: i64) -> String {
+    let parts: Vec<&'static str> = fails_kind_bits()
+        .iter()
+        .filter_map(|(n, b)| if mask & b != 0 { Some(*n) } else { None })
+        .collect();
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts.join(",")
+    }
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub struct func_sig {
+    pub fid: i64,
+    pub fname: String,
+    pub params: Vec<param>,
+    pub fkind: func_kind,
+    pub return_cap: Option<cap>,
+    pub return_ty: prim_type,
+    pub return_nominal: Option<String>,
+    pub return_fallible: bool,
+    // [fails io,net] clause; None = legacy
+    pub fails_declared: Option<i64>,
+    pub entry: i64,
+    pub is_variadic: bool,
+    pub ignored: bool,
+    pub should_panic: bool,
+}
+
+pub type FuncSig = func_sig;
+
+pub fn is_ffi_wrapper(s: &func_sig) -> bool {
+    s.fkind == func_kind::Ffi_wrapper
+}
+
+pub fn is_extern(s: &func_sig) -> bool {
+    s.fkind == func_kind::External
+}
+
+pub fn is_export_decl(s: &func_sig) -> bool {
+    s.fkind == func_kind::Exported_decl
+}
+
+pub fn is_test(s: &func_sig) -> bool {
+    s.fkind == func_kind::Test_func
+}
+
+// bodiless declarations: @extern (bare) and colon-less @export
+// (cross-unit, sa_f_ references)
+pub fn has_body(s: &func_sig) -> bool {
+    s.fkind != func_kind::External && s.fkind != func_kind::Exported_decl
+}
+
+pub fn write_header(s: &func_sig) -> String {
+    let mut b = String::new();
+    b.push_str(func_kind_prefix(s.fkind));
+    if s.fkind == func_kind::Test_func {
+        if s.ignored {
+            b.push_str("ignored ");
+        }
+        if s.should_panic {
+            b.push_str("should_panic ");
+        }
+    }
+    b.push_str(&s.fname);
+    b.push('(');
+    let mut first = true;
+    for p in &s.params {
+        if !first {
+            b.push_str(", ");
+        }
+        first = false;
+        b.push_str(cap_text(p.pcap));
+        b.push_str(&p.pname);
+        b.push_str(": ");
+        match &p.pnominal {
+            Some(nm) => {
+                b.push_str(nm);
+                b.push('(');
+                b.push_str(prim_type_name(p.pty));
+                b.push(')');
+            }
+            None => b.push_str(prim_type_name(p.pty)),
+        }
+    }
+    if s.is_variadic {
+        if !s.params.is_empty() {
+            b.push_str(", ");
+        }
+        b.push_str("...");
+    }
+    b.push(')');
+    if s.return_ty != prim_type::Void || s.return_cap.is_some() {
+        b.push_str(" -> ");
+        if let Some(c) = s.return_cap {
+            b.push_str(cap_text(c));
+        }
+        match &s.return_nominal {
+            Some(nm) => {
+                b.push_str(nm);
+                b.push('(');
+                b.push_str(prim_type_name(s.return_ty));
+                b.push(')');
+            }
+            None => b.push_str(prim_type_name(s.return_ty)),
+        }
+        if s.return_fallible {
+            b.push('!');
+        }
+    }
+    if let Some(mask) = s.fails_declared {
+        b.push_str(" fails ");
+        b.push_str(&fails_mask_csv(mask));
+    }
+    if has_body(s) {
+        b.push(':');
+    }
+    b
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum value {
+    Reg(String),
+    Const_ref(String),
+    Imm(i64),
+    Imm_u(i64),
+    Float_lit(f64),
+    Text_lit(String),
+}
+
+pub type Value = value;
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct call_arg {
+    pub acap: cap,
+    pub aval: value,
+}
+
+pub type CallArg = call_arg;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum inst_kind_tag {
+    Alloc,
+    Stack_alloc,
+    Load,
+    Store,
+    Atomic_load,
+    Atomic_store,
+    Cmpxchg,
+    Atomic_rmw,
+    Fence,
+    Borrow,
+    Move_,
+    Release,
+    Assign,
+    Op,
+    Ptr_add,
+    Jmp,
+    Br,
+    Br_null,
+    Call,
+    Call_indirect,
+    Try_,
+    Early_return,
+    Panic,
+    Panic_msg,
+    Return,
+    Take,
+    Func_decl,
+    Ffi_wrapper_decl,
+    Extern_decl,
+    Export_decl,
+    Test_decl,
+    Label,
+    Raw_cast,
+    Assume_safe,
+    Assume_borrow,
+    Native,
+    Va_start,
+    Va_arg,
+    Va_end,
+    Gpu_decl,
+    Transfer,
+    Memcpy,
+    Memset,
+    Memmove,
+    Arena_alloc,
+}
+
+pub type InstKindTag = inst_kind_tag;
+
+pub fn inst_kind_list() -> Vec<inst_kind_tag> {
+    vec![
+        inst_kind_tag::Alloc, inst_kind_tag::Stack_alloc, inst_kind_tag::Load, inst_kind_tag::Store,
+        inst_kind_tag::Atomic_load, inst_kind_tag::Atomic_store, inst_kind_tag::Cmpxchg, inst_kind_tag::Atomic_rmw,
+        inst_kind_tag::Fence, inst_kind_tag::Borrow, inst_kind_tag::Move_, inst_kind_tag::Release,
+        inst_kind_tag::Assign, inst_kind_tag::Op, inst_kind_tag::Ptr_add, inst_kind_tag::Jmp,
+        inst_kind_tag::Br, inst_kind_tag::Br_null, inst_kind_tag::Call, inst_kind_tag::Call_indirect,
+        inst_kind_tag::Try_, inst_kind_tag::Early_return, inst_kind_tag::Panic, inst_kind_tag::Panic_msg,
+        inst_kind_tag::Return, inst_kind_tag::Take, inst_kind_tag::Func_decl, inst_kind_tag::Ffi_wrapper_decl,
+        inst_kind_tag::Extern_decl, inst_kind_tag::Export_decl, inst_kind_tag::Test_decl, inst_kind_tag::Label,
+        inst_kind_tag::Raw_cast, inst_kind_tag::Assume_safe, inst_kind_tag::Assume_borrow, inst_kind_tag::Native,
+        inst_kind_tag::Va_start, inst_kind_tag::Va_arg, inst_kind_tag::Va_end, inst_kind_tag::Gpu_decl,
+        inst_kind_tag::Transfer, inst_kind_tag::Memcpy, inst_kind_tag::Memset, inst_kind_tag::Memmove,
+        inst_kind_tag::Arena_alloc,
+    ]
+}
+
+pub fn inst_kind_name(k: inst_kind_tag) -> &'static str {
+    match k {
+        inst_kind_tag::Alloc => "alloc",
+        inst_kind_tag::Stack_alloc => "stack_alloc",
+        inst_kind_tag::Load => "load",
+        inst_kind_tag::Store => "store",
+        inst_kind_tag::Atomic_load => "atomic_load",
+        inst_kind_tag::Atomic_store => "atomic_store",
+        inst_kind_tag::Cmpxchg => "cmpxchg",
+        inst_kind_tag::Atomic_rmw => "atomic_rmw",
+        inst_kind_tag::Fence => "fence",
+        inst_kind_tag::Borrow => "borrow",
+        inst_kind_tag::Move_ => "move",
+        inst_kind_tag::Release => "release",
+        inst_kind_tag::Assign => "assign",
+        inst_kind_tag::Op => "op",
+        inst_kind_tag::Ptr_add => "ptr_add",
+        inst_kind_tag::Jmp => "jmp",
+        inst_kind_tag::Br => "br",
+        inst_kind_tag::Br_null => "br_null",
+        inst_kind_tag::Call => "call",
+        inst_kind_tag::Call_indirect => "call_indirect",
+        inst_kind_tag::Try_ => "try",
+        inst_kind_tag::Early_return => "early_return",
+        inst_kind_tag::Panic => "panic",
+        inst_kind_tag::Panic_msg => "panic_msg",
+        inst_kind_tag::Return => "return",
+        inst_kind_tag::Take => "take",
+        inst_kind_tag::Func_decl => "func_decl",
+        inst_kind_tag::Ffi_wrapper_decl => "ffi_wrapper_decl",
+        inst_kind_tag::Extern_decl => "extern_decl",
+        inst_kind_tag::Export_decl => "export_decl",
+        inst_kind_tag::Test_decl => "test_decl",
+        inst_kind_tag::Label => "label",
+        inst_kind_tag::Raw_cast => "raw_cast",
+        inst_kind_tag::Assume_safe => "assume_safe",
+        inst_kind_tag::Assume_borrow => "assume_borrow",
+        inst_kind_tag::Native => "native",
+        inst_kind_tag::Va_start => "va_start",
+        inst_kind_tag::Va_arg => "va_arg",
+        inst_kind_tag::Va_end => "va_end",
+        inst_kind_tag::Gpu_decl => "gpu_decl",
+        inst_kind_tag::Transfer => "transfer",
+        inst_kind_tag::Memcpy => "memcpy",
+        inst_kind_tag::Memset => "memset",
+        inst_kind_tag::Memmove => "memmove",
+        inst_kind_tag::Arena_alloc => "arena_alloc",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum op_kind {
+    Op_add,
+    Op_sub,
+    Op_mul,
+    Op_sdiv,
+    Op_udiv,
+    Op_srem,
+    Op_urem,
+    Op_neg,
+    Op_and,
+    Op_or,
+    Op_xor,
+    Op_shl,
+    Op_lshr,
+    Op_ashr,
+    Op_not,
+    Op_eq,
+    Op_ne,
+    Op_slt,
+    Op_sle,
+    Op_sgt,
+    Op_sge,
+    Op_ult,
+    Op_ule,
+    Op_ugt,
+    Op_uge,
+    Op_div,
+    Op_rem,
+    Op_gt,
+    Op_lt,
+    Op_shr,
+    Op_fadd,
+    Op_fsub,
+    Op_fmul,
+    Op_fdiv,
+    Op_fneg,
+    Op_fcmp_eq,
+    Op_fcmp_ne,
+    Op_fcmp_lt,
+    Op_fcmp_le,
+    Op_fcmp_gt,
+    Op_fcmp_ge,
+    Op_trunc,
+    Op_zext,
+    Op_sext,
+    Op_fptosi,
+    Op_sitofp,
+    Op_uitofp,
+    Op_fptrunc,
+    Op_fpext,
+    Op_bitcast,
+    Op_add_v128,
+    Op_sub_v128,
+    Op_mul_v128,
+    Op_shuffle_v128,
+    Op_extract_lane,
+    Op_insert_lane,
+    Op_ctsel,
+    Op_ctsel_mask,
+}
+
+pub type OpKind = op_kind;
+
+pub fn op_kind_list() -> Vec<op_kind> {
+    vec![
+        op_kind::Op_add, op_kind::Op_sub, op_kind::Op_mul, op_kind::Op_sdiv,
+        op_kind::Op_udiv, op_kind::Op_srem, op_kind::Op_urem, op_kind::Op_neg,
+        op_kind::Op_and, op_kind::Op_or, op_kind::Op_xor, op_kind::Op_shl,
+        op_kind::Op_lshr, op_kind::Op_ashr, op_kind::Op_not, op_kind::Op_eq,
+        op_kind::Op_ne, op_kind::Op_slt, op_kind::Op_sle, op_kind::Op_sgt,
+        op_kind::Op_sge, op_kind::Op_ult, op_kind::Op_ule, op_kind::Op_ugt,
+        op_kind::Op_uge, op_kind::Op_div, op_kind::Op_rem, op_kind::Op_gt,
+        op_kind::Op_lt, op_kind::Op_shr, op_kind::Op_fadd, op_kind::Op_fsub,
+        op_kind::Op_fmul, op_kind::Op_fdiv, op_kind::Op_fneg, op_kind::Op_fcmp_eq,
+        op_kind::Op_fcmp_ne, op_kind::Op_fcmp_lt, op_kind::Op_fcmp_le, op_kind::Op_fcmp_gt,
+        op_kind::Op_fcmp_ge, op_kind::Op_trunc, op_kind::Op_zext, op_kind::Op_sext,
+        op_kind::Op_fptosi, op_kind::Op_sitofp, op_kind::Op_uitofp, op_kind::Op_fptrunc,
+        op_kind::Op_fpext, op_kind::Op_bitcast, op_kind::Op_add_v128, op_kind::Op_sub_v128,
+        op_kind::Op_mul_v128, op_kind::Op_shuffle_v128, op_kind::Op_extract_lane, op_kind::Op_insert_lane,
+        op_kind::Op_ctsel, op_kind::Op_ctsel_mask,
+    ]
+}
+
+pub fn op_kind_name(k: op_kind) -> &'static str {
+    match k {
+        op_kind::Op_add => "add",
+        op_kind::Op_sub => "sub",
+        op_kind::Op_mul => "mul",
+        op_kind::Op_sdiv => "sdiv",
+        op_kind::Op_udiv => "udiv",
+        op_kind::Op_srem => "srem",
+        op_kind::Op_urem => "urem",
+        op_kind::Op_neg => "neg",
+        op_kind::Op_and => "and",
+        op_kind::Op_or => "or",
+        op_kind::Op_xor => "xor",
+        op_kind::Op_shl => "shl",
+        op_kind::Op_lshr => "lshr",
+        op_kind::Op_ashr => "ashr",
+        op_kind::Op_not => "not",
+        op_kind::Op_eq => "eq",
+        op_kind::Op_ne => "ne",
+        op_kind::Op_slt => "slt",
+        op_kind::Op_sle => "sle",
+        op_kind::Op_sgt => "sgt",
+        op_kind::Op_sge => "sge",
+        op_kind::Op_ult => "ult",
+        op_kind::Op_ule => "ule",
+        op_kind::Op_ugt => "ugt",
+        op_kind::Op_uge => "uge",
+        op_kind::Op_div => "div",
+        op_kind::Op_rem => "rem",
+        op_kind::Op_gt => "gt",
+        op_kind::Op_lt => "lt",
+        op_kind::Op_shr => "shr",
+        op_kind::Op_fadd => "fadd",
+        op_kind::Op_fsub => "fsub",
+        op_kind::Op_fmul => "fmul",
+        op_kind::Op_fdiv => "fdiv",
+        op_kind::Op_fneg => "fneg",
+        op_kind::Op_fcmp_eq => "fcmp_eq",
+        op_kind::Op_fcmp_ne => "fcmp_ne",
+        op_kind::Op_fcmp_lt => "fcmp_lt",
+        op_kind::Op_fcmp_le => "fcmp_le",
+        op_kind::Op_fcmp_gt => "fcmp_gt",
+        op_kind::Op_fcmp_ge => "fcmp_ge",
+        op_kind::Op_trunc => "trunc",
+        op_kind::Op_zext => "zext",
+        op_kind::Op_sext => "sext",
+        op_kind::Op_fptosi => "fptosi",
+        op_kind::Op_sitofp => "sitofp",
+        op_kind::Op_uitofp => "uitofp",
+        op_kind::Op_fptrunc => "fptrunc",
+        op_kind::Op_fpext => "fpext",
+        op_kind::Op_bitcast => "bitcast",
+        op_kind::Op_add_v128 => "add_v128",
+        op_kind::Op_sub_v128 => "sub_v128",
+        op_kind::Op_mul_v128 => "mul_v128",
+        op_kind::Op_shuffle_v128 => "shuffle_v128",
+        op_kind::Op_extract_lane => "extract_lane",
+        op_kind::Op_insert_lane => "insert_lane",
+        op_kind::Op_ctsel => "ctsel",
+        op_kind::Op_ctsel_mask => "ctsel_mask",
+    }
+}
+
+
+pub fn inst_kind_tag(k: inst_kind_tag) -> i64 {
+    let list = inst_kind_list();
+    let mut i: i64 = 0;
+    loop {
+        if i as usize >= list.len() {
+            panic!("inst_kind_tag");
+        } else if list[i as usize] == k {
+            break i;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+pub fn inst_kind_of_tag(n: i64) -> Option<inst_kind_tag> {
+    let list = inst_kind_list();
+    if n < 0 || n >= list.len() as i64 {
+        None
+    } else {
+        Some(list[n as usize])
+    }
+}
+
+pub fn op_kind_tag(k: op_kind) -> i64 {
+    let list = op_kind_list();
+    let mut i: i64 = 0;
+    loop {
+        if i as usize >= list.len() {
+            panic!("op_kind_tag");
+        } else if list[i as usize] == k {
+            break i;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+pub fn op_kind_of_tag(n: i64) -> Option<op_kind> {
+    let list = op_kind_list();
+    if n < 0 || n >= list.len() as i64 {
+        None
+    } else {
+        Some(list[n as usize])
+    }
+}
+
+static OP_KIND_TBL: Mutex<Option<HashMap<String, op_kind>>> = Mutex::new(None);
+
+pub fn parse_op_kind(s: &str) -> Option<op_kind> {
+    let mut guard = OP_KIND_TBL.lock();
+    if guard.is_none() {
+        let mut t: HashMap<String, op_kind> = HashMap::new();
+        for k in op_kind_list() {
+            t.insert(op_kind_name(k).to_string(), k);
+        }
+        *guard = Some(t);
+    }
+    match &*guard {
+        Some(t) => t.get(s).copied(),
+        None => None,
+    }
+}
+
+pub fn op_is_unary(k: op_kind) -> bool {
+    match k {
+        op_kind::Op_neg
+        | op_kind::Op_not
+        | op_kind::Op_fneg
+        | op_kind::Op_zext
+        | op_kind::Op_sext
+        | op_kind::Op_trunc
+        | op_kind::Op_fptosi
+        | op_kind::Op_sitofp
+        | op_kind::Op_uitofp
+        | op_kind::Op_fptrunc
+        | op_kind::Op_fpext
+        | op_kind::Op_bitcast => true,
+        _ => false,
+    }
+}
+
+pub fn op_is_ternary(k: op_kind) -> bool {
+    match k {
+        op_kind::Op_shuffle_v128
+        | op_kind::Op_insert_lane
+        | op_kind::Op_ctsel
+        | op_kind::Op_ctsel_mask => true,
+        _ => false,
+    }
+}
+
+pub fn op_is_binary(k: op_kind) -> bool {
+    !(op_is_unary(k) || op_is_ternary(k))
+}
+
+pub fn op_is_float(k: op_kind) -> bool {
+    match k {
+        op_kind::Op_fadd
+        | op_kind::Op_fsub
+        | op_kind::Op_fmul
+        | op_kind::Op_fdiv
+        | op_kind::Op_fneg
+        | op_kind::Op_fcmp_eq
+        | op_kind::Op_fcmp_ne
+        | op_kind::Op_fcmp_lt
+        | op_kind::Op_fcmp_le
+        | op_kind::Op_fcmp_gt
+        | op_kind::Op_fcmp_ge
+        | op_kind::Op_fptosi
+        | op_kind::Op_sitofp
+        | op_kind::Op_uitofp
+        | op_kind::Op_fptrunc
+        | op_kind::Op_fpext => true,
+        _ => false,
+    }
+}
+
+pub fn op_is_compare(k: op_kind) -> bool {
+    match k {
+        op_kind::Op_eq
+        | op_kind::Op_ne
+        | op_kind::Op_slt
+        | op_kind::Op_sle
+        | op_kind::Op_sgt
+        | op_kind::Op_sge
+        | op_kind::Op_ult
+        | op_kind::Op_ule
+        | op_kind::Op_ugt
+        | op_kind::Op_uge
+        | op_kind::Op_gt
+        | op_kind::Op_lt
+        | op_kind::Op_fcmp_eq
+        | op_kind::Op_fcmp_ne
+        | op_kind::Op_fcmp_lt
+        | op_kind::Op_fcmp_le
+        | op_kind::Op_fcmp_gt
+        | op_kind::Op_fcmp_ge => true,
+        _ => false,
+    }
+}
+
+pub fn op_is_conversion(k: op_kind) -> bool {
+    match k {
+        op_kind::Op_trunc
+        | op_kind::Op_zext
+        | op_kind::Op_sext
+        | op_kind::Op_fptosi
+        | op_kind::Op_sitofp
+        | op_kind::Op_uitofp
+        | op_kind::Op_fptrunc
+        | op_kind::Op_fpext
+        | op_kind::Op_bitcast => true,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub enum body {
+    Alloc { dst: String, size: value, stack: bool, arena: bool, nozero: bool },
+    Load { dst: String, base: String, offset: i64, ty: prim_type, is_take: bool },
+    Store { base: String, offset: i64, value: value, ty: Option<prim_type>, move_: bool },
+    Atomic_load { dst: String, base: String, offset: i64, ty: prim_type, ordering: atomic_ordering },
+    Atomic_store { base: String, offset: i64, value: value, ordering: atomic_ordering, ty: Option<prim_type>, move_: bool },
+    Cmpxchg { dst: String, ok: Option<String>, base: String, offset: i64, expected: value, new_value: value, ty: Option<prim_type>, succ_ordering: Option<atomic_ordering>, fail_ordering: Option<atomic_ordering> },
+    Atomic_rmw { dst: String, base: String, offset: i64, value: value, rmw_op: atomic_rmw_op, ordering: atomic_ordering, ty: Option<prim_type> },
+    Fence(Option<atomic_ordering>),
+    Borrow { dst: String, src: String, mut_: bool },
+    Move_inst(String),
+    Release(String),
+    Assign { dst: String, src: value },
+    Op { dst: String, op: op_kind, a: value, b: Option<value>, c: Option<value>, target_ty: Option<prim_type> },
+    Ptr_add { dst: String, base: String, off: value },
+    Jmp(String),
+    Br { cond: String, then_label: String, else_label: String },
+    Br_null { reg: String, null_label: String, notnull_label: String },
+    Call { dst: Option<String>, func: String, args: Vec<call_arg> },
+    Call_indirect { dst: Option<String>, fn_: value, args: Vec<call_arg>, carried_sig: Option<String> },
+    Try_op { dst: String, src: String },
+    Try_bare(String),
+    Early_return,
+    Panic(value),
+    Panic_msg { code: value, msg: Option<value>, len: Option<value> },
+    Return(Option<value>),
+    Raw_cast { dst: String, src: String },
+    Assume_safe { dst: String, src: String },
+    Assume_borrow { dst: String, src: String, mut_: bool },
+    Assume_cap { cap: String, source: String },
+    Assert_cap { cap: String },
+    Register_contract { id: String, kind: String, line: i64 },
+    Assume_pred { reg: String, op: String, bound: value, source: String },
+    Assert_pred { reg: String, op: String, bound: value },
+    Handle_fails { mask: i64, source: String },
+    Transfer { container: String, value_reg: String },
+    Memcpy { dst: value, src: value, n: value },
+    Memset { dst: value, val_byte: value, n: value },
+    Memmove { dst: value, src: value, n: value },
+    Va_op { what: String, operands: Vec<String> },
+    Rdtsc(String),
+    Label(String),
+    Native(String),
+}
+
+pub type Body = body;
+
+pub fn kind_tag(b: &body) -> inst_kind_tag {
+    match b {
+        body::Alloc { arena: true, .. } => inst_kind_tag::Arena_alloc,
+        body::Alloc { stack: false, .. } => inst_kind_tag::Alloc,
+        body::Alloc { stack: true, .. } => inst_kind_tag::Stack_alloc,
+        body::Load { is_take: false, .. } => inst_kind_tag::Load,
+        body::Load { is_take: true, .. } => inst_kind_tag::Take,
+        body::Store { .. } => inst_kind_tag::Store,
+        body::Atomic_load { .. } => inst_kind_tag::Atomic_load,
+        body::Atomic_store { .. } => inst_kind_tag::Atomic_store,
+        body::Cmpxchg { .. } => inst_kind_tag::Cmpxchg,
+        body::Atomic_rmw { .. } => inst_kind_tag::Atomic_rmw,
+        body::Fence(_) => inst_kind_tag::Fence,
+        body::Borrow { .. } => inst_kind_tag::Borrow,
+        body::Move_inst(_) => inst_kind_tag::Move_,
+        body::Release(_) => inst_kind_tag::Release,
+        body::Assign { .. } => inst_kind_tag::Assign,
+        body::Op { .. } => inst_kind_tag::Op,
+        body::Ptr_add { .. } => inst_kind_tag::Ptr_add,
+        body::Jmp(_) => inst_kind_tag::Jmp,
+        body::Br { .. } => inst_kind_tag::Br,
+        body::Br_null { .. } => inst_kind_tag::Br_null,
+        body::Call { .. } => inst_kind_tag::Call,
+        body::Call_indirect { .. } => inst_kind_tag::Call_indirect,
+        body::Try_op { .. } => inst_kind_tag::Try_,
+        body::Try_bare(_) => inst_kind_tag::Try_,
+        body::Early_return => inst_kind_tag::Early_return,
+        body::Panic(_) => inst_kind_tag::Panic,
+        body::Panic_msg { .. } => inst_kind_tag::Panic_msg,
+        body::Return(_) => inst_kind_tag::Return,
+        body::Raw_cast { .. } => inst_kind_tag::Raw_cast,
+        body::Assume_safe { .. } => inst_kind_tag::Assume_safe,
+        body::Assume_borrow { .. } => inst_kind_tag::Assume_borrow,
+        body::Assume_cap { .. } => inst_kind_tag::Assume_safe,
+        body::Assert_cap { .. } => inst_kind_tag::Assume_safe,
+        body::Register_contract { .. } => inst_kind_tag::Assume_safe,
+        body::Assume_pred { .. } => inst_kind_tag::Assume_safe,
+        body::Assert_pred { .. } => inst_kind_tag::Assume_safe,
+        body::Handle_fails { .. } => inst_kind_tag::Assume_safe,
+        body::Transfer { .. } => inst_kind_tag::Transfer,
+        body::Memcpy { .. } => inst_kind_tag::Memcpy,
+        body::Memset { .. } => inst_kind_tag::Memset,
+        body::Memmove { .. } => inst_kind_tag::Memmove,
+        body::Rdtsc(_) => inst_kind_tag::Native,
+        body::Va_op { what, .. } => match what.as_str() {
+            "va_start" => inst_kind_tag::Va_start,
+            "va_arg" => inst_kind_tag::Va_arg,
+            _ => inst_kind_tag::Va_end,
+        },
+        body::Label(_) => inst_kind_tag::Label,
+        body::Native(_) => inst_kind_tag::Native,
+    }
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub struct upstream_loc {
+    pub ufile: String,
+    pub uline: i64,
+    pub ucol: i64,
+}
+
+pub type UpstreamLoc = upstream_loc;
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct instruction {
+    pub body: body,
+    pub source_line: i64,
+    pub expanded_line: i64,
+    pub upstream: Option<upstream_loc>,
+    pub origin_file: String,
+    pub raw_text: String,
+    pub from_macro: bool,
+}
+
+pub type Instruction = instruction;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum const_kind {
+    Utf8,
+    Hex,
+    Repeat,
+    VTable,
+    Struct_,
+}
+
+pub type ConstKind = const_kind;
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug)]
+pub struct const_decl {
+    pub cname: String,
+    pub literal_text: String,
+    pub ckind: const_kind,
+    pub cbytes: String,
+    pub crepeat_count: Option<i64>,
+    pub crepeat_byte: Option<i64>,
+    pub vtable_slots: Vec<(String, String)>,
+    pub const_source_line: i64,
+    pub const_expanded_line: i64,
+}
+
+pub type ConstDecl = const_decl;
+
+#[derive(Clone, Drop, PartialEq, Debug)]
+pub struct Module {
+    pub sigs: Vec<func_sig>,
+    pub consts: Vec<const_decl>,
+    pub insts: Vec<instruction>,
+}
+
+pub type module_ = Module;
+
+// Name indexes for the most recent module (modules are immutable;
+// referee/emit/interp all query the same module in sequence).
+// First definition wins, matching the old linear scan.
+// TODO-RS: syntax.ml:362-388 -- OCaml keys the cache by physical
+// identity (m' == m); here the key is the Module's address, which
+// can be reused after the old module is dropped.  Returned maps are
+// clones (OCaml shares them).  BEAR question: Rc<Module> identity?
+static SIG_INDEX_CACHE: Mutex<
+    Option<(
+        usize,
+        HashMap<String, func_sig>,
+        HashMap<String, const_decl>,
+        Vec<i64>,
+    )>,
+> = Mutex::new(None);
+
+pub fn module_indexes(
+    m: &Module,
+) -> (HashMap<String, func_sig>, HashMap<String, const_decl>, Vec<i64>) {
+    let key = m as *const Module as usize;
+    let mut guard = SIG_INDEX_CACHE.lock();
+    let hit = match &*guard {
+        Some((k, _, _, _)) => *k == key,
+        None => false,
+    };
+    if !hit {
+        let mut sigs: HashMap<String, func_sig> = HashMap::new();
+        for s in &m.sigs {
+            if !sigs.contains_key(&s.fname) {
+                sigs.insert(s.fname.clone(), s.clone());
+            }
+        }
+        let mut consts: HashMap<String, const_decl> = HashMap::new();
+        for c in &m.consts {
+            if !consts.contains_key(&c.cname) {
+                consts.insert(c.cname.clone(), c.clone());
+            }
+        }
+        // sorted entry points for func_range binary search: the old
+        // per-call linear fold over all sigs was O(sigs) and is hit
+        // per function in verify/emit and twice per inline site, so
+        // chunks with a large prelude signature table paid
+        // O(functions * sigs) (komodo backend profile, 64479)
+        let mut entries: Vec<i64> = m.sigs.iter().map(|s| s.entry).collect();
+        entries.sort();
+        *guard = Some((key, sigs, consts, entries));
+    }
+    match &*guard {
+        Some((_, sigs, consts, entries)) => {
+            (sigs.clone(), consts.clone(), entries.clone())
+        }
+        None => (HashMap::new(), HashMap::new(), Vec::new()),
+    }
+}
+
+pub fn find_sig(m: &Module, name: &str) -> Option<func_sig> {
+    let (sigs, _, _) = module_indexes(m);
+    sigs.get(name).cloned()
+}
+
+pub fn find_const(m: &Module, name: &str) -> Option<const_decl> {
+    let (_, consts, _) = module_indexes(m);
+    consts.get(name).cloned()
+}
+
+pub fn func_range(m: &Module, s: &func_sig) -> (i64, i64) {
+    if !has_body(s) {
+        (s.entry, s.entry)
+    } else {
+        let (_, _, entries) = module_indexes(m);
+        // first entry strictly greater than s.entry (upper bound)
+        let mut lo: i64 = 0;
+        let mut hi: i64 = entries.len() as i64;
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if entries[mid as usize] <= s.entry {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let next = if lo < entries.len() as i64 {
+            let e = entries[lo as usize];
+            let n = m.insts.len() as i64;
+            if e < n { e } else { n }
+        } else {
+            m.insts.len() as i64
+        };
+        (s.entry, next)
+    }
+}
+
+pub fn value_text(v: &value) -> String {
+    match v {
+        value::Reg(r) => r.clone(),
+        value::Const_ref(r) => format!("&{}", r),
+        value::Imm(n) => format!("{}", n),
+        value::Imm_u(n) => format!("{}", n),
+        // TODO-RS: syntax.ml:442 -- OCaml string_of_float prints
+        // e.g. "1." / "1e+20"; Rattle {} prints "1" / "100000...".
+        // Exact float spelling needs a shim decision (BEAR).
+        value::Float_lit(f) => format!("{}", f),
+        value::Text_lit(t) => t.clone(),
+    }
+}
+
+pub fn is_terminator(b: &body) -> bool {
+    match b {
+        body::Jmp(_)
+        | body::Br { .. }
+        | body::Br_null { .. }
+        | body::Return(_)
+        | body::Panic(_)
+        | body::Panic_msg { .. }
+        | body::Early_return => true,
+        _ => false,
+    }
+}

@@ -3,33 +3,49 @@
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
 // exception try/with=catch_unwind shape (see TODO-RS), record literal
-// struct name taken from context in fix phase, param/return types only
-// where OCaml annotates (inferred types to fill in fix phase), globals
-// are `pub static` + interior mutation (Rattle: static mut unsupported).
-// Cross-module names (Sla_ast via open, Sa_types, Sla_error, ...) keep
-// OCaml spelling pending BEAR naming alignment.
+// struct name taken from context in fix phase. F8 fix phase: type
+// names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
+// param/return types from OCaml inferred interface (ocamlc -i on
+// sla_lower.ml; ctx=&mut Ctx, env=&Env, AST nodes borrowed, optional
+// params Option<T> positional), globals OnceLock<Mutex<..>> /
+// Global<..> cells behind accessor fns (static mut unsupported),
+// resolved_imports a const &[&str] slice (vec! is not const).
 use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use crate::sa_types::{self, PrimType};
 use crate::sla_ast::*;
+use crate::sla_ast::{Binop::*, CollKind::*, Decl::*, ExprDesc::*,
+    PatternDesc::*, RcKind::*, SelfKind::*, StmtDesc::*, Ty::*, Unop::*};
+use crate::sla_error::{self, Span};
+use crate::sla_lower_part1::{ConstVal::*, Operand::*};
+use crate::sla_lower_part2::{MacroParamClass::*, MacroSubst::*};
+use crate::sla_lower_part1::*;
+use crate::sla_lower_part2::*;
+use crate::sla_lower_part3::*;
+use crate::sla_lower_part4::*;
+use crate::sla_lower_part5::*;
+use crate::sla_lower_part6::*;
+use crate::sla_lower_part8::*;
 
 // OCaml line 37999
-pub fn lower_logical(ctx, env, e: expr, op, a, b) {
+pub fn lower_logical(ctx: &mut Ctx, env: &Env, e: &Expr, op: Binop, a: &Expr, b: &Expr) -> (Operand, Ty) {
     let mut carried = collect_carried(env, { stmts: Vec::new(), tail: Some(b) } /* record literal: struct name from context */);
     let mut env = pin_carried_strings(ctx, (pin_env(env, carried)), carried);
     let mut result = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (result), " = 0 as i32".to_string())));
-    let ((oa, ta)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I1)))), a);
+    let ((oa, ta)) = lower_expr(ctx, env, (Some((Prim(PrimType::I1)))), a);
     (match ta {
         /* A String reference first taken on the RHS must have a home
      even when short-circuiting skips that RHS.
 */
-        Prim(t) if t == Sa_types::I1 || is_integer_ty(t) => {
+        Prim(t) if t == PrimType::I1 || is_integer_ty(t) => {
             ()
         }
         _ => {
             err(a.espan, "logical operands must be bools".to_string())
         }
     });
-    let mut ca = ensure_reg(ctx, oa, Sa_types::I32);
+    let mut ca = ensure_reg(ctx, oa, PrimType::I32);
     let mut l_rhs = fresh_label(ctx, "LOGIC_RHS".to_string());
     let mut l_end = fresh_label(ctx, "LOGIC_END".to_string());
     (match op {
@@ -48,25 +64,25 @@ pub fn lower_logical(ctx, env, e: expr, op, a, b) {
         }
     });
     emit_label(ctx, l_rhs);
-    let ((ob, tb)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I1)))), b);
+    let ((ob, tb)) = lower_expr(ctx, env, (Some((Prim(PrimType::I1)))), b);
     (match tb {
-        Prim(t) if t == Sa_types::I1 || is_integer_ty(t) => {
+        Prim(t) if t == PrimType::I1 || is_integer_ty(t) => {
             ()
         }
         _ => {
             err(b.espan, "logical operands must be bools".to_string())
         }
     });
-    let mut cb = ensure_reg(ctx, ob, Sa_types::I32);
-    let mut v = copy_operand(ctx, e.espan, cb, Sa_types::I1);
+    let mut cb = ensure_reg(ctx, ob, PrimType::I32);
+    let mut v = copy_operand(ctx, e.espan, cb, PrimType::I1);
     emit(ctx, (format!("{}{}", (result), format!("{}{}", " = ".to_string(), ((operand_text(v)))))));
     emit_label(ctx, l_end);
     { let _ = e; };
-    (Reg(result), Prim(Sa_types::I1))
+    (Reg(result), Prim(PrimType::I1))
 }
 
 // OCaml line 38041
-pub fn string_static_maxlen(ctx, env, e: expr) -> Option<i64> {
+pub fn string_static_maxlen(ctx: &mut Ctx, env: &Env, e: &Expr) -> Option<i64> {
     match e.edesc {
         /* Maximum byte length of a string-valued expression, for sizing
    the copy buffer of a string-valued [if].  [None] when a branch
@@ -78,7 +94,7 @@ pub fn string_static_maxlen(ctx, env, e: expr) -> Option<i64> {
         }
         Ident(name) => {
             (match env.iter().find(|(__k, _)| *__k == name).map(|(_, __v)| __v.clone()) {
-                Some(((reg, Prim(Sa_types::Ptr), _))) => {
+                Some(((reg, Prim(PrimType::Ptr), _))) => {
                     ctx.str_maxlen.get(&reg).cloned()
                 }
                 _ => {
@@ -181,7 +197,7 @@ pub fn string_static_maxlen(ctx, env, e: expr) -> Option<i64> {
 }
 
 // OCaml line 38116
-pub fn str_buf_alloc(ctx, kind, len_text) {
+pub fn str_buf_alloc(ctx: &mut Ctx, kind: String, len_text: String) -> String {
     let mut cap = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (cap), format!("{}{}", " = add ".to_string(), format!("{}{}", (len_text), ", 1".to_string())))));
     let mut buf = fresh_reg(ctx);
@@ -190,7 +206,7 @@ pub fn str_buf_alloc(ctx, kind, len_text) {
 }
 
 // OCaml line 38123
-pub fn emit_str_nul(ctx, buf, len_text) {
+pub fn emit_str_nul(ctx: &mut Ctx, buf: String, len_text: String) {
     let mut term = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (term), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (buf), format!("{}{}", ", ".to_string(), (len_text)))))));
     emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (term), "+0, 0 as u8".to_string()))));
@@ -198,7 +214,7 @@ pub fn emit_str_nul(ctx, buf, len_text) {
 }
 
 // OCaml line 38129
-pub fn copy_string_into(ctx, buf, ((text, len_text))) {
+pub fn copy_string_into(ctx: &mut Ctx, buf: String, ((text, len_text)): (String, String)) {
     match ctx.str_info.get(&text).cloned() {
         /* Copy the string [(text, len_text)] into buffer [buf]: unrolled
    byte stores for literal sources, a byte loop otherwise.  The
@@ -240,7 +256,7 @@ pub fn copy_string_into(ctx, buf, ((text, len_text))) {
 }
 
 // OCaml line 38166
-pub fn make_result_slot(ctx, span, result_ty, string_buf_size) {
+pub fn make_result_slot(ctx: &mut Ctx, span: Span, result_ty: Ty, string_buf_size: i64) -> ResultSlot {
     match result_ty {
         /* slabob bob-feed: a plain [src = text] alias moves the
          source register in SA ownership, so a caller later
@@ -257,10 +273,10 @@ pub fn make_result_slot(ctx, span, result_ty, string_buf_size) {
    slot, a string buffer+length pair (sized by the caller from
    branch maxima), an array home, or an aggregate home.
 */
-        Prim(Sa_types::Void) => {
+        Prim(PrimType::Void) => {
             Void
         }
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             let mut buf = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (buf), format!("{}{}", " = stack_alloc ".to_string(), (string_buf_size + 1).to_string()))));
             let mut len_slot = fresh_reg(ctx);
@@ -325,9 +341,9 @@ pub fn make_result_slot(ctx, span, result_ty, string_buf_size) {
          keeps it from dangling
 */
         Mut_ref_ty(_) => {
-            if Sla_error::is_rattle_compat(()) {
+            if sla_error::is_rattle_compat(()) {
                 {
-                    Sla_error::warn(span, "&mut branch result is downgraded to a borrow \
+                    sla_error::warn(span, "&mut branch result is downgraded to a borrow \
            word in the slabob subset (downgrade: \
            exclusivity/lifetime of the &mut is not \
            modelled)".to_string());
@@ -370,13 +386,13 @@ pub fn make_result_slot(ctx, span, result_ty, string_buf_size) {
 }
 
 // OCaml line 38258
-pub fn result_operand(__arg) {
+pub fn result_operand(__arg: ResultSlot) -> (Operand, Ty) {
     match __arg {
         Scalar(((r, t))) => {
             (Reg(r), Prim(t))
         }
         Str(((buf, _))) => {
-            (Reg(buf), Prim(Sa_types::Ptr))
+            (Reg(buf), Prim(PrimType::Ptr))
         }
         Array(((home, elem, n))) => {
             (Reg(home), Array_ty((elem, n)))
@@ -400,13 +416,13 @@ pub fn result_operand(__arg) {
             (Reg(r), ty)
         }
         Void => {
-            (Imm("0".to_string()), Prim(Sa_types::Void))
+            (Imm("0".to_string()), Prim(PrimType::Void))
         }
     }
 }
 
 // OCaml line 38273
-pub fn block_tail_static_ty(ctx, env, b: block) -> Option<ty> {
+pub fn block_tail_static_ty(ctx: &mut Ctx, env: &Env, b: &Block) -> Option<Ty> {
     let mut env = b.stmts.iter().fold(env, |__acc, __x| ((|env, s| {
         match s.sdesc {
             /* Static type of a block's tail, extending [env] with the
@@ -447,7 +463,7 @@ pub fn block_tail_static_ty(ctx, env, b: block) -> Option<ty> {
 }
 
 // OCaml line 38294
-pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
+pub fn lower_if(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, cond: &Expr, then_b: &Block, else_b: Option<Block>) -> (Operand, Ty) {
     let mut carried = [collect_carried(env, then_b), (match else_b {
         /* Variables assigned inside a branch that resolve to bindings
      outside it must write through to the outer slot: branch
@@ -466,17 +482,17 @@ pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
     })].concat();
     let mut env = pin_carried_strings(ctx, (pin_env(env, carried)), carried);
     let mut bufs_since = ctx.computed_str_bufs.len() as i64;
-    let ((oc, tc)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I1)))), cond);
+    let ((oc, tc)) = lower_expr(ctx, env, (Some((Prim(PrimType::I1)))), cond);
     (match tc {
-        Prim(t) if t == Sa_types::I1 || is_integer_ty(t) => {
+        Prim(t) if t == PrimType::I1 || is_integer_ty(t) => {
             ()
         }
         _ => {
             err(cond.espan, "if condition must be a bool".to_string())
         }
     });
-    let mut cc = ensure_reg(ctx, oc, Sa_types::I32);
-    if !(Sla_error::is_rattle_compat(())) {
+    let mut cc = ensure_reg(ctx, oc, PrimType::I32);
+    if !(sla_error::is_rattle_compat(())) {
         drain_computed_str_bufs(ctx, bufs_since);
         let mut l_then = fresh_label(ctx, "IF_THEN".to_string());
         let mut l_else = fresh_label(ctx, "IF_ELSE".to_string());
@@ -534,11 +550,11 @@ pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
                                                             int_lit_tail_prim(t)
                                                         }
                                                         (None, None) => {
-                                                            Sa_types::I32
+                                                            PrimType::I32
                                                         }
                                                     }))
                                                 } else {
-                                                    Prim(Sa_types::Void)
+                                                    Prim(PrimType::Void)
                                                 }
                                             }
                                         })
@@ -552,7 +568,7 @@ pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
                                                 Prim((int_lit_tail_prim(t)))
                                             }
                                             _ => {
-                                                Prim(Sa_types::Void)
+                                                Prim(PrimType::Void)
                                             }
                                         })
                                     }
@@ -567,7 +583,7 @@ pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
             /* Result slot(s), allocated before the branch so both arms
      write the same slot(s).
 */
-            Prim(Sa_types::Ptr) => {
+            Prim(PrimType::Ptr) => {
                 let branch_max = |b| {
                     match b.tail {
                         /* The chosen string is copied into a pre-allocated
@@ -614,7 +630,7 @@ pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
                 1
             }
         };
-        let mut result_ty = if Sla_error::is_rattle_compat(()) {
+        let mut result_ty = if sla_error::is_rattle_compat(()) {
             match (result_ty, else_b) {
                 /* slabob bob-feed: [if k == 0 { &scene } else { &it.scene }]
      with [scene: Box<Scene>] (bob cli.rt film) -- the branch
@@ -630,10 +646,10 @@ pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
                         }
                     })
                 }
-                ((Ref_ty((Prim(Sa_types::Ptr))) | Mut_ref_ty((Prim(Sa_types::Ptr)))), Some(eb)) => {
+                ((Ref_ty((Prim(PrimType::Ptr))) | Mut_ref_ty((Prim(PrimType::Ptr)))), Some(eb)) => {
                     (match block_tail_static_ty(ctx, env, eb) {
-                        Some((Prim(Sa_types::Ptr))) => {
-                            Prim(Sa_types::Ptr)
+                        Some((Prim(PrimType::Ptr))) => {
+                            Prim(PrimType::Ptr)
                         }
                         _ => {
                             result_ty
@@ -692,7 +708,7 @@ pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
                         false
                     }
                 };
-                if result_ty != Prim(Sa_types::Void) && !cond_is_true {
+                if result_ty != Prim(PrimType::Void) && !cond_is_true {
                     err(e.espan, "if expression without else used as a value".to_string());
                     emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", ((operand_text(cc))), format!("{}{}", " -> ".to_string(), format!("{}{}", (l_then), format!("{}{}", ", ".to_string(), (l_end))))))))
                 }
@@ -759,7 +775,7 @@ pub fn lower_if(ctx, env, expected, e: expr, cond, then_b, else_b) {
 }
 
 // OCaml line 38505
-pub fn block_local_owned(ctx, env, env_prime, t: expr) {
+pub fn block_local_owned(ctx: &mut Ctx, env: &Env, env_prime: &Env, t: &Expr) -> bool {
     match t.edesc {
         /* hark sla-size phase 2: a block tail naming an owned binding
    declared in this very block: the block-exit release exempts
@@ -790,7 +806,7 @@ pub fn block_local_owned(ctx, env, env_prime, t: expr) {
 }
 
 // OCaml line 38516
-pub fn lower_block_into(ctx, env, b: block, result) {
+pub fn lower_block_into(ctx: &mut Ctx, env: &Env, b: &Block, result: ResultSlot) {
     ctx.borrow_write_stack = { let mut v = vec![compute_borrow_writes(ctx, b.stmts, b.tail)]; v.extend(ctx.borrow_write_stack); v };
     let mut saved_packed = ctx.packed_mut_views;
     let mut saved_chars = ctx.char_vars.clone();
@@ -834,7 +850,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
     });
     let need_tail = |()| {
         if !(block_diverges(ctx, env_prime, b)) {
-            err(Sla_error::dummy_span, "branch used as a value must end with a tail expression or return".to_string())
+            err(sla_error::dummy_span, "branch used as a value must end with a tail expression or return".to_string())
         }
     };
     (match (b.tail, result) {
@@ -843,7 +859,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
        otherwise the pre-initialised slot would silently invent
        a value.
 */
-        (Some(t), result) if (result != Void && static_ty(ctx, env_prime, t) == Some((Prim(Sa_types::Void))) && block_diverges(ctx, env_prime, b)) || stmt_diverges(ctx, env_prime, { sdesc: Expr_stmt(t), sspan: t.espan } /* record literal: struct name from context */) => {
+        (Some(t), result) if (result != Void && static_ty(ctx, env_prime, t) == Some((Prim(PrimType::Void))) && block_diverges(ctx, env_prime, b)) || stmt_diverges(ctx, env_prime, { sdesc: Expr_stmt(t), sspan: t.espan } /* record literal: struct name from context */) => {
             let ((_opnd, _ty)) = lower_expr(ctx, env_prime, None, t);
             ()
         }
@@ -890,7 +906,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
                             emit(ctx, (format!("{}{}", buf, format!("{}{}", " = ".to_string(), ptr))));
                             emit(ctx, (format!("{}{}", (len_slot), format!("{}{}", " = ".to_string(), format!("{}{}", (len), " as u64".to_string())))))
                         }
-                        Some((Prim(Sa_types::Ptr))) | Some((Ref_ty((Prim(Sa_types::Ptr))))) | Some((Mut_ref_ty((Prim(Sa_types::Ptr))))) => {
+                        Some((Prim(PrimType::Ptr))) | Some((Ref_ty((Prim(PrimType::Ptr))))) | Some((Mut_ref_ty((Prim(PrimType::Ptr))))) => {
                             let ((text, len_text)) = string_operand(ctx, env_prime, t);
                             emit(ctx, (format!("{}{}", "!".to_string(), buf)));
                             emit(ctx, (format!("{}{}", buf, format!("{}{}", " = ".to_string(), text))));
@@ -912,7 +928,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
             } else {
                 if sn == n && prim_coercible_aggregate(ctx, t.espan, (Array_ty((selem, sn))), (Array_ty((elem, n)))) {
                     {
-                        Sla_error::warn(t.espan, "branch tail coerces primitive field widths in the slabob subset (downgrade: inferred integer widths differ between branches)".to_string());
+                        sla_error::warn(t.espan, "branch tail coerces primitive field widths in the slabob subset (downgrade: inferred integer widths differ between branches)".to_string());
                         match (selem, elem) {
                             (Prim(st), Prim(dt)) => {
                                 let mut sstride = array_elem_stride(ctx, t.espan, selem);
@@ -942,7 +958,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
             let ((src, sty, fresh)) = aggregate_home_mv(aty, ctx, env_prime, t);
             if sty != aty {
                 if prim_coercible_aggregate(ctx, t.espan, sty, aty) {
-                    Sla_error::warn(t.espan, "branch tail coerces primitive field widths in \
+                    sla_error::warn(t.espan, "branch tail coerces primitive field widths in \
              the slabob subset (downgrade: inferred integer \
              widths differ between branches)".to_string())
                 } else {
@@ -969,7 +985,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
         }
         (Some(t), Slice(((home, elem)))) => {
             let ((ptr, len, eelem)) = slice_pair(ctx, env_prime, t);
-            if eelem != elem && !(Sla_error::is_rattle_compat(()) && len == "0".to_string()) {
+            if eelem != elem && !(sla_error::is_rattle_compat(()) && len == "0".to_string()) {
                 err(t.espan, (format!("{}{}", "branch tail has type ".to_string(), format!("{}{}", ((ty_name((Slice_ty(eelem))))), format!("{}{}", ", expected ".to_string(), ((ty_name((Slice_ty(elem))))))))));
                 let mut ptr = slice_heap_copy(ctx, t.espan, ptr, len, elem);
                 emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (home), format!("{}{}", "+0, ".to_string(), format!("{}{}", (ptr), " as ptr".to_string()))))));
@@ -1096,7 +1112,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
         }
         (Some(t), Ref(((dst, rty)))) => {
             let ((opnd, ty)) = match (t.edesc, rty) {
-                ((Ref({ edesc: Array_lit([]), _ }) | Array_lit([])), (Ref_ty((Slice_ty(_))) | Mut_ref_ty((Slice_ty(_))))) if Sla_error::is_rattle_compat(()) => {
+                ((Ref({ edesc: Array_lit([]), _ }) | Array_lit([])), (Ref_ty((Slice_ty(_))) | Mut_ref_ty((Slice_ty(_))))) if sla_error::is_rattle_compat(()) => {
                     let ((ptr, len, _elem)) = slice_pair(ctx, env_prime, t);
                     let mut home = aggregate_alloc(ctx, 16);
                     emit(ctx, (format!("store {}+0, {} as ptr", home, ptr)));
@@ -1112,7 +1128,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
                 ((Ref_ty(a) | Mut_ref_ty(a)), (Ref_ty(b) | Mut_ref_ty(b))) if a == b => {
                     opnd
                 }
-                ((Slice_ty(_) | Array_ty(((_, 0))) | Ref_ty((Slice_ty(_) | Array_ty(((_, 0))) | Vec_ty(_))) | Mut_ref_ty((Slice_ty(_) | Array_ty(((_, 0))) | Vec_ty(_)))), (Ref_ty((Slice_ty(_))) | Mut_ref_ty((Slice_ty(_))) | Ref_ty((Ref_ty((Slice_ty(_))))) | Mut_ref_ty((Ref_ty((Slice_ty(_))))))) if Sla_error::is_rattle_compat(()) => {
+                ((Slice_ty(_) | Array_ty(((_, 0))) | Ref_ty((Slice_ty(_) | Array_ty(((_, 0))) | Vec_ty(_))) | Mut_ref_ty((Slice_ty(_) | Array_ty(((_, 0))) | Vec_ty(_)))), (Ref_ty((Slice_ty(_))) | Mut_ref_ty((Slice_ty(_))) | Ref_ty((Ref_ty((Slice_ty(_))))) | Mut_ref_ty((Ref_ty((Slice_ty(_))))))) if sla_error::is_rattle_compat(()) => {
                     let ((ptr, len, _elem)) = slice_pair(ctx, env_prime, t);
                     let mut home = aggregate_alloc(ctx, 16);
                     emit(ctx, (format!("store {}+0, {} as ptr", home, ptr)));
@@ -1123,7 +1139,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
                [&[Value]] (bob lang.rt items_or): the empty
                slice pair at any element type.
 */
-                ((Ref_ty((Box_ty(a) | Refcell_ty(a))) | Mut_ref_ty((Box_ty(a) | Refcell_ty(a)))), (Ref_ty(b) | Mut_ref_ty(b))) if a == b && Sla_error::is_rattle_compat(()) => {
+                ((Ref_ty((Box_ty(a) | Refcell_ty(a))) | Mut_ref_ty((Box_ty(a) | Refcell_ty(a)))), (Ref_ty(b) | Mut_ref_ty(b))) if a == b && sla_error::is_rattle_compat(()) => {
                     let mut home = fresh_reg(ctx);
                     emit(ctx, (format!("{} = load {}+0 as ptr", home, (operand_text(opnd)))));
                     Reg(home)
@@ -1131,7 +1147,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
                 /* [&Box<T>] tail against [&T]: the operand names
                the slot holding the box base.
 */
-                ((Ref_ty((Rc_ty((((Rc | Arc), a))))) | Mut_ref_ty((Rc_ty((((Rc | Arc), a)))))), (Ref_ty(b) | Mut_ref_ty(b))) if a == b && Sla_error::is_rattle_compat(()) => {
+                ((Ref_ty((Rc_ty((((Rc | Arc), a))))) | Mut_ref_ty((Rc_ty((((Rc | Arc), a)))))), (Ref_ty(b) | Mut_ref_ty(b))) if a == b && sla_error::is_rattle_compat(()) => {
                     let mut base = fresh_reg(ctx);
                     emit(ctx, (format!("{} = load {}+0 as ptr", base, (operand_text(opnd)))));
                     let mut home = fresh_reg(ctx);
@@ -1141,7 +1157,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
                 /* Borrowed handles name the slot, not the allocation
                base. Load it before skipping the ref-count header.
 */
-                ((Rc_ty((((Rc | Arc), a))) | Box_ty(a) | Refcell_ty(a)), (Ref_ty(b) | Mut_ref_ty(b))) if a == b && Sla_error::is_rattle_compat(()) => {
+                ((Rc_ty((((Rc | Arc), a))) | Box_ty(a) | Refcell_ty(a)), (Ref_ty(b) | Mut_ref_ty(b))) if a == b && sla_error::is_rattle_compat(()) => {
                     (match ty {
                         /* slabob bob-feed: [Rc<T>] branch tail against
                [&T] (bob lang.rt unread: Stmt::Assign Rc<Expr>
@@ -1160,7 +1176,7 @@ pub fn lower_block_into(ctx, env, b: block, result) {
                         }
                     })
                 }
-                (a, (Ref_ty(b) | Mut_ref_ty(b))) if a == b && Sla_error::is_rattle_compat(()) => {
+                (a, (Ref_ty(b) | Mut_ref_ty(b))) if a == b && sla_error::is_rattle_compat(()) => {
                     (match a {
                         /* slabob bob-feed: a value branch tail against
                [&T] (Stmt::Expr(Expr) arm) takes the place
@@ -1262,12 +1278,12 @@ pub fn lower_block_into(ctx, env, b: block, result) {
 }
 
 // OCaml line 38951
-pub fn block_diverges(ctx, env, b: block) {
+pub fn block_diverges(ctx: &mut Ctx, env: &Env, b: &Block) -> bool {
     block_diverges_seen(ctx, env, Vec::new(), b)
 }
 
 // OCaml line 38967
-pub fn fn_never_returns(ctx, seen, name) {
+pub fn fn_never_returns(ctx: &mut Ctx, seen: Vec<String>, name: String) -> bool {
     (!(seen.contains(&name))) && (match ctx.sigs.get(&name).cloned() {
         /* slabob bob-feed: a block-local shadow ([let now =
        pair(..)] inside the jiggle loop) moved inside the
@@ -1308,7 +1324,7 @@ pub fn fn_never_returns(ctx, seen, name) {
 }
 
 // OCaml line 38973
-pub fn never_expr(ctx, seen, e: expr) {
+pub fn never_expr(ctx: &mut Ctx, seen: Vec<String>, e: &Expr) -> bool {
     match e.edesc {
         Call(((("panic" | "out_of_range" | "unreachable" | "todo" | "unimplemented" | "sys_exit"), _))) => {
             true
@@ -1326,7 +1342,7 @@ pub fn never_expr(ctx, seen, e: expr) {
 }
 
 // OCaml line 38984
-pub fn never_stmt(ctx, seen, s: stmt) {
+pub fn never_stmt(ctx: &mut Ctx, seen: Vec<String>, s: &Stmt) -> bool {
     match s.sdesc {
         Expr_stmt(e) => {
             never_expr(ctx, seen, e)
@@ -1341,7 +1357,7 @@ pub fn never_stmt(ctx, seen, s: stmt) {
 }
 
 // OCaml line 38990
-pub fn never_block(ctx, seen, b: block) {
+pub fn never_block(ctx: &mut Ctx, seen: Vec<String>, b: &Block) -> bool {
     let esc_block = |b| {
         b.stmts.iter().any(|__x| (esc_stmt)(__x.clone())) || (match b.tail {
             /* fix7-c (RattleDemos 90/91): a [return] nested inside a
@@ -1500,7 +1516,7 @@ pub fn never_block(ctx, seen, b: block) {
 }
 
 // OCaml line 39083
-pub fn block_diverges_seen(ctx, env, seen, b: block) {
+pub fn block_diverges_seen(ctx: &mut Ctx, env: &Env, seen: Vec<String>, b: &Block) -> bool {
     b.stmts.iter().any(|__x| ((stmt_diverges_seen(ctx, env, seen)))(__x.clone())) || (match b.tail {
         /* Deep escape scan only vetoes a positive verdict, so
      ordinary callees never pay for it.
@@ -1527,7 +1543,7 @@ pub fn block_diverges_seen(ctx, env, seen, b: block) {
 }
 
 // OCaml line 39098
-pub fn block_has_own_break(b: block) -> bool {
+pub fn block_has_own_break(b: &Block) -> bool {
     let expr_break = |e| {
         match e.edesc {
             If_expr(((c, t, el))) => {
@@ -1639,12 +1655,12 @@ pub fn block_has_own_break(b: block) -> bool {
 }
 
 // OCaml line 39149
-pub fn stmt_diverges(ctx, env, s: stmt) {
+pub fn stmt_diverges(ctx: &mut Ctx, env: &Env, s: &Stmt) -> bool {
     stmt_diverges_seen(ctx, env, Vec::new(), s)
 }
 
 // OCaml line 39152
-pub fn stmt_diverges_seen(ctx, env, seen, s: stmt) {
+pub fn stmt_diverges_seen(ctx: &mut Ctx, env: &Env, seen: Vec<String>, s: &Stmt) -> bool {
     match s.sdesc {
         Return(_) | Break | Continue | Handle_fails(_) | Defer(_) => {
             true
@@ -1698,7 +1714,7 @@ pub fn stmt_diverges_seen(ctx, env, seen, s: stmt) {
 }
 
 // OCaml line 39181
-pub fn normalize_opt_pat(ename, pat: pattern) -> pattern {
+pub fn normalize_opt_pat(ename: String, pat: &Pattern) -> Pattern {
     match pat.pdesc {
         /* Environment extension with a match arm's payload bindings
    (types only; registers are dummies) for static analyses.
@@ -1720,7 +1736,7 @@ pub fn normalize_opt_pat(ename, pat: pattern) -> pattern {
         PErr(bs) => {
             { pdesc: PEnum((ename, "Err".to_string(), bs)), ..pat } /* record update */
         }
-        PEnum(((pe, pv, bs))) if Sla_error::is_rattle_compat(()) && pe != ename && ((is_opt_enum_name(pe) && is_opt_enum_name(ename)) || (is_res_enum_name(pe) && is_res_enum_name(ename))) && vec!["Some".to_string(), "None".to_string(), "Ok".to_string(), "Err".to_string()].contains(&pv) => {
+        PEnum(((pe, pv, bs))) if sla_error::is_rattle_compat(()) && pe != ename && ((is_opt_enum_name(pe) && is_opt_enum_name(ename)) || (is_res_enum_name(pe) && is_res_enum_name(ename))) && vec!["Some".to_string(), "None".to_string(), "Ok".to_string(), "Err".to_string()].contains(&pv) => {
             { pdesc: PEnum((ename, pv, bs)), ..pat } /* record update */
         }
         /* [iter_mut().find(..)] scrutinee is Option<&mut T>
@@ -1733,7 +1749,7 @@ pub fn normalize_opt_pat(ename, pat: pattern) -> pattern {
 }
 
 // OCaml line 39202
-pub fn match_arm_static_env(ctx, env, scrut_ty, arm: match_arm) {
+pub fn match_arm_static_env(ctx: &mut Ctx, env: &Env, scrut_ty: Option<Ty>, arm: MatchArm) -> Env {
     let mut arm = match scrut_ty {
         Some((Enum_ty(ename))) => {
             { pat: normalize_opt_pat(ename, arm.pat), ..arm } /* record update */
@@ -1792,7 +1808,7 @@ pub fn match_arm_static_env(ctx, env, scrut_ty, arm: match_arm) {
 }
 
 // OCaml line 39248
-pub fn match_diverges(ctx, env, scrut, arms) {
+pub fn match_diverges(ctx: &mut Ctx, env: &Env, scrut: &Expr, arms: Vec<MatchArm>) -> bool {
     let mut scrut_ty = static_ty(ctx, env, scrut);
     let mut exhaustive = match scrut_ty {
         Some((Enum_ty(ename))) => {
@@ -1830,7 +1846,7 @@ pub fn match_diverges(ctx, env, scrut, arms) {
 }
 
 // OCaml line 39284
-pub fn switch_diverges(ctx, env, cases) {
+pub fn switch_diverges(ctx: &mut Ctx, env: &Env, cases: Vec<SwitchCase>) -> bool {
     cases.iter().any(|__x| ((|c| {
         c.spat == SDefault
     }))(__x.clone())) && cases.iter().all(|__x| ((|c| {
@@ -1839,10 +1855,10 @@ pub fn switch_diverges(ctx, env, cases) {
 }
 
 // OCaml line 39292
-pub fn bind_payload_field(transfer /* TODO-RS: optional arg default false (OCaml line 39292) */, ctx, env, span, home, fty, off, bname) {
+pub fn bind_payload_field(transfer: Option<bool>, ctx: &mut Ctx, env: &Env, span: Span, home: String, fty: Ty, off: i64, bname: String) -> Env {
     clear_place(ctx, bname);
     ctx.ref_params.remove(&bname);
-    if ctx.match_borrow_depth > 0 && Sla_error::is_rattle_compat(()) && (match fty {
+    if ctx.match_borrow_depth > 0 && sla_error::is_rattle_compat(()) && (match fty {
         /* Bind one payload field of a matched variant into [env]:
    scalars load, strings load their (pointer, length) pair,
    arrays and aggregates copy into fresh homes (value
@@ -1869,14 +1885,14 @@ pub fn bind_payload_field(transfer /* TODO-RS: optional arg default false (OCaml
         }
     } else {
         match fty {
-            Prim(Sa_types::Ptr) => {
+            Prim(PrimType::Ptr) => {
                 let mut a = addr_of(ctx, home, off);
                 let mut p = fresh_reg(ctx);
                 emit(ctx, (format!("{}{}", (p), format!("{}{}", " = load ".to_string(), format!("{}{}", (a), "+0 as ptr".to_string())))));
                 let mut l = fresh_reg(ctx);
                 emit(ctx, (format!("{}{}", (l), format!("{}{}", " = load ".to_string(), format!("{}{}", (a), "+8 as u64".to_string())))));
                 ctx.str_lens.insert(p, l);
-                { let mut v = vec![(bname, (p, Prim(Sa_types::Ptr), false))]; v.extend(env); v }
+                { let mut v = vec![(bname, (p, Prim(PrimType::Ptr), false))]; v.extend(env); v }
             }
             Prim(t) => {
                 let mut r = fresh_reg(ctx);
@@ -1896,13 +1912,13 @@ pub fn bind_payload_field(transfer /* TODO-RS: optional arg default false (OCaml
             Struct_ty(_) | Enum_ty(_) => {
                 let mut dst = aggregate_alloc(ctx, (aggregate_size(ctx, span, fty)));
                 copy_aggregate(ctx, span, dst, (addr_of(ctx, home, off)), fty);
-                owned_homes.insert(dst, ());
+                owned_homes().insert(dst, ());
                 { let mut v = vec![(bname, (dst, fty, true))]; v.extend(env); v }
             }
             Vec_ty(elem) => {
                 let mut dst = vec_home_alloc(ctx);
                 vec_copy_into(ctx, span, dst, (addr_of(ctx, home, off)), elem);
-                owned_homes.insert(dst, ());
+                owned_homes().insert(dst, ());
                 { let mut v = vec![(bname, (dst, fty, true))]; v.extend(env); v }
             }
             Rc_ty(((kind, _))) => {
@@ -1983,7 +1999,7 @@ pub fn bind_payload_field(transfer /* TODO-RS: optional arg default false (OCaml
             Map_ty(_) | Set_ty(_) => {
                 let mut dst = vec_home_alloc(ctx);
                 coll_copy_into(ctx, span, dst, (addr_of(ctx, home, off)), fty);
-                owned_homes.insert(dst, ());
+                owned_homes().insert(dst, ());
                 { let mut v = vec![(bname, (dst, fty, true))]; v.extend(env); v }
             }
             /* Map/set payload: deep-copy into a fresh home; the
@@ -2007,7 +2023,7 @@ pub fn bind_payload_field(transfer /* TODO-RS: optional arg default false (OCaml
 }
 
 // OCaml line 39428
-pub fn bind_match_arm(ctx, env, home, el, arm: match_arm) {
+pub fn bind_match_arm(ctx: &mut Ctx, env: &Env, home: String, el: EnumLayout, arm: MatchArm) -> Env {
     match arm.pat.pdesc {
         PWildcard => {
             env
@@ -2076,8 +2092,8 @@ pub fn bind_match_arm(ctx, env, home, el, arm: match_arm) {
 }
 
 // OCaml line 39488
-pub fn lower_match(ctx, env, expected, e: expr, scrut, arms) -> (operand, ty) {
-    let mut scrut = if Sla_error::is_rattle_compat(()) {
+pub fn lower_match(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, scrut: &Expr, arms: Vec<MatchArm>) -> (Operand, Ty) {
+    let mut scrut = if sla_error::is_rattle_compat(()) {
         match static_ty(ctx, env, scrut) {
             /* slabob bob-feed: [matches!(prog.at(i), Stmt::Assign(..))]
        matches through the [&Stmt] borrow.
@@ -2236,26 +2252,26 @@ pub fn lower_match(ctx, env, expected, e: expr, scrut, arms) -> (operand, ty) {
                             Prim((if arms.iter().any(|__x| ((|arm| {
                                 match arm.body.tail {
                                     Some(t) => {
-                                        int_lit_tail_prim(t) == Sa_types::I64
+                                        int_lit_tail_prim(t) == PrimType::I64
                                     }
                                     None => {
                                         false
                                     }
                                 }
                             }))(__x.clone())) {
-                                Sa_types::I64
+                                PrimType::I64
                             } else {
-                                Sa_types::I32
+                                PrimType::I32
                             }))
                         } else {
-                            Prim(Sa_types::Void)
+                            Prim(PrimType::Void)
                         }
                     }
                 })
             }
         };
         let mut string_buf_size = match result_ty {
-            Prim(Sa_types::Ptr) => {
+            Prim(PrimType::Ptr) => {
                 let mut maxima = arms.iter().map(|__x| ((|arm| {
                     match arm.body.tail {
                         Some(t) => {
@@ -2269,7 +2285,7 @@ pub fn lower_match(ctx, env, expected, e: expr, scrut, arms) -> (operand, ty) {
                 }))(__x.clone())).collect::<Vec<_>>();
                 if maxima.iter().any(|__x| ((|m| {
                     m == None
-                }))(__x.clone())) && !(Sla_error::is_rattle_compat(())) {
+                }))(__x.clone())) && !(sla_error::is_rattle_compat(())) {
                     err(e.espan, "string-valued match arms must end with string \
              literals or string variables in sla unit 7".to_string());
                     maxima.iter().fold(1, |__acc, __x| ((|acc, m| {
@@ -2402,16 +2418,16 @@ pub fn lower_match(ctx, env, expected, e: expr, scrut, arms) -> (operand, ty) {
             };
             (match arm.guard {
                 Some(g) => {
-                    let ((og, tg)) = lower_expr(ctx, env_prime, (Some((Prim(Sa_types::I1)))), g);
+                    let ((og, tg)) = lower_expr(ctx, env_prime, (Some((Prim(PrimType::I1)))), g);
                     (match tg {
-                        Prim(t) if t == Sa_types::I1 || is_integer_ty(t) => {
+                        Prim(t) if t == PrimType::I1 || is_integer_ty(t) => {
                             ()
                         }
                         _ => {
                             err(g.espan, "match guard must be a bool".to_string())
                         }
                     });
-                    let mut cg = ensure_reg(ctx, og, Sa_types::I32);
+                    let mut cg = ensure_reg(ctx, og, PrimType::I32);
                     let mut l_go = fresh_label(ctx, "MATCH_GO".to_string());
                     let mut l_guard_fail = fresh_label(ctx, "MATCH_GUARD_FAIL".to_string());
                     emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", ((operand_text(cg))), format!("{}{}", " -> ".to_string(), format!("{}{}", (l_go), format!("{}{}", ", ".to_string(), (l_guard_fail))))))));
@@ -2472,7 +2488,7 @@ pub fn lower_match(ctx, env, expected, e: expr, scrut, arms) -> (operand, ty) {
 }
 
 // OCaml line 39810
-pub fn lower_switch_string(ctx, env, e: expr, scrut: expr, cases, scrut_is_string) -> (operand, ty) {
+pub fn lower_switch_string(ctx: &mut Ctx, env: &Env, e: &Expr, scrut: &Expr, cases: Vec<SwitchCase>, scrut_is_string: bool) -> (Operand, Ty) {
     if !scrut_is_string {
         err(scrut.espan, "string switch pattern against a non-string scrutinee; \
        string switch patterns need a string scrutinee".to_string());
@@ -2569,13 +2585,13 @@ pub fn lower_switch_string(ctx, env, e: expr, scrut: expr, cases, scrut_is_strin
             ctx.diverged = true
         } else {
             emit_label(ctx, l_end);
-            (Imm("0".to_string()), Prim(Sa_types::Void))
+            (Imm("0".to_string()), Prim(PrimType::Void))
         }
     }
 }
 
 // OCaml line 39898
-pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
+pub fn lower_switch(ctx: &mut Ctx, env: &Env, e: &Expr, scrut: &Expr, cases: Vec<SwitchCase>) -> (Operand, Ty) {
     let mut carried = cases.iter().flat_map(|__x| ((|c| {
         collect_carried(env, c.sbody)
     }))(__x.clone())).collect::<Vec<_>>();
@@ -2591,7 +2607,7 @@ pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
         }
     }))(__x.clone()));
     let mut scrut_is_string = match static_ty(ctx, env, scrut) {
-        Some((Prim(Sa_types::Ptr))) => {
+        Some((Prim(PrimType::Ptr))) => {
             true
         }
         Some(Raw_ptr) => {
@@ -2611,15 +2627,15 @@ pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
                     let ((home, _)) = aggregate_home(ctx, env, scrut);
                     let mut tag = fresh_reg(ctx);
                     emit(ctx, (format!("{}{}", (tag), format!("{}{}", " = load ".to_string(), format!("{}{}", (home), "+0 as i64".to_string())))));
-                    (tag, Sa_types::I64, Some(ename))
+                    (tag, PrimType::I64, Some(ename))
                 }
                 Some((Prim(t))) if is_integer_ty(t) => {
                     let ((opnd, _)) = lower_expr(ctx, env, (Some((Prim(t)))), scrut);
                     (operand_text((ensure_reg(ctx, opnd, t))), t, None)
                 }
-                Some((Prim(Sa_types::I1))) => {
-                    let ((opnd, _)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I1)))), scrut);
-                    (operand_text((ensure_reg(ctx, opnd, Sa_types::I1))), Sa_types::I1, None)
+                Some((Prim(PrimType::I1))) => {
+                    let ((opnd, _)) = lower_expr(ctx, env, (Some((Prim(PrimType::I1)))), scrut);
+                    (operand_text((ensure_reg(ctx, opnd, PrimType::I1))), PrimType::I1, None)
                 }
                 _ => {
                     let ((opnd, ty)) = lower_expr(ctx, env, None, scrut);
@@ -2627,13 +2643,13 @@ pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
                         Enum_ty(ename) => {
                             let mut tag = fresh_reg(ctx);
                             emit(ctx, (format!("{}{}", (tag), format!("{}{}", " = load ".to_string(), format!("{}{}", ((operand_text(opnd))), "+0 as i64".to_string())))));
-                            (tag, Sa_types::I64, Some(ename))
+                            (tag, PrimType::I64, Some(ename))
                         }
                         Prim(t) if is_integer_ty(t) => {
                             (operand_text((ensure_reg(ctx, opnd, t))), t, None)
                         }
-                        Prim(Sa_types::I1) => {
-                            (operand_text((ensure_reg(ctx, opnd, Sa_types::I1))), Sa_types::I1, None)
+                        Prim(PrimType::I1) => {
+                            (operand_text((ensure_reg(ctx, opnd, PrimType::I1))), PrimType::I1, None)
                         }
                         _ => {
                             err(scrut.espan, (format!("switch scrutinee must be an integer, a bool, \
@@ -2677,7 +2693,7 @@ pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
                    scrutinee; use {}::Variant patterns", ename, ename)))
                             }
                             None => {
-                                if disc_ty == Sa_types::I1 {
+                                if disc_ty == PrimType::I1 {
                                     if b {
                                         "1".to_string()
                                     } else {
@@ -2697,7 +2713,7 @@ pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
                    scrutinee; use {}::Variant patterns", ename, ename)))
                             }
                             None => {
-                                if disc_ty == Sa_types::I1 {
+                                if disc_ty == PrimType::I1 {
                                     err(e.espan, "integer switch pattern against a bool \
                   scrutinee; use true/false patterns".to_string())
                                 } else {
@@ -2720,7 +2736,7 @@ pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
                                             err(e.espan, (format!("switch pattern '-{}' negates a bool \
                           const", name)))
                                         } else {
-                                            if disc_ty == Sa_types::I1 {
+                                            if disc_ty == PrimType::I1 {
                                                 if b {
                                                     "1".to_string()
                                                 } else {
@@ -2733,7 +2749,7 @@ pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
                                         }
                                     }
                                     Some({ cv_val: Int(v), _ }) => {
-                                        if disc_ty == Sa_types::I1 {
+                                        if disc_ty == PrimType::I1 {
                                             err(e.espan, (format!("integer const switch pattern '{}' \
                           against a bool scrutinee; use \
                           true/false patterns", name)))
@@ -2855,14 +2871,14 @@ pub fn lower_switch(ctx, env, e: expr, scrut, cases) -> (operand, ty) {
                 ctx.diverged = true
             } else {
                 emit_label(ctx, l_end);
-                (Imm("0".to_string()), Prim(Sa_types::Void))
+                (Imm("0".to_string()), Prim(PrimType::Void))
             }
         }
     }
 }
 
 // OCaml line 40160
-pub fn free_scalar_captures(env: env, params: Vec<closure_param>, body: expr) -> Vec<String> {
+pub fn free_scalar_captures(env: &Env, params: Vec<ClosureParam>, body: &Expr) -> Vec<String> {
     let mut acc = Box::new(Vec::new());
     let note = |bound, name| {
         if !(bound.contains(&name)) {
@@ -2883,7 +2899,7 @@ pub fn free_scalar_captures(env: env, params: Vec<closure_param>, body: expr) ->
    their definition-point text (string assignment rebinds
    rather than writing a slot).
 */
-                Some(((_, Prim(t), _))) if is_integer_ty(t) || is_float_ty(t) || t == Sa_types::I1 => {
+                Some(((_, Prim(t), _))) if is_integer_ty(t) || is_float_ty(t) || t == PrimType::I1 => {
                     if !(*acc.contains(&name)) {
                         *acc = { let mut v = vec![name]; v.extend(*acc); v }
                     }
@@ -3063,7 +3079,7 @@ pub fn free_scalar_captures(env: env, params: Vec<closure_param>, body: expr) ->
 }
 
 // OCaml line 40237
-pub fn collect_carried(env, b: block) -> Vec<String> {
+pub fn collect_carried(env: &Env, b: &Block) -> Vec<String> {
     let mut acc = Box::new(Vec::new());
     let walk_block = |locals, b| {
         let mut locals = b.stmts.iter().fold(locals, |__acc, __x| (walk_stmt)(__acc, __x.clone()));
@@ -3137,7 +3153,7 @@ pub fn collect_carried(env, b: block) -> Vec<String> {
     let walk_expr = |locals, e| {
         match e.edesc {
             Ref((place @ ({ edesc: Ident(n), _ }))) if (match env.iter().find(|(__k, _)| *__k == n).map(|(_, __v)| __v.clone()) {
-                Some(((_, Prim(Sa_types::Ptr), _))) => {
+                Some(((_, Prim(PrimType::Ptr), _))) => {
                     true
                 }
                 _ => {
@@ -3262,7 +3278,7 @@ pub fn collect_carried(env, b: block) -> Vec<String> {
 }
 
 // OCaml line 40332
-pub fn pin_env(env, names) {
+pub fn pin_env(env: &Env, names: Vec<String>) -> Env {
     let go = |seen| {
         |__arg| match __arg {
             /* Mark the first (innermost) binding of each name in [names] as
@@ -3284,7 +3300,7 @@ pub fn pin_env(env, names) {
 }
 
 // OCaml line 40350
-pub fn pin_carried_strings(ctx, env, carried) {
+pub fn pin_carried_strings(ctx: &mut Ctx, env: &Env, carried: Vec<String>) -> Env {
     for __x in carried.iter() { ((|name| {
         match env.iter().find(|(__k, _)| *__k == name).map(|(_, __v)| __v.clone()) {
             /* String bindings carried across a loop/branch edge (S4c app
@@ -3296,7 +3312,7 @@ pub fn pin_carried_strings(ctx, env, carried) {
    [str_lens].  A literal-const binding ([&SLA_STR_n]) has no
    writable register and keeps the loud rejection.
 */
-            Some(((reg, Prim(Sa_types::Ptr), _))) if reg.len() as i64 == 0 || reg[0 as usize] != '&' => {
+            Some(((reg, Prim(PrimType::Ptr), _))) if reg.len() as i64 == 0 || reg[0 as usize] != '&' => {
                 (if ctx.str_pair_homes.contains_key(&reg) || ctx.ref_slots.contains_key(&reg) {
                     ()
                 } else {
@@ -3337,7 +3353,7 @@ pub fn pin_carried_strings(ctx, env, carried) {
     for __x in carried.iter() { ((|name| {
         match env.iter().find(|(__k, _)| *__k == name).map(|(_, __v)| __v.clone()) {
             Some(((reg, Slice_ty(_), _))) if !(ctx.slice_binding_homes.contains_key(&reg)) => {
-                let mut e = { edesc: Ident(name), espan: Sla_error::dummy_span } /* record literal: struct name from context */;
+                let mut e = { edesc: Ident(name), espan: sla_error::dummy_span } /* record literal: struct name from context */;
                 let ((ptr, len, _)) = slice_pair(ctx, env, e);
                 let mut home = fresh_reg(ctx);
                 emit(ctx, (format!("{}{}", home, " = stack_alloc 16".to_string())));
@@ -3354,7 +3370,7 @@ pub fn pin_carried_strings(ctx, env, carried) {
 }
 
 // OCaml line 40402
-pub fn body_has_continue(b: block) -> bool {
+pub fn body_has_continue(b: &Block) -> bool {
     let in_block = |b| {
         b.stmts.iter().any(|__x| (in_stmt)(__x.clone())) || (match b.tail {
             /* Whether [b] contains a [continue] targeting the loop whose body
@@ -3487,7 +3503,7 @@ pub fn body_has_continue(b: block) -> bool {
 }
 
 // OCaml line 40466
-pub fn elem_field_addr(ctx, ptr, elem, off) {
+pub fn elem_field_addr(ctx: &mut Ctx, ptr: String, elem: Ty, off: i64) -> String {
     match elem {
         /* Resolve an assignment place ([Field]/[Index] chains rooted
    at a variable or aggregate field) to the address register
@@ -3519,7 +3535,7 @@ pub fn elem_field_addr(ctx, ptr, elem, off) {
 }
 
 // OCaml line 40481
-pub fn lower_array_place_value(ctx, env, e: expr) -> (String, ty, i64) {
+pub fn lower_array_place_value(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty, i64) {
     match e.edesc {
         /* Resolve nested array targets as places, not aggregate value reads:
    an indexed array read may copy into a read-zero temporary.
@@ -3554,7 +3570,7 @@ pub fn lower_array_place_value(ctx, env, e: expr) -> (String, ty, i64) {
 }
 
 // OCaml line 40498
-pub fn resolve_place(ctx, env, e: expr) -> (String, ty, Option<String>) {
+pub fn resolve_place(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty, Option<String>) {
     let check_root = |x| {
         match x.edesc {
             /* A place rooted at a top-level const (unit 17 array
@@ -3710,7 +3726,7 @@ pub fn resolve_place(ctx, env, e: expr) -> (String, ty, Option<String>) {
         }
         Index(((target, idx))) => {
             (match static_ty(ctx, env, target) {
-                Some((Struct_ty(sname) | Ref_ty((Struct_ty(sname))) | Mut_ref_ty((Struct_ty(sname))))) if Sla_error::is_rattle_compat(()) && sname.starts_with(&"__SlaArr".to_string()) => {
+                Some((Struct_ty(sname) | Ref_ty((Struct_ty(sname))) | Mut_ref_ty((Struct_ty(sname))))) if sla_error::is_rattle_compat(()) && sname.starts_with(&"__SlaArr".to_string()) => {
                     let mut sl = struct_layout(ctx, e.espan, sname);
                     let mut elem = match sl.sl_fields {
                         /* [near.at_mut(v)[k % 3]] (bob ops.rt meet):
@@ -3720,7 +3736,7 @@ pub fn resolve_place(ctx, env, e: expr) -> (String, ty, Option<String>) {
                             fty
                         }
                         [] => {
-                            Prim(Sa_types::I64)
+                            Prim(PrimType::I64)
                         }
                     };
                     let ((home, _ty)) = aggregate_home(ctx, env, target);
@@ -3742,7 +3758,7 @@ pub fn resolve_place(ctx, env, e: expr) -> (String, ty, Option<String>) {
                         }
                     })
                 }
-                Some((Box_ty((Vec_ty(_) | Array_ty(_) | Struct_ty(_))) | Rc_ty(((_, (Vec_ty(_) | Array_ty(_) | Struct_ty(_))))) | Refcell_ty((Vec_ty(_) | Array_ty(_) | Struct_ty(_))))) if Sla_error::is_rattle_compat(()) => {
+                Some((Box_ty((Vec_ty(_) | Array_ty(_) | Struct_ty(_))) | Rc_ty(((_, (Vec_ty(_) | Array_ty(_) | Struct_ty(_))))) | Refcell_ty((Vec_ty(_) | Array_ty(_) | Struct_ty(_))))) if sla_error::is_rattle_compat(()) => {
                     resolve_place(ctx, env, { edesc: Index(({ edesc: Deref(target), ..target } /* record update */, idx)), ..e } /* record update */)
                 }
                 /* slabob bob-feed: [&mut xs[idx]] with
@@ -3802,7 +3818,7 @@ pub fn resolve_place(ctx, env, e: expr) -> (String, ty, Option<String>) {
 }
 
 // OCaml line 40745
-pub fn arena_ty_safe(ctx, visiting, ty) {
+pub fn arena_ty_safe(ctx: &mut Ctx, visiting: Vec<String>, ty: Ty) -> bool {
     match ty {
         /* ---- Arena domains (BC line) ----
 
@@ -3823,7 +3839,7 @@ pub fn arena_ty_safe(ctx, visiting, ty) {
    roots release at block exit; there is no separate arena
    allocator in this subset.
 */
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             true
         }
         Prim(_) => {
@@ -3842,7 +3858,7 @@ pub fn arena_ty_safe(ctx, visiting, ty) {
                 if !(ctx.structs.contains_key(&name)) {
                     false
                 } else {
-                    let mut sl = struct_layout(ctx, Sla_error::dummy_span, name);
+                    let mut sl = struct_layout(ctx, sla_error::dummy_span, name);
                     sl.sl_fields.iter().all(|__x| ((|((_, fty, _))| {
                         arena_ty_safe(ctx, ({ let mut v = vec![name]; v.extend(visiting); v }), fty)
                     }))(__x.clone()))
@@ -3856,7 +3872,7 @@ pub fn arena_ty_safe(ctx, visiting, ty) {
                 if !(ctx.enums.contains_key(&name)) {
                     false
                 } else {
-                    let mut el = enum_layout(ctx, Sla_error::dummy_span, name);
+                    let mut el = enum_layout(ctx, sla_error::dummy_span, name);
                     el.el_variants.iter().all(|__x| ((|((_, _, fields, _))| {
                         fields.iter().all(|__x| ((|((_, fty, _))| {
                             arena_ty_safe(ctx, ({ let mut v = vec![name]; v.extend(visiting); v }), fty)
@@ -3872,9 +3888,9 @@ pub fn arena_ty_safe(ctx, visiting, ty) {
 }
 
 // OCaml line 40776
-pub fn arena_deep_ty(__arg) {
+pub fn arena_deep_ty(__arg: Ty) -> bool {
     match __arg {
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             true
         }
         Prim(_) => {
@@ -3887,8 +3903,8 @@ pub fn arena_deep_ty(__arg) {
 }
 
 // OCaml line 40781
-pub fn arena_check(ctx, env, b: block) {
-    let mut roots: Box<Vec<(String, ty)>> = Box::new(Vec::new());
+pub fn arena_check(ctx: &mut Ctx, env: &Env, b: &Block) {
+    let mut roots: Box<Vec<(String, Ty)>> = Box::new(Vec::new());
     let is_root = |name| {
         *roots.iter().any(|(__k, _)| *__k == name)
     };
@@ -4420,12 +4436,12 @@ pub fn arena_check(ctx, env, b: block) {
             For(((name, lo, hi, b))) => {
                 walk_expr(env, false, capture, lo);
                 walk_expr(env, false, capture, hi);
-                walk_block(({ let mut v = vec![(name, ("".to_string(), Prim(Sa_types::I32), true))]; v.extend(env); v }), capture, b);
+                walk_block(({ let mut v = vec![(name, ("".to_string(), Prim(PrimType::I32), true))]; v.extend(env); v }), capture, b);
                 env
             }
             For_keys(((name, recv, b))) => {
                 walk_expr(env, false, capture, recv);
-                walk_block(({ let mut v = vec![(name, ("".to_string(), Prim(Sa_types::Ptr), true))]; v.extend(env); v }), capture, b);
+                walk_block(({ let mut v = vec![(name, ("".to_string(), Prim(PrimType::Ptr), true))]; v.extend(env); v }), capture, b);
                 env
             }
         }
@@ -4435,12 +4451,12 @@ pub fn arena_check(ctx, env, b: block) {
 }
 
 // OCaml line 41154
-pub fn lower_scoped_stmts(cleanup, ctx, env, b: block) {
+pub fn lower_scoped_stmts(cleanup: Option<fn(Env) -> ()>, ctx: &mut Ctx, env: &Env, b: &Block) -> (Env, bool) {
     lower_stmts_gen(b.tail, cleanup, ctx, env, b.stmts, false)
 }
 
 // OCaml line 41163
-pub fn lower_stmts_gen(tail /* TODO-RS: optional arg default None (OCaml line 41163) */, cleanup, ctx, env, stmts, keep_views) {
+pub fn lower_stmts_gen(tail: Option<Option<Expr>>, cleanup: Option<fn(Env) -> ()>, ctx: &mut Ctx, env: &Env, stmts: Vec<Stmt>, keep_views: bool) -> (Env, bool) {
     let mut carried = collect_carried(env, { stmts: stmts, tail: tail } /* record literal: struct name from context */);
     let mut env = pin_carried_strings(ctx, env, carried);
     let mut saved_borrows = ctx.active_borrows;
@@ -4478,7 +4494,7 @@ pub fn lower_stmts_gen(tail /* TODO-RS: optional arg default None (OCaml line 41
                         }
                     };
                     if !survives {
-                        err(Sla_error::dummy_span, (format!("dyn Fn borrowed capture escapes into an outer binding; \
+                        err(sla_error::dummy_span, (format!("dyn Fn borrowed capture escapes into an outer binding; \
                      the captured local dies at block exit (use an owned capture) \
                      [function={} binding={} capture={}]", ctx.cur_fname, key, origin)))
                     }
@@ -4521,7 +4537,7 @@ pub fn lower_stmts_gen(tail /* TODO-RS: optional arg default None (OCaml line 41
 }
 
 // OCaml line 41234
-pub fn temp_drain_safe(e: expr) -> bool {
+pub fn temp_drain_safe(e: &Expr) -> bool {
     match e.edesc {
         /* Heap temp batch: drain temporary roots registered while
    lowering one statement.  Only for statement shapes whose
@@ -4571,7 +4587,7 @@ pub fn temp_drain_safe(e: expr) -> bool {
 }
 
 // OCaml line 41254
-pub fn drain_temp_roots(ctx, since) {
+pub fn drain_temp_roots(ctx: &mut Ctx, since: i64) {
     let mut added = ctx.pending_temp_roots.len() as i64 - since;
     if added > 0 {
         {
@@ -4598,12 +4614,12 @@ pub fn drain_temp_roots(ctx, since) {
 }
 
 // OCaml line 41267
-pub fn drain_computed_str_bufs(ctx, since) {
+pub fn drain_computed_str_bufs(ctx: &mut Ctx, since: i64) {
     drain_computed_str_bufs_except(ctx, since, Vec::new())
 }
 
 // OCaml line 41270
-pub fn drain_computed_str_bufs_except(ctx, since, keep) {
+pub fn drain_computed_str_bufs_except(ctx: &mut Ctx, since: i64, keep: Vec<String>) {
     let mut added = ctx.computed_str_bufs.len() as i64 - since;
     if added > 0 {
         {
@@ -4627,7 +4643,7 @@ pub fn drain_computed_str_bufs_except(ctx, since, keep) {
                     {
                         ctx.need_mem_free_extern = true;
                         emit(ctx, (format!("{}{}", "call @sa_mem_free(".to_string(), format!("{}{}", buf, ")".to_string()))));
-                        if !(Sla_error::is_rattle_compat(())) {
+                        if !(sla_error::is_rattle_compat(())) {
                             emit(ctx, (format!("{}{}", "!".to_string(), buf)))
                         }
                     }
@@ -4638,7 +4654,7 @@ pub fn drain_computed_str_bufs_except(ctx, since, keep) {
 }
 
 // OCaml line 41291
-pub fn lower_stmts_body(ctx, env, stmts) {
+pub fn lower_stmts_body(ctx: &mut Ctx, env: &Env, stmts: Vec<Stmt>) -> (Env, bool) {
     let go = |env, declared| {
         |__arg| match __arg {
             /* Redeclaration (unit 18): each [lower_stmts] call lowers one
@@ -4656,8 +4672,8 @@ pub fn lower_stmts_body(ctx, env, stmts) {
                 (match s.sdesc {
                     Let(((name, _, _))) | Let_const(((name, _, _))) => {
                         if declared.contains(&name) {
-                            if Sla_error::is_rattle_compat(()) {
-                                Sla_error::warn(s.sspan, (format!("let '{}' shadows an earlier binding in \
+                            if sla_error::is_rattle_compat(()) {
+                                sla_error::warn(s.sspan, (format!("let '{}' shadows an earlier binding in \
                        the same scope (downgrade: rattle \
                        shadowing; the earlier binding is \
                        dropped at scope exit)", name)))
@@ -4707,7 +4723,7 @@ pub fn lower_stmts_body(ctx, env, stmts) {
                                         }
                                     }), (match ctx.computed_str_bufs {
                                         [buf, .._] /* cons */ if ctx.computed_str_bufs.len() as i64 > bufs_since && (match env_prime.iter().find(|(__k, _)| *__k == name).map(|(_, __v)| __v.clone()) {
-                                            Some(((_, Prim(Sa_types::Ptr), _))) => {
+                                            Some(((_, Prim(PrimType::Ptr), _))) => {
                                                 true
                                             }
                                             _ => {
@@ -4721,7 +4737,7 @@ pub fn lower_stmts_body(ctx, env, stmts) {
                                         }
                                     })].concat();
                                     drain_computed_str_bufs_except(ctx, bufs_since, keep);
-                                    if Sla_error::is_rattle_compat(()) {
+                                    if sla_error::is_rattle_compat(()) {
                                         (match keep {
                                             [_reg, ..[buf, .._] /* cons */] /* cons */ => {
                                                 ctx.adopted_str_bufs = { let mut v = vec![(buf, name)]; v.extend(ctx.adopted_str_bufs.iter().filter(|__x| ((|((_, n))| {
@@ -4744,7 +4760,7 @@ pub fn lower_stmts_body(ctx, env, stmts) {
                             Place_assign(((_, _, v))) => {
                                 if temp_drain_safe(v) {
                                     drain_temp_roots(ctx, roots_since);
-                                    let mut keep = if Sla_error::is_rattle_compat(()) {
+                                    let mut keep = if sla_error::is_rattle_compat(()) {
                                         Vec::new()
                                     } else {
                                         match ctx.computed_str_bufs {
@@ -4781,7 +4797,7 @@ pub fn lower_stmts_body(ctx, env, stmts) {
 }
 
 // OCaml line 41391
-pub fn lower_string_return(ctx, env, e: expr) {
+pub fn lower_string_return(ctx: &mut Ctx, env: &Env, e: &Expr) {
     let mut out = match ctx.cur_out {
         /* Return a string value through the caller-allocated (ptr,
    len) pair home ([__sla_str_out]).  Durable bytes ([&const]
@@ -4815,7 +4831,7 @@ pub fn lower_string_return(ctx, env, e: expr) {
 }
 
 // OCaml line 41414
-pub fn check_inline_refcell_borrows(ctx, env, expressions: Vec<expr>) {
+pub fn check_inline_refcell_borrows(ctx: &mut Ctx, env: &Env, expressions: Vec<Expr>) {
     let uniq_states = |states| {
         states.iter().fold(Vec::new(), |__acc, __x| ((|acc, state| {
             if acc.contains(&state) {
@@ -4923,7 +4939,7 @@ pub fn check_inline_refcell_borrows(ctx, env, expressions: Vec<expr>) {
 }
 
 // OCaml line 41491
-pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
+pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
     let root_name = |e| {
         let go = |x| {
             match x.edesc {
@@ -5227,7 +5243,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                     ctx.ref_params.remove(&name)
                 }
             });
-            if Sla_error::is_rattle_compat(()) && env.iter().any(|(__k, _)| *__k == name) {
+            if sla_error::is_rattle_compat(()) && env.iter().any(|(__k, _)| *__k == name) {
                 {
                     let mut moved = ctx.place_moved.iter().fold(Vec::new(), |__acc, (__k, __v)| ((|place, reason, acc| {
                         if place_root(place) == name {
@@ -5440,7 +5456,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
          places at the fill site. The new binding starts with a
          clean place state.
 */
-                    Some((Prim(_))) if Sla_error::is_rattle_compat(()) && (match ty {
+                    Some((Prim(_))) if sla_error::is_rattle_compat(()) && (match ty {
                         Vec_ty(_) => {
                             true
                         }
@@ -5464,7 +5480,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                             }
                         })
                     }
-                    Some(Raw_ptr) if ty == Prim(Sa_types::Ptr) => {
+                    Some(Raw_ptr) if ty == Prim(PrimType::Ptr) => {
                         let ((text, len_text)) = string_operand(ctx, env, value);
                         ctx.str_lens.insert(text, len_text);
                         let mut opnd = if text.len() as i64 > 0 && text[0 as usize] == '&' {
@@ -5494,7 +5510,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                             }
                         })
                     }
-                    Some((ann_ty @ ((Ref_ty(t) | Mut_ref_ty(t))))) if Sla_error::is_rattle_compat(()) && (match ty {
+                    Some((ann_ty @ ((Ref_ty(t) | Mut_ref_ty(t))))) if sla_error::is_rattle_compat(()) && (match ty {
                         Ref_ty((Box_ty(t2))) | Mut_ref_ty((Box_ty(t2))) => {
                             t2 == t
                         }
@@ -5510,7 +5526,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                copy here loses writes through the alias and evaluates
                the borrowed place twice.
 */
-                    Some((ann_ty @ ((Ref_ty(t) | Mut_ref_ty(t))))) if Sla_error::is_rattle_compat(()) && (match ty {
+                    Some((ann_ty @ ((Ref_ty(t) | Mut_ref_ty(t))))) if sla_error::is_rattle_compat(()) && (match ty {
                         Rc_ty(((_, t2))) | Box_ty(t2) | Refcell_ty(t2) => {
                             t2 == t
                         }
@@ -5533,7 +5549,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                         });
                         (Reg(home), ann_ty)
                     }
-                    Some((t @ (Vec_ty((Prim(a)))))) if Sla_error::is_rattle_compat(()) && (match ty {
+                    Some((t @ (Vec_ty((Prim(a)))))) if sla_error::is_rattle_compat(()) && (match ty {
                         Vec_ty((Prim(b))) => {
                             is_integer_ty(a) && is_integer_ty(b)
                         }
@@ -5541,7 +5557,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                             false
                         }
                     }) => {
-                        Sla_error::warn(s.sspan, (format!("let '{}' annotated {} but value has type {} \
+                        sla_error::warn(s.sspan, (format!("let '{}' annotated {} but value has type {} \
                   in the slabob subset (downgrade: integer \
                   element width reinterpreted over 8-byte \
                   Vec slots)", name, (ty_name(t)), (ty_name(ty)))));
@@ -5552,7 +5568,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                width differs; Vec slots are 8 bytes either
                way, so the home is reinterpreted.
 */
-                    Some((t @ (Vec_ty(elem)))) if Sla_error::is_rattle_compat(()) && (match ty {
+                    Some((t @ (Vec_ty(elem)))) if sla_error::is_rattle_compat(()) && (match ty {
                         Vec_ty(velem) => {
                             prim_coercible_aggregate(ctx, s.sspan, velem, elem) || (match (elem, velem) {
                                 (Struct_ty(a), Struct_ty(b)) => {
@@ -5576,12 +5592,12 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                             false
                         }
                     }) => {
-                        Sla_error::warn(s.sspan, (format!("let '{}' annotated {} but value has type {} \
+                        sla_error::warn(s.sspan, (format!("let '{}' annotated {} but value has type {} \
                   in the slabob subset (downgrade: integer \
                   element width reinterpreted)", name, (ty_name(t)), (ty_name(ty)))));
                         (opnd, t)
                     }
-                    Some((Prim(_))) if Sla_error::is_rattle_compat(()) && (match ty {
+                    Some((Prim(_))) if sla_error::is_rattle_compat(()) && (match ty {
                         Vec_ty(_) => {
                             true
                         }
@@ -5589,7 +5605,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                             false
                         }
                     }) => {
-                        Sla_error::warn(s.sspan, "let annotation is primitive but value is a Vec \
+                        sla_error::warn(s.sspan, "let annotation is primitive but value is a Vec \
                in the slabob subset (downgrade: annotation \
                ignored; proof omitted)".to_string());
                         (opnd, ty)
@@ -5610,17 +5626,17 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
               bound directly from a closure literal or a \
               plain let alias".to_string())
                     }
-                    Prim(Sa_types::Void) if name == "_".to_string() && Sla_error::is_rattle_compat(()) => {
-                        ({ let mut v = vec![(name, ("0".to_string(), Prim(Sa_types::I64), false))]; v.extend(env); v }, false)
+                    Prim(PrimType::Void) if name == "_".to_string() && sla_error::is_rattle_compat(()) => {
+                        ({ let mut v = vec![(name, ("0".to_string(), Prim(PrimType::I64), false))]; v.extend(env); v }, false)
                     }
                     /* slabob bob-feed: [let _ = std::mem::take(x)] where
               the taken type lowers void (bob math.rt empty);
               the value was already evaluated for its effect.
 */
-                    Prim(Sa_types::Void) => {
+                    Prim(PrimType::Void) => {
                         err(s.sspan, "cannot bind a void value".to_string())
                     }
-                    Prim(Sa_types::Ptr) => {
+                    Prim(PrimType::Ptr) => {
                         let mut text = let mut t = operand_text(opnd);
                         if str_len_mem(ctx, t) {
                             t
@@ -5822,13 +5838,13 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                     Struct_ty(_) | Enum_ty(_) => {
                         (match value.edesc {
                             Struct_lit(_) | Enum_lit(_) | Call(_) | Method_call(_) | Assoc_call(_) | If_expr(_) | Match_expr(_) => {
-                                owned_homes.insert((operand_text(opnd)), ());
+                                owned_homes().insert((operand_text(opnd)), ());
                                 (match (ty, value.edesc) {
                                     /* Fresh home from the literal / call / branch
                    expression: bind it directly.
 */
                                     (Struct_ty("Str"), (Call(_) | Method_call(_) | Assoc_call(_))) => {
-                                        str_owned_homes.insert((operand_text(opnd)), ())
+                                        str_owned_homes().insert((operand_text(opnd)), ())
                                     }
                                     _ => {
                                         ()
@@ -5839,7 +5855,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                             _ => {
                                 let mut home = aggregate_alloc(ctx, (aggregate_size(ctx, s.sspan, ty)));
                                 copy_aggregate(ctx, s.sspan, home, (operand_text(opnd)), ty);
-                                owned_homes.insert(home, ());
+                                owned_homes().insert(home, ());
                                 ({ let mut v = vec![(name, (home, ty, true))]; v.extend(env); v }, false)
                             }
                         })
@@ -5850,7 +5866,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                     Vec_ty(elem) => {
                         (match value.edesc {
                             Assoc_call(_) | Call(_) | Method_call(_) | If_expr(_) | Match_expr(_) => {
-                                owned_homes.insert((operand_text(opnd)), ());
+                                owned_homes().insert((operand_text(opnd)), ());
                                 ({ let mut v = vec![(name, (operand_text(opnd), ty, true))]; v.extend(env); v }, false)
                             }
                             /* Fresh home from Vec::new() / call / branch
@@ -5859,7 +5875,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                             _ => {
                                 let mut home = vec_home_alloc(ctx);
                                 vec_copy_into(ctx, s.sspan, home, (operand_text(opnd)), elem);
-                                owned_homes.insert(home, ());
+                                owned_homes().insert(home, ());
                                 ({ let mut v = vec![(name, (home, ty, true))]; v.extend(env); v }, false)
                             }
                         })
@@ -6335,7 +6351,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                         Some((Ref_ty(t) | Mut_ref_ty(t))) if t == ty => {
                             true
                         }
-                        Some((Ref_ty((Box_ty(t) | Refcell_ty(t))))) if Sla_error::is_rattle_compat(()) && t == ty => {
+                        Some((Ref_ty((Box_ty(t) | Refcell_ty(t))))) if sla_error::is_rattle_compat(()) && t == ty => {
                             true
                         }
                         Some(t) if t == ty => {
@@ -6436,7 +6452,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                                 }
                                 None => {
                                     (match ty {
-                                        Prim(Sa_types::Ptr) => {
+                                        Prim(PrimType::Ptr) => {
                                             replace_string_at(ctx, env, old_reg, value);
                                             (env, false)
                                         }
@@ -6491,7 +6507,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                                                 (env, false)
                                             }
                                         }
-                                        Struct_ty(_) | Enum_ty(_) | Vec_ty(_) | Array_ty(_) | Map_ty(_) | Set_ty(_) if Sla_error::is_rattle_compat(()) => {
+                                        Struct_ty(_) | Enum_ty(_) | Vec_ty(_) | Array_ty(_) | Map_ty(_) | Set_ty(_) if sla_error::is_rattle_compat(()) => {
                                             store_value_at(ctx, env, s.sspan, old_reg, 0, ty, value);
                                             (env, false)
                                         }
@@ -6556,7 +6572,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                                                 }
                                             }
                                         }
-                                        Struct_ty(sname) if simd_lane_ty(sname) != None || simd_of_mask_name(sname) != None || Sla_error::is_rattle_compat(()) => {
+                                        Struct_ty(sname) if simd_lane_ty(sname) != None || simd_of_mask_name(sname) != None || sla_error::is_rattle_compat(()) => {
                                             let mut bin = { edesc: Binary((op, { edesc: Ident(name), espan: s.sspan } /* record literal: struct name from context */, value)), espan: s.sspan } /* record literal: struct name from context */;
                                             let ((opnd, _vty)) = lower_expr(ctx, env, (Some(ty)), bin);
                                             let mut src = operand_text(opnd);
@@ -6700,7 +6716,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                                                 {
                                                     if sty != ty {
                                                         if prim_coercible_aggregate(ctx, s.sspan, sty, ty) {
-                                                            Sla_error::warn(s.sspan, "aggregate assignment coerces \
+                                                            sla_error::warn(s.sspan, "aggregate assignment coerces \
                               primitive field widths in the \
                               slabob subset (downgrade: \
                               inferred integer widths differ \
@@ -6858,7 +6874,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                                                 }
                                             })
                                         }
-                                        Prim(Sa_types::Ptr) => {
+                                        Prim(PrimType::Ptr) => {
                                             if ctx.str_pair_homes.contains_key(&old_reg) {
                                                 {
                                                     replace_string_at(ctx, env, (ctx.str_pair_homes.get(&old_reg).cloned().expect("Not_found")), value);
@@ -7063,7 +7079,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                                         }
                                         Raw_ptr => {
                                             let mut opnd = match static_ty(ctx, env, value) {
-                                                Some((Prim(Sa_types::Ptr))) => {
+                                                Some((Prim(PrimType::Ptr))) => {
                                                     let ((text, len_text)) = string_operand(ctx, env, value);
                                                     ctx.str_lens.insert(text, len_text);
                                                     if text.len() as i64 > 0 && text[0 as usize] == '&' {
@@ -7247,7 +7263,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                             Ref(inner) | Ref_mut(inner) | Borrow(inner) => {
                                 rooted(inner)
                             }
-                            Method_call(((recv, ("at_mut" | "get_mut" | "first_mut" | "last_mut"), _))) if Sla_error::is_rattle_compat(()) => {
+                            Method_call(((recv, ("at_mut" | "get_mut" | "first_mut" | "last_mut"), _))) if sla_error::is_rattle_compat(()) => {
                                 rooted(recv)
                             }
                             /* slabob r9r: [v.at_mut(i).field = x] -- the
@@ -7284,7 +7300,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                         (match compound {
                             None => {
                                 (match (place_of_expr(place), expr_root_name(place)) {
-                                    (Some(target), [root]) if fty != Prim(Sa_types::Ptr) && place_of_expr(value) != Some(target) && !(ctx.place_moved.contains_key(&target)) && !(ctx.fn_params.contains_key(&root)) && !(ctx.ref_params.contains_key(&root)) => {
+                                    (Some(target), [root]) if fty != Prim(PrimType::Ptr) && place_of_expr(value) != Some(target) && !(ctx.place_moved.contains_key(&target)) && !(ctx.fn_params.contains_key(&root)) && !(ctx.ref_params.contains_key(&root)) => {
                                         release_at(ctx, addr, fty)
                                     }
                                     _ => {
@@ -7292,7 +7308,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                                     }
                                 });
                                 (match (place.edesc, fty) {
-                                    (_, Prim(Sa_types::Ptr)) => {
+                                    (_, Prim(PrimType::Ptr)) => {
                                         let mut release_old = match place_of_expr(place) {
                                             Some(target) => {
                                                 !(ctx.place_moved.contains_key(&target))
@@ -7405,7 +7421,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                 }
             })
         }
-        Return(value) if Sla_error::is_rattle_compat(()) && ctx.closure_ret != Vec::new() => {
+        Return(value) if sla_error::is_rattle_compat(()) && ctx.closure_ret != Vec::new() => {
             let ((slot, label, rty)) = ctx.closure_ret[0].clone();
             (match value {
                 Some(e) => {
@@ -7462,16 +7478,16 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                 }
             });
             (match (value, ctx.cur_ret) {
-                (None, Prim(Sa_types::Void)) => {
+                (None, Prim(PrimType::Void)) => {
                     release_for_return(ctx, env, None);
                     emit_terminator(ctx, "return".to_string())
                 }
                 (None, _) => {
                     err(s.sspan, "return without a value in a non-void function".to_string())
                 }
-                (Some(e), Prim(Sa_types::Void)) if Sla_error::is_rattle_compat(()) => {
-                    let ((_opnd, ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::Void)))), e);
-                    if ty != Prim(Sa_types::Void) {
+                (Some(e), Prim(PrimType::Void)) if sla_error::is_rattle_compat(()) => {
+                    let ((_opnd, ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::Void)))), e);
+                    if ty != Prim(PrimType::Void) {
                         err(s.sspan, "return with a value in a void function".to_string());
                         release_for_return(ctx, env, None);
                         emit_terminator(ctx, "return".to_string())
@@ -7481,7 +7497,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
               a void-valued return expression in a void
               function evaluates for its side effects.
 */
-                (Some(_), Prim(Sa_types::Void)) => {
+                (Some(_), Prim(PrimType::Void)) => {
                     err(s.sspan, "return with a value in a void function".to_string())
                 }
                 (Some(e), (ret @ (Struct_ty(_) | Enum_ty(_)))) => {
@@ -7522,7 +7538,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
               copied+retained into the out home; release
               the root before returning.
 */
-                (Some(e), Prim(Sa_types::Ptr)) => {
+                (Some(e), Prim(PrimType::Ptr)) => {
                     lower_string_return(ctx, env, e);
                     (match e.edesc {
                         // Unit 18: returning a String variable moves it.
@@ -7783,16 +7799,16 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
             let mut l_body = fresh_label(ctx, "WHILE_BODY".to_string());
             let mut l_end = fresh_label(ctx, "WHILE_END".to_string());
             emit_label(ctx, l_cond);
-            let ((oc, tc)) = lower_expr(ctx, env_prime, (Some((Prim(Sa_types::I1)))), cond);
+            let ((oc, tc)) = lower_expr(ctx, env_prime, (Some((Prim(PrimType::I1)))), cond);
             (match tc {
-                Prim(t) if t == Sa_types::I1 || is_integer_ty(t) => {
+                Prim(t) if t == PrimType::I1 || is_integer_ty(t) => {
                     ()
                 }
                 _ => {
                     err(cond.espan, "while condition must be a bool".to_string())
                 }
             });
-            let mut cc = ensure_reg(ctx, oc, Sa_types::I32);
+            let mut cc = ensure_reg(ctx, oc, PrimType::I32);
             emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", ((operand_text(cc))), format!("{}{}", " -> ".to_string(), format!("{}{}", (l_body), format!("{}{}", ", ".to_string(), (l_end))))))));
             emit_label(ctx, l_body);
             ctx.loops = { let mut v = vec![(l_end, l_cond)]; v.extend(ctx.loops); v };
@@ -7841,7 +7857,7 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                     t
                 }
                 (None, None) => {
-                    Sa_types::I32
+                    PrimType::I32
                 }
             };
             if !(is_integer_ty(ty)) {
@@ -7974,10 +7990,10 @@ pub fn lower_stmt(ctx, env, s: stmt) -> (env, bool) {
                 let mut var_reg = format!("{}_{}", name, ctx.reg_counter);
                 let mut var_ty = match key {
                     Str_key => {
-                        Prim(Sa_types::Ptr)
+                        Prim(PrimType::Ptr)
                     }
                     I32_key => {
-                        Prim(Sa_types::I32)
+                        Prim(PrimType::I32)
                     }
                 };
                 (match key {

@@ -8,8 +8,6 @@
 // (call-site order must match definition order; verify in type phase),
 // Todo = placeholder for unannotated param/return/value types (infer phase),
 // list_cons/list_append/*_shim = helpers to provide (see TODO-RS markers).
-use std::collections::HashMap;
-pub type Todo = ();
 
 // Slabob R5-B: whole-program Rattle module loading.
 //
@@ -60,10 +58,21 @@ pub type Todo = ();
 // function bodies join the file scope (bob only uses that
 // for [std] traits and the macro-local [Piece as _]);
 // visibility is not enforced.
-use crate::sla_ast::*;
 
-use crate::sla_lexer as L;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
+use crate::sla_ast::{
+    is_builtin_lane_ty_name, AliasDecl, Block, ClosureParam, ConstDecl, Decl, EnumDecl, Expr,
+    ExprDesc, FuncDecl, ImplDecl, MacroDecl, MatchArm, Param, Pattern, PatternDesc, Program,
+    SelectArm, SelectKind, SelfKind, Stmt, StmtDesc, StructDecl, SwitchCase, SwitchPat, TestDecl,
+    Ty,
+};
+use crate::sla_error::Span;
+use crate::sla_lexer::{Kind, Symbol, Token};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum EntryKind {
     KFn,
     KStruct,
@@ -74,15 +83,14 @@ pub enum EntryKind {
     KMacro,
 }
 
+#[derive(Clone, Drop, PartialEq, Debug)]
 pub struct Entry {
     pub mangled: String,
     pub ekind: EntryKind,
     pub epub: bool,
 }
 
-// module path the item lives in, as written
-// item name; [None] for a [self] module import or a glob
-// inline-module context inside the file ([] = file scope)
+#[derive(Clone, Drop, PartialEq, Debug)]
 pub struct UseItem {
     pub upath: Vec<String>,
     pub uname: Option<String>,
@@ -92,2823 +100,2533 @@ pub struct UseItem {
     pub uctx: Vec<String>,
 }
 
-// Z2 imported macros: (inline ctx, name, #[macro_export],
-// definition tokens) per top-level [macro_rules!], and
-// (ctx, name) per [#[macro_use] mod name].
+#[derive(Clone, Drop, PartialEq, Debug)]
 pub struct Scan {
     pub file_mods: Vec<(Vec<String>, String)>,
     pub inline_mods: Vec<Vec<String>>,
     pub uses: Vec<UseItem>,
     pub aliases: Vec<(Vec<String>, String)>,
-    pub macros: Vec<crate::sla_lexer::Token>,
-    pub macro_defs: Vec<(Vec<String>, String, bool, Vec<crate::sla_lexer::Token>)>,
+    pub macros: Vec<Token>,
+    pub macro_defs: Vec<(Vec<String>, String, bool, Vec<Token>)>,
     pub macro_use_mods: Vec<(Vec<String>, String)>,
     pub pub_names: Vec<(Vec<String>, String)>,
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:84)
-pub fn path_key(path: Todo) -> Todo {
-path.join(&"\x00")
+fn path_key(path: &[String]) -> String {
+    path.join("\x00")
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:85)
-pub fn mangle(path: Todo, name: Todo) -> Todo {
-(list_append(path,vec![name])).join(&"__")
+fn mangle(path: &[String], name: &str) -> String {
+    let mut p = path.to_vec();
+    p.push(name.to_string());
+    p.join("__")
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:86)
-pub fn starts_with(pre: Todo, s: Todo) -> Todo {
-(s.len() as i64)>=(pre.len() as i64)
-  &&s[0 as usize..(0+((pre.len() as i64))) as usize].to_string()==pre
+fn starts_with(pre: &str, s: &str) -> bool {
+    s.len() >= pre.len() && &s[..pre.len()] == pre
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:90)
-pub fn split_path(s: Todo) -> Todo {
-(|__a0| __a0.iter().filter(|__x| (|x| {x!=""
-                                                              })(__x)).cloned().collect::<Vec<_>>(),s.split(':').map(|__s| __s.to_string()).collect::<Vec<_>>())
+fn split_path(s: &str) -> Vec<String> {
+    s.split(':')
+        .filter(|x| !x.is_empty())
+        .map(|x| x.to_string())
+        .collect()
+}
+
+fn cat<T: Clone + Drop>(a: &[T], b: &[T]) -> Vec<T> {
+    let mut v = a.to_vec();
+    v.extend_from_slice(b);
+    v
+}
+
+fn push1(path: &[String], name: &str) -> Vec<String> {
+    let mut p = path.to_vec();
+    p.push(name.to_string());
+    p
 }
 
 // ---- use-tree parsing over a token slice ----
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:94)
-pub fn parse_use_tree(toks: Todo, upub: Todo, use_item: Todo, list: Todo) -> Todo {
-let rest =Box::new(toks);
-  fn peek(_unit: ()) -> Todo {
-    match (*rest) {Cons(t,_) => {Some(t.kind)
-                     }
-                                             [] => {None
-                                             }
-    }
-  }
-  fn next(_unit: ()) -> Todo {
-    match (*rest) {
-    Cons(t,r) => {rest=r;Some(t.kind)
-    }
-    [] => {None
-    }
-    }
-  }
-  fn ident(_unit: ()) -> Todo {
-    match next(()) {
-    Some((crate::sla_lexer::Kind::Ident(s))) => {Some(s)
-    }
-    Some((crate::sla_lexer::Kind::Keyword(s))) => {Some(s)
-    }
-    _ => {None
-    }
-    }
-  }
-  fn parse_items(prefix: Todo, acc: Todo) -> Todo {
-    // inside [{ ... }]: comma-separated items
 
-    match peek(()) {
-    Some((crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::R_brace))) => {
-        drop((next(())));
-        acc
-    }
-    Some((crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Comma))) => {
-        drop((next(())));
-        parse_items(prefix, acc)
-    }
-    Some(_) => {
-        let acc =parse_one(prefix, acc);
-        parse_items(prefix, acc)
-    }
-    None => {acc
-    }
-    }
-  
-  }
-  fn parse_one(prefix: Todo, acc: Todo) -> Todo {
-    match peek(()) {
-    Some((crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Asterisk))) => {
-        drop((next(())));
-        list_cons(UseItem { upath: prefix, uname: None, ualias: None, uglob: true, upub, uctx },acc)
-
-    }
-    Some((crate::sla_lexer::Kind::Ident("self"))) => {
-        drop((next(())));
-        let alias =
-          if peek(())==Some((crate::sla_lexer::Kind::Keyword("as"))) {{
-            drop((next(())));
-            ident(())
-          }} else{None
-          }
-        ;
-        list_cons(UseItem { upath: prefix, uname: None, ualias: alias, uglob: false, upub, uctx },acc)
-
-    }
-    Some((crate::sla_lexer::Kind::Ident(_)))|Some((crate::sla_lexer::Kind::Keyword(_))) => {(let seg =(ident(())).unwrap();
-        match peek(()) {
-        Some((crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Double_colon))) => {(drop((next(())));
-            match peek(()) {
-            Some((crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::L_brace))) => {
-                drop((next(())));
-                parse_items((list_append(prefix,vec![seg])), acc)
+fn parse_use_tree(toks: Vec<Token>, upub: bool, uctx: Vec<String>) -> Vec<UseItem> {
+    let mut pos: usize = 0;
+    let mut acc: Vec<UseItem> = Vec::new();
+    // iterative form of the OCaml parse_one/parse_items recursion:
+    // a stack of prefixes awaiting items inside [{ ... }].
+    let mut stack: Vec<Vec<String>> = vec![Vec::new()];
+    while let Some(prefix) = stack.last().cloned() {
+        let kind = if pos < toks.len() {
+            Some(toks[pos].kind.clone())
+        } else {
+            None
+        };
+        match kind {
+            None => {
+                stack.pop();
             }
-            Some((crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Asterisk))) => {
-                drop((next(())));
-                list_cons(UseItem { upath: list_append(prefix,vec![seg]), uname: None, ualias: None, uglob: true, upub, uctx },acc)
-
+            Some(Kind::Symbol(Symbol::R_brace)) => {
+                pos += 1;
+                stack.pop();
             }
-            _ => {parse_one((list_append(prefix,vec![seg])), acc)
+            Some(Kind::Symbol(Symbol::Comma)) => {
+                pos += 1;
             }
-            })
-
+            Some(Kind::Symbol(Symbol::Asterisk)) => {
+                pos += 1;
+                acc.push(UseItem {
+                    upath: prefix,
+                    uname: None,
+                    ualias: None,
+                    uglob: true,
+                    upub,
+                    uctx: uctx.clone(),
+                });
+            }
+            Some(Kind::Ident(s)) if s == "self" => {
+                pos += 1;
+                let mut alias: Option<String> = None;
+                if pos < toks.len() {
+                    if let Kind::Keyword(k) = &toks[pos].kind {
+                        if k == "as" {
+                            pos += 1;
+                            alias = take_ident(&toks, &mut pos);
+                        }
+                    }
+                }
+                acc.push(UseItem {
+                    upath: prefix,
+                    uname: None,
+                    ualias: alias,
+                    uglob: false,
+                    upub,
+                    uctx: uctx.clone(),
+                });
+            }
+            Some(Kind::Ident(_)) | Some(Kind::Keyword(_)) => {
+                let seg = take_ident(&toks, &mut pos).unwrap();
+                let next_is_dc = pos < toks.len()
+                    && matches!(toks[pos].kind, Kind::Symbol(Symbol::Double_colon));
+                if next_is_dc {
+                    pos += 1;
+                    let after = if pos < toks.len() {
+                        Some(toks[pos].kind.clone())
+                    } else {
+                        None
+                    };
+                    match after {
+                        Some(Kind::Symbol(Symbol::L_brace)) => {
+                            pos += 1;
+                            stack.push(push1(&prefix, &seg));
+                        }
+                        Some(Kind::Symbol(Symbol::Asterisk)) => {
+                            pos += 1;
+                            acc.push(UseItem {
+                                upath: push1(&prefix, &seg),
+                                uname: None,
+                                ualias: None,
+                                uglob: true,
+                                upub,
+                                uctx: uctx.clone(),
+                            });
+                        }
+                        _ => {
+                            // continue this path in place
+                            let top = stack.len() - 1;
+                            stack[top] = push1(&prefix, &seg);
+                        }
+                    }
+                } else {
+                    let mut alias: Option<String> = None;
+                    if pos < toks.len() {
+                        if let Kind::Keyword(k) = &toks[pos].kind {
+                            if k == "as" {
+                                pos += 1;
+                                alias = take_ident(&toks, &mut pos);
+                            }
+                        }
+                    }
+                    acc.push(UseItem {
+                        upath: prefix,
+                        uname: Some(seg),
+                        ualias: alias,
+                        uglob: false,
+                        upub,
+                        uctx: uctx.clone(),
+                    });
+                }
+            }
+            Some(_) => {
+                pos += 1;
+            }
         }
-        _ => {
-            let alias =
-              if peek(())==Some((crate::sla_lexer::Kind::Keyword("as"))) {{
-                drop((next(())));
-                ident(())
-              }} else{None
-              }
-            ;
-            list_cons(UseItem { upath: prefix, uname: Some(seg), ualias: alias, uglob: false, upub, uctx },acc)
-        }
-        })
+    }
+    acc
+}
 
+fn take_ident(toks: &[Token], pos: &mut usize) -> Option<String> {
+    if *pos < toks.len() {
+        match &toks[*pos].kind {
+            Kind::Ident(s) => {
+                let s = s.clone();
+                *pos += 1;
+                Some(s)
+            }
+            Kind::Keyword(s) => {
+                let s = s.clone();
+                *pos += 1;
+                Some(s)
+            }
+            _ => {
+                *pos += 1;
+                None
+            }
+        }
+    } else {
+        None
     }
-    _ => {
-        drop((next(())));
-        acc
-    }
-    }
-  }
-  { let mut __v=(parse_one(vec![], vec![])).clone(); __v.reverse(); __v }
 }
 
 // ---- token scan of one file ----
-pub fn scan_tokens(toks: Vec<crate::sla_lexer::Token>) -> Scan {
-let arr =toks.clone();
-  let n =(arr.len() as i64);
-  fn kind_at(i: Todo) -> Todo {if i<n {arr[i as usize].L.kind} else{crate::sla_lexer::Kind::Eof
-  }
-                                                          }
-  let file_mods =Box::new(vec![]);
-  let inline_mods =Box::new(vec![]);
-  let uses =Box::new(vec![]);
-  let aliases =Box::new(vec![]);
-  let macros =Box::new(vec![]);
-  let macro_defs =Box::new(vec![]);
-  let macro_use_mods =Box::new(vec![]);
-  let pub_names =Box::new(vec![]);
-  let pending_export =Box::new(false);
-  let pending_macro_use =Box::new(false);
-  // brace stack: [Some name] for a [mod name {] brace
 
-  let stack =Box::new(vec![]);
-  let pending_mod =Box::new(None);
-  fn ctx(_unit: ()) -> Todo {
-    { let mut __v=((*stack).iter().filter_map(|__x| (|x| {x
-                               })(__x)).collect::<Vec<_>>()).clone(); __v.reverse(); __v }
-  }
-  fn at_top(_unit: ()) -> Todo {(*stack).iter().all(|__x| (|x| {x!=None
-                                })(__x))}
-  fn decl_prev(i: Todo) -> Todo {
-    i==0
-    ||
-    match kind_at((i-1)) {
-    crate::sla_lexer::Kind::Symbol((crate::sla_lexer::Symbol::Semicolon|crate::sla_lexer::Symbol::L_brace|crate::sla_lexer::Symbol::R_brace|crate::sla_lexer::Symbol::R_bracket))
-    |crate::sla_lexer::Kind::Keyword("pub") => {
+fn kind_is_ident(k: &Kind, s: &str) -> bool {
+    matches!(k, Kind::Ident(x) if x == s)
+}
 
-        true
-    }
-    _ => {false
-    }
-    }
-  }
-  let i =Box::new(0);
-  while (*i)<n {
-    let k =kind_at((*i));
-    (match k {
-     crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Hash) if kind_at(((*i)+1))==crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::L_bracket)
-            &&(kind_at(((*i)+2))==crate::sla_lexer::Kind::Ident("macro_export")
-                ||kind_at(((*i)+2))==crate::sla_lexer::Kind::Ident("macro_use"))
+fn kind_is_keyword(k: &Kind, s: &str) -> bool {
+    matches!(k, Kind::Keyword(x) if x == s)
+}
 
-            &&kind_at(((*i)+3))==crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::R_bracket) => {
+fn kind_is_symbol(k: &Kind, s: Symbol) -> bool {
+    matches!(k, Kind::Symbol(x) if *x == s)
+}
 
-         if kind_at(((*i)+2))==crate::sla_lexer::Kind::Ident("macro_export") {
-           pending_export=true
-         } else{pending_macro_use=true;
-         }
-         i=(*i)+4
-     }
-     crate::sla_lexer::Kind::Keyword("mod") => {(match (kind_at(((*i)+1)),kind_at(((*i)+2))) {
-         crate::sla_lexer::Kind::Ident(name),crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Semicolon) => {
-             if (*pending_macro_use) {
-               macro_use_mods=list_cons((ctx(()),name),(*macro_use_mods));
-             }
-             pending_macro_use=false;
-             pending_export=false;
-             file_mods=list_cons((ctx(()),name),(*file_mods));
-             i=(*i)+3
-         }
-         crate::sla_lexer::Kind::Ident(name),crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::L_brace) => {
-             if (*pending_macro_use) {
-               macro_use_mods=list_cons((ctx(()),name),(*macro_use_mods));
-             }
-             pending_macro_use=false;
-             pending_export=false;
-             inline_mods=list_cons((list_append(ctx(()),vec![name])),(*inline_mods));
-             pending_mod=Some(name);
-             i=(*i)+2
-         }
-         _ => {{ *i+=1; }
-         }
-         })
-
-     }
-     crate::sla_lexer::Kind::Ident("macro_rules") if kind_at(((*i)+1))==crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Bang) => {
-                                                  (// collect (at top level) and skip the whole
-// definition so its body cannot false-trigger the
-// [use]/[mod] scans
-
-
-         let j =Box::new(((*i)+2));
-         (match kind_at((*j)) {
-          crate::sla_lexer::Kind::Ident(_) => {{ *j+=1; }
-          }
-          _ => {()
-          }
-          })
-
-                    ;
-         let open_sym =
-           match kind_at((*j)) {
-           crate::sla_lexer::Kind::Symbol((crate::sla_lexer::Symbol::L_brace|crate::sla_lexer::Symbol::L_paren|crate::sla_lexer::Symbol::L_bracket))/* as */s => {Some(s)
-           }
-           _ => {None
-           }
-           }
-         ;
-         (match open_sym {
-          Some(_) => {
-              let depth =Box::new(0);
-              let started =Box::new(false);
-              while (*j)<n&&(!((*started))||(*depth)>0) {
-                (match kind_at((*j)) {
-                 crate::sla_lexer::Kind::Symbol((crate::sla_lexer::Symbol::L_brace|crate::sla_lexer::Symbol::L_paren|crate::sla_lexer::Symbol::L_bracket)) => {
-                     { *depth+=1; };
-                     started=true
-                 }
-                 crate::sla_lexer::Kind::Symbol((crate::sla_lexer::Symbol::R_brace|crate::sla_lexer::Symbol::R_paren|crate::sla_lexer::Symbol::R_bracket)) => {
-                     { *depth-=1; }
-                 }
-                 _ => {()
-                 }
-                 })
-
-                           ;
-                { *j+=1; }
-              };
-              if kind_at((*j))==crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Semicolon) {{ *j+=1; };
-              }
-              if at_top(()) {{
-                let dtoks =
-                  (arr[(*i) as usize..((*i)+((*j)-(*i))) as usize].to_vec()).clone()
-                ;
-                macros=(*macros)/* @ */dtoks;
-                (match kind_at(((*i)+2)) {
-                 crate::sla_lexer::Kind::Ident(mname) => {
-                     macro_defs=
-                       list_cons((ctx(()),mname,(*pending_export),dtoks),(*macro_defs))
-
-                 }
-                 _ => {()
-                 }
-                 })
-
-              };
-              }
-              pending_export=false;
-              pending_macro_use=false;
-              i=(*j)
-          }
-          None => {{ *i+=1; }
-          }
-          }))
-
-     }
-     crate::sla_lexer::Kind::Ident("use") if decl_prev((*i)) => {
-         // slice to the semicolon at depth zero
-
-         let j =Box::new(((*i)+1));
-         let depth =Box::new(0);
-         while (*j)<n
-           &&!(((*depth)==0&&kind_at((*j))==crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Semicolon))) {
-
-           (match kind_at((*j)) {
-            crate::sla_lexer::Kind::Symbol((crate::sla_lexer::Symbol::L_brace|crate::sla_lexer::Symbol::L_paren|crate::sla_lexer::Symbol::L_bracket)) => {{ *depth+=1; }
+fn scan_tokens(toks: Vec<Token>) -> Scan {
+    let n = toks.len();
+    let kind_at = |i: usize| -> Kind {
+        if i < n {
+            toks[i].kind.clone()
+        } else {
+            Kind::Eof
+        }
+    };
+    let mut file_mods: Vec<(Vec<String>, String)> = Vec::new();
+    let mut inline_mods: Vec<Vec<String>> = Vec::new();
+    let mut uses: Vec<UseItem> = Vec::new();
+    let mut aliases: Vec<(Vec<String>, String)> = Vec::new();
+    let mut macros: Vec<Token> = Vec::new();
+    let mut macro_defs: Vec<(Vec<String>, String, bool, Vec<Token>)> = Vec::new();
+    let mut macro_use_mods: Vec<(Vec<String>, String)> = Vec::new();
+    let mut pub_names: Vec<(Vec<String>, String)> = Vec::new();
+    let mut pending_export = false;
+    let mut pending_macro_use = false;
+    // brace stack: [Some name] for a [mod name {] brace
+    let mut stack: Vec<Option<String>> = Vec::new();
+    let mut pending_mod: Option<String> = None;
+    let mut i: usize = 0;
+    while i < n {
+        let k = kind_at(i);
+        let ctx: Vec<String> = stack.iter().filter_map(|x| x.clone()).collect();
+        let at_top = stack.iter().all(|x| x.is_some());
+        let decl_prev = i == 0
+            || matches!(
+                kind_at(i - 1),
+                Kind::Symbol(Symbol::Semicolon)
+                    | Kind::Symbol(Symbol::L_brace)
+                    | Kind::Symbol(Symbol::R_brace)
+                    | Kind::Symbol(Symbol::R_bracket)
+            )
+            || kind_is_keyword(&kind_at(i - 1), "pub");
+        if kind_is_symbol(&k, Symbol::Hash)
+            && kind_is_symbol(&kind_at(i + 1), Symbol::L_bracket)
+            && (kind_is_ident(&kind_at(i + 2), "macro_export")
+                || kind_is_ident(&kind_at(i + 2), "macro_use"))
+            && kind_is_symbol(&kind_at(i + 3), Symbol::R_bracket)
+        {
+            if kind_is_ident(&kind_at(i + 2), "macro_export") {
+                pending_export = true;
+            } else {
+                pending_macro_use = true;
             }
-            crate::sla_lexer::Kind::Symbol((crate::sla_lexer::Symbol::R_brace|crate::sla_lexer::Symbol::R_paren|crate::sla_lexer::Symbol::R_bracket)) => {{ *depth-=1; }
+            i += 4;
+        } else if kind_is_keyword(&k, "mod") {
+            match (kind_at(i + 1), kind_at(i + 2)) {
+                (Kind::Ident(name), Kind::Symbol(Symbol::Semicolon)) => {
+                    if pending_macro_use {
+                        macro_use_mods.push((ctx.clone(), name.clone()));
+                    }
+                    pending_macro_use = false;
+                    pending_export = false;
+                    file_mods.push((ctx, name));
+                    i += 3;
+                }
+                (Kind::Ident(name), Kind::Symbol(Symbol::L_brace)) => {
+                    if pending_macro_use {
+                        macro_use_mods.push((ctx.clone(), name.clone()));
+                    }
+                    pending_macro_use = false;
+                    pending_export = false;
+                    inline_mods.push(push1(&ctx, &name));
+                    pending_mod = Some(name);
+                    i += 2;
+                }
+                _ => i += 1,
             }
-            _ => {()
+        } else if kind_is_ident(&k, "macro_rules")
+            && kind_is_symbol(&kind_at(i + 1), Symbol::Bang)
+        {
+            // collect (at top level) and skip the whole definition
+            let mut j = i + 2;
+            if matches!(kind_at(j), Kind::Ident(_)) {
+                j += 1;
             }
-            })
-
-                      ;
-           { *j+=1; }
-         };
-         let slice =
-           (arr[((*i)+1) as usize..(((*i)+1)+(i64::max(0,((*j)-(*i)-1)))) as usize].to_vec()).clone()
-         ;
-         let upub =(*i)>0&&kind_at(((*i)-1))==crate::sla_lexer::Kind::Keyword("pub");
-         uses=list_append(parse_use_tree(slice, upub, (ctx(()))),(*uses));
-         i=(*j)+1
-     }
-     crate::sla_lexer::Kind::Keyword("type") if decl_prev((*i))&&at_top(()) => {(match kind_at(((*i)+1)) {
-         crate::sla_lexer::Kind::Ident(name) => {
-             aliases=list_cons((ctx(()),name),(*aliases));
-             { *i+=1; }
-         }
-         _ => {{ *i+=1; }
-         }
-         })
-
-     }
-     crate::sla_lexer::Kind::Ident("static") if decl_prev((*i))&&at_top(()) => {(match kind_at(((*i)+1)) {
-         crate::sla_lexer::Kind::Ident(name) => {
-             aliases=list_cons((ctx(()),name),(*aliases));
-             { *i+=1; }
-         }
-         _ => {{ *i+=1; }
-         }
-         })
-
-     }
-     crate::sla_lexer::Kind::Keyword("pub") if at_top(()) => {
-         // record [pub fn/struct/enum/const/trait/type NAME]
-// for glob visibility (private items do not glob)
-
-
-         let j =Box::new(((*i)+1));
-         if kind_at((*j))==crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::L_paren) {{
-           while (*j)<n&&kind_at((*j))!=crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::R_paren) {
-             { *j+=1; }
-           };
-           { *j+=1; }
-         };
-         }
-         (match (kind_at((*j)),kind_at(((*j)+1))) {
-          (crate::sla_lexer::Kind::Keyword(("fn"|"struct"|"enum"|"const"|"trait"
-                |"type"|"union"))
-
-                                   ,
-              crate::sla_lexer::Kind::Ident(name)) => {
-
-              pub_names=list_cons((ctx(()),name),(*pub_names))
-          }
-          crate::sla_lexer::Kind::Ident("static"),crate::sla_lexer::Kind::Ident(name) => {
-              pub_names=list_cons((ctx(()),name),(*pub_names))
-          }
-          _ => {()
-          }
-          })
-
-                    ;
-         { *i+=1; }
-     }
-     crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::L_brace) => {
-         stack=(*pending_mod)/* :: */(*stack);
-         pending_mod=None;
-         { *i+=1; }
-     }
-     crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::R_brace) => {
-         (match (*stack) {Cons(_,r) => {stack=r
-                            }
-                                                 [] => {()
-                                                 }
-          });
-         { *i+=1; }
-     }
-     _ => {{ *i+=1; }
-     }
-     })
-
-  };
-  Scan { file_mods: { let mut __v=(*file_mods).clone(); __v.reverse(); __v }, inline_mods: { let mut __v=(*inline_mods).clone(); __v.reverse(); __v }, uses: { let mut __v=(*uses).clone(); __v.reverse(); __v }, aliases: { let mut __v=(*aliases).clone(); __v.reverse(); __v }, macros: (*macros), macro_defs: { let mut __v=(*macro_defs).clone(); __v.reverse(); __v }, macro_use_mods: { let mut __v=(*macro_use_mods).clone(); __v.reverse(); __v }, pub_names: { let mut __v=(*pub_names).clone(); __v.reverse(); __v } }
+            let has_open = matches!(
+                kind_at(j),
+                Kind::Symbol(Symbol::L_brace)
+                    | Kind::Symbol(Symbol::L_paren)
+                    | Kind::Symbol(Symbol::L_bracket)
+            );
+            if has_open {
+                let mut depth: i64 = 0;
+                let mut started = false;
+                while j < n && (!started || depth > 0) {
+                    match kind_at(j) {
+                        Kind::Symbol(Symbol::L_brace)
+                        | Kind::Symbol(Symbol::L_paren)
+                        | Kind::Symbol(Symbol::L_bracket) => {
+                            depth += 1;
+                            started = true;
+                        }
+                        Kind::Symbol(Symbol::R_brace)
+                        | Kind::Symbol(Symbol::R_paren)
+                        | Kind::Symbol(Symbol::R_bracket) => {
+                            depth -= 1;
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if kind_is_symbol(&kind_at(j), Symbol::Semicolon) {
+                    j += 1;
+                }
+                if at_top {
+                    let dtoks: Vec<Token> = toks[i..j].to_vec();
+                    macros.extend(dtoks.iter().cloned());
+                    if let Kind::Ident(mname) = kind_at(i + 2) {
+                        macro_defs.push((ctx, mname, pending_export, dtoks));
+                    }
+                }
+                pending_export = false;
+                pending_macro_use = false;
+                i = j;
+            } else {
+                i += 1;
+            }
+        } else if kind_is_ident(&k, "use") && decl_prev {
+            // slice to the semicolon at depth zero
+            let mut j = i + 1;
+            let mut depth: i64 = 0;
+            while j < n
+                && !(depth == 0 && kind_is_symbol(&kind_at(j), Symbol::Semicolon))
+            {
+                match kind_at(j) {
+                    Kind::Symbol(Symbol::L_brace)
+                    | Kind::Symbol(Symbol::L_paren)
+                    | Kind::Symbol(Symbol::L_bracket) => depth += 1,
+                    Kind::Symbol(Symbol::R_brace)
+                    | Kind::Symbol(Symbol::R_paren)
+                    | Kind::Symbol(Symbol::R_bracket) => depth -= 1,
+                    _ => {}
+                }
+                j += 1;
+            }
+            let end = if j > i + 1 { j } else { i + 1 };
+            let slice: Vec<Token> = toks[i + 1..end.min(n)].to_vec();
+            let upub = i > 0 && kind_is_keyword(&kind_at(i - 1), "pub");
+            let mut items = parse_use_tree(slice, upub, ctx);
+            items.extend(uses);
+            uses = items;
+            i = j + 1;
+        } else if kind_is_keyword(&k, "type") && decl_prev && at_top {
+            if let Kind::Ident(name) = kind_at(i + 1) {
+                aliases.push((ctx, name));
+            }
+            i += 1;
+        } else if kind_is_ident(&k, "static") && decl_prev && at_top {
+            if let Kind::Ident(name) = kind_at(i + 1) {
+                aliases.push((ctx, name));
+            }
+            i += 1;
+        } else if kind_is_keyword(&k, "pub") && at_top {
+            // record [pub fn/struct/enum/const/trait/type NAME]
+            let mut j = i + 1;
+            if kind_is_symbol(&kind_at(j), Symbol::L_paren) {
+                while j < n && !kind_is_symbol(&kind_at(j), Symbol::R_paren) {
+                    j += 1;
+                }
+                j += 1;
+            }
+            match (kind_at(j), kind_at(j + 1)) {
+                (Kind::Keyword(kw), Kind::Ident(name))
+                    if ["fn", "struct", "enum", "const", "trait", "type", "union"]
+                        .contains(&kw.as_str()) =>
+                {
+                    pub_names.push((ctx, name));
+                }
+                (Kind::Ident(kw), Kind::Ident(name)) if kw == "static" => {
+                    pub_names.push((ctx, name));
+                }
+                _ => {}
+            }
+            i += 1;
+        } else if kind_is_symbol(&k, Symbol::L_brace) {
+            stack.push(pending_mod.take());
+            i += 1;
+        } else if kind_is_symbol(&k, Symbol::R_brace) {
+            stack.pop();
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    uses.reverse();
+    Scan {
+        file_mods,
+        inline_mods,
+        uses,
+        aliases,
+        macros,
+        macro_defs,
+        macro_use_mods,
+        pub_names,
+    }
 }
 
 // ---- module tree ----
+
+#[derive(Clone, Drop, PartialEq, Debug)]
 pub struct Mfile {
     pub path: Vec<String>,
     pub file: String,
     pub src: String,
     pub scan: Scan,
-    pub ancestor_macros: Vec<crate::sla_lexer::Token>,
+    pub ancestor_macros: Vec<Token>,
     pub prog: Option<Program>,
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:361)
-pub fn read_file(path: Todo) -> Todo {
-let ic =io_shim::open_in_bin(path);
-  let s =io_shim::really_input_string(ic,(io_shim::in_channel_length(ic)));
-  io_shim::close_in(ic);
-  s
+fn read_file(path: &str) -> String {
+    // OCaml open_in_bin + really_input_string: failure raises.
+    std::fs::read_to_string(path).unwrap()
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:367)
-pub fn file_exists(p: Todo) -> Todo {
-// TODO-RS: try/with -> Result/panic (sla_rattle_mod.ml:368)
-  { /* try */std::path::Path::new(&p).exists()&&!((std::path::Path::new(&p).is_dir()))} /* catch */ match __exn {_ => {false
-                                                         }
-  }
+fn file_exists(p: &str) -> bool {
+    // OCaml try/with -> false; Path check has no exception form.
+    let path = std::path::Path::new(p);
+    path.exists() && !path.is_dir()
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:370)
-pub fn stem_of(file: Todo) -> Todo {
-let base =std::path::Path::new(&file).file_name().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_default();
-  match base.rfind('.').map(|__i| __i as i64) {
-  Some(i) => {base[0 as usize..(0+i) as usize].to_string()
-  }
-  None => {base
-  }
-  }
-}
-
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:376)
-pub fn resolve_module_file(dir: Todo, stem: Todo, ctx: Todo, name: Todo) -> Todo {
-fn join(parts: Todo) -> Todo {parts.iter().fold(dir,|__acc,__x| (|__a0, __a1| std::path::Path::new(&__a0).join(&__a1).to_string_lossy().into_owned())(__acc,__x))}
-  let sibling =
-    vec![join((list_append(ctx,vec![name+".rt"]))), join((list_append(ctx,vec![name+".sla"])))]
-  ;
-  let stemdir =
-    vec![join((list_cons(stem,list_append(ctx,vec![name+".rt"])))), join((list_cons(stem,list_append(ctx,vec![name+".sla"]))))]
-
-  ;
-  let modfile =
-    vec![join((list_append(ctx,vec![name, "mod.rt"]))), join((list_append(ctx,vec![name, "mod.sla"])))]
-  ;
-  let candidates =
-    if stem=="main"||stem=="mod"||stem=="lib" {
-      list_append(sibling,list_append(stemdir,modfile))
-    } else{list_append(stemdir,list_append(sibling,modfile))
+fn dirname(file: &str) -> String {
+    match file.rfind('/') {
+        Some(i) => {
+            if i == 0 {
+                "/".to_string()
+            } else {
+                file[..i].to_string()
+            }
+        }
+        None => ".".to_string(),
     }
-  ;
-  candidates.iter().find(|__x| file_exists(__x)).cloned()
+}
+
+fn basename(file: &str) -> String {
+    match file.rfind('/') {
+        Some(i) => file[i + 1..].to_string(),
+        None => file.to_string(),
+    }
+}
+
+fn join_path(dir: &str, parts: &[String]) -> String {
+    let mut p = dir.to_string();
+    for part in parts {
+        if p.ends_with('/') {
+            p.push_str(part);
+        } else {
+            p.push('/');
+            p.push_str(part);
+        }
+    }
+    p
+}
+
+fn stem_of(file: &str) -> String {
+    let base = basename(file);
+    match base.rfind('.') {
+        Some(i) => base[..i].to_string(),
+        None => base,
+    }
+}
+
+fn resolve_module_file(
+    dir: &str,
+    stem: &str,
+    ctx: &[String],
+    name: &str,
+) -> Option<String> {
+    let sibling = vec![
+        join_path(dir, &push1(ctx, &format!("{}.rt", name))),
+        join_path(dir, &push1(ctx, &format!("{}.sla", name))),
+    ];
+    let stem_ctx = push1(&[stem.to_string()], "");
+    let mut stem_prefix = vec![stem.to_string()];
+    stem_prefix.extend_from_slice(ctx);
+    let _ = stem_ctx;
+    let stemdir = vec![
+        join_path(dir, &push1(&stem_prefix, &format!("{}.rt", name))),
+        join_path(dir, &push1(&stem_prefix, &format!("{}.sla", name))),
+    ];
+    let mod_prefix = push1(ctx, name);
+    let modfile = vec![
+        join_path(dir, &push1(&mod_prefix, "mod.rt")),
+        join_path(dir, &push1(&mod_prefix, "mod.sla")),
+    ];
+    let candidates = if stem == "main" || stem == "mod" || stem == "lib" {
+        let mut v = sibling;
+        v.extend(stemdir);
+        v.extend(modfile);
+        v
+    } else {
+        let mut v = stemdir;
+        v.extend(sibling);
+        v.extend(modfile);
+        v
+    };
+    candidates.into_iter().find(|c| file_exists(c))
 }
 
 // ---- symbol tables and scope resolution ----
+
+type Tables = HashMap<String, HashMap<String, Entry>>;
+
+#[derive(Clone, Drop)]
 pub struct Env {
-    pub tables: HashMap<String,HashMap<String,Entry>>,
-    pub module_paths: HashMap<String,Vec<String>>,
-    pub enum_variants: HashMap<String,Vec<String>>,
+    pub tables: Rc<RefCell<Tables>>,
+    pub module_paths: Rc<RefCell<HashMap<String, Vec<String>>>>,
+    pub enum_variants: Rc<RefCell<HashMap<String, Vec<String>>>>,
     pub file: Mfile,
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:404)
-pub fn table_of(env: Todo, path: Todo) -> Todo {
-match env.tables.get(&(path_key(path))).cloned() {
-  Some(t) => {Some(t)
-  }
-  None => {None
-  }
-  }
+fn lookup(env: &Env, path: &[String], name: &str) -> Option<Entry> {
+    env.tables
+        .borrow()
+        .get(&path_key(path))
+        .and_then(|t| t.get(name).cloned())
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:409)
-pub fn lookup(env: Todo, path: Todo, name: Todo) -> Todo {
-match table_of(env, path) {
-  Some(t) => {t.get(&name).cloned()
-  }
-  None => {None
-  }
-  }
-}
-
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:414)
-pub fn module_exists(env: Todo, path: Todo) -> Todo {
-env.module_paths.contains_key(&(path_key(path)))
+fn module_exists(env: &Env, path: &[String]) -> bool {
+    env.module_paths.borrow().contains_key(&path_key(path))
 }
 
 // canonical path behind a (possibly re-export alias) key
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:417)
-pub fn canonical_module(env: Todo, path: Todo) -> Todo {
-env.module_paths.get(&(path_key(path))).cloned()
+fn canonical_module(env: &Env, path: &[String]) -> Option<Vec<String>> {
+    env.module_paths.borrow().get(&path_key(path)).cloned()
+}
+
+fn parent_path(p: &[String]) -> Vec<String> {
+    if p.is_empty() {
+        Vec::new()
+    } else {
+        p[..p.len() - 1].to_vec()
+    }
 }
 
 // Resolve a written module path against the file scope.
-// [crate::] is the root, [super::] the parent of the
-// current (inline) module, [self::] the current module;
-// a plain path tries the current module, the file module,
-// then the crate root (bob writes [heat::...] inside rig,
-// [cold::...] inside at, [cli::run] in main), and a first
-// segment bound by [use ...::{self}] / [use crate::{coat}]
-// as a module alias.
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:428)
-pub fn resolve_module_path(env: Todo, ctx: Todo, segs: Todo) -> Option<Vec<String>> {
-let cur =list_append(env.file.path,ctx);
-  fn parent(p: Todo) -> Todo {
-    match { let mut __v=p.clone(); __v.reverse(); __v } {Cons(_,r) => {{ let mut __v=r.clone(); __v.reverse(); __v }
-                          }
-                                               [] => {vec![]
-                                               }
+fn resolve_module_path(env: &Env, ctx: &[String], segs: &[String]) -> Option<Vec<String>> {
+    if segs.is_empty() {
+        return None;
     }
-  }
-  match segs {
-  [] => {None
-  }
-  Cons(("crate"|"super"|"self"),_) => {
-      // slabob r7d: a leading chain of path keywords
-// ([super::super::Trait] from a nested inline module,
-// [self::super::...]) folds segment by segment:
-// [crate] resets to the root, [self] keeps the current
-// module, each [super] pops one level.  The remaining
-// plain segments append to that base.
-
-
-      fn fold(base: Todo, __arg: Todo) -> Todo {match __arg {
-        Cons("crate",rest) => {fold(vec![], rest)
-        }
-        Cons("self",rest) => {fold(base, rest)
-        }
-        Cons("super",rest) => {fold((parent(base)), rest)
-        }
-        rest => {canonical_module(env, (list_append(base,rest)))
-        }
-      }
-      }
-      fold(cur, segs)
-  }
-  Cons(first,rest) => {(let candidates =
-        vec![list_append(cur,segs), list_append(env.file.path,segs), segs]
-      ;
-      match candidates.iter().find_map(|__x| (canonical_module(env))(__x)) {
-
-      Some(_)/* as */hit => {hit
-      }
-      None => {(match module_alias(env, ctx, first) {
-          Some(base) => {canonical_module(env, (list_append(base,rest)))
-          }
-          None => {None
-          }
-          })
-      }
-      })
-  }
-  }
-}
-
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:462)
-pub fn module_alias(env: Todo, ctx: Todo, name: Todo) -> Option<Vec<String>> {
-// [use crate::uv::{self, ...}] binds [uv];
-// [use crate::{coat, ...}] binds [coat] as a module.
-
-
-  let uses =
-    env.file.scan.uses.iter().filter(|__x| (|u| {u.uctx==ctx||u.uctx==vec![]
-       })(__x)).cloned().collect::<Vec<_>>()
-
-  ;
-  uses.iter().find_map(|__x| (|u| {
-      if u.uglob {None
-      } else{
-        let bound =
-          match (u.ualias,u.uname) {
-          Some(a),_ => {Some(a)
-          }
-          None,Some(n) => {Some(n)
-          }
-          None,None => {(match { let mut __v=u.upath.clone(); __v.reverse(); __v } {
-              Cons(last,_) => {Some(last)
-              }
-              [] => {None
-              }
-              })
-
-          }
-          }
-        ;
-        if bound!=Some(name) {None
-        } else{
-          match u.uname {
-          None => {resolve_module_path(env, u.uctx, u.upath)
-          }
-          Some(item) => {(match resolve_module_path(env, u.uctx, u.upath) {
-              Some(base) => {
-                  let cand =list_append(base,vec![item]);
-                  if module_exists(env, cand) {Some(cand)} else{None
-                  }
-              
-              }
-              None => {None
-              }
-              })
-          }
-          }
-        }
-      }
-     })(__x))
-}
-
-// Explicit [use] alias for an item name, inner context
-// first.
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:497)
-pub fn use_alias(env: Todo, ctx: Todo, name: Todo) -> Option<Entry> {
-fn try_ctx(c: Todo) -> Todo {
-    env.file.scan.uses.iter().find_map(|__x| (|u| {
-        if u.uglob||u.uctx!=c {None
-        } else{
-          match u.uname {
-          None => {None
-          }
-          Some(item) => {
-              let bound =item.unwrap_or(u.ualias);
-              if bound!=name||bound=="_" {None
-              } else{
-                match resolve_module_path(env, c, u.upath) {
-                Some(base) => {lookup(env, base, item)
-                }
-                None => {None
-                }
-                }
-              }
-          }
-          }
-        }
-       })(__x))
-
-  }
-  match try_ctx(ctx) {
-  Some(_)/* as */hit => {hit
-  }
-  None => {if ctx==vec![] {None} else{try_ctx(vec![])
-  }
-  }
-  }
-}
-
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:518)
-pub fn glob_modules(env: Todo, string: Todo, list: Todo, list: Todo) -> Todo {
-fn of_ctx(c: Todo) -> Todo {
-    env.file.scan.uses.iter().filter_map(|__x| (|u| {
-        if u.uglob&&u.uctx==c {
-          resolve_module_path(env, c, u.upath)
-        } else{None
-        }
-       })(__x)).collect::<Vec<_>>()
-
-  }
-  of_ctx(ctx)/* @ */if ctx==vec![] {vec![]} else{of_ctx(vec![])
-  }
-}
-
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:529)
-pub fn resolve_unqualified(env: Todo, ctx: Todo, name: Todo) -> Option<Entry> {
-let cur =list_append(env.file.path,ctx);
-  let glob_hits =
-    (glob_modules(env, ctx)).iter().filter_map(|__x| (|g| {
-         match lookup(env, g, name) {
-         Some(e) => {Some((g,e))
-         }
-         None => {None
-         }
-         }
-       })(__x)).collect::<Vec<_>>()
-
-  ;
-  let glob_hit =
-    // own declaration in the globbed module beats a
-// re-export through another glob ([mesh::find] over
-// [lang::*] re-exporting [text::find] in render.rt)
-
-
-    match glob_hits.iter().find(|__x| (|__p0| {e.epub&&e.mangled==mangle(g, name)
-         })(__x)).cloned() {
-
-    Some((_,e)) => {Some(e)
-    }
-    None => {(match glob_hits.iter().find(|__x| (|__p0| {e.epub||e.ekind!=EntryKind::KFn
-             })(__x)).cloned() {
-
-        Some((_,e)) => {Some(e)
-        }
-        None => {(match glob_hits {
-            Cons((_,e),_) => {Some(e)
+    let cur = cat(&env.file.path, ctx);
+    let first = segs[0].as_str();
+    if first == "crate" || first == "super" || first == "self" {
+        // leading chain of path keywords folds segment by segment
+        let mut base = cur;
+        let mut idx = 0;
+        while idx < segs.len() {
+            match segs[idx].as_str() {
+                "crate" => base = Vec::new(),
+                "self" => {}
+                "super" => base = parent_path(&base),
+                _ => break,
             }
-            [] => {None
-            }
-            })
+            idx += 1;
         }
-        })
+        return canonical_module(env, &cat(&base, &segs[idx..]));
+    }
+    let candidates = vec![
+        cat(&cur, segs),
+        cat(&env.file.path, segs),
+        segs.to_vec(),
+    ];
+    for cand in &candidates {
+        if let Some(hit) = canonical_module(env, cand) {
+            return Some(hit);
+        }
+    }
+    match module_alias(env, ctx, first) {
+        Some(base) => canonical_module(env, &cat(&base, &segs[1..])),
+        None => None,
+    }
+}
 
+fn module_alias(env: &Env, ctx: &[String], name: &str) -> Option<Vec<String>> {
+    // [use crate::uv::{self, ...}] binds [uv];
+    // [use crate::{coat, ...}] binds [coat] as a module.
+    for u in &env.file.scan.uses {
+        if u.uctx != ctx && !u.uctx.is_empty() {
+            continue;
+        }
+        if u.uglob {
+            continue;
+        }
+        let bound: Option<String> = match (&u.ualias, &u.uname) {
+            (Some(a), _) => Some(a.clone()),
+            (None, Some(n)) => Some(n.clone()),
+            (None, None) => u.upath.last().cloned(),
+        };
+        if bound.as_deref() != Some(name) {
+            continue;
+        }
+        match &u.uname {
+            None => {
+                if let Some(hit) = resolve_module_path(env, &u.uctx, &u.upath) {
+                    return Some(hit);
+                }
+            }
+            Some(item) => {
+                if let Some(base) = resolve_module_path(env, &u.uctx, &u.upath) {
+                    let cand = push1(&base, item);
+                    if module_exists(env, &cand) {
+                        return Some(cand);
+                    }
+                }
+            }
+        }
     }
-    }
-  ;
-  let own =lookup(env, env.file.path, name);
-  let glob_own =
-    match glob_hits.iter().find(|__x| (|__p0| {e.epub&&e.mangled==mangle(g, name)
-         })(__x)).cloned() {
+    None
+}
 
-    Some((_,e)) => {Some(e)
+// Explicit [use] alias for an item name, inner context first.
+fn use_alias(env: &Env, ctx: &[String], name: &str) -> Option<Entry> {
+    let try_ctx = |c: &[String]| -> Option<Entry> {
+        for u in &env.file.scan.uses {
+            if u.uglob || u.uctx != c {
+                continue;
+            }
+            if let Some(item) = &u.uname {
+                let bound = u.ualias.clone().unwrap_or_else(|| item.clone());
+                if bound != name || bound == "_" {
+                    continue;
+                }
+                if let Some(base) = resolve_module_path(env, c, &u.upath) {
+                    if let Some(e) = lookup(env, &base, item) {
+                        return Some(e);
+                    }
+                }
+            }
+        }
+        None
+    };
+    match try_ctx(ctx) {
+        Some(hit) => Some(hit),
+        None => {
+            if ctx.is_empty() {
+                None
+            } else {
+                try_ctx(&[])
+            }
+        }
     }
-    None => {None
-    }
-    }
-  ;
-  let own_is_decl =
-    match own {
-    Some(e) => {e.mangled==mangle(env.file.path, name)
-    }
-    None => {false
-    }
-    }
-  ;
-  let attempts =
-    list_append((if ctx==vec![] {vec![]} else{vec![lookup(env, cur, name)]
-     }),list_append((if own_is_decl {vec![own, use_alias(env, ctx, name)]
-       } else{vec![use_alias(env, ctx, name), glob_own, own]
-       }),vec![glob_hit, lookup(env, vec![], name)]))
+}
 
-  ;
-  attempts.iter().find_map(|__x| (|x| {x
-                 })(__x))
+fn glob_modules(env: &Env, ctx: &[String]) -> Vec<Vec<String>> {
+    let of_ctx = |c: &[String]| -> Vec<Vec<String>> {
+        env.file
+            .scan
+            .uses
+            .iter()
+            .filter(|u| u.uglob && u.uctx == c)
+            .filter_map(|u| resolve_module_path(env, c, &u.upath))
+            .collect()
+    };
+    let mut v = of_ctx(ctx);
+    if !ctx.is_empty() {
+        v.extend(of_ctx(&[]));
+    }
+    v
+}
+
+fn resolve_unqualified(env: &Env, ctx: &[String], name: &str) -> Option<Entry> {
+    let cur = cat(&env.file.path, ctx);
+    let glob_hits: Vec<(Vec<String>, Entry)> = glob_modules(env, ctx)
+        .into_iter()
+        .filter_map(|g| lookup(env, &g, name).map(|e| (g, e)))
+        .collect();
+    let glob_own = glob_hits
+        .iter()
+        .find(|(g, e)| e.epub && e.mangled == mangle(g, name))
+        .map(|(_, e)| e.clone());
+    let glob_hit = match &glob_own {
+        Some(e) => Some(e.clone()),
+        None => match glob_hits
+            .iter()
+            .find(|(_, e)| e.epub || e.ekind != EntryKind::KFn)
+        {
+            Some((_, e)) => Some(e.clone()),
+            None => glob_hits.first().map(|(_, e)| e.clone()),
+        },
+    };
+    let own = lookup(env, &env.file.path, name);
+    let own_is_decl = match &own {
+        Some(e) => e.mangled == mangle(&env.file.path, name),
+        None => false,
+    };
+    let mut attempts: Vec<Option<Entry>> = Vec::new();
+    if !ctx.is_empty() {
+        attempts.push(lookup(env, &cur, name));
+    }
+    if own_is_decl {
+        attempts.push(own);
+        attempts.push(use_alias(env, ctx, name));
+    } else {
+        attempts.push(use_alias(env, ctx, name));
+        attempts.push(glob_own);
+        attempts.push(own);
+    }
+    attempts.push(glob_hit);
+    attempts.push(lookup(env, &[], name));
+    attempts.into_iter().flatten().next()
 }
 
 // [segs] is a full item path: module prefix + item name.
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:585)
-pub fn resolve_item_path(env: Todo, ctx: Todo, segs: Todo) -> Option<Entry> {
-match { let mut __v=segs.clone(); __v.reverse(); __v } {
-  []|[_] => {None
-  }
-  Cons(item,rev_prefix) => {(let prefix ={ let mut __v=rev_prefix.clone(); __v.reverse(); __v };
-      match resolve_module_path(env, ctx, prefix) {
-      Some(base) => {lookup(env, base, item)
-      }
-      None => {None
-      }
-      })
-  }
-  }
+fn resolve_item_path(env: &Env, ctx: &[String], segs: &[String]) -> Option<Entry> {
+    if segs.len() < 2 {
+        return None;
+    }
+    let (item, prefix) = segs.split_last().unwrap();
+    match resolve_module_path(env, ctx, prefix) {
+        Some(base) => lookup(env, &base, item),
+        None => None,
+    }
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:594)
-pub fn resolve_written(env: Todo, ctx: Todo, name: Todo) -> Option<Entry> {
-// a name as written in a type/struct-lit/pattern slot:
-// either a plain name or a [::]-encoded path
-
-
-  if name.contains(':') {
-    match resolve_item_path(env, ctx, (split_path(name))) {
-    Some(_)/* as */hit => {hit
+fn resolve_written(env: &Env, ctx: &[String], name: &str) -> Option<Entry> {
+    // a name as written in a type/struct-lit/pattern slot:
+    // either a plain name or a [::]-encoded path
+    if name.contains(':') {
+        match resolve_item_path(env, ctx, &split_path(name)) {
+            Some(hit) => Some(hit),
+            None => {
+                // fall back to the last segment in scope
+                let parts = split_path(name);
+                let last = parts.last().map(|s| s.as_str()).unwrap_or(name);
+                resolve_unqualified(env, ctx, last)
+            }
+        }
+    } else {
+        resolve_unqualified(env, ctx, name)
     }
-    None => {
-        // fall back to the last segment in scope
-// ([crate::Real] through a glob re-export)
-
-
-        let last =
-          match { let mut __v=(split_path(name)).clone(); __v.reverse(); __v } {
-          Cons(l,_) => {l
-          }
-          [] => {name
-          }
-          }
-        ;
-        resolve_unqualified(env, ctx, last)
-    }
-    }
-  } else{resolve_unqualified(env, ctx, name)
-  }
 }
 
 // ---- reference rewriting ----
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:613)
-pub fn decl_ctx(env: Todo, rawname: Todo) -> Todo {
-env.file.scan.inline_mods.iter().fold(vec![],|__acc,__x| (|best, ctx| {
-      let pre =ctx.join(&"__")+"__";
-      if starts_with(pre, rawname)&&(ctx.len() as i64)>(best.len() as i64) {
-           ctx
-      } else{best
-      }
-     })(__acc,__x))
+
+fn decl_ctx(env: &Env, rawname: &str) -> Vec<String> {
+    let mut best: Vec<String> = Vec::new();
+    for ctx in &env.file.scan.inline_mods {
+        let pre = format!("{}__", ctx.join("__"));
+        if starts_with(&pre, rawname) && ctx.len() > best.len() {
+            best = ctx.clone();
+        }
+    }
+    best
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:622)
-pub fn rename_ty(env: Todo, ctx: Todo, ty: Todo) -> Todo {
-let r =rename_ty(env, ctx);
-  match ty {
-  Ty::Struct_ty(name) if is_builtin_lane_ty_name(name) => {ty
-  }
-  Ty::Struct_ty(name) => {(match resolve_written(env, ctx, name) {
-      Some(e) => {Ty::Struct_ty(e.mangled)
-      }
-      None => {ty
-      }
-      })
-
-  }
-  Ty::Enum_ty(name) => {(match resolve_written(env, ctx, name) {
-      Some(e) => {Ty::Enum_ty(e.mangled)
-      }
-      None => {ty
-      }
-      })
-
-  }
-  Ty::Generic_ty(name,args) => {
-      let name =
-        match resolve_written(env, ctx, name) {
-        Some(e) => {e.mangled
+fn rename_ty(env: &Env, ctx: &[String], ty: Ty) -> Ty {
+    match ty {
+        Ty::Struct_ty(name) if is_builtin_lane_ty_name(&name) => Ty::Struct_ty(name),
+        Ty::Struct_ty(name) => match resolve_written(env, ctx, &name) {
+            Some(e) => Ty::Struct_ty(e.mangled),
+            None => Ty::Struct_ty(name),
+        },
+        Ty::Enum_ty(name) => match resolve_written(env, ctx, &name) {
+            Some(e) => Ty::Enum_ty(e.mangled),
+            None => Ty::Enum_ty(name),
+        },
+        Ty::Generic_ty(name, args) => {
+            let name = match resolve_written(env, ctx, &name) {
+                Some(e) => e.mangled,
+                None => name,
+            };
+            Ty::Generic_ty(
+                name,
+                args.into_iter().map(|a| rename_ty(env, ctx, a)).collect(),
+            )
         }
-        None => {name
+        Ty::Ty_var(name) if name.contains(':') => {
+            // associated projection [Real::Output]
+            let parts = split_path(&name);
+            if parts.is_empty() {
+                Ty::Ty_var(name)
+            } else {
+                match resolve_unqualified(env, ctx, &parts[0]) {
+                    Some(e) => Ty::Ty_var(format!(
+                        "{}::{}",
+                        e.mangled,
+                        parts[1..].join("::")
+                    )),
+                    None => Ty::Ty_var(name),
+                }
+            }
         }
-        }
-      ;
-      Ty::Generic_ty(name,args.iter().map(|__x| r(__x)).collect::<Vec<_>>())
-  }
-  Ty::Ty_var(name) if name.contains(':') => {(// associated projection [Real::Output]: rename the
-// target so it keys against the renamed impl
-
-
-      match split_path(name) {
-      Cons(target,rest) => {(match resolve_unqualified(env, ctx, target) {
-          Some(e) => {Ty::Ty_var((e.mangled+"::"+rest.join(&"::")))
-          }
-          None => {ty
-          }
-          })
-
-      }
-      [] => {ty
-      }
-      })
-
-  }
-  Ty::Array_ty(t,n) => {Ty::Array_ty(r(t),n)
-  }
-  Ty::Vec_ty(t) => {Ty::Vec_ty((r(t)))
-  }
-  Ty::Iter_ty(t) => {Ty::Iter_ty((r(t)))
-  }
-  Ty::Slice_ty(t) => {Ty::Slice_ty((r(t)))
-  }
-  Ty::Ref_ty(t) => {Ty::Ref_ty((r(t)))
-  }
-  Ty::Mut_ref_ty(t) => {Ty::Mut_ref_ty((r(t)))
-  }
-  Ty::Box_ty(t) => {Ty::Box_ty((r(t)))
-  }
-  Ty::Refcell_ty(t) => {Ty::Refcell_ty((r(t)))
-  }
-  Ty::Future_ty(t) => {Ty::Future_ty((r(t)))
-  }
-  Ty::Task_ty(t) => {Ty::Task_ty((r(t)))
-  }
-  Ty::Rc_ty(k,t) => {Ty::Rc_ty(k,r(t))
-  }
-  Ty::Closure_ty(ps,ret) => {Ty::Closure_ty(ps.iter().map(|__x| r(__x)).collect::<Vec<_>>(),r(ret))
-  }
-  Ty::Prim(_)|Ty::Raw_ptr|Ty::Map_ty(_)|Ty::Set_ty(_)|Ty::Ty_var(_) => {ty
-  }
-  }
+        Ty::Array_ty(t, n) => Ty::Array_ty(Box::new(rename_ty(env, ctx, *t)), n),
+        Ty::Vec_ty(t) => Ty::Vec_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Iter_ty(t) => Ty::Iter_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Slice_ty(t) => Ty::Slice_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Ref_ty(t) => Ty::Ref_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Mut_ref_ty(t) => Ty::Mut_ref_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Box_ty(t) => Ty::Box_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Refcell_ty(t) => Ty::Refcell_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Future_ty(t) => Ty::Future_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Task_ty(t) => Ty::Task_ty(Box::new(rename_ty(env, ctx, *t))),
+        Ty::Rc_ty(k, t) => Ty::Rc_ty(k, Box::new(rename_ty(env, ctx, *t))),
+        Ty::Closure_ty(ps, ret) => Ty::Closure_ty(
+            ps.into_iter().map(|p| rename_ty(env, ctx, p)).collect(),
+            Box::new(rename_ty(env, ctx, *ret)),
+        ),
+        other => other,
+    }
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:664)
-pub fn pattern_binders(__arg: Todo) -> Todo {
-match __arg {
-  PatternDesc::PEnum(_,_,bs)|PatternDesc::PSome(bs)|PatternDesc::POk(bs)|PatternDesc::PErr(bs)
-  |PatternDesc::PGenericEnum(_,_,_,bs) => {
-
-  }
-                      }
-      bs.iter().map(|__x| (|b| {
-          match b.find('\x00').map(|__i| __i as i64) {
-          Some(i) => {b[(i+1) as usize..((i+1)+((b.len() as i64)-i-1)) as usize].to_string()
-          }
-          None => {b
-          }
-          }
-         })(__x)).collect::<Vec<_>>()
-
-  |PatternDesc::PWildcard|PatternDesc::PNone->vec![]
+fn pattern_binders(pdesc: &PatternDesc) -> Vec<String> {
+    let bs: &[String] = match pdesc {
+        PatternDesc::PEnum(_, _, bs) => bs,
+        PatternDesc::PSome(bs) => bs,
+        PatternDesc::POk(bs) => bs,
+        PatternDesc::PErr(bs) => bs,
+        PatternDesc::PGenericEnum(_, _, _, bs) => bs,
+        PatternDesc::PWildcard | PatternDesc::PNone => return Vec::new(),
+    };
+    bs.iter()
+        .map(|b| match b.find('\x00') {
+            Some(i) => b[i + 1..].to_string(),
+            None => b.clone(),
+        })
+        .collect()
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:675)
-pub fn rename_pattern(env: Todo, ctx: Todo, pat: Pattern) -> Pattern {
-let pdesc =
-    match pat.pdesc {
-    PatternDesc::PEnum(name,variant,bs) => {
-        let name =
-          match resolve_written(env, ctx, name) {
-          Some(e) => {e.mangled
-          }
-          None => {name
-          }
-          }
-        ;
-        PatternDesc::PEnum(name,variant,bs)
+fn rename_pattern(env: &Env, ctx: &[String], pat: Pattern) -> Pattern {
+    let pdesc = match pat.pdesc {
+        PatternDesc::PEnum(name, variant, bs) => {
+            let name = match resolve_written(env, ctx, &name) {
+                Some(e) => e.mangled,
+                None => name,
+            };
+            PatternDesc::PEnum(name, variant, bs)
+        }
+        PatternDesc::PGenericEnum(name, args, variant, bs) => {
+            let name = match resolve_written(env, ctx, &name) {
+                Some(e) => e.mangled,
+                None => name,
+            };
+            PatternDesc::PGenericEnum(
+                name,
+                args.into_iter().map(|a| rename_ty(env, ctx, a)).collect(),
+                variant,
+                bs,
+            )
+        }
+        d => d,
+    };
+    Pattern {
+        pdesc,
+        pspan: pat.pspan,
     }
-    PatternDesc::PGenericEnum(name,args,variant,bs) => {
-        let name =
-          match resolve_written(env, ctx, name) {
-          Some(e) => {e.mangled
-          }
-          None => {name
-          }
-          }
-        ;
-        PatternDesc::PGenericEnum(name,args.iter().map(|__x| (rename_ty(env, ctx))(__x)).collect::<Vec<_>>(),variant,bs)
-
-    }
-    d => {d
-    }
-    }
-  ;
-  { pdesc, ..pat }
 }
 
 // Rename type names inside a [Name<enc;enc>] generic
-// associated-call qualifier (Sla_ast.ty_encode forms).
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:699)
-pub fn rename_encoded(env: Todo, ctx: Todo, qual: Todo) -> Todo {
-match qual.find('<').map(|__i| __i as i64) {
-  None => {qual
-  }
-  Some(i) => {
-      let name =qual[0 as usize..(0+i) as usize].to_string();
-      let rest =qual[i as usize..(i+((qual.len() as i64)-i)) as usize].to_string();
-      let name =
-        match resolve_written(env, ctx, name) {
-        Some(e) => {e.mangled
-        }
-        None => {name
-        }
-        }
-      ;
-      // [s<Name>] / [e<Name>] / [g<Name;...>] payloads
-
-      let buf =String::with_capacity(((rest.len() as i64)+16) as usize);
-      let n =(rest.len() as i64);
-      let j =Box::new(0);
-      while (*j)<n {
-        let c =rest[(*j) as usize];
-        if (c=='s'||c=='e'||c=='g')
-          &&(*j)+1<n&&rest[(*j)+1 as usize]=='<' {
-
-             {
-          buf.push(c);
-          buf.push('<');
-          j=(*j)+2;
-          let start =(*j);
-          while (*j)<n
-            &&(let ch =rest[(*j) as usize];
-                (ch>='a'&&ch<='z')
-                ||(ch>='A'&&ch<='Z')
-                ||(ch>='0'&&ch<='9')
-                ||ch=='_') {
-
-            { *j+=1; }
-          };
-          let inner =rest[start as usize..(start+((*j)-start)) as usize].to_string();
-          let inner =
+// associated-call qualifier (sla_ast ty_encode forms).
+fn rename_encoded(env: &Env, ctx: &[String], qual: &str) -> String {
+    let i = match qual.find('<') {
+        None => return qual.to_string(),
+        Some(i) => i,
+    };
+    let name = &qual[..i];
+    let rest = &qual[i..];
+    let name = match resolve_written(env, ctx, name) {
+        Some(e) => e.mangled,
+        None => name.to_string(),
+    };
+    // [s<Name>] / [e<Name>] / [g<Name;...>] payloads
+    let bytes = rest.as_bytes();
+    let n = bytes.len();
+    let mut buf = String::new();
+    let mut j = 0;
+    while j < n {
+        let c = bytes[j] as char;
+        if (c == 's' || c == 'e' || c == 'g') && j + 1 < n && bytes[j + 1] == b'<' {
+            buf.push(c);
+            buf.push('<');
+            j += 2;
+            let start = j;
+            while j < n {
+                let ch = bytes[j] as char;
+                if ch.is_ascii_alphanumeric() || ch == '_' {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            let inner = &rest[start..j];
             match resolve_unqualified(env, ctx, inner) {
-            Some(e) => {e.mangled
+                Some(e) => buf.push_str(&e.mangled),
+                None => buf.push_str(inner),
             }
-            None => {inner
-            }
-            }
-          ;
-          buf.push_str(&inner)
-        }} else{{
-          buf.push(c);
-          { *j+=1; }
+        } else {
+            buf.push(c);
+            j += 1;
         }
-        }
-      };
-      name+buf.clone()
-  }
-  }
+    }
+    format!("{}{}", name, buf)
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:748)
-pub fn rename_expr(env: Todo, ctx: Todo, bound: Todo, e: Expr) -> Expr {
-let r =rename_expr(env, ctx, bound);
-  let edesc =
-    match e.edesc {
-    ExprDesc::Ident(name) => {
-        if bound.contains(&name) {e.edesc
-        } else{(match resolve_unqualified(env, ctx, name) {
-          Some(en) => {ExprDesc::Ident(en.mangled)
-          }
-          None => {e.edesc
-          }
-          })
+fn rename_fields(
+    env: &Env,
+    ctx: &[String],
+    bound: &[String],
+    fields: Vec<(String, Expr)>,
+) -> Vec<(String, Expr)> {
+    fields
+        .into_iter()
+        .map(|(f, v)| (f, rename_expr(env, ctx, bound, v)))
+        .collect()
+}
 
+fn rename_args(
+    env: &Env,
+    ctx: &[String],
+    bound: &[String],
+    args: Vec<Expr>,
+) -> Vec<Expr> {
+    args.into_iter()
+        .map(|a| rename_expr(env, ctx, bound, a))
+        .collect()
+}
+
+fn rename_expr(env: &Env, ctx: &[String], bound: &[String], e: Expr) -> Expr {
+    let espan = e.espan;
+    let edesc = match e.edesc {
+        ExprDesc::Ident(name) => {
+            if bound.contains(&name) {
+                ExprDesc::Ident(name)
+            } else {
+                match resolve_unqualified(env, ctx, &name) {
+                    Some(en) => ExprDesc::Ident(en.mangled),
+                    None => ExprDesc::Ident(name),
+                }
+            }
         }
-    
-    }
-    ExprDesc::Call(name,args) => {
-        let name =
-          if bound.contains(&name) {name
-          } else{
-            match resolve_unqualified(env, ctx, name) {
-            Some(en) => {en.mangled
-            }
-            None => {name
-            }
-            }
-        
-          }
-        ;
-        ExprDesc::Call(name,args.iter().map(|__x| r(__x)).collect::<Vec<_>>())
-    }
-    ExprDesc::Generic_call(name,targs,args) => {
-        let name =
-          if bound.contains(&name) {name
-          } else{
-            match resolve_unqualified(env, ctx, name) {
-            Some(en) => {en.mangled
-            }
-            None => {name
-            }
-            }
-        
-          }
-        ;
-        ExprDesc::Generic_call(name,
-            targs.iter().map(|__x| (rename_ty(env, ctx))(__x)).collect::<Vec<_>>(),
-            args.iter().map(|__x| r(__x)).collect::<Vec<_>>())
-
-    }
-    ExprDesc::Assoc_call(qual,member,args) => {
-        rename_assoc(env, ctx, bound, e, qual, member, args)
-    }
-    ExprDesc::Struct_lit(name,fields,update) => {
-        let fields =fields.iter().map(|__x| (|__p0| {(f,r(v))
-                               })(__x)).collect::<Vec<_>>();
-        let update =update.map(|__x| r(__x));
-        rename_struct_lit(env, ctx, e, name, fields, update)
-    }
-    ExprDesc::Enum_lit(name,variant,fields) => {
-        let name =
-          match resolve_written(env, ctx, name) {
-          Some(en) => {en.mangled
-          }
-          None => {name
-          }
-          }
-        ;
-        ExprDesc::Enum_lit(name,variant,fields.iter().map(|__x| (|__p0| {(f,r(v))
-                                           })(__x)).collect::<Vec<_>>())
-    }
-    ExprDesc::Generic_struct_lit(name,targs,fields,update) => {
-        let name =
-          match resolve_written(env, ctx, name) {
-          Some(en) => {en.mangled
-          }
-          None => {name
-          }
-          }
-        ;
-        ExprDesc::Generic_struct_lit(name,
-            targs.iter().map(|__x| (rename_ty(env, ctx))(__x)).collect::<Vec<_>>(),
-            fields.iter().map(|__x| (|__p0| {(f,r(v))
-                      })(__x)).collect::<Vec<_>>(),
-            update.map(|__x| r(__x)))
-
-    }
-    ExprDesc::Generic_enum_lit(name,targs,variant,fields) => {
-        let name =
-          match resolve_written(env, ctx, name) {
-          Some(en) => {en.mangled
-          }
-          None => {name
-          }
-          }
-        ;
-        ExprDesc::Generic_enum_lit(name,
-            targs.iter().map(|__x| (rename_ty(env, ctx))(__x)).collect::<Vec<_>>(),
-            variant,
-            fields.iter().map(|__x| (|__p0| {(f,r(v))
-                      })(__x)).collect::<Vec<_>>())
-
-    }
-    ExprDesc::Method_call(recv,m,args) => {
-        ExprDesc::Method_call(r(recv),m,args.iter().map(|__x| r(__x)).collect::<Vec<_>>())
-    }
-    ExprDesc::Field(recv,f) => {ExprDesc::Field(r(recv),f)
-    }
-    ExprDesc::Index(a,i) => {ExprDesc::Index(r(a),r(i))
-    }
-    ExprDesc::Binary(op,a,b) => {ExprDesc::Binary(op,r(a),r(b))
-    }
-    ExprDesc::Unary(op,a) => {ExprDesc::Unary(op,r(a))
-    }
-    ExprDesc::If_expr(cond,then_b,else_b) => {
-        ExprDesc::If_expr(r(cond),
+        ExprDesc::Call(name, args) => {
+            let name = if bound.contains(&name) {
+                name
+            } else {
+                match resolve_unqualified(env, ctx, &name) {
+                    Some(en) => en.mangled,
+                    None => name,
+                }
+            };
+            ExprDesc::Call(name, rename_args(env, ctx, bound, args))
+        }
+        ExprDesc::Generic_call(name, targs, args) => {
+            let name = if bound.contains(&name) {
+                name
+            } else {
+                match resolve_unqualified(env, ctx, &name) {
+                    Some(en) => en.mangled,
+                    None => name,
+                }
+            };
+            ExprDesc::Generic_call(
+                name,
+                targs.into_iter().map(|t| rename_ty(env, ctx, t)).collect(),
+                rename_args(env, ctx, bound, args),
+            )
+        }
+        ExprDesc::Assoc_call(qual, member, args) => {
+            rename_assoc(env, ctx, bound, &qual, &member, args)
+        }
+        ExprDesc::Struct_lit(name, fields, update) => {
+            let fields = rename_fields(env, ctx, bound, fields);
+            let update = update.map(|u| Box::new(rename_expr(env, ctx, bound, *u)));
+            rename_struct_lit(env, ctx, &name, fields, update)
+        }
+        ExprDesc::Enum_lit(name, variant, fields) => {
+            let name = match resolve_written(env, ctx, &name) {
+                Some(en) => en.mangled,
+                None => name,
+            };
+            ExprDesc::Enum_lit(name, variant, rename_fields(env, ctx, bound, fields))
+        }
+        ExprDesc::Generic_struct_lit(name, targs, fields, update) => {
+            let name = match resolve_written(env, ctx, &name) {
+                Some(en) => en.mangled,
+                None => name,
+            };
+            ExprDesc::Generic_struct_lit(
+                name,
+                targs.into_iter().map(|t| rename_ty(env, ctx, t)).collect(),
+                rename_fields(env, ctx, bound, fields),
+                update.map(|u| Box::new(rename_expr(env, ctx, bound, *u))),
+            )
+        }
+        ExprDesc::Generic_enum_lit(name, targs, variant, fields) => {
+            let name = match resolve_written(env, ctx, &name) {
+                Some(en) => en.mangled,
+                None => name,
+            };
+            ExprDesc::Generic_enum_lit(
+                name,
+                targs.into_iter().map(|t| rename_ty(env, ctx, t)).collect(),
+                variant,
+                rename_fields(env, ctx, bound, fields),
+            )
+        }
+        ExprDesc::Method_call(recv, m, args) => ExprDesc::Method_call(
+            Box::new(rename_expr(env, ctx, bound, *recv)),
+            m,
+            rename_args(env, ctx, bound, args),
+        ),
+        ExprDesc::Field(recv, f) => {
+            ExprDesc::Field(Box::new(rename_expr(env, ctx, bound, *recv)), f)
+        }
+        ExprDesc::Index(a, i) => ExprDesc::Index(
+            Box::new(rename_expr(env, ctx, bound, *a)),
+            Box::new(rename_expr(env, ctx, bound, *i)),
+        ),
+        ExprDesc::Binary(op, a, b) => ExprDesc::Binary(
+            op,
+            Box::new(rename_expr(env, ctx, bound, *a)),
+            Box::new(rename_expr(env, ctx, bound, *b)),
+        ),
+        ExprDesc::Unary(op, a) => {
+            ExprDesc::Unary(op, Box::new(rename_expr(env, ctx, bound, *a)))
+        }
+        ExprDesc::If_expr(cond, then_b, else_b) => ExprDesc::If_expr(
+            Box::new(rename_expr(env, ctx, bound, *cond)),
             rename_block(env, ctx, bound, then_b),
-            else_b.map(|__x| (rename_block(env, ctx, bound))(__x)))
-
-    }
-    ExprDesc::Array_lit(es) => {ExprDesc::Array_lit((es.iter().map(|__x| r(__x)).collect::<Vec<_>>()))
-    }
-    ExprDesc::Array_repeat(v,n) => {ExprDesc::Array_repeat(r(v),n)
-    }
-    ExprDesc::Cast(v,ty) => {ExprDesc::Cast(r(v),rename_ty(env, ctx, ty))
-    }
-    ExprDesc::Ref(v) => {ExprDesc::Ref((r(v)))
-    }
-    ExprDesc::Ref_mut(v) => {ExprDesc::Ref_mut((r(v)))
-    }
-    ExprDesc::Borrow(v) => {ExprDesc::Borrow((r(v)))
-    }
-    ExprDesc::Deref(v) => {ExprDesc::Deref((r(v)))
-    }
-    ExprDesc::Try(v) => {ExprDesc::Try((r(v)))
-    }
-    ExprDesc::Await(v) => {ExprDesc::Await((r(v)))
-    }
-    ExprDesc::Some_ctor(v) => {ExprDesc::Some_ctor((r(v)))
-    }
-    ExprDesc::Ok_ctor(v) => {ExprDesc::Ok_ctor((r(v)))
-    }
-    ExprDesc::Err_ctor(v) => {ExprDesc::Err_ctor((r(v)))
-    }
-    ExprDesc::Closure(params,body) => {
-        let params =
-          params.iter().map(|__x| (|cp| {
-              { cpty: cp.cpty.map(|__x| (rename_ty(env, ctx))(__x)), ..cp }
-             })(__x)).collect::<Vec<_>>()
-
-        ;
-        let bound_prime =
-          params.iter().fold(bound,|__acc,__x| (|b, cp| {list_cons(cp.cpname,b)
-                          })(__acc,__x))
-        ;
-        ExprDesc::Closure(params,rename_expr(env, ctx, bound_prime, body))
-    }
-    ExprDesc::Apply(f,args) => {ExprDesc::Apply(r(f),args.iter().map(|__x| r(__x)).collect::<Vec<_>>())
-    }
-    ExprDesc::Opt_chain(recv,ph,template) => {
-        ExprDesc::Opt_chain(r(recv),ph,rename_expr(env, ctx, (list_cons(ph,bound)), template))
-
-    }
-    ExprDesc::Unsafe_expr(b) => {ExprDesc::Unsafe_expr((rename_block(env, ctx, bound, b)))
-    }
-    ExprDesc::Go_spawn(supervised,v) => {ExprDesc::Go_spawn(supervised,r(v))
-    }
-    ExprDesc::Nullish(a,b) => {ExprDesc::Nullish(r(a),r(b))
-    }
-    ExprDesc::Match_expr(scrut,arms) => {
-        ExprDesc::Match_expr(r(scrut),
-            arms.iter().map(|__x| (|arm| {
-                let pat =rename_pattern(env, ctx, arm.pat);
-                let bound_prime =list_append(pattern_binders(pat.pdesc),bound);
-                MatchArm { pat, guard: arm.guard.map(|__x| (rename_expr(env, ctx, bound_prime))(__x)), body: rename_block(env, ctx, bound_prime, arm.body) }
-               })(__x)).collect::<Vec<_>>())
-
-    }
-    ExprDesc::Switch_expr(scrut,cases) => {
-        ExprDesc::Switch_expr(r(scrut),
-            cases.iter().map(|__x| (|c| {
-                let spat =
-                  match c.spat {
-                  SwitchPat::SEnum(name,variant) => {
-                      let name =
-                        match resolve_written(env, ctx, name) {
-                        Some(en) => {en.mangled
+            else_b.map(|b| rename_block(env, ctx, bound, b)),
+        ),
+        ExprDesc::Array_lit(es) => ExprDesc::Array_lit(rename_args(env, ctx, bound, es)),
+        ExprDesc::Array_repeat(v, n) => {
+            ExprDesc::Array_repeat(Box::new(rename_expr(env, ctx, bound, *v)), n)
+        }
+        ExprDesc::Cast(v, ty) => ExprDesc::Cast(
+            Box::new(rename_expr(env, ctx, bound, *v)),
+            rename_ty(env, ctx, ty),
+        ),
+        ExprDesc::Ref(v) => ExprDesc::Ref(Box::new(rename_expr(env, ctx, bound, *v))),
+        ExprDesc::Ref_mut(v) => {
+            ExprDesc::Ref_mut(Box::new(rename_expr(env, ctx, bound, *v)))
+        }
+        ExprDesc::Borrow(v) => {
+            ExprDesc::Borrow(Box::new(rename_expr(env, ctx, bound, *v)))
+        }
+        ExprDesc::Deref(v) => {
+            ExprDesc::Deref(Box::new(rename_expr(env, ctx, bound, *v)))
+        }
+        ExprDesc::Try(v) => ExprDesc::Try(Box::new(rename_expr(env, ctx, bound, *v))),
+        ExprDesc::Await(v) => {
+            ExprDesc::Await(Box::new(rename_expr(env, ctx, bound, *v)))
+        }
+        ExprDesc::Some_ctor(v) => {
+            ExprDesc::Some_ctor(Box::new(rename_expr(env, ctx, bound, *v)))
+        }
+        ExprDesc::Ok_ctor(v) => {
+            ExprDesc::Ok_ctor(Box::new(rename_expr(env, ctx, bound, *v)))
+        }
+        ExprDesc::Err_ctor(v) => {
+            ExprDesc::Err_ctor(Box::new(rename_expr(env, ctx, bound, *v)))
+        }
+        ExprDesc::Closure(params, body) => {
+            let params: Vec<ClosureParam> = params
+                .into_iter()
+                .map(|cp| ClosureParam {
+                    cpname: cp.cpname,
+                    cpty: cp.cpty.map(|t| rename_ty(env, ctx, t)),
+                })
+                .collect();
+            let mut bound2: Vec<String> =
+                params.iter().map(|cp| cp.cpname.clone()).collect();
+            bound2.extend_from_slice(bound);
+            ExprDesc::Closure(
+                params,
+                Box::new(rename_expr(env, ctx, &bound2, *body)),
+            )
+        }
+        ExprDesc::Apply(f, args) => ExprDesc::Apply(
+            Box::new(rename_expr(env, ctx, bound, *f)),
+            rename_args(env, ctx, bound, args),
+        ),
+        ExprDesc::Opt_chain(recv, ph, template) => {
+            let mut bound2 = vec![ph.clone()];
+            bound2.extend_from_slice(bound);
+            ExprDesc::Opt_chain(
+                Box::new(rename_expr(env, ctx, bound, *recv)),
+                ph,
+                Box::new(rename_expr(env, ctx, &bound2, *template)),
+            )
+        }
+        ExprDesc::Unsafe_expr(b) => {
+            ExprDesc::Unsafe_expr(rename_block(env, ctx, bound, b))
+        }
+        ExprDesc::Go_spawn(supervised, v) => ExprDesc::Go_spawn(
+            supervised,
+            Box::new(rename_expr(env, ctx, bound, *v)),
+        ),
+        ExprDesc::Nullish(a, b) => ExprDesc::Nullish(
+            Box::new(rename_expr(env, ctx, bound, *a)),
+            Box::new(rename_expr(env, ctx, bound, *b)),
+        ),
+        ExprDesc::Match_expr(scrut, arms) => ExprDesc::Match_expr(
+            Box::new(rename_expr(env, ctx, bound, *scrut)),
+            arms.into_iter()
+                .map(|arm| {
+                    let pat = rename_pattern(env, ctx, arm.pat);
+                    let mut bound2 = pattern_binders(&pat.pdesc);
+                    bound2.extend_from_slice(bound);
+                    MatchArm {
+                        pat,
+                        guard: arm
+                            .guard
+                            .map(|g| rename_expr(env, ctx, &bound2, g)),
+                        body: rename_block(env, ctx, &bound2, arm.body),
+                    }
+                })
+                .collect(),
+        ),
+        ExprDesc::Switch_expr(scrut, cases) => ExprDesc::Switch_expr(
+            Box::new(rename_expr(env, ctx, bound, *scrut)),
+            cases
+                .into_iter()
+                .map(|c| {
+                    let spat = match c.spat {
+                        SwitchPat::SEnum(name, variant) => {
+                            let name = match resolve_written(env, ctx, &name) {
+                                Some(en) => en.mangled,
+                                None => name,
+                            };
+                            SwitchPat::SEnum(name, variant)
                         }
-                        None => {name
+                        SwitchPat::SConst(name, neg) => {
+                            let name = match resolve_unqualified(env, ctx, &name) {
+                                Some(en) => en.mangled,
+                                None => name,
+                            };
+                            SwitchPat::SConst(name, neg)
                         }
-                        }
-                      ;
-                      SwitchPat::SEnum(name,variant)
-                  }
-                  SwitchPat::SConst(name,neg) => {
-                      let name =
-                        match resolve_unqualified(env, ctx, name) {
-                        Some(en) => {en.mangled
-                        }
-                        None => {name
-                        }
-                        }
-                      ;
-                      SwitchPat::SConst(name,neg)
-                  }
-                  s => {s
-                  }
-                  }
-                ;
-                SwitchCase { spat, sbody: rename_block(env, ctx, bound, c.sbody) }
-               })(__x)).collect::<Vec<_>>())
-
-    }
-    ExprDesc::Int_lit(_)|ExprDesc::Float_lit(_)|ExprDesc::String_lit(_)|ExprDesc::Bool_lit(_)|ExprDesc::None_ctor => {
-        e.edesc
-    }
-    }
-  ;
-  { edesc, ..e }
+                        s => s,
+                    };
+                    SwitchCase {
+                        spat,
+                        sbody: rename_block(env, ctx, bound, c.sbody),
+                    }
+                })
+                .collect(),
+        ),
+        other => other,
+    };
+    Expr { edesc, espan }
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:897)
-pub fn rename_assoc(env: Todo, ctx: Todo, bound: Todo, e: Todo, qual: Todo, member: Todo, args: Todo) -> Todo {
-let args =args.iter().map(|__x| (rename_expr(env, ctx, bound))(__x)).collect::<Vec<_>>();
-  if qual=="Self" {ExprDesc::Assoc_call(qual,member,args)
-  } else if starts_with("std::", qual) {
-    // [std::mem::forget] -> the [mem::forget] std surface;
-// a capitalised last segment is a std type path
-// ([std::fs::OpenOptions::new], [std::io::ErrorKind::..],
-// [std::time::Instant::now]) and keeps its full path
-// for the modelled-std rewrite.
-
-
-    let last =
-      match { let mut __v=(split_path(qual)).clone(); __v.reverse(); __v } {Cons(l,_) => {l
-                                            }
-                                                        [] => {qual
-                                                        }
-      }
-    ;
-    if (last.len() as i64)>0
-      &&last[0 as usize]>='A'&&last[0 as usize]<='Z' {
-
-         ExprDesc::Assoc_call(qual,member,args)
-    } else{ExprDesc::Assoc_call(last,member,args)
-    }
-  } else if qual.contains('<') {
-    ExprDesc::Assoc_call(rename_encoded(env, ctx, qual),member,args)
-  } else{
-    let segs =split_path(qual);
-    match resolve_item_path(env, ctx, (list_append(segs,vec![member]))) {
-    Some(en) => {(match en.ekind {
-        EntryKind::KFn|EntryKind::KMacro => {ExprDesc::Call(en.mangled,args)
-        }
-        EntryKind::KConst if args==vec![] => {ExprDesc::Ident(en.mangled)
-        }
-        EntryKind::KStruct|EntryKind::KEnum|EntryKind::KAlias => {
-            // tuple-struct / unit-struct construction
-// ([crate::text::Word(W)])
-
-
-            if args==vec![] {ExprDesc::Struct_lit(en.mangled,vec![],None)
-            } else{ExprDesc::Call(en.mangled,args)
-            }
-        
-        }
-        EntryKind::KConst|EntryKind::KTrait => {ExprDesc::Assoc_call(en.mangled,member,args)
-        }
-        })
-
-    }
-    None => {|edesc| { drop(e) }((match resolve_written(env, ctx, qual) {
-        Some(en) => {
-            if en.ekind==EntryKind::KEnum
-              &&(vec![].unwrap_or((env.enum_variants.get(&en.mangled).cloned()))).contains(&member) {
-
-              ExprDesc::Enum_lit(en.mangled,
-                  member,
-                  args.iter().enumerate().map(|(__i,__x)| (|i, a| {(i.to_string(),a)
-                             })(__i as i64,__x)).collect::<Vec<_>>())
-
-            } else{ExprDesc::Assoc_call(en.mangled,member,args)
-            }
-        
-        }
-        None => {ExprDesc::Assoc_call(qual,member,args)
-        }
-        }))
-
-                          ;edesc
-    }
-    }
-  }
+fn enum_variant_member(env: &Env, mangled: &str, member: &str) -> bool {
+    env.enum_variants
+        .borrow()
+        .get(mangled)
+        .map(|vs| vs.iter().any(|v| v == member))
+        .unwrap_or(false)
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:947)
-pub fn rename_struct_lit(env: Todo, ctx: Todo, e: Todo, name: Todo, fields: Todo, update: Todo) -> Todo {
-drop(e);
-  // qualified enum struct-variant:
-// [crate::lang::Value::Rig { .. }]
+fn rename_assoc(
+    env: &Env,
+    ctx: &[String],
+    bound: &[String],
+    qual: &str,
+    member: &str,
+    args: Vec<Expr>,
+) -> ExprDesc {
+    let args = rename_args(env, ctx, bound, args);
+    if qual == "Self" {
+        return ExprDesc::Assoc_call(qual.to_string(), member.to_string(), args);
+    }
+    if starts_with("std::", qual) {
+        // [std::mem::forget] -> the [mem::forget] std surface;
+        // a capitalised last segment is a std type path and
+        // keeps its full path.
+        let parts = split_path(qual);
+        let last = parts.last().map(|s| s.as_str()).unwrap_or(qual);
+        if !last.is_empty() && last.as_bytes()[0].is_ascii_uppercase() {
+            return ExprDesc::Assoc_call(qual.to_string(), member.to_string(), args);
+        }
+        return ExprDesc::Assoc_call(last.to_string(), member.to_string(), args);
+    }
+    if qual.contains('<') {
+        return ExprDesc::Assoc_call(
+            rename_encoded(env, ctx, qual),
+            member.to_string(),
+            args,
+        );
+    }
+    let segs = split_path(qual);
+    match resolve_item_path(env, ctx, &push1(&segs, member)) {
+        Some(en) => match en.ekind {
+            EntryKind::KFn | EntryKind::KMacro => ExprDesc::Call(en.mangled, args),
+            EntryKind::KConst if args.is_empty() => ExprDesc::Ident(en.mangled),
+            EntryKind::KStruct | EntryKind::KEnum | EntryKind::KAlias => {
+                // tuple-struct / unit-struct construction
+                if args.is_empty() {
+                    ExprDesc::Struct_lit(en.mangled, Vec::new(), None)
+                } else {
+                    ExprDesc::Call(en.mangled, args)
+                }
+            }
+            EntryKind::KConst | EntryKind::KTrait => {
+                ExprDesc::Assoc_call(en.mangled, member.to_string(), args)
+            }
+        },
+        None => match resolve_written(env, ctx, qual) {
+            Some(en) => {
+                if en.ekind == EntryKind::KEnum
+                    && enum_variant_member(env, &en.mangled, member)
+                {
+                    ExprDesc::Enum_lit(
+                        en.mangled,
+                        member.to_string(),
+                        args.into_iter()
+                            .enumerate()
+                            .map(|(i, a)| (i.to_string(), a))
+                            .collect(),
+                    )
+                } else {
+                    ExprDesc::Assoc_call(en.mangled, member.to_string(), args)
+                }
+            }
+            None => ExprDesc::Assoc_call(qual.to_string(), member.to_string(), args),
+        },
+    }
+}
 
-
-  let as_variant =
+fn rename_struct_lit(
+    env: &Env,
+    ctx: &[String],
+    name: &str,
+    fields: Vec<(String, Expr)>,
+    update: Option<Box<Expr>>,
+) -> ExprDesc {
+    // qualified enum struct-variant: [crate::lang::Value::Rig { .. }]
     if name.contains(':') {
-      match { let mut __v=(split_path(name)).clone(); __v.reverse(); __v } {
-      Cons(variant,rev_prefix) => {(let prefix ={ let mut __v=rev_prefix.clone(); __v.reverse(); __v };
-          match resolve_item_path(env, ctx, prefix) {
-          Some(en) if en.ekind==EntryKind::KEnum
-                 &&(vec![].unwrap_or((env.enum_variants.get(&en.mangled).cloned()))).contains(&variant) => {
-
-              Some((ExprDesc::Enum_lit(en.mangled,variant,fields)))
-          }
-          _ => {None
-          }
-          })
-
-      }
-      [] => {None
-      }
-      }
-    } else{None
+        let parts = split_path(name);
+        if parts.len() >= 2 {
+            let (variant, prefix) = parts.split_last().unwrap();
+            if let Some(en) = resolve_item_path(env, ctx, prefix) {
+                if en.ekind == EntryKind::KEnum
+                    && enum_variant_member(env, &en.mangled, variant)
+                {
+                    return ExprDesc::Enum_lit(en.mangled, variant.clone(), fields);
+                }
+            }
+        }
     }
-  ;
-  match as_variant {
-  Some(edesc) => {edesc
-  }
-  None => {(match resolve_written(env, ctx, name) {
-      Some(en) => {ExprDesc::Struct_lit(en.mangled,fields,update)
-      }
-      None => {ExprDesc::Struct_lit(name,fields,update)
-      }
-      })
-  }
-  }
+    match resolve_written(env, ctx, name) {
+        Some(en) => ExprDesc::Struct_lit(en.mangled, fields, update),
+        None => ExprDesc::Struct_lit(name.to_string(), fields, update),
+    }
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:975)
-pub fn rename_block(env: Todo, ctx: Todo, bound: Todo, b: Block) -> Block {
-let bound =Box::new(bound);
-  let stmts =
-    b.stmts.iter().map(|__x| (|st| {
-        let (st_prime,bound_prime) =rename_stmt(env, ctx, (*bound), st);
-        bound=bound_prime;
-        st_prime
-       })(__x)).collect::<Vec<_>>()
-
-  ;
-  Block { stmts, tail: b.tail.map(|__x| (rename_expr(env, ctx, (*bound)))(__x)) }
+fn rename_block(env: &Env, ctx: &[String], bound: &[String], b: Block) -> Block {
+    let mut bound = bound.to_vec();
+    let mut stmts = Vec::new();
+    for st in b.stmts {
+        let (st2, bound2) = rename_stmt(env, ctx, &bound, st);
+        bound = bound2;
+        stmts.push(st2);
+    }
+    Block {
+        stmts,
+        tail: b
+            .tail
+            .map(|t| Box::new(rename_expr(env, ctx, &bound, *t))),
+    }
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:987)
-pub fn rename_stmt(env: Todo, ctx: Todo, bound: Todo, st: Stmt) -> (Stmt, Vec<String>) {
-let r =rename_expr(env, ctx, bound);
-  let rb =rename_block(env, ctx, bound);
-  let (sdesc,bound_prime) =
-    match st.sdesc {
-    StmtDesc::Let(name,ty,v) => {
-        (StmtDesc::Let(name,
-              ty.map(|__x| (rename_ty(env, ctx))(__x)),
-              r(v))
-
-                   ,
-          list_cons(name,bound))
-
-    }
-    StmtDesc::Let_const(name,ty,v) => {
-        (StmtDesc::Let_const(name,
-              ty.map(|__x| (rename_ty(env, ctx))(__x)),
-              r(v))
-
-                   ,
-          list_cons(name,bound))
-
-    }
-    StmtDesc::Place_assign(place,op,v) => {
-        (StmtDesc::Place_assign(r(place),op,r(v)),bound)
-    }
-    StmtDesc::Nullish_assign(place,v) => {(StmtDesc::Nullish_assign(r(place),r(v)),bound)
-    }
-    StmtDesc::Return(v) => {(StmtDesc::Return((v.map(|__x| r(__x)))),bound)
-    }
-    StmtDesc::Expr_stmt(v) => {(StmtDesc::Expr_stmt((r(v))),bound)
-    }
-    StmtDesc::Block_stmt(b) => {(StmtDesc::Block_stmt((rb(b))),bound)
-    }
-    StmtDesc::Arena_block(b) => {(StmtDesc::Arena_block((rb(b))),bound)
-    }
-    StmtDesc::While(cond,body) => {(StmtDesc::While(r(cond),rb(body)),bound)
-    }
-    StmtDesc::For(var,lo,hi,body) => {
-        (StmtDesc::For(var,
-              r(lo),
-              r(hi),
-              rename_block(env, ctx, (list_cons(var,bound)), body))
-
-                                                         ,
-          bound)
-
-    }
-    StmtDesc::For_keys(var,recv,body) => {
-        (StmtDesc::For_keys(var,r(recv),rename_block(env, ctx, (list_cons(var,bound)), body))
-                                                                    ,
-          bound)
-
-    }
-    StmtDesc::Break => {(StmtDesc::Break,bound)
-    }
-    StmtDesc::Continue => {(StmtDesc::Continue,bound)
-    }
-    StmtDesc::Defer(v) => {(StmtDesc::Defer((r(v))),bound)
-    }
-    StmtDesc::Handle_fails(caps) => {(StmtDesc::Handle_fails(caps),bound)
-    }
-    StmtDesc::Select_stmt(arms) => {
-        (StmtDesc::Select_stmt((arms.iter().map(|__x| (|arm| {
-                 let binders =
-                   match arm.skind {
-                   SelectKind::Sel_recv(_,bs) => {bs
-                   }
-                   _ => {vec![]
-                   }
-                   }
-                 ;
-                 let selkind =
-                   match arm.skind {
-                   SelectKind::Sel_recv(ch,bs) => {SelectKind::Sel_recv(r(ch),bs)
-                   }
-                   SelectKind::Sel_send(ch,v) => {SelectKind::Sel_send(r(ch),r(v))
-                   }
-                   k => {k
-                   }
-                   }
-                 ;
-                 SelectArm { skind: selkind, selbody: rename_block(env, ctx, (list_append(binders,bound)), arm.selbody) }
-                })(__x)).collect::<Vec<_>>()))
-
-                    ,
-          bound)
-
-    }
-    StmtDesc::Using_stmt(_) => {(st.sdesc,bound)
-    }
-    }
-  ;
-  ({ sdesc, ..st },bound_prime)
+fn rename_stmt(
+    env: &Env,
+    ctx: &[String],
+    bound: &[String],
+    st: Stmt,
+) -> (Stmt, Vec<String>) {
+    let sspan = st.sspan;
+    let (sdesc, bound2) = match st.sdesc {
+        StmtDesc::Let(name, ty, v) => {
+            let mut b = vec![name.clone()];
+            b.extend_from_slice(bound);
+            (
+                StmtDesc::Let(
+                    name,
+                    ty.map(|t| rename_ty(env, ctx, t)),
+                    Box::new(rename_expr(env, ctx, bound, *v)),
+                ),
+                b,
+            )
+        }
+        StmtDesc::Let_const(name, ty, v) => {
+            let mut b = vec![name.clone()];
+            b.extend_from_slice(bound);
+            (
+                StmtDesc::Let_const(
+                    name,
+                    ty.map(|t| rename_ty(env, ctx, t)),
+                    Box::new(rename_expr(env, ctx, bound, *v)),
+                ),
+                b,
+            )
+        }
+        StmtDesc::Place_assign(place, op, v) => (
+            StmtDesc::Place_assign(
+                Box::new(rename_expr(env, ctx, bound, *place)),
+                op,
+                Box::new(rename_expr(env, ctx, bound, *v)),
+            ),
+            bound.to_vec(),
+        ),
+        StmtDesc::Nullish_assign(place, v) => (
+            StmtDesc::Nullish_assign(
+                Box::new(rename_expr(env, ctx, bound, *place)),
+                Box::new(rename_expr(env, ctx, bound, *v)),
+            ),
+            bound.to_vec(),
+        ),
+        StmtDesc::Return(v) => (
+            StmtDesc::Return(
+                v.map(|e| Box::new(rename_expr(env, ctx, bound, *e))),
+            ),
+            bound.to_vec(),
+        ),
+        StmtDesc::Expr_stmt(v) => (
+            StmtDesc::Expr_stmt(Box::new(rename_expr(env, ctx, bound, *v))),
+            bound.to_vec(),
+        ),
+        StmtDesc::Block_stmt(b) => (
+            StmtDesc::Block_stmt(rename_block(env, ctx, bound, b)),
+            bound.to_vec(),
+        ),
+        StmtDesc::Arena_block(b) => (
+            StmtDesc::Arena_block(rename_block(env, ctx, bound, b)),
+            bound.to_vec(),
+        ),
+        StmtDesc::While(cond, body) => (
+            StmtDesc::While(
+                Box::new(rename_expr(env, ctx, bound, *cond)),
+                rename_block(env, ctx, bound, body),
+            ),
+            bound.to_vec(),
+        ),
+        StmtDesc::For(var, lo, hi, body) => {
+            let mut b = vec![var.clone()];
+            b.extend_from_slice(bound);
+            (
+                StmtDesc::For(
+                    var,
+                    Box::new(rename_expr(env, ctx, bound, *lo)),
+                    Box::new(rename_expr(env, ctx, bound, *hi)),
+                    rename_block(env, ctx, &b, body),
+                ),
+                bound.to_vec(),
+            )
+        }
+        StmtDesc::For_keys(var, recv, body) => {
+            let mut b = vec![var.clone()];
+            b.extend_from_slice(bound);
+            (
+                StmtDesc::For_keys(
+                    var,
+                    Box::new(rename_expr(env, ctx, bound, *recv)),
+                    rename_block(env, ctx, &b, body),
+                ),
+                bound.to_vec(),
+            )
+        }
+        StmtDesc::Break => (StmtDesc::Break, bound.to_vec()),
+        StmtDesc::Continue => (StmtDesc::Continue, bound.to_vec()),
+        StmtDesc::Defer(v) => (
+            StmtDesc::Defer(Box::new(rename_expr(env, ctx, bound, *v))),
+            bound.to_vec(),
+        ),
+        StmtDesc::Handle_fails(caps) => {
+            (StmtDesc::Handle_fails(caps), bound.to_vec())
+        }
+        StmtDesc::Select_stmt(arms) => (
+            StmtDesc::Select_stmt(
+                arms.into_iter()
+                    .map(|arm| {
+                        let binders: Vec<String> = match &arm.skind {
+                            SelectKind::Sel_recv(_, bs) => bs.clone(),
+                            _ => Vec::new(),
+                        };
+                        let skind = match arm.skind {
+                            SelectKind::Sel_recv(ch, bs) => SelectKind::Sel_recv(
+                                Box::new(rename_expr(env, ctx, bound, *ch)),
+                                bs,
+                            ),
+                            SelectKind::Sel_send(ch, v) => SelectKind::Sel_send(
+                                Box::new(rename_expr(env, ctx, bound, *ch)),
+                                Box::new(rename_expr(env, ctx, bound, *v)),
+                            ),
+                            k => k,
+                        };
+                        let mut b = binders;
+                        b.extend_from_slice(bound);
+                        SelectArm {
+                            skind,
+                            selbody: rename_block(env, ctx, &b, arm.selbody),
+                        }
+                    })
+                    .collect(),
+            ),
+            bound.to_vec(),
+        ),
+        StmtDesc::Using_stmt(u) => (StmtDesc::Using_stmt(u), bound.to_vec()),
+    };
+    (Stmt { sdesc, sspan }, bound2)
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1051)
-pub fn rename_func(env: Todo, ctx: Todo, f: FuncDecl) -> FuncDecl {
-let params =
-    f.params.iter().map(|__x| (|p| {{ pty: rename_ty(env, ctx, p.pty), ..p }
-       })(__x)).collect::<Vec<_>>()
-
-  ;
-  let bound =
-    list_cons("self",params.iter().map(|__x| (|p| {p.pname
-                        })(__x)).collect::<Vec<_>>())
-  ;
-  { params, ret_ty: rename_ty(env, ctx, f.ret_ty), body: rename_block(env, ctx, bound, f.body), ..f }
+fn rename_func(env: &Env, ctx: &[String], f: FuncDecl) -> FuncDecl {
+    let mut f = f;
+    f.params = f
+        .params
+        .into_iter()
+        .map(|p| Param {
+            pname: p.pname,
+            pty: rename_ty(env, ctx, p.pty),
+            pborrow: p.pborrow,
+            pref: p.pref,
+            pmut: p.pmut,
+            pstr: p.pstr,
+        })
+        .collect();
+    let mut bound: Vec<String> = vec!["self".to_string()];
+    bound.extend(f.params.iter().map(|p| p.pname.clone()));
+    f.ret_ty = rename_ty(env, ctx, f.ret_ty);
+    f.body = rename_block(env, ctx, &bound, f.body);
+    f
 }
 
 // Trait identity rides in method-name prefixes
 // ([__slabob_trait_<Trait>__<m>] / [__bt_dyn_<Trait>_<m>]);
-// rename the trait part to its mangled name so two
-// same-named traits in different modules stay distinct.
-// The longest split that resolves to a declared trait
-// wins; std traits are not in the tables and stay.
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1071)
-pub fn rename_trait_method(env: Todo, ctx: Todo, fname: Todo) -> Todo {
-fn resolve_spelling(t: Todo) -> Todo {
-    let cand =
-      if t.contains(':') {
-        resolve_item_path(env, ctx, (split_path(t)))
-      } else{
-        match lookup(env, env.file.path, t) {
-        Some(_)/* as */hit => {hit
+// rename the trait part to its mangled name.
+fn resolve_spelling(env: &Env, ctx: &[String], t: &str) -> Option<String> {
+    let cand = if t.contains(':') {
+        resolve_item_path(env, ctx, &split_path(t))
+    } else {
+        match lookup(env, &env.file.path, t) {
+            Some(hit) => Some(hit),
+            None => resolve_unqualified(env, ctx, t),
         }
-        None => {resolve_unqualified(env, ctx, t)
-        }
-        }
-    
-      }
-    ;
+    };
     match cand {
-    Some(en) if en.ekind==EntryKind::KTrait => {Some(en.mangled)
-    }
-    _ => {
-        // slabob r7d: an unresolved qualified spelling falls
-// back to its last segment only for a modelled std
-// trait under a std module prefix ([fmt::Display],
-// [core::ops::AddAssign]).  A local root
-// ([crate::text::Piece], [super::Tag], [self::Tag])
-// must resolve to the declared trait above; falling
-// back for any last segment let the longest split
-// win on the marker/method underscores
-// ([crate::text::Piece___marker] read as trait
-// [Piece], [crate::text::Piece_put_to] as
-// [Piece_put]) and the declared [text__Piece] was
-// never reached.  An unresolved local path now
-// stays spelled out, so the lowering rejects it
-// loudly under its qualified name.
-
-
-        if t.contains(':') {
-          match split_path(t) {
-          Cons(first,Cons(_,_)) => {
-              let last =
-                match { let mut __v=(split_path(t)).clone(); __v.reverse(); __v } {
-                Cons(l,_) => {l
+        Some(en) if en.ekind == EntryKind::KTrait => Some(en.mangled),
+        _ => {
+            // unresolved qualified spelling falls back to its last
+            // segment only for a modelled std trait under a std
+            // module prefix ([fmt::Display], [core::ops::AddAssign]).
+            if t.contains(':') {
+                let parts = split_path(t);
+                if parts.len() >= 2 {
+                    let first = parts[0].as_str();
+                    let last = parts[parts.len() - 1].as_str();
+                    let std_mods = [
+                        "core", "std", "fmt", "ops", "hash", "cmp", "iter",
+                        "borrow", "convert", "default", "marker", "pin",
+                        "task", "future", "io",
+                    ];
+                    let std_traits = [
+                        "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not",
+                        "AddAssign", "SubAssign", "MulAssign", "DivAssign",
+                        "RemAssign", "BitAnd", "BitOr", "BitXor", "Shl",
+                        "Shr", "Display", "Debug", "Default", "Clone",
+                        "Copy", "PartialEq", "Eq", "PartialOrd", "Ord",
+                        "Hash", "Drop", "From", "Into", "Iterator", "Deref",
+                        "DerefMut", "Index", "IndexMut",
+                    ];
+                    if std_mods.contains(&first) && std_traits.contains(&last) {
+                        return Some(last.to_string());
+                    }
                 }
-                [] => {t
-                }
-                }
-              ;
-              if vec!["core", "std", "fmt", "ops", "hash", "cmp", "iter", "borrow", "convert", "default", "marker", "pin", "task", "future", "io"].contains(&first)
-
-                &&vec!["Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "AddAssign", "SubAssign", "MulAssign", "DivAssign", "RemAssign", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "Display", "Debug", "Default", "Clone", "Copy", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Drop", "From", "Into", "Iterator", "Deref", "DerefMut", "Index", "IndexMut"].contains(&last) {
-
-                   Some(last)
-              } else{None
-              }
-          
-          }
-          _ => {None
-          }
-          }
-        } else{None
-        }
-  
-    }
-    }
-  }
-  fn try_prefix(pre: Todo, sep: Todo) -> Todo {
-    if !((starts_with(pre, fname))) {None
-    } else{
-      let rest =
-        fname[((pre.len() as i64)) as usize..(((pre.len() as i64))+((fname.len() as i64)-(pre.len() as i64))) as usize].to_string()
-
-      ;
-      let n =(rest.len() as i64);
-      let m =(sep.len() as i64);
-      let splits =Box::new(vec![]);
-      for i in 0..=n-m {
-        if rest[i as usize..(i+m) as usize].to_string()==sep {splits=list_cons(i,(*splits))
-        }
-      };
-      // longest trait spelling first
-
-      (*splits).iter().find_map(|__x| (|i| {
-          let t =rest[0 as usize..(0+i) as usize].to_string();
-          let meth =rest[(i+m) as usize..((i+m)+(n-i-m)) as usize].to_string();
-          if meth=="" {None
-          } else{
-            (resolve_spelling(t)).map(|__x| (|mangled| {pre+mangled+sep+meth
-               })(__x))
-          }
-         })(__x))
-
-    }
-  }
-  // Z1: a supertrait marker ([__bt_super_<Super>]) carries
-// the whole supertrait spelling after the prefix.
-
-
-  if starts_with("__bt_super_", fname) {
-    let rest =
-      fname[11 as usize..(11+((fname.len() as i64)-11)) as usize].to_string()
-    ;
-    match resolve_spelling(rest) {
-    Some(mangled) => {"__bt_super_"+mangled
-    }
-    None => {fname
-    }
-    }
-  } else{
-    match try_prefix("__slabob_trait_", "__") {
-    Some(renamed) => {renamed
-    }
-    None => {(match try_prefix("__bt_dyn_", "_") {
-        Some(renamed) => {renamed
-        }
-        None => {fname
-        }
-        })
-    }
-    }
-  }
-}
-
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1168)
-pub fn trait_marker_name(itype: Todo) -> Todo {
-if starts_with("__BtTrait_", itype) {
-    Some(("__BtTrait_",itype[10 as usize..(10+((itype.len() as i64)-10)) as usize].to_string()))
-  } else if starts_with("__SlabobTrait_", itype) {
-    Some(("__SlabobTrait_",
-        itype[14 as usize..(14+((itype.len() as i64)-14)) as usize].to_string()))
-
-  } else{None
-  }
-}
-
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1177)
-pub fn impl_ctx(env: Todo, im: ImplDecl) -> Todo {
-fn from_name(name: Todo) -> Todo {
-    let ctx =decl_ctx(env, name);
-    if ctx==vec![] {None} else{Some(ctx)
-    }
-  }
-  let candidates =
-    list_cons(im.itype,im.imethods.iter().map(|__x| (|__p0| {m.fname
-                 })(__x)).collect::<Vec<_>>())
-
-  ;
-  // a trait-method prefix carries the inline context:
-// [__slabob_trait_cold__At__at]
-
-
-  fn strip_prefixes(name: Todo) -> Todo {
-    vec!["__slabob_trait_", "__bt_dyn_", "__BtTrait_", "__SlabobTrait_"].iter().fold(name,|__acc,__x| (|acc, pre| {
-        if starts_with(pre, acc) {
-          acc[((pre.len() as i64)) as usize..(((pre.len() as i64))+((acc.len() as i64)-(pre.len() as i64))) as usize].to_string()
-
-        } else{acc
-        }
-       })(__acc,__x))
-
-  }
-  match candidates.iter().find_map(|__x| (|n| {from_name((strip_prefixes(n)))
-                   })(__x)) {
-
-  Some(ctx) => {ctx
-  }
-  None => {vec![]
-  }
-  }
-}
-
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1204)
-pub fn rename_decl(env: Todo, decl: Decl) -> Vec<Decl> {
-let path =env.file.path;
-  match decl {
-  Decl::Func(f) => {
-      let ctx =decl_ctx(env, f.fname);
-      let f =rename_func(env, ctx, f);
-      let fname =
-        if f.is_extern {f.fname} else{mangle(path, f.fname)
-        }
-      ;
-      vec![Decl::Func({ fname, ..f })]
-  }
-  Decl::Struct(sd) => {
-      let ctx =decl_ctx(env, sd.sname);
-      vec![Decl::Struct({ sname: (if is_builtin_lane_ty_name(sd.sname) {sd.sname
-               } else{mangle(path, sd.sname)
-               }), sfields: sd.sfields.iter().map(|__x| (|__p0| {(n,rename_ty(env, ctx, t))
-                 })(__x)).collect::<Vec<_>>(), ..sd })]
-
-  }
-  Decl::Enum(ed) => {
-      let ctx =decl_ctx(env, ed.ename);
-      vec![Decl::Enum({ ename: mangle(path, ed.ename), evariants: ed.evariants.iter().map(|__x| (|v| {
-                  { vfields: v.vfields.iter().map(|__x| (|__p0| {(n,rename_ty(env, ctx, t))
-                         })(__x)).collect::<Vec<_>>(), ..v }
-                 })(__x)).collect::<Vec<_>>(), ..ed })]
-
-  }
-  Decl::Const(cd) => {
-      let ctx =decl_ctx(env, cd.cname);
-      vec![Decl::Const({ cname: mangle(path, cd.cname), cty: rename_ty(env, ctx, cd.cty), cvalue: rename_expr(env, ctx, vec![], cd.cvalue), ..cd })]
-
-  }
-  Decl::Macro(md) => {
-      let ctx =decl_ctx(env, md.mname);
-      let bound =md.mparams.iter().map(|__x| (|p| {p.mpname
-                            })(__x)).collect::<Vec<_>>();
-      vec![Decl::Macro({ mname: mangle(path, md.mname), mparams: md.mparams.iter().map(|__x| (|p| {
-                  { mpty: p.mpty.map(|__x| (rename_ty(env, ctx))(__x)), ..p }
-                 })(__x)).collect::<Vec<_>>(), mbody: rename_block(env, ctx, bound, md.mbody), ..md })]
-
-  }
-  Decl::Impl(im) => {
-      let ctx =impl_ctx(env, im);
-      let itype =
-        match trait_marker_name(im.itype) {
-        Some((pre,tname)) => {pre+mangle(path, tname)
-        }
-        None => {
-            if starts_with("__SlabobBuiltin_", im.itype) {im.itype
-            } else if im.itype.contains(':') {
-              match resolve_item_path(env, ctx, (split_path(im.itype))) {
-
-              Some(en) => {en.mangled
-              }
-              None => {(match { let mut __v=(split_path(im.itype)).clone(); __v.reverse(); __v } {
-                  Cons(last,_) => {last
-                  }
-                  [] => {im.itype
-                  }
-                  })
-
-              }
-              }
-            } else{(match lookup(env, path, im.itype) {
-              Some(en) => {en.mangled
-              }
-              None => {(match resolve_unqualified(env, ctx, im.itype) {
-                  Some(en) => {en.mangled
-                  }
-                  None => {
-                      // inline-prefixed target that lives
-// outside the inline module
-
-
-                      let pre =
-                        if ctx==vec![] {""
-                        } else{ctx.join(&"__")+"__"
-                        }
-                      ;
-                      if pre!=""&&starts_with(pre, im.itype) {
-                        let rest =
-                          im.itype[((pre.len() as i64)) as usize..(((pre.len() as i64))+((im.itype.len() as i64)-(pre.len() as i64))) as usize].to_string()
-
-                        ;
-                        match resolve_unqualified(env, vec![], rest) {
-                        Some(en) => {en.mangled
-                        }
-                        None => {
-                            // slabob r7d: the inline prefix on
-// a primitive impl target
-// ([impl super::Tag for u32] inside
-// [mod inner] parses as
-// [inner__u32]) only carries the
-// inline context [ctx] above; the
-// target itself is the primitive,
-// not a struct named [inner__u32].
-
-
-                            if vec!["i1", "bool", "i8", "i16", "i32", "i64", "int", "isize", "i128", "u8", "u16", "u32", "char", "u64", "usize", "u128", "f32", "f64", "float"].contains(&rest) {
-
-                                 rest
-                            } else{im.itype
-                            }
-                      
-                        }
-                        }
-                      } else{im.itype
-                      }
-                  }
-                  })
-              }
-              })
-
             }
-      
+            None
         }
+    }
+}
+
+fn try_trait_prefix(env: &Env, ctx: &[String], fname: &str, pre: &str, sep: &str) -> Option<String> {
+    if !starts_with(pre, fname) {
+        return None;
+    }
+    let rest = &fname[pre.len()..];
+    let n = rest.len();
+    let m = sep.len();
+    if n < m {
+        return None;
+    }
+    // longest trait spelling first: splits in reverse order
+    let mut splits: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i + m <= n {
+        if &rest[i..i + m] == sep {
+            splits.push(i);
         }
-      ;
-      vec![Decl::Impl({ itype, itype_args: im.itype_args.iter().map(|__x| (rename_ty(env, ctx))(__x)).collect::<Vec<_>>(), imethods: im.imethods.iter().map(|__x| (|__p0| {
-                  let m =rename_func(env, ctx, m);
-                  ({ fname: rename_trait_method(env, ctx, m.fname), ..m }
-                                                                    ,
-                    self_kind)
-                 })(__x)).collect::<Vec<_>>(), ..im })]
+        i += 1;
+    }
+    for i in splits.into_iter().rev() {
+        let t = &rest[..i];
+        let meth = &rest[i + m..];
+        if meth.is_empty() {
+            continue;
+        }
+        if let Some(mangled) = resolve_spelling(env, ctx, t) {
+            return Some(format!("{}{}{}{}", pre, mangled, sep, meth));
+        }
+    }
+    None
+}
 
-  }
-  Decl::Test(td) => {
-      if path!=vec![] {vec![]
-      } else{
-        vec![Decl::Test({ tbody: rename_block(env, vec![], vec![], td.tbody), ..td })]
+fn rename_trait_method(env: &Env, ctx: &[String], fname: &str) -> String {
+    // Z1: a supertrait marker ([__bt_super_<Super>])
+    if starts_with("__bt_super_", fname) {
+        let rest = &fname[11..];
+        return match resolve_spelling(env, ctx, rest) {
+            Some(mangled) => format!("__bt_super_{}", mangled),
+            None => fname.to_string(),
+        };
+    }
+    if let Some(renamed) = try_trait_prefix(env, ctx, fname, "__slabob_trait_", "__") {
+        return renamed;
+    }
+    if let Some(renamed) = try_trait_prefix(env, ctx, fname, "__bt_dyn_", "_") {
+        return renamed;
+    }
+    fname.to_string()
+}
 
-      }
-  
-  }
-  Decl::Import(p,span) => {
-      crate::sla_error::error(span, (format!("rattle whole-program module [{:}] uses @import \"{:}\", which the module loader does not splice (recorded limit)", (path.join(&"::")), p)))
+fn trait_marker_name(itype: &str) -> Option<(&'static str, String)> {
+    if starts_with("__BtTrait_", itype) {
+        Some(("__BtTrait_", itype[10..].to_string()))
+    } else if starts_with("__SlabobTrait_", itype) {
+        Some(("__SlabobTrait_", itype[14..].to_string()))
+    } else {
+        None
+    }
+}
 
-  }
-  Decl::Type_alias(ad) => {
-      let ctx =decl_ctx(env, ad.aname);
-      vec![Decl::Type_alias({ aname: mangle(path, ad.aname), arhs: rename_ty(env, ctx, ad.arhs), ..ad })]
+fn impl_ctx(env: &Env, im: &ImplDecl) -> Vec<String> {
+    let mut candidates: Vec<String> = vec![im.itype.clone()];
+    candidates.extend(im.imethods.iter().map(|(m, _)| m.fname.clone()));
+    // a trait-method prefix carries the inline context
+    for name in &candidates {
+        let mut stripped = name.as_str();
+        for pre in ["__slabob_trait_", "__bt_dyn_", "__BtTrait_", "__SlabobTrait_"] {
+            if starts_with(pre, stripped) {
+                stripped = &stripped[pre.len()..];
+            }
+        }
+        let ctx = decl_ctx(env, stripped);
+        if !ctx.is_empty() {
+            return ctx;
+        }
+    }
+    Vec::new()
+}
 
-  }
-  Decl::Using(_)|Decl::Sublanguage_reg(_)|Decl::Shader(_)|Decl::Check_hook(_) => {vec![decl]
-  }
-  }
+fn rename_decl(env: &Env, decl: Decl) -> Vec<Decl> {
+    let path = env.file.path.clone();
+    match decl {
+        Decl::Func(f) => {
+            let ctx = decl_ctx(env, &f.fname);
+            let mut f = rename_func(env, &ctx, f);
+            if !f.is_extern {
+                f.fname = mangle(&path, &f.fname);
+            }
+            vec![Decl::Func(f)]
+        }
+        Decl::Struct(sd) => {
+            let ctx = decl_ctx(env, &sd.sname);
+            let mut sd: StructDecl = sd;
+            // injected u128/SIMD lane structs keep their builtin name
+            if !is_builtin_lane_ty_name(&sd.sname) {
+                sd.sname = mangle(&path, &sd.sname);
+            }
+            sd.sfields = sd
+                .sfields
+                .into_iter()
+                .map(|(n, t)| (n, rename_ty(env, &ctx, t)))
+                .collect();
+            vec![Decl::Struct(sd)]
+        }
+        Decl::Enum(ed) => {
+            let ctx = decl_ctx(env, &ed.ename);
+            let mut ed: EnumDecl = ed;
+            ed.ename = mangle(&path, &ed.ename);
+            ed.evariants = ed
+                .evariants
+                .into_iter()
+                .map(|mut v| {
+                    v.vfields = v
+                        .vfields
+                        .into_iter()
+                        .map(|(n, t)| (n, rename_ty(env, &ctx, t)))
+                        .collect();
+                    v
+                })
+                .collect();
+            vec![Decl::Enum(ed)]
+        }
+        Decl::Const(cd) => {
+            let ctx = decl_ctx(env, &cd.cname);
+            let mut cd: ConstDecl = cd;
+            cd.cname = mangle(&path, &cd.cname);
+            cd.cty = rename_ty(env, &ctx, cd.cty);
+            cd.cvalue = rename_expr(env, &ctx, &[], cd.cvalue);
+            vec![Decl::Const(cd)]
+        }
+        Decl::Macro(md) => {
+            let ctx = decl_ctx(env, &md.mname);
+            let bound: Vec<String> =
+                md.mparams.iter().map(|p| p.mpname.clone()).collect();
+            let mut md: MacroDecl = md;
+            md.mname = mangle(&path, &md.mname);
+            md.mparams = md
+                .mparams
+                .into_iter()
+                .map(|mut p| {
+                    p.mpty = p.mpty.map(|t| rename_ty(env, &ctx, t));
+                    p
+                })
+                .collect();
+            md.mbody = rename_block(env, &ctx, &bound, md.mbody);
+            vec![Decl::Macro(md)]
+        }
+        Decl::Impl(im) => {
+            let ctx = impl_ctx(env, &im);
+            let itype = rename_impl_itype(env, &ctx, &path, &im.itype);
+            let mut im: ImplDecl = im;
+            im.itype = itype;
+            im.itype_args = im
+                .itype_args
+                .into_iter()
+                .map(|t| rename_ty(env, &ctx, t))
+                .collect();
+            im.imethods = im
+                .imethods
+                .into_iter()
+                .map(|(m, self_kind)| {
+                    let mut m = rename_func(env, &ctx, m);
+                    m.fname = rename_trait_method(env, &ctx, &m.fname);
+                    (m, self_kind)
+                })
+                .collect();
+            vec![Decl::Impl(im)]
+        }
+        Decl::Test(td) => {
+            if !path.is_empty() {
+                Vec::new()
+            } else {
+                let mut td: TestDecl = td;
+                td.tbody = rename_block(env, &[], &[], td.tbody);
+                vec![Decl::Test(td)]
+            }
+        }
+        Decl::Import(p, span) => crate::sla_error::error(
+            span,
+            format!(
+                "rattle whole-program module [{}] uses @import \"{}\", which the module loader does not splice (recorded limit)",
+                path.join("::"),
+                p
+            ),
+        ),
+        Decl::Type_alias(ad) => {
+            let ctx = decl_ctx(env, &ad.aname);
+            let mut ad: AliasDecl = ad;
+            ad.aname = mangle(&path, &ad.aname);
+            ad.arhs = rename_ty(env, &ctx, ad.arhs);
+            vec![Decl::Type_alias(ad)]
+        }
+        other => vec![other],
+    }
+}
+
+fn rename_impl_itype(env: &Env, ctx: &[String], path: &[String], itype: &str) -> String {
+    if let Some((pre, tname)) = trait_marker_name(itype) {
+        return format!("{}{}", pre, mangle(path, &tname));
+    }
+    if starts_with("__SlabobBuiltin_", itype) {
+        return itype.to_string();
+    }
+    if itype.contains(':') {
+        return match resolve_item_path(env, ctx, &split_path(itype)) {
+            Some(en) => en.mangled,
+            None => {
+                let parts = split_path(itype);
+                parts.last().cloned().unwrap_or_else(|| itype.to_string())
+            }
+        };
+    }
+    if let Some(en) = lookup(env, path, itype) {
+        return en.mangled;
+    }
+    if let Some(en) = resolve_unqualified(env, ctx, itype) {
+        return en.mangled;
+    }
+    // inline-prefixed target that lives outside the inline module
+    let pre = if ctx.is_empty() {
+        String::new()
+    } else {
+        format!("{}__", ctx.join("__"))
+    };
+    if !pre.is_empty() && starts_with(&pre, itype) {
+        let rest = &itype[pre.len()..];
+        if let Some(en) = resolve_unqualified(env, &[], rest) {
+            return en.mangled;
+        }
+        // inline prefix on a primitive impl target: the target
+        // itself is the primitive, not a struct named [inner__u32].
+        let prims = [
+            "i1", "bool", "i8", "i16", "i32", "i64", "int", "isize", "i128",
+            "u8", "u16", "u32", "char", "u64", "usize", "u128", "f32", "f64",
+            "float",
+        ];
+        if prims.contains(&rest) {
+            return rest.to_string();
+        }
+    }
+    itype.to_string()
 }
 
 // ---- registration ----
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1354)
-pub fn register_file(tables: Todo, module_paths: Todo, enum_variants: Todo, file: Mfile) -> Todo {
-fn ensure_table(path: Todo) -> Todo {
-    match tables.get(&(path_key(path))).cloned() {
-    Some(t) => {t
-    }
-    None => {
-        let t =HashMap::with_capacity(64 as usize);
-        { tables.insert((path_key(path)),t); };
-        t
-    }
-    }
-  }
-  fn add(path: Todo, name: Todo, entry: Todo) -> Todo {
-    { (ensure_table(path)).insert(name,entry); }
-  }
-  fn add_if_absent(path: Todo, name: Todo, entry: Todo) -> Todo {
-    let t =ensure_table(path);
-    if !((t.contains_key(&name))) {{ t.insert(name,entry); }
-    }
-  }
-  { module_paths.insert((path_key(file.path)),file.path); };
-  drop((ensure_table(file.path)));
-  for __x in file.scan.inline_mods.iter() { (|ctx| {
-      let p =list_append(file.path,ctx);
-      { module_paths.insert((path_key(p)),p); };
-      drop((ensure_table(p)))
-     })(__x) }
 
-                         ;
-  fn add_with_inline(rawname: Todo, entry: Todo) -> Todo {
-    add(file.path, rawname, entry);
-    for __x in file.scan.inline_mods.iter() { (|ctx| {
-        let pre =ctx.join(&"__")+"__";
-        if starts_with(pre, rawname) {
-          let rest =
-            rawname[((pre.len() as i64)) as usize..(((pre.len() as i64))+((rawname.len() as i64)-(pre.len() as i64))) as usize].to_string()
-
-          ;
-          add((list_append(file.path,ctx)), rest, entry)
-        }
-       })(__x) }
-
-  }
-  let prog =file.prog.unwrap();
-  fn is_pub(rawname: Todo) -> Todo {
-    let base =
-      match { let mut __v=(rawname.split('_').map(|__s| __s.to_string()).collect::<Vec<_>>()).clone(); __v.reverse(); __v } {
-      _ => {rawname
-      }
-      }
-    ;
-    drop(base);
-    file.scan.pub_names.iter().any(|__x| (|__p0| {
-         rawname==name
-         ||rawname
-            ==(list_append(ctx,vec![name])).join(&"__")
-       })(__x))
-
-  }
-  for __x in prog.decls.iter() { (|decl| {
-      match decl {
-      Decl::Func(f) => {
-          if f.is_extern {
-            add(file.path, f.fname, Entry { mangled: f.fname, ekind: EntryKind::KFn, epub: true })
-          } else{
-            add_with_inline(f.fname, Entry { mangled: mangle(file.path, f.fname), ekind: EntryKind::KFn, epub: is_pub(f.fname) })
-
-          }
-      
-      }
-      Decl::Struct(sd) => {
-          add_with_inline(sd.sname, Entry { mangled: (if is_builtin_lane_ty_name(sd.sname) {sd.sname
-                 } else{mangle(file.path, sd.sname)
-                 }), ekind: EntryKind::KStruct, epub: is_pub(sd.sname) })
-
-      }
-      Decl::Enum(ed) => {
-          let mangled =mangle(file.path, ed.ename);
-          add_with_inline(ed.ename, Entry { mangled, ekind: EntryKind::KEnum, epub: is_pub(ed.ename) });
-          { enum_variants.insert(mangled,(ed.evariants.iter().map(|__x| (|v| {v.vname
-                       })(__x)).collect::<Vec<_>>())); }
-
-      }
-      Decl::Const(cd) => {
-          add_with_inline(cd.cname, Entry { mangled: mangle(file.path, cd.cname), ekind: EntryKind::KConst, epub: is_pub(cd.cname) })
-
-      }
-      Decl::Macro(md) => {
-          add_with_inline(md.mname, Entry { mangled: mangle(file.path, md.mname), ekind: EntryKind::KMacro, epub: true })
-
-      }
-      Decl::Impl(im) => {(match trait_marker_name(im.itype) {
-          Some((_,tname)) => {
-              add_with_inline(tname, Entry { mangled: mangle(file.path, tname), ekind: EntryKind::KTrait, epub: is_pub(tname) })
-
-          }
-          None => {()
-          }
-          })
-
-      }
-      _ => {()
-      }
-      }
-     })(__x) }
-
-              ;
-  for __x in file.scan.aliases.iter() { (|__p0| {
-      add_if_absent((list_append(file.path,ctx)), name, Entry { mangled: mangle((list_append(file.path,ctx)), name), ekind: EntryKind::KAlias, epub: file.scan.pub_names.contains(&(ctx,name)) })
-     })(__x) }
+fn table_add(tables: &Rc<RefCell<Tables>>, path: &[String], name: &str, entry: Entry) {
+    let mut t = tables.borrow_mut();
+    t.entry(path_key(path))
+        .or_insert_with(HashMap::new)
+        .insert(name.to_string(), entry);
 }
 
-// [pub use] re-exports, to a fixpoint (a re-export may
-// itself re-export).  Slabob r8a: glob imports and private
-// explicit imports register into the importing module's
-// table too (own declarations shadow, first glob wins):
-// a child module's [use super::*] must see the parent's
-// glob-imported names ([impl Call for V3] in
-// render/draw.rt, where V3 reaches render through
-// [use crate::math::*]), and visibility is already not
-// enforced in this resolver.
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1454)
-pub fn register_reexports(tables: Todo, module_paths: Todo, enum_variants: Todo, files: Todo) -> Todo {
-let envs =
-    files.iter().map(|__x| (|file| {{ tables, module_paths, enum_variants, file }
-       })(__x)).collect::<Vec<_>>()
+fn table_add_if_absent(
+    tables: &Rc<RefCell<Tables>>,
+    path: &[String],
+    name: &str,
+    entry: Entry,
+) {
+    let mut t = tables.borrow_mut();
+    t.entry(path_key(path))
+        .or_insert_with(HashMap::new)
+        .entry(name.to_string())
+        .or_insert(entry);
+}
 
-  ;
-  fn pass(fuel: Todo) -> Todo {
-    if fuel<=0 {()
-    } else{
-      let changed =Box::new(false);
-      for __x in envs.iter() { (|env| {
-          // slabob r8a: explicit imports shadow glob
-// imports ([use crate::text::{find}] over
-// [use crate::mesh::*] in lang.rt): the explicit
-// branch below overwrites a glob-imported entry,
-// never an own declaration
-
-
-          for __x in env.file.scan.uses.iter() { (|u| {
-              if u.uglob {
-                match resolve_module_path(env, u.uctx, u.upath) {
-
-                Some(base) => {
-                    let here =list_append(env.file.path,u.uctx);
-                    (match (table_of(env, base),
-                         tables.get(&(path_key(here))).cloned()) {
-
-                     Some(src),Some(dst) => {
-                         let entries =
-                           src.iter().fold(vec![],|__acc,(__k,__v)| (|n, e, acc| {list_cons((n,e),acc)
-                              })(__k,__v,__acc))
-
-                         ;
-                         for __x in entries.iter() { (|__p0| {
-                              let dominated =
-                                match dst.get(&n).cloned() {
-                                None => {false
-                                }
-                                Some(old) => {
-                                    !((e.epub&&e.ekind==EntryKind::KFn
-                                       &&old.ekind==EntryKind::KFn
-                                       &&!(old.epub)
-                                       &&old.mangled
-                                          !=mangle(here, n)))
-
-                                }
-                                }
-                              ;
-                              if !(dominated) {{
-                                { dst.insert(n,e); };
-                                changed=true
-                              }
-                              }
-                            })(__x) }
-
-                     }
-                     _ => {()
-                     }
-                     })
-
-                }
-                None => {()
-                }
-                }
-              } else{
-                match u.uname {
-                Some(item) => {(let bound =
-                      item.unwrap_or(u.ualias)
-                    ;
-                    let here =list_append(env.file.path,u.uctx);
-                    if bound!="_"
-                      &&(match lookup(env, here, bound) {
-                          None => {true
-                          }
-                          Some(e) => {
-                              e.mangled!=mangle(here, bound)
-                          }
-                          }) {
-
-                      match resolve_module_path(env, u.uctx, u.upath) {
-
-                      Some(base) => {(match lookup(env, base, item) {
-                          Some(entry) => {
-                              let t =
-                                tables.get(&(path_key(here))).cloned().unwrap()
-                              ;
-                              { t.insert(bound,entry); };
-                              changed=true
-                          }
-                          None => {
-                              let cand =list_append(base,vec![item]);
-                              if module_exists(env, cand) {{
-                                { module_paths.insert((path_key((list_append(here,vec![bound])))),cand); }
-
-                                      ;
-                                changed=true
-                              }
-                              }
-                          }
-                          })
-
-                      }
-                      None => {()
-                      }
-                      }
-                    })
-
-                }
-                None => {(// [pub use a::b::{self}] module re-export
-
-                    match (u.ualias,
-                        resolve_module_path(env, u.uctx, u.upath)) {
-
-                    Some(bound),Some(base) => {
-                        let here =list_append(env.file.path,u.uctx);
-                        if !((module_paths.contains_key(&(path_key((list_append(here,vec![bound]))))))) {
-
-                             {
-                          { module_paths.insert((path_key((list_append(here,vec![bound])))),base); }
-
-                                ;
-                          changed=true
-                        }
-                        }
-                    
-                    }
-                    _ => {()
-                    }
-                    })
-                }
-                }
-              }
-             })(__x) }
-         })(__x) }
-
-            ;
-      if (*changed) {pass((fuel-1))
-      }
-  
+fn register_file(
+    tables: &Rc<RefCell<Tables>>,
+    module_paths: &Rc<RefCell<HashMap<String, Vec<String>>>>,
+    enum_variants: &Rc<RefCell<HashMap<String, Vec<String>>>>,
+    file: &Mfile,
+) {
+    module_paths
+        .borrow_mut()
+        .insert(path_key(&file.path), file.path.clone());
+    tables
+        .borrow_mut()
+        .entry(path_key(&file.path))
+        .or_insert_with(HashMap::new);
+    for ctx in &file.scan.inline_mods {
+        let p = cat(&file.path, ctx);
+        module_paths.borrow_mut().insert(path_key(&p), p.clone());
+        tables
+            .borrow_mut()
+            .entry(path_key(&p))
+            .or_insert_with(HashMap::new);
     }
-  }
-  pass(16)
+    let add_with_inline = |rawname: &str, entry: &Entry| {
+        table_add(tables, &file.path, rawname, entry.clone());
+        for ctx in &file.scan.inline_mods {
+            let pre = format!("{}__", ctx.join("__"));
+            if starts_with(&pre, rawname) {
+                let rest = &rawname[pre.len()..];
+                table_add(tables, &cat(&file.path, ctx), rest, entry.clone());
+            }
+        }
+    };
+    let is_pub = |rawname: &str| -> bool {
+        file.scan.pub_names.iter().any(|(ctx, name)| {
+            rawname == name || rawname == push1(ctx, name).join("__")
+        })
+    };
+    let prog = file.prog.as_ref().unwrap();
+    for decl in &prog.decls {
+        match decl {
+            Decl::Func(f) => {
+                if f.is_extern {
+                    table_add(
+                        tables,
+                        &file.path,
+                        &f.fname,
+                        Entry {
+                            mangled: f.fname.clone(),
+                            ekind: EntryKind::KFn,
+                            epub: true,
+                        },
+                    );
+                } else {
+                    add_with_inline(
+                        &f.fname,
+                        &Entry {
+                            mangled: mangle(&file.path, &f.fname),
+                            ekind: EntryKind::KFn,
+                            epub: is_pub(&f.fname),
+                        },
+                    );
+                }
+            }
+            Decl::Struct(sd) => {
+                add_with_inline(
+                    &sd.sname,
+                    &Entry {
+                        mangled: if is_builtin_lane_ty_name(&sd.sname) {
+                            sd.sname.clone()
+                        } else {
+                            mangle(&file.path, &sd.sname)
+                        },
+                        ekind: EntryKind::KStruct,
+                        epub: is_pub(&sd.sname),
+                    },
+                );
+            }
+            Decl::Enum(ed) => {
+                let mangled = mangle(&file.path, &ed.ename);
+                add_with_inline(
+                    &ed.ename,
+                    &Entry {
+                        mangled: mangled.clone(),
+                        ekind: EntryKind::KEnum,
+                        epub: is_pub(&ed.ename),
+                    },
+                );
+                enum_variants.borrow_mut().insert(
+                    mangled,
+                    ed.evariants.iter().map(|v| v.vname.clone()).collect(),
+                );
+            }
+            Decl::Const(cd) => {
+                add_with_inline(
+                    &cd.cname,
+                    &Entry {
+                        mangled: mangle(&file.path, &cd.cname),
+                        ekind: EntryKind::KConst,
+                        epub: is_pub(&cd.cname),
+                    },
+                );
+            }
+            Decl::Macro(md) => {
+                add_with_inline(
+                    &md.mname,
+                    &Entry {
+                        mangled: mangle(&file.path, &md.mname),
+                        ekind: EntryKind::KMacro,
+                        epub: true,
+                    },
+                );
+            }
+            Decl::Impl(im) => {
+                if let Some((_, tname)) = trait_marker_name(&im.itype) {
+                    add_with_inline(
+                        &tname,
+                        &Entry {
+                            mangled: mangle(&file.path, &tname),
+                            ekind: EntryKind::KTrait,
+                            epub: is_pub(&tname),
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    for (ctx, name) in &file.scan.aliases {
+        let p = cat(&file.path, ctx);
+        table_add_if_absent(
+            tables,
+            &p,
+            name,
+            Entry {
+                mangled: mangle(&p, name),
+                ekind: EntryKind::KAlias,
+                epub: file
+                    .scan
+                    .pub_names
+                    .iter()
+                    .any(|(c, n)| c == ctx && n == name),
+            },
+        );
+    }
+}
+
+// [pub use] re-exports, to a fixpoint.  Glob imports and private
+// explicit imports register into the importing module's table too
+// (own declarations shadow, first glob wins).
+fn register_reexports(
+    tables: &Rc<RefCell<Tables>>,
+    module_paths: &Rc<RefCell<HashMap<String, Vec<String>>>>,
+    enum_variants: &Rc<RefCell<HashMap<String, Vec<String>>>>,
+    files: &[Mfile],
+) {
+    let envs: Vec<Env> = files
+        .iter()
+        .map(|file| Env {
+            tables: tables.clone(),
+            module_paths: module_paths.clone(),
+            enum_variants: enum_variants.clone(),
+            file: file.clone(),
+        })
+        .collect();
+    let mut fuel = 16;
+    while fuel > 0 {
+        fuel -= 1;
+        let mut changed = false;
+        for env in &envs {
+            for u in &env.file.scan.uses {
+                if u.uglob {
+                    if let Some(base) = resolve_module_path(env, &u.uctx, &u.upath) {
+                        let here = cat(&env.file.path, &u.uctx);
+                        let entries: Vec<(String, Entry)> = {
+                            let t = tables.borrow();
+                            match t.get(&path_key(&base)) {
+                                Some(src) => src
+                                    .iter()
+                                    .map(|(n, e)| (n.clone(), e.clone()))
+                                    .collect(),
+                                None => Vec::new(),
+                            }
+                        };
+                        for (n, e) in entries {
+                            let dominated = {
+                                let t = tables.borrow();
+                                match t
+                                    .get(&path_key(&here))
+                                    .and_then(|dst| dst.get(&n))
+                                {
+                                    None => false,
+                                    Some(old) => {
+                                        !(e.epub
+                                            && e.ekind == EntryKind::KFn
+                                            && old.ekind == EntryKind::KFn
+                                            && !old.epub
+                                            && old.mangled != mangle(&here, &n))
+                                    }
+                                }
+                            };
+                            if !dominated {
+                                table_add(tables, &here, &n, e);
+                                changed = true;
+                            }
+                        }
+                    }
+                } else {
+                    match &u.uname {
+                        Some(item) => {
+                            let bound =
+                                u.ualias.clone().unwrap_or_else(|| item.clone());
+                            let here = cat(&env.file.path, &u.uctx);
+                            let shadowed = match lookup(env, &here, &bound) {
+                                None => true,
+                                Some(e) => e.mangled != mangle(&here, &bound),
+                            };
+                            if bound != "_" && shadowed {
+                                if let Some(base) =
+                                    resolve_module_path(env, &u.uctx, &u.upath)
+                                {
+                                    match lookup(env, &base, item) {
+                                        Some(entry) => {
+                                            table_add(tables, &here, &bound, entry);
+                                            changed = true;
+                                        }
+                                        None => {
+                                            let cand = push1(&base, item);
+                                            if module_exists(env, &cand) {
+                                                module_paths.borrow_mut().insert(
+                                                    path_key(&push1(&here, &bound)),
+                                                    cand,
+                                                );
+                                                changed = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        None => {
+                            // [pub use a::b::{self}] module re-export
+                            if let Some(bound) = &u.ualias {
+                                if let Some(base) =
+                                    resolve_module_path(env, &u.uctx, &u.upath)
+                                {
+                                    let here = cat(&env.file.path, &u.uctx);
+                                    let key = path_key(&push1(&here, bound));
+                                    if !module_paths.borrow().contains_key(&key) {
+                                        module_paths
+                                            .borrow_mut()
+                                            .insert(key, base);
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 }
 
 // ---- whole-program expansion ----
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1571)
-pub fn contains_sub(s: Todo, sub: Todo) -> Todo {
-let n =(s.len() as i64);let m =(sub.len() as i64);
-  fn go(i: Todo) -> Todo {
-    i+m<=n&&(s[i as usize..(i+m) as usize].to_string()==sub||go((i+1)))
-  }
-  m==0||go(0)
+
+fn contains_sub(s: &str, sub: &str) -> bool {
+    sub.is_empty() || s.contains(sub)
 }
 
-// TODO-RS: infer param/return types (sla_rattle_mod.ml:1578)
-pub fn expand(dir: Todo, filename: Todo, src: Todo) -> Option<Program> {
-let root_toks =crate::sla_lexer::tokenize(src);
-  let root_scan =scan_tokens(root_toks);
-  if root_scan.file_mods==vec![] {None
-  } else if contains_sub(src, "@import") {
-    // historic [@import] splicing owns this root
-
-    None
-  } else{
-    let root_file =
-      match filename {
-      Some(f) => {f
-      }
-      None => {std::path::Path::new(&dir).join(&"main.rt").to_string_lossy().into_owned()
-      }
-      }
-    ;
-    let is_rt =
-      match filename {
-      Some(f) => {f.ends_with(&".rt")
-      }
-      None => {false
-      }
-      }
-    ;
-    let files =HashMap::with_capacity(32 as usize);
-    let order =Box::new(vec![]);
-    let missing =Box::new(vec![]);
-    fn load(path: Todo, file: Todo, src: Todo, ancestor_macros: Todo) -> Todo {
-      if files.contains_key(&(path_key(path))) {()
-      } else{{
-        let scan =
-          if path==vec![] {root_scan
-          } else{scan_tokens((crate::sla_lexer::tokenize(src)))
-          }
-        ;
-        let mf =
-          { path, file, src, scan, ancestor_macros, prog: None }
-        ;
-        { files.insert((path_key(path)),mf); };
-        order=list_cons(mf,(*order));
-        for __x in scan.file_mods.iter() { (|__p0| {
-            let mpath =list_append(path,list_append(ctx,vec![name]));
-            match resolve_module_file((std::path::Path::new(&file).parent().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_else(|| ".".to_string())), (stem_of(file)), ctx, name) {
-
-            Some(f) => {
-                load(mpath, f, (read_file(f)), (list_append(ancestor_macros,scan.macros)))
-
-            }
-            None => {missing=list_cons(mpath,(*missing))
-            }
-            }
-           })(__x) }
-
-      }
-      }
-    }
-    load(vec![], root_file, src, vec![]);
-    // Sibling extern crates ([kernel::glb] in bob
-// export.rt, the proved kernel crate beside src/):
-// a [name::] path whose name is no loaded module and
-// a [../name/src/lib.rt] (or [name/src/lib.rt]) file
-// exists loads as module [name].
-
-
-    let extern_candidates =
-      ({ let mut __v=(*order).clone(); __v.reverse(); __v }).iter().flat_map(|__x| (|mf| {
-           let toks =(crate::sla_lexer::tokenize(mf.src)).clone();
-           let acc =Box::new(vec![]);
-           for i in 0..=(toks.len() as i64)-2 {
-             match (toks[i as usize].L.kind,toks[i+1 as usize].L.kind) {
-             crate::sla_lexer::Kind::Ident(name),crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Double_colon) => {
-                 if !(((*acc).contains(&name))) {
-                   acc=list_cons(name,(*acc))
-                 }
-             
-             }
-             _ => {()
-             }
-             }
-           };
-           (*acc)
-         })(__x)).collect::<Vec<_>>()
-
-    ;
-    for __x in extern_candidates.iter() { (|name| {
-         if (!((files.contains_key(&(path_key(vec![name]))))))
-           &&name!="std"&&name!="crate"&&name!="super"
-           &&name!="self"&&name!="core"&&name!="alloc" {
-
-           let root_dir =std::path::Path::new(&root_file).parent().map(|__s| __s.to_string_lossy().into_owned()).unwrap_or_else(|| ".".to_string());
-           let candidates =
-             vec![std::path::Path::new(&root_dir).join(&(std::path::Path::new(&"..").join(&(std::path::Path::new(&name).join(&(std::path::Path::new(&"src").join(&"lib.rt").to_string_lossy().into_owned())).to_string_lossy().into_owned())).to_string_lossy().into_owned())).to_string_lossy().into_owned(), std::path::Path::new(&root_dir).join(&(std::path::Path::new(&name).join(&(std::path::Path::new(&"src").join(&"lib.rt").to_string_lossy().into_owned())).to_string_lossy().into_owned())).to_string_lossy().into_owned()]
-
-           ;
-           match candidates.iter().find(|__x| file_exists(__x)).cloned() {
-           Some(f) => {load(vec![name], f, (read_file(f)), vec![])
-           }
-           None => {()
-           }
-           }
-         }
-       })(__x) }
-
-                       ;
-    let files ={ let mut __v=(*order).clone(); __v.reverse(); __v };
-    if (files.len() as i64)==1&&!(is_rt) {
-      // no module file resolves: historic single-module
-// feed (in-memory sources, copied roots)
-
-
-      None
-    } else{{
-      (match (*missing) {
-       [] => {()
-       }
-       ms => {
-           crate::sla_error::error(crate::sla_error::dummy_span, (format!("rattle module file not found for: {:} (searched beside the declaring file, its stem directory, and name/mod.rt)", ((({ let mut __v=ms.clone(); __v.reverse(); __v }).iter().map(|__x| ((|__a0| __a0.join(&"::")))(__x)).collect::<Vec<_>>()).join(&", ")))))
-       }
-       })
-
-                                                                   ;
-      // parse every file, seeded with the union surface
-
-      let surfaces =
-        files.iter().map(|__x| (|mf| {crate::sla_parser::scan_type_surface((crate::sla_lexer::tokenize(mf.src)))
-           })(__x)).collect::<Vec<_>>()
-
-      ;
-      let seed =
-        surfaces.iter().fold((vec![],vec![],vec![],vec![]),|__acc,__x| (|__p0, __p1| {
-            (list_append(s1,s2),list_append(e1,e2),list_append(g1,g2),list_append(v1,v2))
-           })(__acc,__x))
-
-      ;
-      let compat_toks =
-        (crate::sla_lexer::tokenize("@rattle_compat;")).iter().filter(|__x| (|t| {t.kind!=crate::sla_lexer::Kind::Eof
-           })(__x)).cloned().collect::<Vec<_>>()
-
-      ;
-      // Slabob R6 const-eval seed: every module's top-level
-// [const fn]/[const] declarations, registered under
-// their module path so a [t!]/[w!]/[m!] expansion in
-// any module can evaluate [crate::text::squeeze] /
-// [pack] / [message] (and [read::key]) at parse time,
-// before the defining module itself is parsed.
-
-
-      let const_seed =crate::sla_const_eval::create_env(());
-      for __x in files.iter() { (|mf| {
-           crate::sla_parser::register_const_items(seed, mf.path, const_seed, (crate::sla_lexer::tokenize(mf.src)))
-         })(__x) }
-
-             ;
-
-      // Z2 imported macros: a registry of every module's
-// [macro_rules!] definitions (#[macro_export] also
-// registers at the crate root), seeded into a file's
-// parse when the file imports it ([use crate::m::mac],
-// [use crate::m::*], [use crate::mac] for an exported
-// macro, [#[macro_use] mod m] in an ancestor), and
-// qualified invocations ([crate::m::mac!(...)],
-// [m::mac!(...)]) rewritten to a mangled seed name.
-// Seeds dedup by (bound name, definition text): a
-// macro reached through several import paths
-// registers once, so its expansion (and the release
-// of an owned argument) happens exactly once per
-// invocation.  Ancestor macros keep their historic
-// prepend route; a same-name definition in the file
-// shadows any seed.
-
-
-      let macro_registry =
-        files.iter().flat_map(|__x| (|mf| {
-             mf.scan.macro_defs.iter().flat_map(|__x| (|__p0| {
-                  let path =list_append(mf.path,ctx);
-                  list_cons((path,mname,dtoks),(if exported&&path!=vec![] {
-                        vec![(vec![],mname,dtoks)]
-                      } else{vec![]
-                      }))
-                })(__x)).collect::<Vec<_>>()
-           })(__x)).collect::<Vec<_>>()
-
-      ;
-      let module_set =
-        files.iter().flat_map(|__x| (|mf| {
-             list_cons(mf.path,mf.scan.inline_mods.iter().map(|__x| (|ctx| {list_append(mf.path,ctx)
-                          })(__x)).collect::<Vec<_>>())
-           })(__x)).collect::<Vec<_>>()
-
-      ;
-      fn registry_lookup(path: Todo, mname: Todo) -> Todo {
-        macro_registry.iter().find_map(|__x| (|__p0| {
-             if p==path&&n==mname {Some(dtoks)} else{None
-             }
-           })(__x))
-
-      }
-      fn resolve_macro_path(mf: Todo, ctx: Todo, segs: Todo) -> Todo {
-        let cur =list_append(mf.path,ctx);
-        fn parent(p: Todo) -> Todo {
-          match { let mut __v=p.clone(); __v.reverse(); __v } {Cons(_,r) => {{ let mut __v=r.clone(); __v.reverse(); __v }
-                                }
-                                                     [] => {vec![]
-                                                     }
-          }
-        }
-        fn known(p: Todo) -> Todo {
-          module_set.contains(&p)
-          ||macro_registry.iter().any(|__x| (|__p0| {rp==p
-                          })(__x))
-        }
-        match segs {
-        Cons(("crate"|"super"|"self"),_) => {
-            fn fold(base: Todo, __arg: Todo) -> Todo {match __arg {
-              Cons("crate",rest) => {fold(vec![], rest)
-              }
-              Cons("self",rest) => {fold(base, rest)
-              }
-              Cons("super",rest) => {fold((parent(base)), rest)
-              }
-              rest => {
-                  let p =list_append(base,rest);
-                  if known(p) {Some(p)} else{None
-                  }
-            
-              }
-            }
-            }
-            fold(cur, segs)
-        }
-        _ => {
-            vec![list_append(cur,segs), list_append(mf.path,segs), segs].iter().find_map(|__x| (|p| {if known(p) {Some(p)} else{None
-               }
-               })(__x))
-
-        }
-        }
-      }
-      fn rename_macro_def(dtoks: Todo, bound: Todo) -> Todo {
-        dtoks.iter().enumerate().map(|(__i,__x)| (|i, t| {
-             if i==2 {
-               { L.kind: crate::sla_lexer::Kind::Ident(bound), lexeme: bound, ..t }
-             } else{t
-             }
-           })(__i as i64,__x)).collect::<Vec<_>>()
-
-      }
-      fn macro_seed_for(mf: Todo, src_toks: Todo) -> Todo {
-        let seen =HashMap::with_capacity(16 as usize);
-        let seeds =Box::new(vec![]);
-        fn add(bound: Todo, dtoks: Todo) -> Todo {
-          let key =
-            bound+"\x00"
-            +(dtoks.iter().map(|__x| (|t| {t.lexeme
-                           })(__x)).collect::<Vec<_>>()).join(&" ")
-
-          ;
-          if !((seen.contains_key(&key))) {{
-            { seen.insert(key,()); };
-            seeds=list_cons(rename_macro_def(dtoks, bound),(*seeds))
-          }
-          }
-        }
-        for __x in mf.scan.uses.iter() { (|u| {
-             match resolve_macro_path(mf, u.uctx, u.upath) {
-
-             None => {()
-             }
-             Some(base) => {
-                 if u.uglob {
-                   for __x in macro_registry.iter() { (|__p0| {
-                        if p==base {add(n, dtoks)
-                        }
-                      })(__x) }
-
-                 } else{
-                   (match u.uname {
-                    Some(item) => {(match registry_lookup(base, item) {
-                        Some(dtoks) => {
-                            add((item.unwrap_or(u.ualias)), dtoks)
-
-                        }
-                        None => {()
-                        }
-                        })
-
-                    }
-                    None => {()
-                    }
-                    })
-                 }
-             }
-             }
-           })(__x) }
-
-                      ;
-        // [#[macro_use] mod m] in this file or an ancestor
-// file: m's macros seed this file.
-
-
-        for __x in files.iter() { (|mf2| {
-             let is_ancestor =
-               fn pre(a: Todo, b: Todo) -> Todo {
-                 match (a,b) {
-                 [],_ => {true
-                 }
-                 Cons(x,a_prime),Cons(y,b_prime) => {x==y&&pre(a_prime, b_prime)
-                 }
-                 _ => {false
-                 }
-                 }
-               }
-               pre(mf2.path, mf.path)
-             ;
-             if is_ancestor {
-               for __x in mf2.scan.macro_use_mods.iter() { (|__p0| {
-                    let base =list_append(mf2.path,list_append(ctx,vec![mname]));
-                    for __x in macro_registry.iter() { (|__p0| {
-                         if p==base {add(n, dtoks)
-                         }
-                       })(__x) }
-                  })(__x) }
-             }
-           })(__x) }
-
-               ;
-        // Qualified invocations [path::mac!(...)]: seed
-// under a mangled name and rewrite the path to it,
-// so two same-name macros from different modules
-// never collide.
-
-
-        let rewrites =Box::new(vec![]);
-        fn scan_toks(__arg: Todo) -> Todo {match __arg {
-          [] => {()
-          }
-          Cons({ L.kind: crate::sla_lexer::Kind::Ident(first), _ },rest) => {(fn collect(segs: Todo, __arg: Todo) -> Todo {match __arg {
-                Cons({ L.kind: crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Double_colon), _ },Cons({ L.kind: crate::sla_lexer::Kind::Ident(seg), _ },rest)) => {
-
-                    collect((list_append(segs,vec![seg])), rest)
-                }
-                Cons({ L.kind: crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Bang), _ },(Cons({ L.kind: crate::sla_lexer::Kind::Symbol((crate::sla_lexer::Symbol::L_paren|crate::sla_lexer::Symbol::L_bracket|crate::sla_lexer::Symbol::L_brace)), _ },_)
-
-                           /* as */rest)) => {
-
-                    (segs,rest)
-                }
-                rest => {(segs,rest)
-                }
-              }
-              }
-              match collect(vec![first], rest) {
-              segs,Cons(_,_) if (segs.len() as i64)>=2 => {(match { let mut __v=segs.clone(); __v.reverse(); __v } {
-                  Cons(mname,rev_prefix) => {(match resolve_macro_path(mf, vec![], ({ let mut __v=rev_prefix.clone(); __v.reverse(); __v })) {
-
-                      Some(base) => {(match registry_lookup(base, mname) {
-                          Some(dtoks) => {
-                              let bound =
-                                "__mr_"
-                                +(list_append(base,vec![mname])).join(&"__")
-
-                              ;
-                              add(bound, dtoks);
-                              if !(((*rewrites).iter().any(|(__k,_)| *__k==segs))) {
-
-                                rewrites=
-                                  list_cons((segs,bound),(*rewrites));
-                              }
-                              scan_toks(rest)
-                          }
-                          None => {scan_toks(rest)
-                          }
-                          })
-
-                      }
-                      None => {scan_toks(rest)
-                      }
-                      })
-
-                  }
-                  [] => {scan_toks(rest)
-                  }
-                  })
-
-              }
-              _ => {scan_toks(rest)
-              }
-              })
-
-          }
-          Cons(_,rest) => {scan_toks(rest)
-          }
-        }
-        }
-        scan_toks(src_toks);
-        fn rewrite(toks: Todo) -> Todo {
-          if (*rewrites)==vec![] {toks
-          } else{
-            fn go(__arg: Todo) -> Todo {match __arg {
-              [] => {vec![]
-              }
-              Cons(({ L.kind: crate::sla_lexer::Kind::Ident(first), _ }/* as */t),rest) => {(fn collect(segs: Todo, acc: Todo, __arg: Todo) -> Todo {match __arg {
-                    Cons(({ L.kind: crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Double_colon), _ }/* as */dc),Cons(({ L.kind: crate::sla_lexer::Kind::Ident(seg), _ }/* as */st),rest)) => {
-
-                        collect((list_append(segs,vec![seg])), (list_append(acc,vec![dc, st])), rest)
-
-                    }
-                    rest => {(segs,acc,rest)
-                    }
-                  }
-                  }
-                  match collect(vec![first], vec![t], rest) {
-                  segs,_acc,(Cons({ L.kind: crate::sla_lexer::Kind::Symbol(crate::sla_lexer::Symbol::Bang), _ },_)
-                                 /* as */rest_prime) if (*rewrites).iter().any(|(__k,_)| *__k==segs) => {
-
-                      let bound =(*rewrites).iter().find(|(__k,_)| *__k==segs).map(|(_,__v)| __v.clone()).unwrap();
-                      list_cons({ L.kind: crate::sla_lexer::Kind::Ident(bound), lexeme: bound, ..t },go(rest_prime))
-
-                  }
-                  _ => {list_cons(t,go(rest))
-                  }
-                  })
-
-              }
-              Cons(t,rest) => {list_cons(t,go(rest))
-              }
-            }
-            }
-            go(toks)
-          }
-        }
-        (({ let mut __v=(*seeds).clone(); __v.reverse(); __v }).concat(),rewrite)
-      }
-      for __x in files.iter() { (|mf| {
-          // slabob r7 merge: parse-time downgrade warnings
-// name the module file they occur in
-
-
-          crate::sla_error::set_filename((mf /* : Mfile */)).file;
-          let src_toks =crate::sla_lexer::tokenize(mf.src);
-          for __x in src_toks.iter() { (|token| {
-               crate::sla_error::register_span_source(mf.file, token.span)
-             })(__x) }
-
-                    ;
-          let (macro_seed,rewrite) =macro_seed_for(mf, src_toks);
-          let toks =
-            rewrite((list_append(compat_toks,list_append(mf.ancestor_macros,src_toks))))
-
-          ;
-          let prog =
-            // TODO-RS: try/with -> Result/panic (sla_rattle_mod.ml:1944)
-            { /* try */
-              crate::sla_parser::parse_program(seed, const_seed, macro_seed, toks)
-
-            } /* catch */ match __exn {crate::sla_error::Error(span,msg) => {
-                 }
-            }
-              crate::sla_error::error(span, (format!("in module {:} ({:}): {:}", (if mf.path==vec![] {"<crate root>"
-                    } else{mf.path.join(&"::")
-                    }), mf.file, msg)))
-
-          ;
-          mf.prog=Some(prog)
-         })(__x) }
-
-             ;
-      crate::sla_error::set_filename(root_file);
-      let tables =HashMap::with_capacity(32 as usize);
-      let module_paths =HashMap::with_capacity(32 as usize);
-      let enum_variants =HashMap::with_capacity(32 as usize);
-      for __x in files.iter() { (register_file(tables, module_paths, enum_variants))(__x) }
-
-             ;
-      register_reexports(tables, module_paths, enum_variants, files);
-      let decls =
-        files.iter().flat_map(|__x| (|mf| {
-            let env ={ tables, module_paths, enum_variants, file: mf };
-            (mf.prog.unwrap()).iter().flat_map(|__x| (rename_decl(env))(__x)).collect::<Vec<_>>().decls
-           })(__x)).collect::<Vec<_>>()
-
-      ;
-      // slabob R7-C: one copy of each injected builtin lane
-// struct (u128/i128/SIMD/mask), however many modules
-// injected it
-
-
-      let seen_builtin =HashMap::with_capacity(16 as usize);
-      let decls =
-        decls.iter().filter(|__x| (|d| {
-             match d {
-             Decl::Struct(sd) if is_builtin_lane_ty_name(sd.sname) => {
-                 if seen_builtin.contains_key(&sd.sname) {false
-                 } else{{
-                   { seen_builtin.insert(sd.sname,()); };
-                   true
-                 }
-                 }
-             
-             }
-             _ => {true
-             }
-             }
-           })(__x)).cloned().collect::<Vec<_>>()
-
-      ;
-      Some(Program { decls })
-    }
-    }
-  }
+struct Loader {
+    root_scan: Scan,
+    seen: HashMap<String, ()>,
+    order: Vec<Mfile>,
+    missing: Vec<Vec<String>>,
 }
 
+impl Loader {
+    fn load(
+        &mut self,
+        path: Vec<String>,
+        file: String,
+        src: String,
+        ancestor_macros: Vec<Token>,
+    ) {
+        if self.seen.contains_key(&path_key(&path)) {
+            return;
+        }
+        let scan = if path.is_empty() {
+            self.root_scan.clone()
+        } else {
+            scan_tokens(crate::sla_lexer::tokenize(&src))
+        };
+        let mf = Mfile {
+            path: path.clone(),
+            file: file.clone(),
+            src,
+            scan: scan.clone(),
+            ancestor_macros: ancestor_macros.clone(),
+            prog: None,
+        };
+        self.seen.insert(path_key(&path), ());
+        self.order.push(mf);
+        for (ctx, name) in &scan.file_mods {
+            let mut mpath = cat(&path, ctx);
+            mpath.push(name.clone());
+            match resolve_module_file(&dirname(&file), &stem_of(&file), ctx, name) {
+                Some(f) => {
+                    let fsrc = read_file(&f);
+                    let mut anc = ancestor_macros.clone();
+                    anc.extend(scan.macros.iter().cloned());
+                    self.load(mpath, f, fsrc, anc);
+                }
+                None => self.missing.push(mpath),
+            }
+        }
+    }
+}
 
-// ---- TODO-RS manifest (markers not inline above) ----
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:84)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:85)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:85)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:86)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:90)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:94)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:96)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:97)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:99)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:101)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:104)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:110)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:123)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:129)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:140)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:149)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:152)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:154)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:155)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:165)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:177)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:191)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:194)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:195)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:221)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:224)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:228)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:231)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:231)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:246)
-// TODO-RS: infix @ after complex expr -> shim (sla_rattle_mod.ml:268)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:273)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:298)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:303)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:309)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:327)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:329)
-// TODO-RS: infix :: after complex expr -> shim (sla_rattle_mod.ml:333)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:337)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:361)
-// TODO-RS: channel IO open_in_bin -> io_shim (BEAR: channel type) (sla_rattle_mod.ml:362)
-// TODO-RS: channel IO in_channel_length -> io_shim (BEAR: channel type) (sla_rattle_mod.ml:363)
-// TODO-RS: channel IO really_input_string -> io_shim (BEAR: channel type) (sla_rattle_mod.ml:363)
-// TODO-RS: channel IO close_in -> io_shim (BEAR: channel type) (sla_rattle_mod.ml:364)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:367)
-// TODO-RS: try/with -> Result/panic (exception choice) (sla_rattle_mod.ml:368)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:370)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:376)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:377)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:379)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:382)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:382)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:383)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:383)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:386)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:390)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:391)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:404)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:409)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:414)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:417)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:428)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:429)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:430)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:431)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:435)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:442)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:443)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:444)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:445)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:446)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:449)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:451)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:456)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:459)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:462)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:480)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:490)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:497)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:498)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:515)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:518)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:519)
-// TODO-RS: infix @ after complex expr -> shim (sla_rattle_mod.ml:527)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:529)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:530)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:558)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:580)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:578)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:585)
-// TODO-RS: list pattern -> slice pattern (Vec match) (sla_rattle_mod.ml:587)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:588)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:594)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:599)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:605)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:613)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:622)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:645)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:664)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:675)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:695)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:699)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:748)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:841)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:845)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:851)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:861)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:895)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:897)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:907)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:918)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:947)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:954)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:975)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:987)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:997)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1003)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1017)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1021)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1044)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1049)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1051)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1054)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1058)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1060)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1071)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1072)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:1078)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1100)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1103)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1126)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1137)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1168)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1177)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1178)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1184)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1188)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1204)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1213)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1217)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1232)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1237)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1246)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1254)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1259)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1277)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1320)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1328)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1336)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1347)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1354)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1355)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1363)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1366)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1374)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1378)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1388)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1392)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1402)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1441)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1442)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1454)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1457)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1460)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1478)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1487)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1516)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1536)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1539)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1551)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1555)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1558)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1571)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1573)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1578)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1599)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1607)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1610)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1613)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1621)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1622)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1641)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1693)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1734)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1736)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1746)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1746)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1749)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1755)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1756)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1757)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1758)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1760)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1765)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1766)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1767)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1768)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1769)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1771)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1778)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1780)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1784)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1788)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1791)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1799)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1830)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1833)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1841)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1853)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1855)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1855)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1856)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1857)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1858)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1858)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1859)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1860)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1861)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1865)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:1865)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1861)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1870)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1872)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1883)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1891)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1897)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1900)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1903)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1905)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:1905)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1905)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_rattle_mod.ml:1906)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1907)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:1907)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1908)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:1908)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1909)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1908)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1910)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1915)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1915)
-// TODO-RS: pattern as -> @ binding (sla_rattle_mod.ml:1916)
-// TODO-RS: record update { r with .. } -> struct update (needs struct name) (sla_rattle_mod.ml:1919)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1920)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1921)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_rattle_mod.ml:1922)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_rattle_mod.ml:1922)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_rattle_mod.ml:1941)
-// TODO-RS: try/with -> Result/panic (exception choice) (sla_rattle_mod.ml:1944)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_rattle_mod.ml:1967)
+type MacroRegistry = Vec<(Vec<String>, String, Vec<Token>)>;
+
+fn registry_lookup(
+    registry: &MacroRegistry,
+    path: &[String],
+    mname: &str,
+) -> Option<Vec<Token>> {
+    registry
+        .iter()
+        .find(|(p, n, _)| p == path && n == mname)
+        .map(|(_, _, dtoks)| dtoks.clone())
+}
+
+fn resolve_macro_path(
+    registry: &MacroRegistry,
+    module_set: &[Vec<String>],
+    mf: &Mfile,
+    ctx: &[String],
+    segs: &[String],
+) -> Option<Vec<String>> {
+    let cur = cat(&mf.path, ctx);
+    let known = |p: &[String]| -> bool {
+        module_set.iter().any(|m| m == p)
+            || registry.iter().any(|(rp, _, _)| rp == p)
+    };
+    if !segs.is_empty()
+        && (segs[0] == "crate" || segs[0] == "super" || segs[0] == "self")
+    {
+        let mut base = cur;
+        let mut idx = 0;
+        while idx < segs.len() {
+            match segs[idx].as_str() {
+                "crate" => base = Vec::new(),
+                "self" => {}
+                "super" => base = parent_path(&base),
+                _ => break,
+            }
+            idx += 1;
+        }
+        let p = cat(&base, &segs[idx..]);
+        if known(&p) {
+            Some(p)
+        } else {
+            None
+        }
+    } else {
+        for cand in [cat(&cur, segs), cat(&mf.path, segs), segs.to_vec()] {
+            if known(&cand) {
+                return Some(cand);
+            }
+        }
+        None
+    }
+}
+
+fn rename_macro_def(dtoks: Vec<Token>, bound: &str) -> Vec<Token> {
+    dtoks
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut t)| {
+            if i == 2 {
+                t.kind = Kind::Ident(bound.to_string());
+                t.lexeme = bound.to_string();
+            }
+            t
+        })
+        .collect()
+}
+
+struct MacroSeeder<'a> {
+    registry: &'a MacroRegistry,
+    module_set: &'a [Vec<String>],
+    seen: HashMap<String, ()>,
+    seeds: Vec<Vec<Token>>,
+    rewrites: Vec<(Vec<String>, String)>,
+}
+
+impl<'a> MacroSeeder<'a> {
+    fn add(&mut self, bound: &str, dtoks: Vec<Token>) {
+        let key = format!(
+            "{}\x00{}",
+            bound,
+            dtoks
+                .iter()
+                .map(|t| t.lexeme.clone())
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        if !self.seen.contains_key(&key) {
+            self.seen.insert(key, ());
+            self.seeds.push(rename_macro_def(dtoks, bound));
+        }
+    }
+
+    fn seed_for(&mut self, mf: &Mfile, files: &[Mfile], src_toks: &[Token]) {
+        for u in &mf.scan.uses {
+            if let Some(base) =
+                resolve_macro_path(self.registry, self.module_set, mf, &u.uctx, &u.upath)
+            {
+                if u.uglob {
+                    for (p, n, dtoks) in self.registry.iter() {
+                        if *p == base {
+                            let (n, dtoks) = (n.clone(), dtoks.clone());
+                            self.add(&n, dtoks);
+                        }
+                    }
+                } else if let Some(item) = &u.uname {
+                    if let Some(dtoks) = registry_lookup(self.registry, &base, item) {
+                        let bound =
+                            u.ualias.clone().unwrap_or_else(|| item.clone());
+                        self.add(&bound, dtoks);
+                    }
+                }
+            }
+        }
+        // [#[macro_use] mod m] in this file or an ancestor file
+        for mf2 in files {
+            let is_ancestor = mf2.path.len() <= mf.path.len()
+                && mf2
+                    .path
+                    .iter()
+                    .zip(mf.path.iter())
+                    .all(|(a, b)| a == b);
+            if is_ancestor {
+                for (ctx, mname) in &mf2.scan.macro_use_mods {
+                    let base = push1(&cat(&mf2.path, ctx), mname);
+                    for (p, n, dtoks) in self.registry.iter() {
+                        if *p == base {
+                            let (n, dtoks) = (n.clone(), dtoks.clone());
+                            self.add(&n, dtoks);
+                        }
+                    }
+                }
+            }
+        }
+        // Qualified invocations [path::mac!(...)]: seed under a
+        // mangled name and rewrite the path to it.
+        self.scan_toks(mf, src_toks);
+    }
+
+    fn scan_toks(&mut self, mf: &Mfile, toks: &[Token]) {
+        let mut i = 0;
+        while i < toks.len() {
+            if let Kind::Ident(first) = &toks[i].kind {
+                // collect [seg (:: seg)*] then optional [! (]
+                let mut segs = vec![first.clone()];
+                let mut j = i + 1;
+                let mut bang_rest: Option<usize> = None;
+                loop {
+                    if j + 1 < toks.len()
+                        && kind_is_symbol(&toks[j].kind, Symbol::Double_colon)
+                    {
+                        if let Kind::Ident(seg) = &toks[j + 1].kind {
+                            segs.push(seg.clone());
+                            j += 2;
+                            continue;
+                        }
+                    }
+                    if j + 1 < toks.len()
+                        && kind_is_symbol(&toks[j].kind, Symbol::Bang)
+                        && matches!(
+                            toks[j + 1].kind,
+                            Kind::Symbol(Symbol::L_paren)
+                                | Kind::Symbol(Symbol::L_bracket)
+                                | Kind::Symbol(Symbol::L_brace)
+                        )
+                    {
+                        bang_rest = Some(j);
+                    }
+                    break;
+                }
+                if segs.len() >= 2 && bang_rest.is_some() {
+                    let (mname, rev_prefix) = segs.split_last().unwrap();
+                    if let Some(base) = resolve_macro_path(
+                        self.registry,
+                        self.module_set,
+                        mf,
+                        &[],
+                        rev_prefix,
+                    ) {
+                        if let Some(dtoks) =
+                            registry_lookup(self.registry, &base, mname)
+                        {
+                            let bound = format!(
+                                "__mr_{}",
+                                push1(&base, mname).join("__")
+                            );
+                            self.add(&bound, dtoks);
+                            if !self.rewrites.iter().any(|(k, _)| *k == segs) {
+                                self.rewrites.push((segs.clone(), bound));
+                            }
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
+fn rewrite_toks(rewrites: &[(Vec<String>, String)], toks: Vec<Token>) -> Vec<Token> {
+    if rewrites.is_empty() {
+        return toks;
+    }
+    let mut out: Vec<Token> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let mut consumed = false;
+        if let Kind::Ident(first) = &toks[i].kind {
+            let mut segs = vec![first.clone()];
+            let mut j = i + 1;
+            loop {
+                if j + 1 < toks.len()
+                    && kind_is_symbol(&toks[j].kind, Symbol::Double_colon)
+                {
+                    if let Kind::Ident(seg) = &toks[j + 1].kind {
+                        segs.push(seg.clone());
+                        j += 2;
+                        continue;
+                    }
+                }
+                break;
+            }
+            if j < toks.len() && kind_is_symbol(&toks[j].kind, Symbol::Bang) {
+                if let Some((_, bound)) = rewrites.iter().find(|(k, _)| *k == segs) {
+                    let mut t = toks[i].clone();
+                    t.kind = Kind::Ident(bound.clone());
+                    t.lexeme = bound.clone();
+                    out.push(t);
+                    i = j;
+                    consumed = true;
+                }
+            }
+        }
+        if !consumed {
+            out.push(toks[i].clone());
+            i += 1;
+        }
+    }
+    out
+}
+
+pub fn expand(dir: &str, filename: Option<&str>, src: &str) -> Option<Program> {
+    let root_toks = crate::sla_lexer::tokenize(src);
+    let root_scan = scan_tokens(root_toks);
+    if root_scan.file_mods.is_empty() {
+        return None;
+    }
+    if contains_sub(src, "@import") {
+        // historic [@import] splicing owns this root
+        return None;
+    }
+    let root_file = match filename {
+        Some(f) => f.to_string(),
+        None => join_path(dir, &["main.rt".to_string()]),
+    };
+    let is_rt = match filename {
+        Some(f) => f.ends_with(".rt"),
+        None => false,
+    };
+    let mut loader = Loader {
+        root_scan,
+        seen: HashMap::new(),
+        order: Vec::new(),
+        missing: Vec::new(),
+    };
+    loader.load(Vec::new(), root_file.clone(), src.to_string(), Vec::new());
+    // Sibling extern crates: a [name::] path whose name is no
+    // loaded module and a [../name/src/lib.rt] (or
+    // [name/src/lib.rt]) file exists loads as module [name].
+    let mut extern_candidates: Vec<String> = Vec::new();
+    for mf in &loader.order {
+        let toks = crate::sla_lexer::tokenize(&mf.src);
+        let mut acc: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i + 1 < toks.len() {
+            if let Kind::Ident(name) = &toks[i].kind {
+                if kind_is_symbol(&toks[i + 1].kind, Symbol::Double_colon)
+                    && !acc.contains(name)
+                {
+                    acc.push(name.clone());
+                }
+            }
+            i += 1;
+        }
+        extern_candidates.extend(acc);
+    }
+    for name in &extern_candidates {
+        if !loader.seen.contains_key(&path_key(&[name.clone()]))
+            && name != "std"
+            && name != "crate"
+            && name != "super"
+            && name != "self"
+            && name != "core"
+            && name != "alloc"
+        {
+            let root_dir = dirname(&root_file);
+            let candidates = vec![
+                join_path(
+                    &root_dir,
+                    &[
+                        "..".to_string(),
+                        name.clone(),
+                        "src".to_string(),
+                        "lib.rt".to_string(),
+                    ],
+                ),
+                join_path(
+                    &root_dir,
+                    &[name.clone(), "src".to_string(), "lib.rt".to_string()],
+                ),
+            ];
+            if let Some(f) = candidates.into_iter().find(|c| file_exists(c)) {
+                let fsrc = read_file(&f);
+                loader.load(vec![name.clone()], f, fsrc, Vec::new());
+            }
+        }
+    }
+    let mut files = loader.order;
+    let missing = loader.missing;
+    if files.len() == 1 && !is_rt {
+        // no module file resolves: historic single-module feed
+        return None;
+    }
+    if !missing.is_empty() {
+        let mut ms = missing;
+        ms.reverse();
+        crate::sla_error::error(
+            crate::sla_error::dummy_span(),
+            format!(
+                "rattle module file not found for: {} (searched beside the declaring file, its stem directory, and name/mod.rt)",
+                ms.iter()
+                    .map(|p| p.join("::"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+    }
+    // parse every file, seeded with the union surface
+    let mut seed: crate::sla_parser::TypeSurface =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for mf in &files {
+        let (s2, e2, g2, v2) =
+            crate::sla_parser::scan_type_surface(crate::sla_lexer::tokenize(&mf.src));
+        seed.0.extend(s2);
+        seed.1.extend(e2);
+        seed.2.extend(g2);
+        seed.3.extend(v2);
+    }
+    let compat_toks: Vec<Token> = crate::sla_lexer::tokenize("@rattle_compat;")
+        .into_iter()
+        .filter(|t| t.kind != Kind::Eof)
+        .collect();
+    // const-eval seed: every module's top-level [const fn]/[const]
+    let mut const_seed = crate::sla_const_eval::create_env(());
+    for mf in &files {
+        crate::sla_parser::register_const_items(
+            seed.clone(),
+            mf.path.clone(),
+            &mut const_seed,
+            crate::sla_lexer::tokenize(&mf.src),
+        );
+    }
+    // imported-macro registry (#[macro_export] also registers at
+    // the crate root)
+    let mut macro_registry: MacroRegistry = Vec::new();
+    for mf in &files {
+        for (ctx, mname, exported, dtoks) in &mf.scan.macro_defs {
+            let path = cat(&mf.path, ctx);
+            macro_registry.push((path.clone(), mname.clone(), dtoks.clone()));
+            if *exported && !path.is_empty() {
+                macro_registry.push((Vec::new(), mname.clone(), dtoks.clone()));
+            }
+        }
+    }
+    let mut module_set: Vec<Vec<String>> = Vec::new();
+    for mf in &files {
+        module_set.push(mf.path.clone());
+        for ctx in &mf.scan.inline_mods {
+            module_set.push(cat(&mf.path, ctx));
+        }
+    }
+    for idx in 0..files.len() {
+        let mf = files[idx].clone();
+        // parse-time downgrade warnings name the module file
+        crate::sla_error::set_filename(&mf.file);
+        let src_toks = crate::sla_lexer::tokenize(&mf.src);
+        for token in &src_toks {
+            crate::sla_error::register_span_source(&mf.file, token.span);
+        }
+        let mut seeder = MacroSeeder {
+            registry: &macro_registry,
+            module_set: &module_set,
+            seen: HashMap::new(),
+            seeds: Vec::new(),
+            rewrites: Vec::new(),
+        };
+        seeder.seed_for(&mf, &files, &src_toks);
+        let macro_seed: Vec<Token> = seeder.seeds.concat();
+        let rewrites = seeder.rewrites;
+        let mut toks = compat_toks.clone();
+        toks.extend(mf.ancestor_macros.iter().cloned());
+        toks.extend(src_toks);
+        let toks = rewrite_toks(&rewrites, toks);
+        // try/with kept in panic_any form pending BEAR ruling on
+        // exceptions (catch_unwind under --unproved).
+        let prog = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::sla_parser::parse_program(
+                Some(seed.clone()),
+                Some(const_seed.clone()),
+                true,
+                macro_seed,
+                toks,
+            )
+        })) {
+            Ok(prog) => prog,
+            Err(exn) => match exn.downcast::<crate::sla_error::Error>() {
+                Ok(err) => crate::sla_error::error(
+                    err.span,
+                    format!(
+                        "in module {} ({}): {}",
+                        if mf.path.is_empty() {
+                            "<crate root>".to_string()
+                        } else {
+                            mf.path.join("::")
+                        },
+                        mf.file,
+                        err.msg
+                    ),
+                ),
+                Err(exn) => std::panic::panic_any(exn),
+            },
+        };
+        files[idx].prog = Some(prog);
+    }
+    crate::sla_error::set_filename(&root_file);
+    let tables: Rc<RefCell<Tables>> = Rc::new(RefCell::new(HashMap::new()));
+    let module_paths: Rc<RefCell<HashMap<String, Vec<String>>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let enum_variants: Rc<RefCell<HashMap<String, Vec<String>>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    for mf in &files {
+        register_file(&tables, &module_paths, &enum_variants, mf);
+    }
+    register_reexports(&tables, &module_paths, &enum_variants, &files);
+    let mut decls: Vec<Decl> = Vec::new();
+    for mf in &files {
+        let env = Env {
+            tables: tables.clone(),
+            module_paths: module_paths.clone(),
+            enum_variants: enum_variants.clone(),
+            file: mf.clone(),
+        };
+        let prog = mf.prog.clone().unwrap();
+        for decl in prog.decls {
+            decls.extend(rename_decl(&env, decl));
+        }
+    }
+    // one copy of each injected builtin lane struct
+    let mut seen_builtin: HashMap<String, ()> = HashMap::new();
+    decls.retain(|d| match d {
+        Decl::Struct(sd) if is_builtin_lane_ty_name(&sd.sname) => {
+            if seen_builtin.contains_key(&sd.sname) {
+                false
+            } else {
+                seen_builtin.insert(sd.sname.clone(), ());
+                true
+            }
+        }
+        _ => true,
+    });
+    Some(Program { decls })
+}

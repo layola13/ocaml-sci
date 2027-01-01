@@ -3,16 +3,32 @@
 // Conventions: int=i64, string=String, Hashtbl=HashMap, Buffer=String,
 // ref=Box (deref *r, assign *r = v), list=Vec, Printf.sprintf=format!,
 // exception try/with=catch_unwind shape (see TODO-RS), record literal
-// struct name taken from context in fix phase, param/return types only
-// where OCaml annotates (inferred types to fill in fix phase), globals
-// are `pub static` + interior mutation (Rattle: static mut unsupported).
-// Cross-module names (Sla_ast via open, Sa_types, Sla_error, ...) keep
-// OCaml spelling pending BEAR naming alignment.
+// struct name taken from context in fix phase. F8 fix phase: type
+// names PascalCase aligned with sla_ast.rt (Ctx/Ty/Expr/Operand/...),
+// param/return types from OCaml inferred interface (ocamlc -i on
+// sla_lower.ml; ctx=&mut Ctx, env=&Env, AST nodes borrowed, optional
+// params Option<T> positional), globals OnceLock<Mutex<..>> /
+// Global<..> cells behind accessor fns (static mut unsupported),
+// resolved_imports a const &[&str] slice (vec! is not const).
 use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use crate::sa_types::{self, PrimType};
 use crate::sla_ast::*;
+use crate::sla_ast::{Binop::*, CollKind::*, Decl::*, ExprDesc::*,
+    PatternDesc::*, RcKind::*, SelfKind::*, StmtDesc::*, Ty::*, Unop::*};
+use crate::sla_error::{self, Span};
+use crate::sla_lower_part1::{ConstVal::*, Operand::*};
+use crate::sla_lower_part2::{MacroParamClass::*, MacroSubst::*};
+use crate::sla_lower_part1::*;
+use crate::sla_lower_part2::*;
+use crate::sla_lower_part4::*;
+use crate::sla_lower_part5::*;
+use crate::sla_lower_part6::*;
+use crate::sla_lower_part7::*;
+use crate::sla_lower_part8::*;
 
 // OCaml line 12504
-pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
+pub fn slice_pair(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, String, Ty) {
     match e.edesc {
         Ident(name) if env.iter().find(|(__k, _)| *__k == name).map(|(_, __v)| __v.clone()) == None && (match ctx.const_values.get(&name).cloned() {
             Some({ cv_val: Arr(_), cv_ty: Array_ty(_) }) => {
@@ -78,9 +94,9 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
                         })
                     }
                 }
-                Prim(Sa_types::Ptr) => {
+                Prim(PrimType::Ptr) => {
                     let ((p, l)) = string_operand(ctx, env, e);
-                    (p, l, Prim(Sa_types::U8))
+                    (p, l, Prim(PrimType::U8))
                 }
                 Array_ty(((elem, n))) => {
                     check_slice_elem(ctx, e.espan, elem);
@@ -107,7 +123,7 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
                     check_slice_elem(ctx, e.espan, elem);
                     (reg, n.to_string(), elem)
                 }
-                (Box_ty((Vec_ty(elem))) | Refcell_ty((Vec_ty(elem))) | Rc_ty(((_, Vec_ty(elem))))) if Sla_error::is_rattle_compat(()) => {
+                (Box_ty((Vec_ty(elem))) | Refcell_ty((Vec_ty(elem))) | Rc_ty(((_, Vec_ty(elem))))) if sla_error::is_rattle_compat(()) => {
                     check_slice_elem(ctx, e.espan, elem);
                     let ((home, _elem)) = lower_vec_value(ctx, env, { edesc: Deref(e), ..e } /* record update */);
                     vec_slice_pair(ctx, home, elem)
@@ -123,7 +139,7 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
         }
         String_lit(_) => {
             let ((p, l)) = string_operand(ctx, env, e);
-            (p, l, Prim(Sa_types::U8))
+            (p, l, Prim(PrimType::U8))
         }
         Call(((("__slice_view" | "VEC_AS_SLICE"), args))) => {
             slice_view_pair(ctx, env, e, args, None)
@@ -148,7 +164,7 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
             emit(ctx, (format!("{}{}", (p), " = 0 as ptr".to_string())));
             ctx.str_lens.insert(p, "0".to_string());
             ctx.str_durable.insert(p, true);
-            (p, "0".to_string(), Prim(Sa_types::U8))
+            (p, "0".to_string(), Prim(PrimType::U8))
         }
         /* The [@derive(Default)] empty slice (unit 21 S4d): a
          null (ptr, 0) pair; the element type comes from the
@@ -176,9 +192,9 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
                     ctx.str_durable.insert(home, false);
                     (home, sn.to_string(), elem)
                 }
-                Some((Prim(Sa_types::Ptr))) => {
+                Some((Prim(PrimType::Ptr))) => {
                     let ((p, l)) = string_operand(ctx, env, e);
-                    (p, l, Prim(Sa_types::U8))
+                    (p, l, Prim(PrimType::U8))
                 }
                 Some((Slice_ty(elem))) => {
                     let ((opnd, _ty)) = lower_expr(ctx, env, None, e);
@@ -192,7 +208,7 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
                         }
                     })
                 }
-                Some((Ref_ty((Slice_ty(elem))) | Mut_ref_ty((Slice_ty(elem))) | Ref_ty((Ref_ty((Slice_ty(elem))))) | Ref_ty((Mut_ref_ty((Slice_ty(elem))))) | Mut_ref_ty((Ref_ty((Slice_ty(elem))))))) if Sla_error::is_rattle_compat(()) => {
+                Some((Ref_ty((Slice_ty(elem))) | Mut_ref_ty((Slice_ty(elem))) | Ref_ty((Ref_ty((Slice_ty(elem))))) | Ref_ty((Mut_ref_ty((Slice_ty(elem))))) | Mut_ref_ty((Ref_ty((Slice_ty(elem))))))) if sla_error::is_rattle_compat(()) => {
                     check_slice_elem(ctx, e.espan, elem);
                     let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Ref_ty((Slice_ty(elem)))))), e);
                     let mut text = operand_text(opnd);
@@ -228,12 +244,12 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
         Call((("__str_slice", args))) => {
             str_slice_pair(ctx, env, e, args)
         }
-        Array_lit([]) if Sla_error::is_rattle_compat(()) => {
+        Array_lit([]) if sla_error::is_rattle_compat(()) => {
             let mut p = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (p), " = 0 as ptr".to_string())));
             ctx.str_lens.insert(p, "0".to_string());
             ctx.str_durable.insert(p, true);
-            (p, "0".to_string(), Prim(Sa_types::U8))
+            (p, "0".to_string(), Prim(PrimType::U8))
         }
         // [&[]] empty slice (bob lang.rt items_or)
         Deref(inner) => {
@@ -256,7 +272,7 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
             emit(ctx, (format!("{}{}", p, " = 0 as ptr".to_string())));
             ctx.str_lens.insert(p, "0".to_string());
             ctx.str_durable.insert(p, true);
-            (p, "0".to_string(), Prim(Sa_types::U8))
+            (p, "0".to_string(), Prim(PrimType::U8))
         }
         /* slabob r9c2: [&[]] empty-slice default (bob
          read.rt:576 [unwrap_or(&[])]); the element type
@@ -264,9 +280,9 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
 */
         _ => {
             (match static_ty(ctx, env, e) {
-                Some((Prim(Sa_types::Ptr))) => {
+                Some((Prim(PrimType::Ptr))) => {
                     let ((p, l)) = string_operand(ctx, env, e);
-                    (p, l, Prim(Sa_types::U8))
+                    (p, l, Prim(PrimType::U8))
                 }
                 Some((Array_ty(((elem, _n))))) => {
                     check_slice_elem(ctx, e.espan, elem);
@@ -279,7 +295,7 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
                     let ((home, _e)) = lower_vec_value(ctx, env, e);
                     vec_slice_pair(ctx, home, elem)
                 }
-                Some((Slice_ty(elem))) | Some((Ref_ty((Slice_ty(elem))))) | Some((Mut_ref_ty((Slice_ty(elem))))) if Sla_error::is_rattle_compat(()) => {
+                Some((Slice_ty(elem))) | Some((Ref_ty((Slice_ty(elem))))) | Some((Mut_ref_ty((Slice_ty(elem))))) if sla_error::is_rattle_compat(()) => {
                     let ((opnd, _ty)) = lower_expr(ctx, env, (Some((Ref_ty((Slice_ty(elem)))))), e);
                     let mut text = operand_text(opnd);
                     (match str_len_opt(ctx, text) {
@@ -329,11 +345,11 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
                                 })
                             }
                         }
-                        Prim(Sa_types::Ptr) => {
+                        Prim(PrimType::Ptr) => {
                             let mut text = operand_text(opnd);
                             (match str_len_opt(ctx, text) {
                                 Some(l) => {
-                                    (text, l, Prim(Sa_types::U8))
+                                    (text, l, Prim(PrimType::U8))
                                 }
                                 None => {
                                     err(e.espan, "string value lost its length in sla unit 21".to_string())
@@ -351,7 +367,7 @@ pub fn slice_pair(ctx, env, e: expr) -> (String, String, ty) {
 }
 
 // OCaml line 12769
-pub fn slice_view_pair(ctx, env, e: expr, args, expected_elem) -> (String, String, ty) {
+pub fn slice_view_pair(ctx: &mut Ctx, env: &Env, e: &Expr, args: Vec<Expr>, expected_elem: Option<Ty>) -> (String, String, Ty) {
     match args {
         /* The [__slice_view] intrinsic: one argument views an owner
    (a Vec, array, string or slice), two arguments build the
@@ -374,14 +390,14 @@ pub fn slice_view_pair(ctx, env, e: expr, args, expected_elem) -> (String, Strin
                     ee
                 }
                 None => {
-                    Prim(Sa_types::U8)
+                    Prim(PrimType::U8)
                 }
             };
             check_slice_elem(ctx, e.espan, elem);
             let mut popnd = lower_raw_ptr_arg(ctx, env, p);
             let mut ptext = operand_text(popnd);
-            let ((lopnd, lty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::U64)))), l);
-            let mut lopnd = coerce(ctx, l.espan, lopnd, lty, (Prim(Sa_types::U64)));
+            let ((lopnd, lty)) = lower_expr(ctx, env, (Some((Prim(PrimType::U64)))), l);
+            let mut lopnd = coerce(ctx, l.espan, lopnd, lty, (Prim(PrimType::U64)));
             let mut ltext = operand_text(lopnd);
             ctx.str_lens.insert(ptext, ltext);
             ctx.str_durable.insert(ptext, false);
@@ -395,7 +411,7 @@ pub fn slice_view_pair(ctx, env, e: expr, args, expected_elem) -> (String, Strin
 }
 
 // OCaml line 12808
-pub fn ptr_slot_copy(ctx, ptr_text) {
+pub fn ptr_slot_copy(ctx: &mut Ctx, ptr_text: String) -> String {
     let ((base, mat)) = ptr_reg_of(ctx, (if ptr_text.len() as i64 > 0 && ptr_text[0 as usize] == '&' {
         Imm(ptr_text)
     } else {
@@ -416,7 +432,7 @@ pub fn ptr_slot_copy(ctx, ptr_text) {
 }
 
 // OCaml line 12835
-pub fn str_slice_pair(ctx, env, e: expr, args) -> (String, String, ty) {
+pub fn str_slice_pair(ctx: &mut Ctx, env: &Env, e: &Expr, args: Vec<Expr>) -> (String, String, Ty) {
     let ((base, lo_e, hi_e)) = match args {
         /* A fresh register holding a copy of a pointer text, routed
    through a stack slot: [ptr_add] consumes its base register
@@ -459,18 +475,18 @@ pub fn str_slice_pair(ctx, env, e: expr, args) -> (String, String, ty) {
         String_lit(_) => {
             let ((p, l)) = string_operand(ctx, env, base);
             ctx.str_durable.insert(p, true);
-            (p, l, Prim(Sa_types::U8))
+            (p, l, Prim(PrimType::U8))
         }
         _ => {
             (match static_ty(ctx, env, base) {
-                Some((Prim(Sa_types::Ptr))) => {
+                Some((Prim(PrimType::Ptr))) => {
                     let ((p, l)) = string_operand(ctx, env, base);
-                    (p, l, Prim(Sa_types::U8))
+                    (p, l, Prim(PrimType::U8))
                 }
                 Some((Slice_ty(_))) | Some((Vec_ty(_))) | Some((Array_ty(((_, _))))) | Some((Ref_ty((Vec_ty(_))))) | Some((Mut_ref_ty((Vec_ty(_))))) | Some((Ref_ty((Slice_ty(_))))) | Some((Mut_ref_ty((Slice_ty(_))))) | Some((Ref_ty((Array_ty(((_, _))))))) | Some((Mut_ref_ty((Array_ty(((_, _))))))) => {
                     slice_pair(ctx, env, base)
                 }
-                Some((Box_ty((Vec_ty(_))) | Rc_ty(((_, Vec_ty(_)))) | Refcell_ty((Vec_ty(_))))) if Sla_error::is_rattle_compat(()) => {
+                Some((Box_ty((Vec_ty(_))) | Rc_ty(((_, Vec_ty(_)))) | Refcell_ty((Vec_ty(_))))) if sla_error::is_rattle_compat(()) => {
                     slice_pair(ctx, env, { edesc: Deref(base), espan: base.espan } /* record literal: struct name from context */)
                 }
                 /* slabob bob-feed: [ends.as_slice()] on
@@ -484,7 +500,7 @@ pub fn str_slice_pair(ctx, env, e: expr, args) -> (String, String, ty) {
                     emit(ctx, (format!("{}{}", (l), format!("{}{}", " = load ".to_string(), format!("{}{}", (home), "+8 as u64".to_string())))));
                     ctx.str_lens.insert(p, l);
                     ctx.str_durable.insert(p, false);
-                    (p, l, Prim(Sa_types::U8))
+                    (p, l, Prim(PrimType::U8))
                 }
                 Some(ty) => {
                     err(e.espan, (format!("slice expressions (a[lo..hi]) need a String, \
@@ -501,7 +517,7 @@ pub fn str_slice_pair(ctx, env, e: expr, args) -> (String, String, ty) {
     check_slice_elem(ctx, e.espan, elem);
     let mut stride = slice_elem_stride(ctx, e.espan, elem);
     let bound_reg = |b| {
-        let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), b);
+        let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), b);
         (match ty {
             Prim(t) if is_integer_ty(t) => {
                 ()
@@ -512,10 +528,10 @@ pub fn str_slice_pair(ctx, env, e: expr, args) -> (String, String, ty) {
         });
         match ty {
             Prim(t) => {
-                operand_text((ensure_reg(ctx, (convert(ctx, b.espan, opnd, t, Sa_types::I64)), Sa_types::I64)))
+                operand_text((ensure_reg(ctx, (convert(ctx, b.espan, opnd, t, PrimType::I64)), PrimType::I64)))
             }
             _ => {
-                operand_text((ensure_reg(ctx, opnd, Sa_types::I64)))
+                operand_text((ensure_reg(ctx, opnd, PrimType::I64)))
             }
         }
     };
@@ -607,7 +623,7 @@ pub fn str_slice_pair(ctx, env, e: expr, args) -> (String, String, ty) {
 }
 
 // OCaml line 12986
-pub fn len_reg_of(ctx, len_text) {
+pub fn len_reg_of(ctx: &mut Ctx, len_text: String) -> String {
     let mut r = fresh_reg(ctx);
     let mut is_digits = len_text.len() as i64 > 0 && len_text[0 as usize] >= '0' && len_text[0 as usize] <= '9';
     if is_digits {
@@ -619,9 +635,9 @@ pub fn len_reg_of(ctx, len_text) {
 }
 
 // OCaml line 13005
-pub fn slice_index_addr(ctx, env, ptr_text, len_text, elem, idx: expr) {
+pub fn slice_index_addr(ctx: &mut Ctx, env: &Env, ptr_text: String, len_text: String, elem: Ty, idx: &Expr) -> (String, String) {
     let mut stride = slice_elem_stride(ctx, idx.espan, elem);
-    let ((oix, tix)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), idx);
+    let ((oix, tix)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), idx);
     (match tix {
         /* A u64 register holding the length text (immediate or
    register).
@@ -644,10 +660,10 @@ pub fn slice_index_addr(ctx, env, ptr_text, len_text, elem, idx: expr) {
     });
     let mut ix = match tix {
         Prim(t) => {
-            ensure_reg(ctx, (convert(ctx, idx.espan, oix, t, Sa_types::I64)), Sa_types::I64)
+            ensure_reg(ctx, (convert(ctx, idx.espan, oix, t, PrimType::I64)), PrimType::I64)
         }
         _ => {
-            ensure_reg(ctx, oix, Sa_types::I64)
+            ensure_reg(ctx, oix, PrimType::I64)
         }
     };
     let mut len = len_reg_of(ctx, len_text);
@@ -666,7 +682,7 @@ pub fn slice_index_addr(ctx, env, ptr_text, len_text, elem, idx: expr) {
 }
 
 // OCaml line 13038
-pub fn slice_elem_home(ctx, env, e: expr) -> (String, ty) {
+pub fn slice_elem_home(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty) {
     match e.edesc {
         /* Slot-copy the view base: [ptr_add] consumes its base, and
      the same slice may be indexed again.
@@ -688,12 +704,12 @@ pub fn slice_elem_home(ctx, env, e: expr) -> (String, ty) {
 }
 
 // OCaml line 13053
-pub fn lower_slice_index_read(ctx, env, e: expr, target, idx, elem) -> (operand, ty) {
+pub fn lower_slice_index_read(ctx: &mut Ctx, env: &Env, e: &Expr, target: &Expr, idx: &Expr, elem: Ty) -> (Operand, Ty) {
     let ((ptr_text, len_text, eelem)) = slice_pair(ctx, env, target);
     if eelem != elem {
         err(e.espan, (format!("{}{}", "slice index on ".to_string(), format!("{}{}", ((ty_name((Slice_ty(eelem))))), format!("{}{}", " where ".to_string(), format!("{}{}", ((ty_name((Slice_ty(elem))))), " was expected".to_string()))))));
         match elem {
-            Prim(Sa_types::Ptr) => {
+            Prim(PrimType::Ptr) => {
                 let mut result = fresh_reg(ctx);
                 emit(ctx, (format!("{}{}", (result), " = 0 as ptr".to_string())));
                 let mut len_result = fresh_reg(ctx);
@@ -712,7 +728,7 @@ pub fn lower_slice_index_read(ctx, env, e: expr, target, idx, elem) -> (operand,
                 emit_label(ctx, l_end);
                 ctx.str_lens.insert(result, len_result);
                 ctx.str_durable.insert(result, true);
-                (Reg(result), Prim(Sa_types::Ptr))
+                (Reg(result), Prim(PrimType::Ptr))
             }
             Prim(t) => {
                 let mut result = fresh_reg(ctx);
@@ -751,7 +767,7 @@ pub fn lower_slice_index_read(ctx, env, e: expr, target, idx, elem) -> (operand,
                 let ((ptr, _elem)) = slice_elem_home(ctx, env, e);
                 (Reg(ptr), elem)
             }
-            Ref_ty((Prim(Sa_types::Ptr))) => {
+            Ref_ty((Prim(PrimType::Ptr))) => {
                 let mut result = fresh_reg(ctx);
                 emit(ctx, (format!("{}{}", (result), " = 0 as ptr".to_string())));
                 let mut len_result = fresh_reg(ctx);
@@ -795,7 +811,7 @@ pub fn lower_slice_index_read(ctx, env, e: expr, target, idx, elem) -> (operand,
 }
 
 // OCaml line 13165
-pub fn slice_content_eq(ctx, span, ((pa, la)), ((pb, lb)), elem) -> String {
+pub fn slice_content_eq(ctx: &mut Ctx, span: Span, ((pa, la)): (String, String), ((pb, lb)): (String, String), elem: Ty) -> String {
     let mut stride = slice_elem_stride(ctx, span, elem);
     let mut la_r = len_reg_of(ctx, la);
     let mut lb_r = len_reg_of(ctx, lb);
@@ -854,7 +870,7 @@ pub fn slice_content_eq(ctx, span, ((pa, la)), ((pb, lb)), elem) -> String {
 }
 
 // OCaml line 13233
-pub fn slice_heap_copy(ctx, span, ptr_text, len_text, elem) {
+pub fn slice_heap_copy(ctx: &mut Ctx, span: Span, ptr_text: String, len_text: String, elem: Ty) -> String {
     if ctx.mutable_slice_depth > 0 || str_durable_opt(ctx, ptr_text) == Some(true) {
         ptr_text
     } else {
@@ -880,7 +896,7 @@ pub fn slice_heap_copy(ctx, span, ptr_text, len_text, elem) {
 }
 
 // OCaml line 13259
-pub fn lower_slice_return(ctx, env, e: expr, elem) {
+pub fn lower_slice_return(ctx: &mut Ctx, env: &Env, e: &Expr, elem: Ty) {
     let mut out = match ctx.cur_out {
         /* Slice content equality: lengths equal and every element
    equal, mirroring [vec_content_eq] over the viewed slots.
@@ -924,7 +940,7 @@ pub fn lower_slice_return(ctx, env, e: expr, elem) {
 }
 
 // OCaml line 13281
-pub fn drain_pending(ctx) {
+pub fn drain_pending(ctx: &mut Ctx) {
     let mut floor = match ctx.pending_writeback_floors {
         /* Drain pref-argument write-backs and index miss labels
    registered while lowering a call's arguments: write-backs
@@ -982,7 +998,7 @@ pub fn drain_pending(ctx) {
 }
 
 // OCaml line 13323
-pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
+pub fn ref_place_addr(ctx: &mut Ctx, env: &Env, p: Param, inner: &Expr) -> String {
     (match place_of_expr(inner) {
         /* Address of the place a [&] argument names: aggregate, Vec
    and array places pass their home directly (callee writes
@@ -1000,7 +1016,7 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
         }
     });
     match inner.edesc {
-        Ident(name) if p.pty == Prim(Sa_types::Ptr) && env.iter().find(|(__k, _)| *__k == name).map(|(_, __v)| __v.clone()) == None && ctx.const_values.contains_key(&name) => {
+        Ident(name) if p.pty == Prim(PrimType::Ptr) && env.iter().find(|(__k, _)| *__k == name).map(|(_, __v)| __v.clone()) == None && ctx.const_values.contains_key(&name) => {
             let ((ptr, len)) = string_operand(ctx, env, inner);
             let mut slot = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", slot, " = stack_alloc 16".to_string())));
@@ -1065,7 +1081,7 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
                         };
                         addr_of(ctx, base, 16)
                     }
-                    ((Ref_ty(_) | Mut_ref_ty(_)), _) if Sla_error::is_rattle_compat(()) && (let mut strip = |__arg| match __arg {
+                    ((Ref_ty(_) | Mut_ref_ty(_)), _) if sla_error::is_rattle_compat(()) && (let mut strip = |__arg| match __arg {
                         Rc_ty(((_, t))) | Box_ty(t) | Refcell_ty(t) | Ref_ty(t) | Mut_ref_ty(t) => {
                             strip(t)
                         }
@@ -1100,7 +1116,7 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
                         };
                         go(reg, ty)
                     }
-                    (Prim(pf), Prim(pt)) if is_integer_ty(pf) && is_integer_ty(pt) && ((is_signed_ty(pf) == is_signed_ty(pt) && elem_stride(pt) > elem_stride(pf) && ctx.lit_slots.contains_key(&reg)) || Sla_error::is_rattle_compat(())) => {
+                    (Prim(pf), Prim(pt)) if is_integer_ty(pf) && is_integer_ty(pt) && ((is_signed_ty(pf) == is_signed_ty(pt) && elem_stride(pt) > elem_stride(pf) && ctx.lit_slots.contains_key(&reg)) || sla_error::is_rattle_compat(())) => {
                         let mut wide = coerce(ctx, inner.espan, (Reg(reg)), (Prim(pf)), (Prim(pt)));
                         let mut slot = fresh_reg(ctx);
                         emit(ctx, (format!("{}{}", (slot), " = stack_alloc 8".to_string())));
@@ -1133,7 +1149,7 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
                         })]; v.extend(ctx.pending_writebacks); v };
                         slot
                     }
-                    ((Prim(Sa_types::Ptr) | Raw_ptr | Prim(_)), Prim(Sa_types::U64)) if p.pname.len() as i64 > 4 && p.pname[0 as usize..(0 + 4) as usize].to_string() == "out_".to_string() => {
+                    ((Prim(PrimType::Ptr) | Raw_ptr | Prim(_)), Prim(PrimType::U64)) if p.pname.len() as i64 > 4 && p.pname[0 as usize..(0 + 4) as usize].to_string() == "out_".to_string() => {
                         let ((seed_text, load_ty)) = match ty {
                             /* Extern [&out_*: ptr] out-slot (S4c app bodies):
                 the seeded parameter is [&u64], but the caller
@@ -1142,7 +1158,7 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
                 way and the write-back lands at the caller
                 width.
 */
-                            Prim(Sa_types::Ptr) => {
+                            Prim(PrimType::Ptr) => {
                                 let ((ptr, _len)) = string_operand(ctx, env, inner);
                                 (ptr, "ptr".to_string())
                             }
@@ -1168,8 +1184,8 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
                         })]; v.extend(ctx.pending_writebacks); v };
                         slot
                     }
-                    (_, Prim((Sa_types::Void | Sa_types::I1))) if Sla_error::is_rattle_compat(()) => {
-                        Sla_error::warn(inner.espan, "ref argument against an unresolved generic \
+                    (_, Prim((PrimType::Void | PrimType::I1))) if sla_error::is_rattle_compat(()) => {
+                        sla_error::warn(inner.espan, "ref argument against an unresolved generic \
                 void parameter in the slabob subset \
                 (downgrade: address passed, callee body is \
                 the void instantiation; proof omitted)".to_string());
@@ -1215,10 +1231,10 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
                                         slot
                                     }
                                 }
-                                Prim(Sa_types::Ptr) if ctx.str_pair_homes.contains_key(&reg) => {
+                                Prim(PrimType::Ptr) if ctx.str_pair_homes.contains_key(&reg) => {
                                     ctx.str_pair_homes.get(&reg).cloned().expect("Not_found")
                                 }
-                                Prim(Sa_types::Ptr) => {
+                                Prim(PrimType::Ptr) => {
                                     let ((ptr, len)) = string_operand(ctx, env, inner);
                                     let mut slot = fresh_reg(ctx);
                                     emit(ctx, (format!("{}{}", (slot), " = stack_alloc 16".to_string())));
@@ -1366,7 +1382,7 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
                         };
                         addr_of(ctx, base, 16)
                     }
-                    (_, _) if Sla_error::is_rattle_compat(()) && (let mut strip = |__arg| match __arg {
+                    (_, _) if sla_error::is_rattle_compat(()) && (let mut strip = |__arg| match __arg {
                         Rc_ty(((_, t))) | Box_ty(t) | Refcell_ty(t) | Ref_ty(t) | Mut_ref_ty(t) => {
                             strip(t)
                         }
@@ -1429,7 +1445,7 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
                 })
             }
         }
-        _ if Sla_error::is_rattle_compat(()) => {
+        _ if sla_error::is_rattle_compat(()) => {
             (match p.pty {
                 /* slabob r9r: [&temporary] argument -- materialise
          through [ref_value_addr].  slabob bob-feed:
@@ -1485,7 +1501,7 @@ pub fn ref_place_addr(ctx, env, p: param, inner: expr) -> String {
 }
 
 // OCaml line 13781
-pub fn place_addr_as_ptr(ctx, env, p: param, inner: expr) -> String {
+pub fn place_addr_as_ptr(ctx: &mut Ctx, env: &Env, p: Param, inner: &Expr) -> String {
     (match place_of_expr(inner) {
         /* Address of a [&place] argument taken as a raw [ptr] value
    (unit 21 slice S4b-1 G4): the SA extern surface takes
@@ -1514,7 +1530,7 @@ pub fn place_addr_as_ptr(ctx, env, p: param, inner: expr) -> String {
                 Struct_ty(_) | Enum_ty(_) | Vec_ty(_) | Array_ty(_) => {
                     reg
                 }
-                Prim(Sa_types::Ptr) => {
+                Prim(PrimType::Ptr) => {
                     let ((ptr, _len)) = string_operand(ctx, env, inner);
                     borrow_text(ptr)
                 }
@@ -1578,7 +1594,7 @@ pub fn place_addr_as_ptr(ctx, env, p: param, inner: expr) -> String {
 }
 
 // OCaml line 13847
-pub fn check_fallible_not_discarded(ctx, span, ty) {
+pub fn check_fallible_not_discarded(ctx: &mut Ctx, span: Span, ty: Ty) {
     match ty {
         /* A bare fallible ([T!]) value may not be dropped: the
    referee rejects a fallible result discarded without
@@ -1597,7 +1613,7 @@ pub fn check_fallible_not_discarded(ctx, span, ty) {
 }
 
 // OCaml line 13879
-pub fn vec_check_elem(ctx, span, elem) {
+pub fn vec_check_elem(ctx: &mut Ctx, span: Span, elem: Ty) {
     match elem {
         /* ---- Vec (unit 8) ----
 
@@ -1621,10 +1637,10 @@ pub fn vec_check_elem(ctx, span, elem) {
    [==]/[!=] is content equality (length, then elementwise),
    per the referee's RESULT-VEC-EQ ruling.
 */
-        Prim(t) if is_integer_ty(t) || is_float_prim_ty(t) || t == Sa_types::I1 => {
+        Prim(t) if is_integer_ty(t) || is_float_prim_ty(t) || t == PrimType::I1 => {
             ()
         }
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             ()
         }
         // unit 20 slice C: string elements
@@ -1721,10 +1737,10 @@ pub fn vec_check_elem(ctx, span, elem) {
 }
 
 // OCaml line 13950
-pub fn vec_elem_stride(ctx, span, elem) {
+pub fn vec_elem_stride(ctx: &mut Ctx, span: Span, elem: Ty) -> i64 {
     vec_check_elem(ctx, span, elem);
     match elem {
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             16
         }
         // unit 20 slice C: ptr+len pair slot
@@ -1772,7 +1788,7 @@ pub fn vec_elem_stride(ctx, span, elem) {
             8
         }
         // r9q: alloc-base slot
-        Ref_ty((Prim(Sa_types::Ptr))) => {
+        Ref_ty((Prim(PrimType::Ptr))) => {
             16
         }
         // [&str] ptr+len pair slot
@@ -1790,7 +1806,7 @@ pub fn vec_elem_stride(ctx, span, elem) {
 }
 
 // OCaml line 13979
-pub fn vec_buffer_alloc(fallible /* TODO-RS: optional arg default false (OCaml line 13979) */, ctx, root, bytes) {
+pub fn vec_buffer_alloc(fallible: Option<bool>, ctx: &mut Ctx, root: String, bytes: String) {
     let mut size = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", size, format!("{}{}", " = udiv ".to_string(), format!("{}{}", bytes, ", 8".to_string())))));
     emit(ctx, (format!("{}{}", size, format!("{}{}", " = add ".to_string(), format!("{}{}", size, format!("{}{}", ", ".to_string(), bytes))))));
@@ -1806,7 +1822,7 @@ pub fn vec_buffer_alloc(fallible /* TODO-RS: optional arg default false (OCaml l
 }
 
 // OCaml line 13990
-pub fn vec_home_alloc(ctx) {
+pub fn vec_home_alloc(ctx: &mut Ctx) -> String {
     let mut home = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (home), " = stack_alloc 32".to_string())));
     note_fresh_home(home);
@@ -1821,7 +1837,7 @@ pub fn vec_home_alloc(ctx) {
 }
 
 // OCaml line 14010
-pub fn vec_home_alloc_cap(ctx, stride, cap_text) {
+pub fn vec_home_alloc_cap(ctx: &mut Ctx, stride: i64, cap_text: String) -> String {
     let mut home = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (home), " = stack_alloc 32".to_string())));
     note_fresh_home(home);
@@ -1842,7 +1858,7 @@ pub fn vec_home_alloc_cap(ctx, stride, cap_text) {
 }
 
 // OCaml line 14040
-pub fn vec_reserve_gen(failure, ctx, home, stride, add_text, exact, bounded) {
+pub fn vec_reserve_gen(failure: Option<String>, ctx: &mut Ctx, home: String, stride: i64, add_text: String, exact: bool, bounded: bool) {
     let mut l_fail = fresh_label(ctx, "VRES_FAIL".to_string());
     let mut l_done = fresh_label(ctx, "VRES_DONE".to_string());
     let mut maxcap = (Int64::to_string)((((Int64::max_int - 8) / 9) * 8) / (stride as i64));
@@ -2001,12 +2017,12 @@ pub fn vec_reserve_gen(failure, ctx, home, stride, add_text, exact, bounded) {
 }
 
 // OCaml line 14175
-pub fn vec_reserve(ctx, home, stride, add_text) {
+pub fn vec_reserve(ctx: &mut Ctx, home: String, stride: i64, add_text: String) {
     vec_reserve_gen(ctx, home, stride, add_text, false, false)
 }
 
 // OCaml line 14184
-pub fn vec_out_home_alloc(ctx) {
+pub fn vec_out_home_alloc(ctx: &mut Ctx) -> String {
     let mut home = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (home), " = stack_alloc 32".to_string())));
     note_fresh_home(home);
@@ -2018,31 +2034,31 @@ pub fn vec_out_home_alloc(ctx) {
 }
 
 // OCaml line 14194
-pub fn vec_load_field(ctx, home, off, tyname) {
+pub fn vec_load_field(ctx: &mut Ctx, home: String, off: i64, tyname: String) -> String {
     let mut r = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (r), format!("{}{}", " = load ".to_string(), format!("{}{}", (home), format!("{}{}", "+".to_string(), format!("{}{}", (off).to_string(), format!("{}{}", " as ".to_string(), (tyname)))))))));
     r
 }
 
 // OCaml line 14199
-pub fn vec_load_len(ctx, home) {
+pub fn vec_load_len(ctx: &mut Ctx, home: String) -> String {
     vec_load_field(ctx, home, 8, "u64".to_string())
 }
 
 // OCaml line 14201
-pub fn vec_load_buf(ctx, home) {
+pub fn vec_load_buf(ctx: &mut Ctx, home: String) -> String {
     let mut r = vec_load_field(ctx, home, 0, "ptr".to_string());
     canon_replace(ctx, r, (format!("{}{}", "B(".to_string(), format!("{}{}", vec_canon(ctx, home), ")".to_string()))));
     r
 }
 
 // OCaml line 14206
-pub fn vec_load_cap(ctx, home) {
+pub fn vec_load_cap(ctx: &mut Ctx, home: String) -> String {
     vec_load_field(ctx, home, 16, "u64".to_string())
 }
 
 // OCaml line 14209
-pub fn vec_copy_elem(ctx, span, dst, src, elem) {
+pub fn vec_copy_elem(ctx: &mut Ctx, span: Span, dst: String, src: String, elem: Ty) {
     match elem {
         /* Heap temp batch: a Vec/Map/Set return out-home must not
    pre-alloc a buffer: a move return overwrites the home
@@ -2051,7 +2067,7 @@ pub fn vec_copy_elem(ctx, span, dst, src, elem) {
    return path (vec_copy_into skips a null old buffer).
 */
         // Copy one element from [src] address to [dst] address.
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             let mut pv = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (pv), format!("{}{}", " = load ".to_string(), format!("{}{}", (src), "+0 as ptr".to_string())))));
             emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (dst), format!("{}{}", "+0, ".to_string(), format!("{}{}", (pv), " as ptr".to_string()))))));
@@ -2066,9 +2082,9 @@ pub fn vec_copy_elem(ctx, span, dst, src, elem) {
 */
         Prim(t) => {
             let mut wide = if is_signed_ty(t) {
-                Sa_types::I64
+                PrimType::I64
             } else {
-                Sa_types::U64
+                PrimType::U64
             };
             let mut r = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (r), format!("{}{}", " = load ".to_string(), format!("{}{}", (src), format!("{}{}", "+0 as ".to_string(), ((prim_name(wide)))))))));
@@ -2142,7 +2158,7 @@ pub fn vec_copy_elem(ctx, span, dst, src, elem) {
             emit(ctx, (format!("^{}", r)));
             clone_heap_slot(ctx, span, what, dst, inner)
         }
-        Ref_ty((Prim(Sa_types::Ptr))) => {
+        Ref_ty((Prim(PrimType::Ptr))) => {
             let mut pv = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (pv), format!("{}{}", " = load ".to_string(), format!("{}{}", (src), "+0 as ptr".to_string())))));
             emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (dst), format!("{}{}", "+0, ".to_string(), format!("{}{}", (pv), " as ptr".to_string()))))));
@@ -2172,7 +2188,7 @@ pub fn vec_copy_elem(ctx, span, dst, src, elem) {
 }
 
 // OCaml line 14292
-pub fn vec_copy_loop(ctx, span, dst_buf, src_buf, n_reg, elem) {
+pub fn vec_copy_loop(ctx: &mut Ctx, span: Span, dst_buf: String, src_buf: String, n_reg: String, elem: Ty) {
     let mut stride = vec_elem_stride(ctx, span, elem);
     let mut i = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (i), " = 0 as u64".to_string())));
@@ -2201,19 +2217,19 @@ pub fn vec_copy_loop(ctx, span, dst_buf, src_buf, n_reg, elem) {
 }
 
 // OCaml line 14332
-pub fn vec_copy_into(ctx, span, dst, src, elem) {
+pub fn vec_copy_into(ctx: &mut Ctx, span: Span, dst: String, src: String, elem: Ty) {
     with_mark(ctx, "VCOPY".to_string(), (ty_name(elem)), (|()| {
-        if copy_outline_min > 0 && dst != src {
+        if copy_outline_min() > 0 && dst != src {
             {
                 let mut hname = vcopy_helper_name(elem);
-                if !ctx.diverged && vcopy_helpers.contains_key(&hname) {
+                if !ctx.diverged && vcopy_helpers().as_mut().unwrap().contains_key(&hname) {
                     emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", (hname), format!("{}{}", "(".to_string(), format!("{}{}", (dst), format!("{}{}", ", ".to_string(), format!("{}{}", (src), ")".to_string()))))))))
                 } else {
                     outline_or_inline(ctx, (|()| {
-                        if !(vcopy_helpers.contains_key(&hname)) {
+                        if !(vcopy_helpers().as_mut().unwrap().contains_key(&hname)) {
                             {
-                                vcopy_helpers.insert(hname, elem);
-                                *vcopy_helper_order = [*vcopy_helper_order, vec![hname]].concat()
+                                vcopy_helpers().as_mut().unwrap().insert(hname, elem);
+                                *vcopy_helper_order() = [*vcopy_helper_order(), vec![hname]].concat()
                             }
                         }
                     }), (format!("{}{}", "call @".to_string(), format!("{}{}", (hname), format!("{}{}", "(".to_string(), format!("{}{}", (dst), format!("{}{}", ", ".to_string(), format!("{}{}", (src), ")".to_string()))))))), (|()| {
@@ -2228,7 +2244,7 @@ pub fn vec_copy_into(ctx, span, dst, src, elem) {
 }
 
 // OCaml line 14369
-pub fn vcopy_helper_name(elem) {
+pub fn vcopy_helper_name(elem: Ty) -> String {
     let mut tn = ty_name(elem);
     let mut b = String::with_capacity((tn.len() as i64 + 24) as usize);
     b.push_str(&"__sla_vcopy_".to_string());
@@ -2287,7 +2303,7 @@ pub fn vcopy_helper_name(elem) {
 }
 
 // OCaml line 14383
-pub fn vec_copy_into_raw(ctx, span, dst, src, elem) {
+pub fn vec_copy_into_raw(ctx: &mut Ctx, span: Span, dst: String, src: String, elem: Ty) {
     emit(ctx, (format!("{}{}", "// SLA_COPY_BEGIN Vec<".to_string(), format!("{}{}", ((match elem {
         Struct_ty(n) | Enum_ty(n) => {
             n
@@ -2310,7 +2326,7 @@ pub fn vec_copy_into_raw(ctx, span, dst, src, elem) {
     vec_buffer_alloc(ctx, dst_buf, bytes);
     let mut idx = vec_root_add(ctx, dst, dst_buf);
     canon_replace(ctx, dst_buf, (format!("{}{}", "B(".to_string(), format!("{}{}", vec_canon(ctx, dst), ")".to_string()))));
-    if memcpy_on && memcpy_elem_ok(elem) {
+    if memcpy_on() && memcpy_elem_ok(elem) {
         {
             move_count("vcopy_memcpy".to_string());
             let mut nbytes = fresh_reg(ctx);
@@ -2347,14 +2363,14 @@ pub fn vec_copy_into_raw(ctx, span, dst, src, elem) {
 }
 
 // OCaml line 14459
-pub fn iter_desc_alloc(ctx) {
+pub fn iter_desc_alloc(ctx: &mut Ctx) -> String {
     let mut home = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (home), " = stack_alloc 32".to_string())));
     home
 }
 
 // OCaml line 14464
-pub fn iter_desc_store(ctx, desc, vhome, first, count, step) {
+pub fn iter_desc_store(ctx: &mut Ctx, desc: String, vhome: String, first: String, count: String, step: String) {
     emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (desc), format!("{}{}", "+0, ".to_string(), format!("{}{}", (vhome), " as ptr".to_string()))))));
     emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (desc), format!("{}{}", "+8, ".to_string(), format!("{}{}", (first), " as i64".to_string()))))));
     emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (desc), format!("{}{}", "+16, ".to_string(), format!("{}{}", (count), " as u64".to_string()))))));
@@ -2362,14 +2378,14 @@ pub fn iter_desc_store(ctx, desc, vhome, first, count, step) {
 }
 
 // OCaml line 14470
-pub fn iter_desc_load(ctx, desc, off, tyname) {
+pub fn iter_desc_load(ctx: &mut Ctx, desc: String, off: i64, tyname: String) -> String {
     let mut r = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (r), format!("{}{}", " = load ".to_string(), format!("{}{}", (desc), format!("{}{}", "+".to_string(), format!("{}{}", (off).to_string(), format!("{}{}", " as ".to_string(), (tyname)))))))));
     r
 }
 
 // OCaml line 14475
-pub fn vec_iter_make(ctx, vhome) {
+pub fn vec_iter_make(ctx: &mut Ctx, vhome: String) -> String {
     let mut len = vec_load_len(ctx, vhome);
     let mut desc = iter_desc_alloc(ctx);
     iter_desc_store(ctx, desc, vhome, "0".to_string(), len, "1".to_string());
@@ -2377,7 +2393,7 @@ pub fn vec_iter_make(ctx, vhome) {
 }
 
 // OCaml line 14493
-pub fn packed_iter_make(heap_buffer /* TODO-RS: optional arg default false (OCaml line 14493) */, ctx, span, src, len_text, elem, src_stride) {
+pub fn packed_iter_make(heap_buffer: Option<bool>, ctx: &mut Ctx, span: Span, src: String, len_text: String, elem: Ty, src_stride: i64) -> String {
     let mut dst_stride = vec_elem_stride(ctx, span, elem);
     let mut home = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (home), " = stack_alloc 32".to_string())));
@@ -2463,7 +2479,7 @@ pub fn packed_iter_make(heap_buffer /* TODO-RS: optional arg default false (OCam
         /* Materialisation owns its scratch until the synchronous walk ends.
      Large runtime-sized snapshots must not exhaust the native stack.
 */
-        Prim(Sa_types::Ptr) | Slice_ty(_) => {
+        Prim(PrimType::Ptr) | Slice_ty(_) => {
             let mut pv = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (pv), format!("{}{}", " = load ".to_string(), format!("{}{}", (saddr), "+0 as ptr".to_string())))));
             emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (daddr), format!("{}{}", "+0, ".to_string(), format!("{}{}", (pv), " as ptr".to_string()))))));
@@ -2475,16 +2491,16 @@ pub fn packed_iter_make(heap_buffer /* TODO-RS: optional arg default false (OCam
             let mut ev = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (ev), format!("{}{}", " = load ".to_string(), format!("{}{}", (saddr), format!("{}{}", "+0 as ".to_string(), (prim_name(t))))))));
             let mut wide = if is_signed_ty(t) {
-                Sa_types::I64
+                PrimType::I64
             } else {
-                Sa_types::U64
+                PrimType::U64
             };
-            let mut v = if t == Sa_types::I1 || t == Sa_types::F64 {
+            let mut v = if t == PrimType::I1 || t == PrimType::F64 {
                 Reg(ev)
             } else {
                 convert(ctx, span, (Reg(ev)), t, wide)
             };
-            let mut store_ty = if t == Sa_types::F64 {
+            let mut store_ty = if t == PrimType::F64 {
                 t
             } else {
                 wide
@@ -2517,7 +2533,7 @@ pub fn packed_iter_make(heap_buffer /* TODO-RS: optional arg default false (OCam
 }
 
 // OCaml line 14594
-pub fn iter_desc_copy_into(ctx, dst, src) {
+pub fn iter_desc_copy_into(ctx: &mut Ctx, dst: String, src: String) {
     let mut vhome = iter_desc_load(ctx, src, 0, "ptr".to_string());
     let mut first = iter_desc_load(ctx, src, 8, "i64".to_string());
     let mut count = iter_desc_load(ctx, src, 16, "u64".to_string());
@@ -2526,14 +2542,14 @@ pub fn iter_desc_copy_into(ctx, dst, src) {
 }
 
 // OCaml line 14601
-pub fn iter_desc_copy(ctx, src) {
+pub fn iter_desc_copy(ctx: &mut Ctx, src: String) -> String {
     let mut desc = iter_desc_alloc(ctx);
     iter_desc_copy_into(ctx, desc, src);
     desc
 }
 
 // OCaml line 14608
-pub fn lower_iter_value(ctx, env, e: expr) -> (String, ty) {
+pub fn lower_iter_value(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty) {
     let ((opnd, ty)) = lower_expr(ctx, env, None, e);
     match ty {
         /* Lower an iterator-valued expression to its descriptor home
@@ -2549,7 +2565,7 @@ pub fn lower_iter_value(ctx, env, e: expr) -> (String, ty) {
 }
 
 // OCaml line 14616
-pub fn iter_rev(ctx, src) {
+pub fn iter_rev(ctx: &mut Ctx, src: String) -> String {
     let mut vhome = iter_desc_load(ctx, src, 0, "ptr".to_string());
     let mut first = iter_desc_load(ctx, src, 8, "i64".to_string());
     let mut count = iter_desc_load(ctx, src, 16, "u64".to_string());
@@ -2568,8 +2584,8 @@ pub fn iter_rev(ctx, src) {
 }
 
 // OCaml line 14636
-pub fn iter_count_arg(ctx, env, arg) {
-    let ((oarg, targ)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), arg);
+pub fn iter_count_arg(ctx: &mut Ctx, env: &Env, arg: &Expr) -> String {
+    let ((oarg, targ)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), arg);
     (match targ {
         /* new first = first + (count-1)*step; for an empty iterator
      this shifts by one step but the count stays 0, and a
@@ -2584,18 +2600,18 @@ pub fn iter_count_arg(ctx, env, arg) {
     });
     let mut n = match targ {
         Prim(t) => {
-            ensure_reg(ctx, (convert(ctx, arg.espan, oarg, t, Sa_types::I64)), Sa_types::I64)
+            ensure_reg(ctx, (convert(ctx, arg.espan, oarg, t, PrimType::I64)), PrimType::I64)
         }
         _ => {
-            ensure_reg(ctx, oarg, Sa_types::I64)
+            ensure_reg(ctx, oarg, PrimType::I64)
         }
     };
     operand_text(n)
 }
 
 // OCaml line 14653
-pub fn iter_min_count(ctx, span, n, count) {
-    let mut k = operand_text((copy_operand(ctx, span, (Reg(n)), Sa_types::U64)));
+pub fn iter_min_count(ctx: &mut Ctx, span: Span, n: String, count: String) -> String {
+    let mut k = operand_text((copy_operand(ctx, span, (Reg(n)), PrimType::U64)));
     let mut lt = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (lt), format!("{}{}", " = ult ".to_string(), format!("{}{}", (k), format!("{}{}", ", ".to_string(), (count)))))));
     let mut l_keep = fresh_label(ctx, "ITER_MIN_KEEP".to_string());
@@ -2612,7 +2628,7 @@ pub fn iter_min_count(ctx, span, n, count) {
 }
 
 // OCaml line 14670
-pub fn iter_skip(ctx, env, e: expr, src, arg) {
+pub fn iter_skip(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, arg: &Expr) -> String {
     let mut n = iter_count_arg(ctx, env, arg);
     let mut vhome = iter_desc_load(ctx, src, 0, "ptr".to_string());
     let mut first = iter_desc_load(ctx, src, 8, "i64".to_string());
@@ -2631,7 +2647,7 @@ pub fn iter_skip(ctx, env, e: expr, src, arg) {
 }
 
 // OCaml line 14687
-pub fn iter_take(ctx, env, e: expr, src, arg) {
+pub fn iter_take(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, arg: &Expr) -> String {
     let mut n = iter_count_arg(ctx, env, arg);
     let mut vhome = iter_desc_load(ctx, src, 0, "ptr".to_string());
     let mut first = iter_desc_load(ctx, src, 8, "i64".to_string());
@@ -2644,21 +2660,21 @@ pub fn iter_take(ctx, env, e: expr, src, arg) {
 }
 
 // OCaml line 14698
-pub fn iter_count(ctx, e: expr, src) -> (operand, ty) {
+pub fn iter_count(ctx: &mut Ctx, e: &Expr, src: String) -> (Operand, Ty) {
     let mut count = iter_desc_load(ctx, src, 16, "u64".to_string());
-    (wrap(ctx, e.espan, (Reg(count)), Sa_types::I32), Prim(Sa_types::I32))
+    (wrap(ctx, e.espan, (Reg(count)), PrimType::I32), Prim(PrimType::I32))
 }
 
 // OCaml line 14702
-pub fn iter_sum(ctx, e: expr, src, elem) -> (operand, ty) {
+pub fn iter_sum(ctx: &mut Ctx, e: &Expr, src: String, elem: Ty) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
     let ((wide, t)) = match elem {
         // k = min(n, count), both in the u64 domain.
         Prim(t) if is_integer_ty(t) => {
             ((if is_signed_ty(t) {
-                Sa_types::I64
+                PrimType::I64
             } else {
-                Sa_types::U64
+                PrimType::U64
             }), t)
         }
         _ => {
@@ -2702,7 +2718,7 @@ pub fn iter_sum(ctx, e: expr, src, elem) -> (operand, ty) {
 }
 
 // OCaml line 14755
-pub fn iter_closure(ctx, env, mname, c: expr) {
+pub fn iter_closure(ctx: &mut Ctx, env: &Env, mname: String, c: &Expr) -> (Vec<ClosureParam>, Expr, Env) {
     match c.edesc {
         /* Accumulate in the wide slot type (elements are stored as
      canonical extended 8-byte words) and wrap once at the
@@ -2739,7 +2755,7 @@ pub fn iter_closure(ctx, env, mname, c: expr) {
 }
 
 // OCaml line 14786
-pub fn iter_param_bind_ty(span, mname, elem, cpty) {
+pub fn iter_param_bind_ty(span: Span, mname: String, elem: Ty, cpty: Option<Ty>) -> Ty {
     match cpty {
         /* BQ: an iterator closure parameter annotation may name a
    narrower integer width than the element slot (an array
@@ -2765,7 +2781,7 @@ pub fn iter_param_bind_ty(span, mname, elem, cpty) {
                 }
             })
         }
-        Some(Raw_ptr) if elem == Prim(Sa_types::Ptr) => {
+        Some(Raw_ptr) if elem == Prim(PrimType::Ptr) => {
             elem
         }
         Some(t) => {
@@ -2776,7 +2792,7 @@ pub fn iter_param_bind_ty(span, mname, elem, cpty) {
 }
 
 // OCaml line 14813
-pub fn iter_bind_elem(ctx, e: expr, addr, elem, pname, denv) {
+pub fn iter_bind_elem(ctx: &mut Ctx, e: &Expr, addr: String, elem: Ty, pname: String, denv: &Env) -> Env {
     match elem {
         /* Bind an iterator closure parameter to the element at
    [addr]: primitive elements are loaded out of their 8-byte
@@ -2785,7 +2801,7 @@ pub fn iter_bind_elem(ctx, e: expr, addr, elem, pname, denv) {
    Vec elements bind to the slot address itself (a borrowed
    view; the source Vec keeps ownership).
 */
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             let mut pv = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (pv), format!("{}{}", " = load ".to_string(), format!("{}{}", (addr), "+0 as ptr".to_string())))));
             let mut lv = fresh_reg(ctx);
@@ -2799,9 +2815,9 @@ pub fn iter_bind_elem(ctx, e: expr, addr, elem, pname, denv) {
                 t
             } else {
                 if is_signed_ty(t) {
-                    Sa_types::I64
+                    PrimType::I64
                 } else {
-                    Sa_types::U64
+                    PrimType::U64
                 }
             };
             let mut ev = fresh_reg(ctx);
@@ -2831,7 +2847,7 @@ pub fn iter_bind_elem(ctx, e: expr, addr, elem, pname, denv) {
             ctx.str_durable.insert(pv, true);
             { let mut v = vec![(pname, (pv, elem, false))]; v.extend(denv); v }
         }
-        Ref_ty((Prim(Sa_types::Ptr))) => {
+        Ref_ty((Prim(PrimType::Ptr))) => {
             let mut pv = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (pv), format!("{}{}", " = load ".to_string(), format!("{}{}", (addr), "+0 as ptr".to_string())))));
             let mut lv = fresh_reg(ctx);
@@ -2859,7 +2875,7 @@ pub fn iter_bind_elem(ctx, e: expr, addr, elem, pname, denv) {
 }
 
 // OCaml line 14881
-pub fn iter_walk(ctx, e: expr, src, elem, body_fn) {
+pub fn iter_walk(ctx: &mut Ctx, e: &Expr, src: String, elem: Ty, body_fn: fn(String, String) -> ()) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
     let mut vhome = iter_desc_load(ctx, src, 0, "ptr".to_string());
     let mut buf = vec_load_buf(ctx, vhome);
@@ -2892,9 +2908,9 @@ pub fn iter_walk(ctx, e: expr, src, elem, body_fn) {
 }
 
 // OCaml line 14916
-pub fn iter_find(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
+pub fn iter_find(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, elem: Ty, c: &Expr) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
-    let mut rname = if Sla_error::is_rattle_compat(()) {
+    let mut rname = if sla_error::is_rattle_compat(()) {
         opt_enum_name((match elem {
             /* Walk the remaining elements of descriptor [src] in
    iteration order, calling [body_fn] with the element slot
@@ -2970,13 +2986,13 @@ pub fn iter_find(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
         let mut addr = fresh_reg(ctx);
         emit(ctx, (format!("{}{}", (addr), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (buf), format!("{}{}", ", ".to_string(), (off)))))));
         let mut env_prime = iter_bind_elem(ctx, e, addr, bind_ty, pname, denv);
-        let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(Sa_types::I1)))), body);
-        if pty != Prim(Sa_types::I1) {
+        let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(PrimType::I1)))), body);
+        if pty != Prim(PrimType::I1) {
             err(body.espan, (format!("iterator find closure returns {}; it must return \
           bool in sla unit 20", (ty_name(pty)))));
             emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", ((operand_text(popnd))), format!("{}{}", " -> ".to_string(), format!("{}{}", (l_found), format!("{}{}", ", ".to_string(), (l_next))))))));
             emit_label(ctx, l_found);
-            if Sla_error::is_rattle_compat(()) {
+            if sla_error::is_rattle_compat(()) {
                 {
                     let mut word = match elem {
                         Ref_ty(_) | Mut_ref_ty(_) => {
@@ -3008,7 +3024,7 @@ pub fn iter_find(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
 }
 
 // OCaml line 15021
-pub fn iter_max(ctx, e: expr, src, elem) -> (operand, ty) {
+pub fn iter_max(ctx: &mut Ctx, e: &Expr, src: String, elem: Ty) -> (Operand, Ty) {
     let ((wide, t)) = match elem {
         /* [max]: scan in iteration order keeping the greatest
    element word in an 8-byte slot (the first element seeds
@@ -3019,13 +3035,13 @@ pub fn iter_max(ctx, e: expr, src, elem) -> (operand, ty) {
 */
         Prim(t) if is_integer_ty(t) => {
             ((if is_signed_ty(t) {
-                Sa_types::I64
+                PrimType::I64
             } else {
-                Sa_types::U64
+                PrimType::U64
             }), t)
         }
-        Prim(Sa_types::I1) => {
-            (Sa_types::U64, Sa_types::I1)
+        Prim(PrimType::I1) => {
+            (PrimType::U64, PrimType::I1)
         }
         _ => {
             err(e.espan, (format!("iterator max needs integer elements in sla unit 20, \
@@ -3093,7 +3109,7 @@ pub fn iter_max(ctx, e: expr, src, elem) -> (operand, ty) {
 }
 
 // OCaml line 15103
-pub fn iter_fold(ctx, env, e: expr, src, elem, init, c) -> (operand, ty) {
+pub fn iter_fold(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, elem: Ty, init: &Expr, c: &Expr) -> (Operand, Ty) {
     let mut acc_ty = match iter_fold_acc_ty(ctx, env, init, c, elem) {
         /* [fold(init, |acc, x| body)]: the accumulator lives in a
    result slot seeded with [init]; each element rebinds the
@@ -3146,7 +3162,7 @@ pub fn iter_fold(ctx, env, e: expr, src, elem, init, c) -> (operand, ty) {
        (inline expansion limit 64)".to_string());
         ctx.closure_depth = ctx.closure_depth + 1;
         let mut result = match acc_ty {
-            Prim(Sa_types::Ptr) => {
+            Prim(PrimType::Ptr) => {
                 let mut pair = fresh_reg(ctx);
                 emit(ctx, (format!("{}{}", (pair), " = stack_alloc 16".to_string())));
                 let store_str = |((text, len_text))| {
@@ -3188,9 +3204,9 @@ pub fn iter_fold(ctx, env, e: expr, src, elem, init, c) -> (operand, ty) {
                 emit(ctx, (format!("{}{}", (lv), format!("{}{}", " = load ".to_string(), format!("{}{}", (pair), "+8 as u64".to_string())))));
                 ctx.str_lens.insert(pv, lv);
                 ctx.str_durable.insert(pv, true);
-                (Reg(pv), Prim(Sa_types::Ptr))
+                (Reg(pv), Prim(PrimType::Ptr))
             }
-            Prim(Sa_types::Void) => {
+            Prim(PrimType::Void) => {
                 err(e.espan, "iterator fold accumulator cannot be void in sla \
            unit 20".to_string())
             }
@@ -3247,7 +3263,7 @@ pub fn iter_fold(ctx, env, e: expr, src, elem, init, c) -> (operand, ty) {
 }
 
 // OCaml line 15221
-pub fn iter_map(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
+pub fn iter_map(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, elem: Ty, c: &Expr) -> (Operand, Ty) {
     let mut u = match opt_closure_result_ty(ctx, env, elem, c) {
         /* [map(|x| body)]: materialise a fresh Vec, pushing the
    closure result for each element in iteration order.
@@ -3288,7 +3304,7 @@ pub fn iter_map(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
 }
 
 // OCaml line 15258
-pub fn iter_filter(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
+pub fn iter_filter(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, elem: Ty, c: &Expr) -> (Operand, Ty) {
     vec_check_elem(ctx, e.espan, elem);
     let ((params, body, denv)) = iter_closure(ctx, env, "filter".to_string(), c);
     let ((pname, bind_ty)) = match params {
@@ -3313,8 +3329,8 @@ pub fn iter_filter(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
         let mut dst = vec_home_alloc(ctx);
         iter_walk(ctx, e, src, elem, (|addr, _i| {
             let mut env_prime = iter_bind_elem(ctx, e, addr, bind_ty, pname, denv);
-            let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(Sa_types::I1)))), body);
-            if pty != Prim(Sa_types::I1) {
+            let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(PrimType::I1)))), body);
+            if pty != Prim(PrimType::I1) {
                 err(body.espan, (format!("iterator filter closure returns {}; it must return \
               bool in sla unit 20", (ty_name(pty)))));
                 let mut l_push = fresh_label(ctx, "IFILTER_PUSH".to_string());
@@ -3332,7 +3348,7 @@ pub fn iter_filter(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
 }
 
 // OCaml line 15302
-pub fn iter_take_while(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
+pub fn iter_take_while(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, elem: Ty, c: &Expr) -> (Operand, Ty) {
     vec_check_elem(ctx, e.espan, elem);
     let ((params, body, denv)) = iter_closure(ctx, env, "take_while".to_string(), c);
     let ((pname, bind_ty)) = match params {
@@ -3363,8 +3379,8 @@ pub fn iter_take_while(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
             emit(ctx, (format!("{}{}", live, format!("{}{}", " = eq ".to_string(), format!("{}{}", sv, ", 0".to_string())))));
             emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", live, format!("{}{}", " -> ".to_string(), format!("{}{}", l_body, format!("{}{}", ", ".to_string(), l_next0)))))));
             emit_label(ctx, l_body);
-            let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(Sa_types::I1)))), body);
-            if pty != Prim(Sa_types::I1) {
+            let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(PrimType::I1)))), body);
+            if pty != Prim(PrimType::I1) {
                 err(body.espan, (format!("iterator take_while closure returns {}; it must return \
               bool in sla unit 20", (ty_name(pty)))));
                 let mut l_push = fresh_label(ctx, "ITAKEW_PUSH".to_string());
@@ -3388,12 +3404,12 @@ pub fn iter_take_while(ctx, env, e: expr, src, elem, c) -> (operand, ty) {
 }
 
 // OCaml line 15365
-pub fn iter_pair_ty(a, b) {
+pub fn iter_pair_ty(a: Ty, b: Ty) -> Ty {
     Struct_ty((format!("{}{}", "__SlaPair2_".to_string(), format!("{}{}", ty_mangle(a), format!("{}{}", "_".to_string(), ty_mangle(b))))))
 }
 
 // OCaml line 15368
-pub fn iter_expr_has_iter_mut(e: expr) {
+pub fn iter_expr_has_iter_mut(e: &Expr) -> bool {
     match e.edesc {
         /* slabob r9b: pair struct name for enumerate/zip elements,
    the same generated name mono's [register_pair] uses.
@@ -3414,7 +3430,7 @@ pub fn iter_expr_has_iter_mut(e: expr) {
 }
 
 // OCaml line 15382
-pub fn iter_any_all(ctx, env, e: expr, src, elem, mname, c) -> (operand, ty) {
+pub fn iter_any_all(ctx: &mut Ctx, env: &Env, e: &Expr, src: String, elem: Ty, mname: String, c: &Expr) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
     let ((params, body, denv)) = iter_closure(ctx, env, mname, c);
     let ((pname, bind_ty)) = match params {
@@ -3469,8 +3485,8 @@ pub fn iter_any_all(ctx, env, e: expr, src, elem, mname, c) -> (operand, ty) {
         let mut addr = fresh_reg(ctx);
         emit(ctx, (format!("{}{}", (addr), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (buf), format!("{}{}", ", ".to_string(), (off)))))));
         let mut env_prime = iter_bind_elem(ctx, e, addr, bind_ty, pname, denv);
-        let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(Sa_types::I1)))), body);
-        if pty != Prim(Sa_types::I1) {
+        let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(PrimType::I1)))), body);
+        if pty != Prim(PrimType::I1) {
             err(body.espan, (format!("iterator {} closure returns {}; it must return \
           bool in sla unit 20", mname, (ty_name(pty)))));
             let ((l_true, l_false)) = if mname == "any".to_string() {
@@ -3495,15 +3511,15 @@ pub fn iter_any_all(ctx, env, e: expr, src, elem, mname, c) -> (operand, ty) {
             ctx.closure_depth = ctx.closure_depth - 1;
             let mut rv = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (rv), format!("{}{}", " = load ".to_string(), format!("{}{}", (slot), "+0 as i64".to_string())))));
-            (wrap(ctx, e.espan, (Reg(rv)), Sa_types::I1), Prim(Sa_types::I1))
+            (wrap(ctx, e.espan, (Reg(rv)), PrimType::I1), Prim(PrimType::I1))
         }
     }
 }
 
 // OCaml line 15470
-pub fn iter_position(reverse /* TODO-RS: optional arg default false (OCaml line 15470) */, ctx, env, e: expr, src, elem, c) -> (operand, ty) {
+pub fn iter_position(reverse: Option<bool>, ctx: &mut Ctx, env: &Env, e: &Expr, src: String, elem: Ty, c: &Expr) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
-    let mut rname = opt_enum_name((Prim(Sa_types::U64)));
+    let mut rname = opt_enum_name((Prim(PrimType::U64)));
     let mut rel = enum_layout(ctx, e.espan, rname);
     let ((_, some_disc, some_fields, _)) = rel.el_variants.iter().find(|__x| ((|((n, _, _, _))| {
         n == "Some".to_string()
@@ -3564,8 +3580,8 @@ pub fn iter_position(reverse /* TODO-RS: optional arg default false (OCaml line 
         let mut addr = fresh_reg(ctx);
         emit(ctx, (format!("{}{}", (addr), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (buf), format!("{}{}", ", ".to_string(), (off)))))));
         let mut env_prime = iter_bind_elem(ctx, e, addr, bind_ty, pname, denv);
-        let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(Sa_types::I1)))), body);
-        if pty != Prim(Sa_types::I1) {
+        let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(PrimType::I1)))), body);
+        if pty != Prim(PrimType::I1) {
             err(body.espan, (format!("iterator position closure returns {}; it must \
           return bool in sla unit 20", (ty_name(pty)))));
             emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", ((operand_text(popnd))), format!("{}{}", " -> ".to_string(), format!("{}{}", (l_found), format!("{}{}", ", ".to_string(), (l_next))))))));
@@ -3590,7 +3606,7 @@ pub fn iter_position(reverse /* TODO-RS: optional arg default false (OCaml line 
 }
 
 // OCaml line 15559
-pub fn iter_step_by(ctx, env, _e: expr, src, arg) {
+pub fn iter_step_by(ctx: &mut Ctx, env: &Env, _e: &Expr, src: String, arg: &Expr) -> String {
     let mut n = iter_count_arg(ctx, env, arg);
     let mut l_ok = fresh_label(ctx, "ISTEP_OK".to_string());
     let mut l_bad = fresh_label(ctx, "ISTEP_BAD".to_string());
@@ -3618,18 +3634,18 @@ pub fn iter_step_by(ctx, env, _e: expr, src, arg) {
 }
 
 // OCaml line 15594
-pub fn iter_enumerate(ctx, env, e: expr, recv, src, elem) -> (operand, ty) {
+pub fn iter_enumerate(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, src: String, elem: Ty) -> (Operand, Ty) {
     if iter_expr_has_iter_mut(recv) {
-        Sla_error::warn(e.espan, "enumerate() materialises (index, element) pairs in \
+        sla_error::warn(e.espan, "enumerate() materialises (index, element) pairs in \
        the slabob subset (downgrade: writes through the \
        pair do not land in the iter_mut source; proof \
        omitted)".to_string());
-        let mut pair = iter_pair_ty((Prim(Sa_types::U64)), elem);
+        let mut pair = iter_pair_ty((Prim(PrimType::U64)), elem);
         vec_check_elem(ctx, e.espan, pair);
         let mut dst = vec_home_alloc(ctx);
         iter_walk(ctx, e, src, elem, (|addr, i| {
             let mut env1 = iter_bind_elem(ctx, e, addr, elem, "__sla_enum_elem".to_string(), env);
-            let mut env2 = { let mut v = vec![("__sla_enum_idx".to_string(), (i, Prim(Sa_types::U64), false))]; v.extend(env1); v };
+            let mut env2 = { let mut v = vec![("__sla_enum_idx".to_string(), (i, Prim(PrimType::U64), false))]; v.extend(env1); v };
             { let _ = (vec_push(ctx, env2, e, dst, pair, { edesc: Struct_lit(((match pair {
                 /* [rposition] keeps scanning so the last match wins
      (bob lang.rt del)
@@ -3663,13 +3679,13 @@ pub fn iter_enumerate(ctx, env, e: expr, recv, src, elem) -> (operand, ty) {
 }
 
 // OCaml line 15631
-pub fn iter_chain(ctx, env, e: expr, recv, src, elem, other) -> (operand, ty) {
+pub fn iter_chain(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, src: String, elem: Ty, other: &Expr) -> (Operand, Ty) {
     let ((osrc, oelem)) = lower_iter_value(ctx, env, other);
     if oelem != elem {
         err(e.espan, (format!("iterator chain element type {} does not match {} \
           in sla unit 20", (ty_name(oelem)), (ty_name(elem)))));
         if iter_expr_has_iter_mut(recv) || iter_expr_has_iter_mut(other) {
-            Sla_error::warn(e.espan, "chain() materialises a copy of both sequences in the \
+            sla_error::warn(e.espan, "chain() materialises a copy of both sequences in the \
        slabob subset (downgrade: writes through the chained \
        elements do not land in the iter_mut source; proof \
        omitted)".to_string());
@@ -3689,10 +3705,10 @@ pub fn iter_chain(ctx, env, e: expr, recv, src, elem, other) -> (operand, ty) {
 }
 
 // OCaml line 15665
-pub fn iter_zip(ctx, env, e: expr, recv, src, elem, other) -> (operand, ty) {
+pub fn iter_zip(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, src: String, elem: Ty, other: &Expr) -> (Operand, Ty) {
     let ((osrc, oelem)) = lower_iter_value(ctx, env, other);
     if iter_expr_has_iter_mut(recv) || iter_expr_has_iter_mut(other) {
-        Sla_error::warn(e.espan, "zip() materialises (a, b) pairs in the slabob subset \
+        sla_error::warn(e.espan, "zip() materialises (a, b) pairs in the slabob subset \
        (downgrade: writes through the pair do not land in \
        the iter_mut source; proof omitted)".to_string());
         let mut pair = iter_pair_ty(elem, oelem);
@@ -3765,7 +3781,7 @@ pub fn iter_zip(ctx, env, e: expr, recv, src, elem, other) -> (operand, ty) {
 }
 
 // OCaml line 15745
-pub fn range_elem_ty(ctx, env, lo, hi) {
+pub fn range_elem_ty(ctx: &mut Ctx, env: &Env, lo: &Expr, hi: &Expr) -> Ty {
     let int_ty = |e| {
         match static_ty(ctx, env, e) {
             /* slabob r9b: a range receiver [(lo..hi).any(...)] and the
@@ -3792,7 +3808,7 @@ pub fn range_elem_ty(ctx, env, lo, hi) {
                     t
                 }
                 None => {
-                    Prim(Sa_types::U64)
+                    Prim(PrimType::U64)
                 }
             })
         }
@@ -3800,10 +3816,10 @@ pub fn range_elem_ty(ctx, env, lo, hi) {
 }
 
 // OCaml line 15758
-pub fn lower_range_iter(ctx, env, e: expr, lo, hi) -> (String, ty) {
+pub fn lower_range_iter(ctx: &mut Ctx, env: &Env, e: &Expr, lo: &Expr, hi: &Expr) -> (String, Ty) {
     let mut elem = range_elem_ty(ctx, env, lo, hi);
     let bound = |b| {
-        let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), b);
+        let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), b);
         (match ty {
             Prim(t) if is_integer_ty(t) => {
                 ()
@@ -3817,9 +3833,9 @@ pub fn lower_range_iter(ctx, env, e: expr, lo, hi) -> (String, ty) {
                 t
             }
             _ => {
-                Sa_types::I64
+                PrimType::I64
             }
-        }), Sa_types::I64)), Sa_types::I64)))
+        }), PrimType::I64)), PrimType::I64)))
     };
     let mut lov = bound(lo);
     let mut hiv = bound(hi);
@@ -3865,7 +3881,7 @@ pub fn lower_range_iter(ctx, env, e: expr, lo, hi) -> (String, ty) {
 }
 
 // OCaml line 15828
-pub fn lower_vec_retain(ctx, env, e: expr, home, elem, c) -> (operand, ty) {
+pub fn lower_vec_retain(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, elem: Ty, c: &Expr) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
     let ((params, body, denv)) = iter_closure(ctx, env, "retain".to_string(), c);
     let mut pname = match params {
@@ -3913,8 +3929,8 @@ pub fn lower_vec_retain(ctx, env, e: expr, home, elem, c) -> (operand, ty) {
         emit(ctx, (format!("{}{}", addr, format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", buf, format!("{}{}", ", ".to_string(), ioff))))));
         ctx.ref_slots.insert(addr, elem);
         let mut env_prime = { let mut v = vec![(pname, (addr, elem, false))]; v.extend(denv); v };
-        let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(Sa_types::I1)))), body);
-        if pty != Prim(Sa_types::I1) {
+        let ((popnd, pty)) = lower_expr(ctx, env_prime, (Some((Prim(PrimType::I1)))), body);
+        if pty != Prim(PrimType::I1) {
             err(body.espan, (format!("Vec.retain closure returns {}; it must return bool \
           in the slabob subset", (ty_name(pty)))));
             let mut l_drop = fresh_label(ctx, "VRETAIN_DROP".to_string());
@@ -3962,13 +3978,13 @@ pub fn lower_vec_retain(ctx, env, e: expr, home, elem, c) -> (operand, ty) {
             emit_label(ctx, l_end);
             emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", home, format!("{}{}", "+8, ".to_string(), format!("{}{}", w, " as u64".to_string()))))));
             ctx.closure_depth = ctx.closure_depth - 1;
-            (Imm("0".to_string()), Prim(Sa_types::Void))
+            (Imm("0".to_string()), Prim(PrimType::Void))
         }
     }
 }
 
 // OCaml line 15926
-pub fn lower_binary_search(ctx, env, e: expr, ptr, len_text, elem, stride, load_ty, key_arg) -> (operand, ty) {
+pub fn lower_binary_search(ctx: &mut Ctx, env: &Env, e: &Expr, ptr: String, len_text: String, elem: Ty, stride: i64, load_ty: PrimType, key_arg: &Expr) -> (Operand, Ty) {
     let mut t = match elem {
         /* [binary_search(&key)] over a packed/strided primitive
    buffer (bob csg.rt:2904/4063, mesh.rt:894): the standard
@@ -3977,7 +3993,7 @@ pub fn lower_binary_search(ctx, env, e: expr, ptr, len_text, elem, stride, load_
    [load_ty] is the slot load width (the 8-byte Vec slot word
    for a Vec receiver, the packed width for slice/array).
 */
-        Prim(t) if is_integer_ty(t) || t == Sa_types::I1 => {
+        Prim(t) if is_integer_ty(t) || t == PrimType::I1 => {
             t
         }
         _ => {
@@ -3996,7 +4012,7 @@ pub fn lower_binary_search(ctx, env, e: expr, ptr, len_text, elem, stride, load_
     let ((kopnd, kty)) = lower_expr(ctx, env, (Some((Prim(load_ty)))), key_expr);
     let mut kopnd = coerce(ctx, key_arg.espan, kopnd, kty, (Prim(load_ty)));
     let mut key = operand_text((ensure_reg(ctx, kopnd, load_ty)));
-    let mut rname = res_enum_name((Prim(Sa_types::U64)), (Prim(Sa_types::U64)));
+    let mut rname = res_enum_name((Prim(PrimType::U64)), (Prim(PrimType::U64)));
     let mut rel = enum_layout(ctx, e.espan, rname);
     let ((_, ok_disc, ok_fields, _)) = rel.el_variants.iter().find(|__x| ((|((n, _, _, _))| {
         n == "Ok".to_string()
@@ -4088,13 +4104,13 @@ pub fn lower_binary_search(ctx, env, e: expr, ptr, len_text, elem, stride, load_
 }
 
 // OCaml line 16040
-pub fn lower_starts_with(ctx, e: expr, ptr, len_text, elem, stride, pptr, plen_text) -> (operand, ty) {
+pub fn lower_starts_with(ctx: &mut Ctx, e: &Expr, ptr: String, len_text: String, elem: Ty, stride: i64, pptr: String, plen_text: String) -> (Operand, Ty) {
     let mut t = match elem {
         /* [starts_with(prefix)] over two primitive buffers (bob
    anim.rt:132 str prefix, cli.rt:552/1565 and read.rt:311
    byte-string prefix over [Vec<u8>]/[&[u8]]).
 */
-        Prim(t) if t != Sa_types::Ptr => {
+        Prim(t) if t != PrimType::Ptr => {
             t
         }
         _ => {
@@ -4152,17 +4168,17 @@ pub fn lower_starts_with(ctx, e: expr, ptr, len_text, elem, stride, pptr, plen_t
     emit(ctx, (format!("{}{}", r, format!("{}{}", " = load ".to_string(), format!("{}{}", slot, "+0 as u64".to_string())))));
     let mut c = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", c, format!("{}{}", " = ne ".to_string(), format!("{}{}", r, ", 0".to_string())))));
-    (Reg(c), Prim(Sa_types::I1))
+    (Reg(c), Prim(PrimType::I1))
 }
 
 // OCaml line 16110
-pub fn lower_copy_from_slice(ctx, e: expr, ptr, len_text, elem, stride, sptr, slen_text) -> (operand, ty) {
+pub fn lower_copy_from_slice(ctx: &mut Ctx, e: &Expr, ptr: String, len_text: String, elem: Ty, stride: i64, sptr: String, slen_text: String) -> (Operand, Ty) {
     let mut t = match elem {
         /* [copy_from_slice(src)] into a packed primitive buffer
    (bob render.rt:4884/5042, text.rt:576/579): lengths must
    match exactly (panic 32, the bounds caliber).
 */
-        Prim(t) if t != Sa_types::Ptr => {
+        Prim(t) if t != PrimType::Ptr => {
             t
         }
         _ => {
@@ -4206,11 +4222,11 @@ pub fn lower_copy_from_slice(ctx, e: expr, ptr, len_text, elem, stride, sptr, sl
     emit(ctx, (format!("{}{}", i, format!("{}{}", " = add ".to_string(), format!("{}{}", i, ", 1".to_string())))));
     emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), l_cond)));
     emit_label(ctx, l_end);
-    (Imm("0".to_string()), Prim(Sa_types::Void))
+    (Imm("0".to_string()), Prim(PrimType::Void))
 }
 
 // OCaml line 16167
-pub fn lower_to_vec(ctx, env, e: expr, ptr, len_text, elem, stride) -> (operand, ty) {
+pub fn lower_to_vec(ctx: &mut Ctx, env: &Env, e: &Expr, ptr: String, len_text: String, elem: Ty, stride: i64) -> (Operand, Ty) {
     let mut dst = vec_home_alloc(ctx);
     let mut src = packed_iter_make(true, ctx, e.espan, ptr, len_text, elem, stride);
     iter_walk(ctx, e, src, elem, (|addr, _i| {
@@ -4226,7 +4242,7 @@ pub fn lower_to_vec(ctx, env, e: expr, ptr, len_text, elem, stride) -> (operand,
 }
 
 // OCaml line 16193
-pub fn lower_as_flattened(ctx, e: expr, ptr, len_text, elem, src_stride) -> (operand, ty) {
+pub fn lower_as_flattened(ctx: &mut Ctx, e: &Expr, ptr: String, len_text: String, elem: Ty, src_stride: i64) -> (Operand, Ty) {
     let ((inner, count, offsets)) = match flatten_inner_ty(ctx, e.espan, elem) {
         /* [to_vec()] / [into_bytes()] materialisation: push every
    element of a packed buffer into a fresh Vec (bob
@@ -4250,7 +4266,7 @@ pub fn lower_as_flattened(ctx, e: expr, ptr, len_text, elem, src_stride) -> (ope
         }
     };
     let mut t = match inner {
-        Prim(t) if t != Sa_types::Ptr => {
+        Prim(t) if t != PrimType::Ptr => {
             t
         }
         _ => {
@@ -4258,7 +4274,7 @@ pub fn lower_as_flattened(ctx, e: expr, ptr, len_text, elem, src_stride) -> (ope
               the slabob subset (primitive elements only)", (ty_name(inner)))))
         }
     };
-    Sla_error::warn(e.espan, "as_flattened materialises a packed copy in the slabob \
+    sla_error::warn(e.espan, "as_flattened materialises a packed copy in the slabob \
      subset (writes through the view do not land in the \
      source; proof omitted)".to_string());
     let mut istride = elem_stride(t);
@@ -4309,7 +4325,7 @@ pub fn lower_as_flattened(ctx, e: expr, ptr, len_text, elem, src_stride) -> (ope
 }
 
 // OCaml line 16280
-pub fn lower_vec_value(ctx, env, expected, e: expr) -> (String, ty) {
+pub fn lower_vec_value(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr) -> (String, Ty) {
     match e.edesc {
         /* Lower a Vec-valued expression to its home register and
    element type.
@@ -4355,7 +4371,7 @@ pub fn lower_vec_value(ctx, env, expected, e: expr) -> (String, ty) {
                 false
             }
         }) => {
-            Sla_error::warn(e.espan, "stored &mut Vec place is dereferenced without an \
+            sla_error::warn(e.espan, "stored &mut Vec place is dereferenced without an \
          unsafe block (downgrade: capture/field-slot \
          exclusivity is not modelled; no &mut value is \
          returned)".to_string());
@@ -4381,7 +4397,7 @@ pub fn lower_vec_value(ctx, env, expected, e: expr) -> (String, ty) {
                     (reg, elem)
                 }
                 Some(((reg, (Ref_ty((Vec_ty(elem))) | Mut_ref_ty((Vec_ty(elem)))), _))) => {
-                    Sla_error::warn(e.espan, "stored &mut Vec place is dereferenced without \
+                    sla_error::warn(e.espan, "stored &mut Vec place is dereferenced without \
               an unsafe block (downgrade: capture/field-slot \
               exclusivity is not modelled; no &mut value is \
               returned)".to_string());
@@ -4470,7 +4486,7 @@ pub fn lower_vec_value(ctx, env, expected, e: expr) -> (String, ty) {
                 }
             })
         }
-        Index(((base, { edesc: Int_lit(((lexeme, _))), _ }))) if Sla_error::is_rattle_compat(()) && (match static_ty(ctx, env, base) {
+        Index(((base, { edesc: Int_lit(((lexeme, _))), _ }))) if sla_error::is_rattle_compat(()) && (match static_ty(ctx, env, base) {
             Some((Struct_ty(_) | Ref_ty((Struct_ty(_))) | Mut_ref_ty((Struct_ty(_))) | Box_ty((Struct_ty(_))) | Ref_ty((Box_ty((Struct_ty(_))))) | Mut_ref_ty((Box_ty((Struct_ty(_))))) | Rc_ty(((_, Struct_ty(_)))) | Refcell_ty((Struct_ty(_))))) => {
                 true
             }
@@ -4530,7 +4546,7 @@ pub fn lower_vec_value(ctx, env, expected, e: expr) -> (String, ty) {
                 Vec_ty(elem) => {
                     (operand_text(opnd), elem)
                 }
-                (Ref_ty((Vec_ty(elem))) | Mut_ref_ty((Vec_ty(elem)))) if Sla_error::is_rattle_compat(()) => {
+                (Ref_ty((Vec_ty(elem))) | Mut_ref_ty((Vec_ty(elem)))) if sla_error::is_rattle_compat(()) => {
                     (operand_text(opnd), elem)
                 }
                 /* [if runs { &mut along } else { &mut segs }
@@ -4542,7 +4558,7 @@ pub fn lower_vec_value(ctx, env, expected, e: expr) -> (String, ty) {
                 }
             })
         }
-        (Deref(_) | Ref(_) | Ref_mut(_)) if Sla_error::is_rattle_compat(()) && (match static_ty(ctx, env, e) {
+        (Deref(_) | Ref(_) | Ref_mut(_)) if sla_error::is_rattle_compat(()) && (match static_ty(ctx, env, e) {
             Some((Vec_ty(_) | Ref_ty((Vec_ty(_))) | Mut_ref_ty((Vec_ty(_))))) => {
                 true
             }
@@ -4574,9 +4590,9 @@ pub fn lower_vec_value(ctx, env, expected, e: expr) -> (String, ty) {
 }
 
 // OCaml line 16509
-pub fn vec_index_addr(ctx, env, home, elem, idx: expr) {
+pub fn vec_index_addr(ctx: &mut Ctx, env: &Env, home: String, elem: Ty, idx: &Expr) -> (String, String) {
     let mut stride = vec_elem_stride(ctx, idx.espan, elem);
-    let ((oix, tix)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), idx);
+    let ((oix, tix)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), idx);
     (match tix {
         /* Bounds-checked Vec element address.  Emits the [ult] check
    against the runtime length and branches to the hit body
@@ -4592,10 +4608,10 @@ pub fn vec_index_addr(ctx, env, home, elem, idx: expr) {
     });
     let mut ix = match tix {
         Prim(t) => {
-            ensure_reg(ctx, (convert(ctx, idx.espan, oix, t, Sa_types::I64)), Sa_types::I64)
+            ensure_reg(ctx, (convert(ctx, idx.espan, oix, t, PrimType::I64)), PrimType::I64)
         }
         _ => {
-            ensure_reg(ctx, oix, Sa_types::I64)
+            ensure_reg(ctx, oix, PrimType::I64)
         }
     };
     let mut len = vec_load_len(ctx, home);
@@ -4615,9 +4631,9 @@ pub fn vec_index_addr(ctx, env, home, elem, idx: expr) {
 }
 
 // OCaml line 16549
-pub fn iter_index_addr(ctx, env, desc, elem, idx: expr) {
+pub fn iter_index_addr(ctx: &mut Ctx, env: &Env, desc: String, elem: Ty, idx: &Expr) -> (String, String) {
     let mut stride = vec_elem_stride(ctx, idx.espan, elem);
-    let ((oix, tix)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), idx);
+    let ((oix, tix)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), idx);
     (match tix {
         /* Element home of a Vec index expression (for struct/enum/Vec
    elements): bounds-checked, out-of-bounds panics 32.
@@ -4638,10 +4654,10 @@ pub fn iter_index_addr(ctx, env, desc, elem, idx: expr) {
     });
     let mut ix = match tix {
         Prim(t) => {
-            ensure_reg(ctx, (convert(ctx, idx.espan, oix, t, Sa_types::I64)), Sa_types::I64)
+            ensure_reg(ctx, (convert(ctx, idx.espan, oix, t, PrimType::I64)), PrimType::I64)
         }
         _ => {
-            ensure_reg(ctx, oix, Sa_types::I64)
+            ensure_reg(ctx, oix, PrimType::I64)
         }
     };
     let mut count = iter_desc_load(ctx, desc, 16, "u64".to_string());
@@ -4668,7 +4684,7 @@ pub fn iter_index_addr(ctx, env, desc, elem, idx: expr) {
 }
 
 // OCaml line 16589
-pub fn iter_elem_home(ctx, env, e: expr) -> (String, ty) {
+pub fn iter_elem_home(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty) {
     match e.edesc {
         Index(((target, idx))) => {
             (match static_ty(ctx, env, target) {
@@ -4695,9 +4711,9 @@ pub fn iter_elem_home(ctx, env, e: expr) -> (String, ty) {
 }
 
 // OCaml line 16608
-pub fn vec_elem_home(ctx, env, e: expr) -> (String, ty) {
+pub fn vec_elem_home(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty) {
     match e.edesc {
-        Index((((target @ ({ edesc: Index(((base, { edesc: Int_lit(((lexeme, _))), _ }))), _ })), idx))) if Sla_error::is_rattle_compat(()) && (match static_ty(ctx, env, base) {
+        Index((((target @ ({ edesc: Index(((base, { edesc: Int_lit(((lexeme, _))), _ }))), _ })), idx))) if sla_error::is_rattle_compat(()) && (match static_ty(ctx, env, base) {
             Some((Struct_ty(_) | Ref_ty((Struct_ty(_))) | Mut_ref_ty((Struct_ty(_))) | Box_ty((Struct_ty(_))) | Ref_ty((Box_ty((Struct_ty(_))))) | Mut_ref_ty((Box_ty((Struct_ty(_))))) | Rc_ty(((_, Struct_ty(_)))) | Refcell_ty((Struct_ty(_))))) => {
                 true
             }
@@ -4733,7 +4749,7 @@ pub fn vec_elem_home(ctx, env, e: expr) -> (String, ty) {
                     elem
                 }
                 _ => {
-                    Prim(Sa_types::I64)
+                    Prim(PrimType::I64)
                 }
             };
             (ptr, elem)
@@ -4773,7 +4789,7 @@ pub fn vec_elem_home(ctx, env, e: expr) -> (String, ty) {
 }
 
 // OCaml line 16673
-pub fn lower_iter_index_read(ctx, env, e: expr, target, idx, elem) -> (operand, ty) {
+pub fn lower_iter_index_read(ctx: &mut Ctx, env: &Env, e: &Expr, target: &Expr, idx: &Expr, elem: Ty) -> (Operand, Ty) {
     match elem {
         /* slabob r9b: iterator element read, mirroring the Vec
    index read over the descriptor slot.
@@ -4782,7 +4798,7 @@ pub fn lower_iter_index_read(ctx, env, e: expr, target, idx, elem) -> (operand, 
             let ((ptr, _elem)) = iter_elem_home(ctx, env, e);
             (Reg(ptr), elem)
         }
-        Prim(Sa_types::Ptr) | Slice_ty(_) | Ref_ty((Prim(Sa_types::Ptr))) => {
+        Prim(PrimType::Ptr) | Slice_ty(_) | Ref_ty((Prim(PrimType::Ptr))) => {
             let ((desc, _elem)) = lower_iter_value(ctx, env, target);
             let mut result = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (result), " = 0 as ptr".to_string())));
@@ -4861,9 +4877,9 @@ pub fn lower_iter_index_read(ctx, env, e: expr, target, idx, elem) -> (operand, 
 }
 
 // OCaml line 16752
-pub fn lower_vec_index_read(ctx, env, e: expr, target, idx, elem) -> (operand, ty) {
+pub fn lower_vec_index_read(ctx: &mut Ctx, env: &Env, e: &Expr, target: &Expr, idx: &Expr, elem: Ty) -> (Operand, Ty) {
     match elem {
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             let ((home, _elem)) = lower_vec_value(ctx, env, target);
             let mut result = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (result), " = 0 as ptr".to_string())));
@@ -4883,7 +4899,7 @@ pub fn lower_vec_index_read(ctx, env, e: expr, target, idx, elem) -> (operand, t
             emit_label(ctx, l_end);
             ctx.str_lens.insert(result, len_result);
             ctx.str_durable.insert(result, true);
-            (Reg(result), Prim(Sa_types::Ptr))
+            (Reg(result), Prim(PrimType::Ptr))
         }
         /* String element (unit 20 slice C): load the ptr+len
          pair into result slots, mirroring the array string
@@ -4964,7 +4980,7 @@ pub fn lower_vec_index_read(ctx, env, e: expr, target, idx, elem) -> (operand, t
         /* Slice element: load the ptr+len pair into result
          slots, mirroring the string element read.
 */
-        Ref_ty((Prim(Sa_types::Ptr))) => {
+        Ref_ty((Prim(PrimType::Ptr))) => {
             let ((home, _elem)) = lower_vec_value(ctx, env, target);
             let mut result = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (result), " = 0 as ptr".to_string())));
@@ -5036,7 +5052,7 @@ pub fn lower_vec_index_read(ctx, env, e: expr, target, idx, elem) -> (operand, t
 }
 
 // OCaml line 16910
-pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
+pub fn vec_push(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, elem: Ty, arg: &Expr) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
     let mut store_materialised: fn(String) -> () = match elem {
         /* [v.push(x)]: the argument is materialised first (it may
@@ -5048,7 +5064,7 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
      length load and the grow.  The returned closure stores
      the materialised value at a given address.
 */
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             let ((text, len_text)) = string_operand(ctx, env, arg);
             (match arg.edesc {
                 /* String element (unit 20 slice C): materialise the
@@ -5105,12 +5121,12 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
                 t
             } else {
                 if is_signed_ty(t) {
-                    Sa_types::I64
+                    PrimType::I64
                 } else {
-                    Sa_types::U64
+                    PrimType::U64
                 }
             };
-            let mut v = if t == Sa_types::I1 || is_float_prim_ty(t) {
+            let mut v = if t == PrimType::I1 || is_float_prim_ty(t) {
                 opnd
             } else {
                 convert(ctx, arg.espan, opnd, t, wide)
@@ -5133,7 +5149,7 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
             };
             if sty != elem {
                 if prim_coercible_aggregate(ctx, arg.espan, sty, elem) {
-                    Sla_error::warn(arg.espan, (format!("push argument has type {}, expected {} in \
+                    sla_error::warn(arg.espan, (format!("push argument has type {}, expected {} in \
                   the slabob subset (downgrade: same-layout \
                   tuple/array spelling)", (ty_name(sty)), (ty_name(elem)))))
                 } else {
@@ -5149,7 +5165,7 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
                         {
                             let mut tmp = aggregate_alloc(ctx, (aggregate_size(ctx, arg.espan, elem)));
                             copy_aggregate(ctx, arg.espan, tmp, src, elem);
-                            if move_on {
+                            if move_on() {
                                 (|addr| {
                                     move_aggregate(ctx, arg.espan, "push".to_string(), addr, tmp, elem)
                                 })
@@ -5192,7 +5208,7 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
                     {
                         let mut tmp = vec_home_alloc(ctx);
                         vec_copy_into(ctx, arg.espan, tmp, src, inner);
-                        if move_on {
+                        if move_on() {
                             (|addr| {
                                 move_home(ctx, "push_vec".to_string(), addr, tmp, 32)
                             })
@@ -5243,8 +5259,8 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
                 }
             }
         }
-        Ref_ty((Prim(Sa_types::Ptr))) => {
-            Sla_error::warn(arg.espan, "storing a borrow in Vec<&str> downgrades the \
+        Ref_ty((Prim(PrimType::Ptr))) => {
+            sla_error::warn(arg.espan, "storing a borrow in Vec<&str> downgrades the \
            lifetime proof in the slabob subset (the \
            container holds the borrowed ptr+len pair and \
            never drops the pointee; proof omitted)".to_string());
@@ -5262,7 +5278,7 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
            lifetime proof: warned with file:line.
 */
         Ref_ty(inner) => {
-            Sla_error::warn(arg.espan, (format!("storing a borrow in Vec<{}> downgrades the \
+            sla_error::warn(arg.espan, (format!("storing a borrow in Vec<{}> downgrades the \
               lifetime proof in the slabob subset (the \
               container holds the pointee pointer and never \
               drops the pointee; proof omitted)", (ty_name(elem)))));
@@ -5423,7 +5439,7 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
     let mut l_store = fresh_label(ctx, "VPUSH_STORE".to_string());
     emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", (full), format!("{}{}", " -> ".to_string(), format!("{}{}", (l_grow), format!("{}{}", ", ".to_string(), (l_store))))))));
     emit_label(ctx, l_grow);
-    let mut word_grow = memcpy_on && (memcpy_elem_ok(elem) || (move_on && (match elem {
+    let mut word_grow = memcpy_on() && (memcpy_elem_ok(elem) || (move_on() && (match elem {
         // Grow if full: new capacity is max(4, 2*cap).
         Struct_ty(_) | Enum_ty(_) | Vec_ty(_) => {
             stride % 8 == 0
@@ -5439,10 +5455,10 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
             false
         }
     })));
-    if vgrow_on && word_grow {
+    if vgrow_on() && word_grow {
         {
             move_count("vgrow_call".to_string());
-            *vgrow_used = true;
+            *vgrow_used() = true;
             emit(ctx, (format!("{}{}", "call @__sla_vgrow(".to_string(), format!("{}{}", (home), format!("{}{}", ", ".to_string(), format!("{}{}", (stride).to_string(), ")".to_string()))))));
             emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_store))))
         }
@@ -5469,7 +5485,7 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
             let mut idx_a = vec_root_add(ctx, home, root_a);
             canon_replace(ctx, root_a, (format!("{}{}", "B(".to_string(), format!("{}{}", vec_canon(ctx, home), ")".to_string()))));
             let mut oldbuf = vec_load_buf(ctx, home);
-            let mut grow_move = move_on && (match elem {
+            let mut grow_move = move_on() && (match elem {
                 /* hark sla-size phase 3b: the whole word-copy grow is one
        call to the shared [__sla_vgrow] (same capacity rule,
        alloc, memcpy, release of the old buffer through a
@@ -5505,7 +5521,7 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
             });
             let grow_into = |root, idx| {
                 vec_buffer_alloc(ctx, root, bytes);
-                if memcpy_on && (grow_move || memcpy_elem_ok(elem)) {
+                if memcpy_on() && (grow_move || memcpy_elem_ok(elem)) {
                     {
                         move_count("grow_memcpy".to_string());
                         let mut nbytes = fresh_reg(ctx);
@@ -5622,12 +5638,12 @@ pub fn vec_push(ctx, env, e: expr, home, elem, arg) -> (operand, ty) {
         let mut newlen = fresh_reg(ctx);
         emit(ctx, (format!("{}{}", (newlen), format!("{}{}", " = add ".to_string(), format!("{}{}", (len), ", 1".to_string())))));
         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (home), format!("{}{}", "+8, ".to_string(), format!("{}{}", (newlen), " as u64".to_string()))))));
-        (Imm("0".to_string()), Prim(Sa_types::Void))
+        (Imm("0".to_string()), Prim(PrimType::Void))
     }
 }
 
 // OCaml line 17454
-pub fn vec_pop_unwrap(ctx, _env, e: expr, home, elem) -> (operand, ty) {
+pub fn vec_pop_unwrap(ctx: &mut Ctx, _env: &Env, e: &Expr, home: String, elem: Ty) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
     let mut len = vec_load_len(ctx, home);
     let mut empty = fresh_reg(ctx);
@@ -5738,7 +5754,7 @@ pub fn vec_pop_unwrap(ctx, _env, e: expr, home, elem) -> (operand, ty) {
         /* String elements (unit 20 slice C) also carry a length
      slot beside the pointer result.
 */
-        Prim(Sa_types::Ptr) | Slice_ty(_) | Ref_ty((Prim(Sa_types::Ptr))) => {
+        Prim(PrimType::Ptr) | Slice_ty(_) | Ref_ty((Prim(PrimType::Ptr))) => {
             let mut r = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (r), " = 0 as u64".to_string())));
             Some(r)
@@ -5758,7 +5774,7 @@ pub fn vec_pop_unwrap(ctx, _env, e: expr, home, elem) -> (operand, ty) {
     let mut addr = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (addr), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (buf), format!("{}{}", ", ".to_string(), (off)))))));
     (match (elem, result_slot, result_home) {
-        (Prim(Sa_types::Ptr), Some(slot), _) => {
+        (Prim(PrimType::Ptr), Some(slot), _) => {
             let mut v = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (v), format!("{}{}", " = load ".to_string(), format!("{}{}", (addr), "+0 as ptr".to_string())))));
             emit(ctx, (format!("{}{}", (slot), format!("{}{}", " = ".to_string(), (v)))));
@@ -5779,7 +5795,7 @@ pub fn vec_pop_unwrap(ctx, _env, e: expr, home, elem) -> (operand, ty) {
             let mut cv = copy_operand(ctx, e.espan, (Reg(v)), t);
             emit(ctx, (format!("{}{}", (slot), format!("{}{}", " = ".to_string(), ((operand_text(cv)))))))
         }
-        ((Slice_ty(_) | Ref_ty((Prim(Sa_types::Ptr)))), Some(slot), _) => {
+        ((Slice_ty(_) | Ref_ty((Prim(PrimType::Ptr)))), Some(slot), _) => {
             let mut v = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (v), format!("{}{}", " = load ".to_string(), format!("{}{}", (addr), "+0 as ptr".to_string())))));
             emit(ctx, (format!("{}{}", (slot), format!("{}{}", " = ".to_string(), (v)))));
@@ -5864,7 +5880,7 @@ pub fn vec_pop_unwrap(ctx, _env, e: expr, home, elem) -> (operand, ty) {
 }
 
 // OCaml line 17596
-pub fn vec_pop_option(ctx, e: expr, home, elem) -> (operand, ty) {
+pub fn vec_pop_option(ctx: &mut Ctx, e: &Expr, home: String, elem: Ty) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
     let mut rname = opt_enum_name(elem);
     let mut rel = match ctx.enums.get(&rname).cloned() {
@@ -5890,7 +5906,7 @@ pub fn vec_pop_option(ctx, e: expr, home, elem) -> (operand, ty) {
                 Vec_ty(_) | Map_ty(_) | Set_ty(_) => {
                     32
                 }
-                Prim(Sa_types::Ptr) | Slice_ty(_) => {
+                Prim(PrimType::Ptr) | Slice_ty(_) => {
                     16
                 }
                 _ => {
@@ -5934,7 +5950,7 @@ pub fn vec_pop_option(ctx, e: expr, home, elem) -> (operand, ty) {
     let mut dst = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (dst), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (result_home), format!("{}{}", ", ".to_string(), (payload_off).to_string()))))));
     (match elem {
-        Prim(Sa_types::Ptr) | Slice_ty(_) | Ref_ty((Prim(Sa_types::Ptr))) => {
+        Prim(PrimType::Ptr) | Slice_ty(_) | Ref_ty((Prim(PrimType::Ptr))) => {
             let mut v = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (v), format!("{}{}", " = load ".to_string(), format!("{}{}", (addr), "+0 as ptr".to_string())))));
             emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (dst), format!("{}{}", "+0, ".to_string(), format!("{}{}", (v), " as ptr".to_string()))))));
@@ -5976,9 +5992,9 @@ pub fn vec_pop_option(ctx, e: expr, home, elem) -> (operand, ty) {
 }
 
 // OCaml line 17692
-pub fn vec_remove(ctx, env, e: expr, home, elem, idx) -> (operand, ty) {
+pub fn vec_remove(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, elem: Ty, idx: &Expr) -> (Operand, Ty) {
     let mut stride = vec_elem_stride(ctx, e.espan, elem);
-    let ((oix, tix)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I64)))), idx);
+    let ((oix, tix)) = lower_expr(ctx, env, (Some((Prim(PrimType::I64)))), idx);
     (match tix {
         /* [v.remove(i)] (unit 19): copy element [i] out, shift the
    tail one slot forward, decrement the length; an
@@ -5995,10 +6011,10 @@ pub fn vec_remove(ctx, env, e: expr, home, elem, idx) -> (operand, ty) {
     });
     let mut ix = match tix {
         Prim(t) => {
-            ensure_reg(ctx, (convert(ctx, idx.espan, oix, t, Sa_types::I64)), Sa_types::I64)
+            ensure_reg(ctx, (convert(ctx, idx.espan, oix, t, PrimType::I64)), PrimType::I64)
         }
         _ => {
-            ensure_reg(ctx, oix, Sa_types::I64)
+            ensure_reg(ctx, oix, PrimType::I64)
         }
     };
     let mut result_home = match elem {
@@ -6070,7 +6086,7 @@ pub fn vec_remove(ctx, env, e: expr, home, elem, idx) -> (operand, ty) {
         }
     };
     let mut result_len_slot = match elem {
-        Prim(Sa_types::Ptr) | Slice_ty(_) | Ref_ty((Prim(Sa_types::Ptr))) => {
+        Prim(PrimType::Ptr) | Slice_ty(_) | Ref_ty((Prim(PrimType::Ptr))) => {
             let mut r = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (r), " = 0 as u64".to_string())));
             Some(r)
@@ -6093,7 +6109,7 @@ pub fn vec_remove(ctx, env, e: expr, home, elem, idx) -> (operand, ty) {
     let mut addr = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (addr), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (buf), format!("{}{}", ", ".to_string(), (off)))))));
     (match (elem, result_slot, result_home) {
-        (Prim(Sa_types::Ptr), Some(slot), _) => {
+        (Prim(PrimType::Ptr), Some(slot), _) => {
             let mut v = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (v), format!("{}{}", " = load ".to_string(), format!("{}{}", (addr), "+0 as ptr".to_string())))));
             emit(ctx, (format!("{}{}", (slot), format!("{}{}", " = ".to_string(), (v)))));
@@ -6114,7 +6130,7 @@ pub fn vec_remove(ctx, env, e: expr, home, elem, idx) -> (operand, ty) {
             let mut cv = copy_operand(ctx, e.espan, (Reg(v)), t);
             emit(ctx, (format!("{}{}", (slot), format!("{}{}", " = ".to_string(), ((operand_text(cv)))))))
         }
-        ((Slice_ty(_) | Ref_ty((Prim(Sa_types::Ptr)))), Some(slot), _) => {
+        ((Slice_ty(_) | Ref_ty((Prim(PrimType::Ptr)))), Some(slot), _) => {
             let mut v = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (v), format!("{}{}", " = load ".to_string(), format!("{}{}", (addr), "+0 as ptr".to_string())))));
             emit(ctx, (format!("{}{}", (slot), format!("{}{}", " = ".to_string(), (v)))));
@@ -6231,8 +6247,8 @@ pub fn vec_remove(ctx, env, e: expr, home, elem, idx) -> (operand, ty) {
 }
 
 // OCaml line 17898
-pub fn coll_stride(is_map) {
-    |__arg| match __arg {
+pub fn coll_stride(is_map: bool, __arg: CollKey) -> i64 {
+    match __arg {
         /* ---- Maps and sets (unit 10) ----
 
    A [HashMap<K, i32>] / [BTreeMap<K, i32>] / [HashSet<K>] /
@@ -6276,17 +6292,17 @@ pub fn coll_stride(is_map) {
 }
 
 // OCaml line 17905
-pub fn coll_key_of_expr(ctx, env, e: expr) -> coll_key {
+pub fn coll_key_of_expr(ctx: &mut Ctx, env: &Env, e: &Expr) -> CollKey {
     match e.edesc {
         /* The key type a key expression carries, before lowering:
    string-typed expressions give [Str_key], [i32] integer
    expressions and bare integer literals give [I32_key].
 */
-        Ref(inner) | Ref_mut(inner) if Sla_error::is_rattle_compat(()) => {
+        Ref(inner) | Ref_mut(inner) if sla_error::is_rattle_compat(()) => {
             coll_key_of_expr(ctx, env, inner)
         }
         // demo-94: Rust [get(&k)] / [contains(&k)] borrow form
-        Int_lit(((_, Some(Sa_types::I32)))) | Int_lit(((_, None))) => {
+        Int_lit(((_, Some(PrimType::I32)))) | Int_lit(((_, None))) => {
             I32_key
         }
         Int_lit(_) => {
@@ -6295,10 +6311,10 @@ pub fn coll_key_of_expr(ctx, env, e: expr) -> coll_key {
         }
         _ => {
             (match static_ty(ctx, env, e) {
-                Some((Prim(Sa_types::Ptr))) => {
+                Some((Prim(PrimType::Ptr))) => {
                     Str_key
                 }
-                Some((Prim(Sa_types::I32))) => {
+                Some((Prim(PrimType::I32))) => {
                     I32_key
                 }
                 Some((Prim(t))) if is_integer_ty(t) => {
@@ -6320,7 +6336,7 @@ pub fn coll_key_of_expr(ctx, env, e: expr) -> coll_key {
 }
 
 // OCaml line 17940
-pub fn coll_resolve_key(ctx, env, is_map, kind, keyref, e: expr) -> coll_key {
+pub fn coll_resolve_key(ctx: &mut Ctx, env: &Env, is_map: bool, kind: CollKind, keyref: Box<Option<CollKey>>, e: &Expr) -> CollKey {
     let mut inferred = coll_key_of_expr(ctx, env, e);
     (match *keyref {
         /* Resolve (or check) a collection's key type against a key
@@ -6346,12 +6362,12 @@ pub fn coll_resolve_key(ctx, env, is_map, kind, keyref, e: expr) -> coll_key {
 }
 
 // OCaml line 17966
-pub fn coll_key_materialise(ctx, env, is_map, kind, keyref, e: expr) {
+pub fn coll_key_materialise(ctx: &mut Ctx, env: &Env, is_map: bool, kind: CollKind, keyref: Box<Option<CollKey>>, e: &Expr) -> CollKeyOperand {
     let mut e = match e.edesc {
         /* Materialise a key expression: [`Str (ptr_text, len_text)]
    or [`I32 operand_text].  Resolves the key type first.
 */
-        Ref(inner) | Ref_mut(inner) if Sla_error::is_rattle_compat(()) => {
+        Ref(inner) | Ref_mut(inner) if sla_error::is_rattle_compat(()) => {
             inner
         }
         _ => {
@@ -6364,15 +6380,15 @@ pub fn coll_key_materialise(ctx, env, is_map, kind, keyref, e: expr) {
             Str((ptr, len))
         }
         I32_key => {
-            let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I32)))), e);
-            let mut opnd = coerce(ctx, e.espan, opnd, ty, (Prim(Sa_types::I32)));
-            I32((operand_text((wrap(ctx, e.espan, opnd, Sa_types::I32)))))
+            let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::I32)))), e);
+            let mut opnd = coerce(ctx, e.espan, opnd, ty, (Prim(PrimType::I32)));
+            I32((operand_text((wrap(ctx, e.espan, opnd, PrimType::I32)))))
         }
     }
 }
 
 // OCaml line 17989
-pub fn coll_lookup(ctx, home, is_map, key, keymat, hit, miss) {
+pub fn coll_lookup(ctx: &mut Ctx, home: String, is_map: bool, key: CollKey, keymat: CollKeyOperand, hit: fn(String, String) -> (), miss: fn(()) -> ()) {
     let mut stride = coll_stride(is_map, key);
     let mut len = vec_load_len(ctx, home);
     let mut buf = vec_load_buf(ctx, home);
@@ -6418,7 +6434,7 @@ pub fn coll_lookup(ctx, home, is_map, key, keymat, hit, miss) {
             r
         }
         _ => {
-            err(Sla_error::dummy_span, "internal: coll key shape".to_string())
+            err(sla_error::dummy_span, "internal: coll key shape".to_string())
         }
     };
     emit_terminator(ctx, (format!("{}{}", "br ".to_string(), format!("{}{}", (eqr), format!("{}{}", " -> ".to_string(), format!("{}{}", (l_hit), format!("{}{}", ", ".to_string(), (l_next))))))));
@@ -6434,7 +6450,7 @@ pub fn coll_lookup(ctx, home, is_map, key, keymat, hit, miss) {
 }
 
 // OCaml line 18046
-pub fn coll_grow_if_full(ctx, span, home, is_map, key) {
+pub fn coll_grow_if_full(ctx: &mut Ctx, span: Span, home: String, is_map: bool, key: CollKey) {
     let mut stride = coll_stride(is_map, key);
     let mut len = vec_load_len(ctx, home);
     let mut cap = vec_load_cap(ctx, home);
@@ -6475,7 +6491,7 @@ pub fn coll_grow_if_full(ctx, span, home, is_map, key) {
 }
 
 // OCaml line 18090
-pub fn coll_copy_key_bytes(ctx, ptr, len) {
+pub fn coll_copy_key_bytes(ctx: &mut Ctx, ptr: String, len: String) -> (String, String) {
     ctx.need_str_build = true;
     let mut allocn = fresh_reg(ctx);
     emit(ctx, (format!("{}{}", (allocn), format!("{}{}", " = add ".to_string(), format!("{}{}", (len), ", 1".to_string())))));
@@ -6487,7 +6503,7 @@ pub fn coll_copy_key_bytes(ctx, ptr, len) {
 }
 
 // OCaml line 18103
-pub fn coll_append(ctx, span, home, is_map, key, keymat, value_text) {
+pub fn coll_append(ctx: &mut Ctx, span: Span, home: String, is_map: bool, key: CollKey, keymat: CollKeyOperand, value_text: Option<String>) {
     coll_grow_if_full(ctx, span, home, is_map, key);
     let mut stride = coll_stride(is_map, key);
     let mut len = vec_load_len(ctx, home);
@@ -6545,7 +6561,7 @@ pub fn coll_append(ctx, span, home, is_map, key, keymat, value_text) {
 }
 
 // OCaml line 18138
-pub fn coll_insert(ctx, env, e: expr, home, is_map, kind, keyref, args) -> (operand, ty) {
+pub fn coll_insert(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, is_map: bool, kind: CollKind, keyref: Box<Option<CollKey>>, args: Vec<Expr>) -> (Operand, Ty) {
     let ((key_e, value_e)) = match (is_map, args) {
         /* [m.insert(k, v)] / [s.insert(k)]: overwrite in place on a
    hit (map), no-op on a hit (set), append on a miss.  The
@@ -6579,9 +6595,9 @@ pub fn coll_insert(ctx, env, e: expr, home, is_map, kind, keyref, args) -> (oper
             None
         }
         Some(v) => {
-            let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I32)))), v);
+            let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::I32)))), v);
             (match ty {
-                Prim(Sa_types::I32) => {
+                Prim(PrimType::I32) => {
                     ()
                 }
                 Prim(t) if is_integer_ty(t) => {
@@ -6592,7 +6608,7 @@ pub fn coll_insert(ctx, env, e: expr, home, is_map, kind, keyref, args) -> (oper
                     err(v.espan, (format!("{}{}", "map values are i32 in sla unit 10, got ".to_string(), ((ty_name(ty))))))
                 }
             });
-            Some((operand_text((wrap(ctx, v.espan, opnd, Sa_types::I32)))))
+            Some((operand_text((wrap(ctx, v.espan, opnd, PrimType::I32)))))
         }
     };
     let mut inserted_slot = if is_map {
@@ -6643,16 +6659,16 @@ pub fn coll_insert(ctx, env, e: expr, home, is_map, kind, keyref, args) -> (oper
     }));
     (match inserted_slot {
         Some(s) => {
-            (Reg(s), Prim(Sa_types::I1))
+            (Reg(s), Prim(PrimType::I1))
         }
         None => {
-            (Imm("0".to_string()), Prim(Sa_types::Void))
+            (Imm("0".to_string()), Prim(PrimType::Void))
         }
     })
 }
 
 // OCaml line 18214
-pub fn coll_get_or(ctx, env, e: expr, home, kind, keyref, key_e, default_e) -> (operand, ty) {
+pub fn coll_get_or(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, kind: CollKind, keyref: Box<Option<CollKey>>, key_e: &Expr, default_e: Option<Expr>) -> (Operand, Ty) {
     let mut keymat = coll_key_materialise(ctx, env, true, kind, keyref, key_e);
     let mut key = match *keyref {
         /* Fused [m.get(k).copied().unwrap_or_default()] /
@@ -6673,9 +6689,9 @@ pub fn coll_get_or(ctx, env, e: expr, home, kind, keyref, key_e, default_e) -> (
             emit(ctx, (format!("{}{}", (slot), " = 0 as i32".to_string())))
         }
         Some(d) => {
-            let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I32)))), d);
-            let mut opnd = coerce(ctx, d.espan, opnd, ty, (Prim(Sa_types::I32)));
-            let mut v = copy_operand(ctx, d.espan, opnd, Sa_types::I32);
+            let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::I32)))), d);
+            let mut opnd = coerce(ctx, d.espan, opnd, ty, (Prim(PrimType::I32)));
+            let mut v = copy_operand(ctx, d.espan, opnd, PrimType::I32);
             (match v {
                 Imm(txt) => {
                     emit(ctx, (format!("{}{}", (slot), format!("{}{}", " = ".to_string(), format!("{}{}", (txt), " as i32".to_string())))))
@@ -6703,11 +6719,11 @@ pub fn coll_get_or(ctx, env, e: expr, home, kind, keyref, key_e, default_e) -> (
     }), (|()| {
         ()
     }));
-    (Reg(slot), Prim(Sa_types::I32))
+    (Reg(slot), Prim(PrimType::I32))
 }
 
 // OCaml line 18247
-pub fn coll_contains(ctx, env, e: expr, home, is_map, kind, keyref, key_e) -> (operand, ty) {
+pub fn coll_contains(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, is_map: bool, kind: CollKind, keyref: Box<Option<CollKey>>, key_e: &Expr) -> (Operand, Ty) {
     let mut keymat = coll_key_materialise(ctx, env, is_map, kind, keyref, key_e);
     let mut key = match *keyref {
         // [s.contains(k)] / [m.contains_key(k)].
@@ -6729,11 +6745,11 @@ pub fn coll_contains(ctx, env, e: expr, home, is_map, kind, keyref, key_e) -> (o
     }), (|()| {
         ()
     }));
-    (Reg(slot), Prim(Sa_types::I1))
+    (Reg(slot), Prim(PrimType::I1))
 }
 
 // OCaml line 18273
-pub fn coll_swap_remove(ctx, home, is_map, key, ep) {
+pub fn coll_swap_remove(ctx: &mut Ctx, home: String, is_map: bool, key: CollKey, ep: String) {
     let mut stride = coll_stride(is_map, key);
     let mut len = vec_load_len(ctx, home);
     let mut buf = vec_load_buf(ctx, home);
@@ -6749,7 +6765,7 @@ pub fn coll_swap_remove(ctx, home, is_map, key, ep) {
 }
 
 // OCaml line 18292
-pub fn coll_remove_or(ctx, env, e: expr, home, kind, keyref, key_e, default_e) -> (operand, ty) {
+pub fn coll_remove_or(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, kind: CollKind, keyref: Box<Option<CollKey>>, key_e: &Expr, default_e: Option<Expr>) -> (Operand, Ty) {
     let mut keymat = coll_key_materialise(ctx, env, true, kind, keyref, key_e);
     let mut key = match *keyref {
         /* Swap-remove the hit entry [ep]: copy the last entry over
@@ -6777,9 +6793,9 @@ pub fn coll_remove_or(ctx, env, e: expr, home, kind, keyref, key_e, default_e) -
             emit(ctx, (format!("{}{}", (slot), " = 0 as i32".to_string())))
         }
         Some(d) => {
-            let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(Sa_types::I32)))), d);
-            let mut opnd = coerce(ctx, d.espan, opnd, ty, (Prim(Sa_types::I32)));
-            let mut v = copy_operand(ctx, d.espan, opnd, Sa_types::I32);
+            let ((opnd, ty)) = lower_expr(ctx, env, (Some((Prim(PrimType::I32)))), d);
+            let mut opnd = coerce(ctx, d.espan, opnd, ty, (Prim(PrimType::I32)));
+            let mut v = copy_operand(ctx, d.espan, opnd, PrimType::I32);
             (match v {
                 Imm(txt) => {
                     emit(ctx, (format!("{}{}", (slot), format!("{}{}", " = ".to_string(), format!("{}{}", (txt), " as i32".to_string())))))
@@ -6808,11 +6824,11 @@ pub fn coll_remove_or(ctx, env, e: expr, home, kind, keyref, key_e, default_e) -
     }), (|()| {
         ()
     }));
-    (Reg(slot), Prim(Sa_types::I32))
+    (Reg(slot), Prim(PrimType::I32))
 }
 
 // OCaml line 18327
-pub fn coll_remove_bool(ctx, env, e: expr, home, kind, keyref, key_e) -> (operand, ty) {
+pub fn coll_remove_bool(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, kind: CollKind, keyref: Box<Option<CollKey>>, key_e: &Expr) -> (Operand, Ty) {
     let mut keymat = coll_key_materialise(ctx, env, false, kind, keyref, key_e);
     let mut key = match *keyref {
         /* [s.remove(k)]: whether the element was present (Rust
@@ -6837,11 +6853,11 @@ pub fn coll_remove_bool(ctx, env, e: expr, home, kind, keyref, key_e) -> (operan
     }), (|()| {
         ()
     }));
-    (Reg(slot), Prim(Sa_types::I1))
+    (Reg(slot), Prim(PrimType::I1))
 }
 
 // OCaml line 18350
-pub fn coll_copy_into(ctx, span, dst, src, ty: ty) {
+pub fn coll_copy_into(ctx: &mut Ctx, span: Span, dst: String, src: String, ty: Ty) {
     let ((is_map, _kind, key)) = match ty {
         /* Deep-copy the collection at [src] home into [dst] (fresh
    buffer; string keys are re-copied so no aliasing escapes).
@@ -6938,7 +6954,7 @@ pub fn coll_copy_into(ctx, span, dst, src, ty: ty) {
 }
 
 // OCaml line 18435
-pub fn coll_keys_values(ctx, span, home, is_map, kind, keyref, which) {
+pub fn coll_keys_values(ctx: &mut Ctx, span: Span, home: String, is_map: bool, kind: CollKind, keyref: Box<Option<CollKey>>, which: KeysOrValues) -> (Operand, Ty) {
     let mut key = match *keyref {
         /* Face6: [m.keys()] / [m.values()] as values (referee
    MAP_KEYS / MAP_VALUES / BTREE_MAP_KEYS): a fresh Vec of
@@ -6973,15 +6989,15 @@ pub fn coll_keys_values(ctx, span, home, is_map, kind, keyref, which) {
     let mut stride = coll_stride(is_map, key);
     let mut elem = match which {
         Values => {
-            Prim(Sa_types::I32)
+            Prim(PrimType::I32)
         }
         Keys => {
             (match key {
                 Str_key => {
-                    Prim(Sa_types::Ptr)
+                    Prim(PrimType::Ptr)
                 }
                 I32_key => {
-                    Prim(Sa_types::I32)
+                    Prim(PrimType::I32)
                 }
             })
         }
@@ -7048,7 +7064,7 @@ pub fn coll_keys_values(ctx, span, home, is_map, kind, keyref, which) {
 }
 
 // OCaml line 18516
-pub fn coll_union(ctx, env, e: expr, home, kind, keyref, other_e) {
+pub fn coll_union(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, kind: CollKind, keyref: Box<Option<CollKey>>, other_e: &Expr) -> (Operand, Ty) {
     let ((ohome, oty)) = lower_coll_value(ctx, env, other_e);
     let ((okind, okeyref)) = match oty {
         /* Face6: [s.union(other)] (referee SET_UNION, HashSet
@@ -7138,7 +7154,7 @@ pub fn coll_union(ctx, env, e: expr, home, kind, keyref, other_e) {
 }
 
 // OCaml line 18593
-pub fn coll_sort_snapshot(ctx, home, is_map, key) {
+pub fn coll_sort_snapshot(ctx: &mut Ctx, home: String, is_map: bool, key: CollKey) {
     match key {
         /* Sort a B-tree snapshot's entries by string key (bubble
    sort over the snapshot buffer, swapping whole entries):
@@ -7230,7 +7246,7 @@ pub fn coll_sort_snapshot(ctx, home, is_map, key) {
 }
 
 // OCaml line 18684
-pub fn lower_coll_value(ctx, env, e: expr) -> (String, ty) {
+pub fn lower_coll_value(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty) {
     match e.edesc {
         /* Lower a map/set-valued expression to its home register
    and type.
@@ -7303,13 +7319,13 @@ pub fn lower_coll_value(ctx, env, e: expr) -> (String, ty) {
 }
 
 // OCaml line 18737
-pub fn vec_elem_eq(ctx, span, a_addr, b_addr, elem) -> String {
+pub fn vec_elem_eq(ctx: &mut Ctx, span: Span, a_addr: String, b_addr: String, elem: Ty) -> String {
     match elem {
         /* Vec content equality: lengths equal and every element
    equal (scalar [eq], nested Vecs recurse, struct elements
    compare fieldwise over scalar fields).
 */
-        Prim(Sa_types::Ptr) => {
+        Prim(PrimType::Ptr) => {
             ctx.need_str_eq_helper = true;
             let mut x = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (x), format!("{}{}", " = load ".to_string(), format!("{}{}", (a_addr), "+0 as ptr".to_string())))));
@@ -7355,7 +7371,7 @@ pub fn vec_elem_eq(ctx, span, a_addr, b_addr, elem) -> String {
             emit(ctx, (format!("{}{}", (acc), " = 1 as i1".to_string())));
             for __x in sl.sl_fields.iter() { ((|((fname, fty, off))| {
                 match fty {
-                    Prim(t) if is_integer_ty(t) || is_float_prim_ty(t) || t == Sa_types::I1 || t == Sa_types::Ptr => {
+                    Prim(t) if is_integer_ty(t) || is_float_prim_ty(t) || t == PrimType::I1 || t == PrimType::Ptr => {
                         let mut aa = addr_of(ctx, a_addr, off);
                         let mut bb = addr_of(ctx, b_addr, off);
                         let mut feq = vec_elem_eq(ctx, span, aa, bb, (Prim(t)));
@@ -7470,7 +7486,7 @@ pub fn vec_elem_eq(ctx, span, a_addr, b_addr, elem) -> String {
         /* r9q: compare through the pointee (payload at the
          alloc base, offset 0), like a borrowed element.
 */
-        Ref_ty((Prim(Sa_types::Ptr))) => {
+        Ref_ty((Prim(PrimType::Ptr))) => {
             ctx.need_str_eq_helper = true;
             let mut x = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", (x), format!("{}{}", " = load ".to_string(), format!("{}{}", (a_addr), "+0 as ptr".to_string())))));

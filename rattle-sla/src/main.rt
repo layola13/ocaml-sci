@@ -1,0 +1,72 @@
+// rattle-sla crate root -- F1, 2027-01-01.
+// OCaml SLA compiler (lib/sla, 19 modules) transcribed to Rattle,
+// plus the SA-side support modules the frontend references
+// (sa_types/syntax/compile from lib/).  sla_lower is split into
+// 8 part modules re-exported by sla_lower.rt itself.
+// Build: rattle interface/bodies --crate-name rattle_sla with the
+// 7 precompiled std .rti/.rtc, --unproved, no proofs, no rustc.
+// Known missing modules referenced by siblings (BEAR question):
+// crate::interp (sla_frontend run_main) and the SA-side
+// util/sab/flattener/referee behind compile.rt.
+
+pub mod sa_types;
+pub mod syntax;
+pub mod compile;
+
+pub mod sla_ast;
+pub mod sla_async;
+pub mod sla_check_hooks;
+pub mod sla_cli;
+pub mod sla_const_eval;
+pub mod sla_decl_target;
+pub mod sla_def_cache;
+pub mod sla_derive;
+pub mod sla_error;
+pub mod sla_frontend;
+pub mod sla_import;
+pub mod sla_lexer;
+pub mod sla_link;
+pub mod sla_lower;
+pub mod sla_mono;
+pub mod sla_packed_borrow;
+pub mod sla_parser;
+pub mod sla_rattle_mod;
+pub mod sla_sublanguage;
+
+// sla_lower's 8 parts, declared at crate root (flat src/ layout).
+// NOTE: sla_lower.rt also declares them as submodules
+// (pub mod sla_lower_part1..8), which resolves to
+// src/sla_lower/sla_lower_partN.rt -- files that do not exist in
+// the flat layout, so a plain `rattle interface src/main.rt`
+// fails to load.  Assembly currently symlinks src/sla_lower/*.rt
+// to the part files (duplicating each part as both
+// crate::sla_lower_partN and crate::sla_lower::sla_lower_partN).
+// Clean fix (sla_lower.rt owner): replace its pub mod decls with
+// pub use crate::sla_lower_partN::*; -- flagged for parent/BEAR.
+pub mod sla_lower_part1;
+pub mod sla_lower_part2;
+pub mod sla_lower_part3;
+pub mod sla_lower_part4;
+pub mod sla_lower_part5;
+pub mod sla_lower_part6;
+pub mod sla_lower_part7;
+pub mod sla_lower_part8;
+
+// OCaml module-name aliases: sla_lower parts kept OCaml spellings
+// (Sa_types::prim_type_name, Sla_error::Span, ...).  Root aliases
+// let those paths resolve without editing the part files.
+pub use sa_types as Sa_types;
+pub use sla_error as Sla_error;
+pub use sla_async as Sla_async;
+pub use sla_check_hooks as Sla_check_hooks;
+pub use sla_const_eval as Sla_const_eval;
+pub use sla_mono as Sla_mono;
+pub use sla_packed_borrow as Sla_packed_borrow;
+pub use sla_sublanguage as Sla_sublanguage;
+
+fn main() {
+    // TODO-RS: crate root entry -- OCaml bin/main.ml is not part of
+    // the 19-module transcription; sla_cli holds the CLI surface.
+    // Wire main to sla_cli once its entry signature settles.
+    println!("rattle-sla: SLA compiler transcribed to Rattle (see STATUS-20270101.md)");
+}

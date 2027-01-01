@@ -8,7 +8,8 @@
 // (call-site order must match definition order; verify in type phase),
 // Todo = placeholder for unannotated param/return/value types (infer phase),
 // list_cons/list_append/*_shim = helpers to provide (see TODO-RS markers).
-use std::collections::HashMap;
+pub fn list_cons<T: Drop>(x: T, mut xs: Vec<T>) -> Vec<T> { xs.insert(0, x); xs }
+pub fn list_append<T: Drop>(mut xs: Vec<T>, ys: Vec<T>) -> Vec<T> { xs.extend(ys); xs }
 pub type Todo = ();
 
 // [@derive(...)] synthesis (unit 21 S4d), shared by the
@@ -63,24 +64,26 @@ use crate::sla_ast::*;
 // in this file, or any type under [@rattle_compat;]
 // where Rattle already checked the derive; mono:
 // recursive layout check over concrete fields)
+#[derive(Drop)]
 pub struct Ctx {
-    pub opt_payload: Box<dyn Fn(Ty) -> Option<Ty>>,
-    pub res_payloads: Box<dyn Fn(Ty) -> Option<(Ty, Ty)>>,
-    pub opt_ty: Box<dyn Fn(Ty) -> Ty>,
-    pub res_ty: Box<dyn Fn(Ty) -> Box<dyn Fn(Ty) -> Ty>>,
-    pub some_pat: Box<dyn Fn(Ty) -> Box<dyn Fn(String) -> PatternDesc>>,
-    pub none_pat: Box<dyn Fn(Ty) -> PatternDesc>,
-    pub ok_pat: Box<dyn Fn(Ty) -> Box<dyn Fn(Ty) -> Box<dyn Fn(String) -> PatternDesc>>>,
-    pub err_pat: Box<dyn Fn(Ty) -> Box<dyn Fn(Ty) -> Box<dyn Fn(String) -> PatternDesc>>>,
-    pub copy_field_ok: Box<dyn Fn(Ty) -> bool>,
-    pub some_ctor: Box<dyn Fn(Ty) -> Box<dyn Fn(Expr) -> ExprDesc>>,
-    pub none_ctor: Box<dyn Fn(Ty) -> ExprDesc>,
-    pub ok_ctor: Box<dyn Fn(Ty) -> Box<dyn Fn(Ty) -> Box<dyn Fn(Expr) -> ExprDesc>>>,
-    pub err_ctor: Box<dyn Fn(Ty) -> Box<dyn Fn(Ty) -> Box<dyn Fn(Expr) -> ExprDesc>>>,
+    pub opt_payload: Box<dyn Fn(Ty) -> Option<Ty> + Drop>,
+    pub res_payloads: Box<dyn Fn(Ty) -> Option<(Ty, Ty)> + Drop>,
+    pub opt_ty: Box<dyn Fn(Ty) -> Ty + Drop>,
+    pub res_ty: Box<dyn Fn(Ty, Ty) -> Ty + Drop>,
+    pub some_pat: Box<dyn Fn(Ty, String) -> PatternDesc + Drop>,
+    pub none_pat: Box<dyn Fn(Ty) -> PatternDesc + Drop>,
+    pub ok_pat: Box<dyn Fn(Ty, Ty, String) -> PatternDesc + Drop>,
+    pub err_pat: Box<dyn Fn(Ty, Ty, String) -> PatternDesc + Drop>,
+    pub copy_field_ok: Box<dyn Fn(Ty) -> bool + Drop>,
+    pub some_ctor: Box<dyn Fn(Ty, Expr) -> ExprDesc + Drop>,
+    pub none_ctor: Box<dyn Fn(Ty) -> ExprDesc + Drop>,
+    pub ok_ctor: Box<dyn Fn(Ty, Ty, Expr) -> ExprDesc + Drop>,
+    pub err_ctor: Box<dyn Fn(Ty, Ty, Expr) -> ExprDesc + Drop>,
+
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:70)
-pub fn is_float_prim(__arg: Todo) -> Todo {
+pub fn is_float_prim(__arg: crate::sa_types::PrimType) -> bool {
 match __arg {crate::sa_types::PrimType::F32|crate::sa_types::PrimType::F64 => {true
                              }
                                                                  _ => {false
@@ -89,7 +92,7 @@ match __arg {crate::sa_types::PrimType::F32|crate::sa_types::PrimType::F64 => {t
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:72)
-pub fn supported(ctx: Todo, derive: Todo, ty: Todo) -> Todo {
+pub fn supported(ctx: &Ctx, derive: &str, ty: Ty) -> bool {
 if derive=="PartialOrd" {
     // slabob P0-B: derived ordering synthesizes
 // [lt]/[le]/[gt]/[ge] lexicographically over the fields
@@ -108,21 +111,20 @@ if derive=="PartialOrd" {
 // stay loud rejections, never a silent annotation.
 
 
-    match ty {
+    return match ty {
     Ty::Prim((crate::sa_types::PrimType::Void|crate::sa_types::PrimType::Blob_handle|crate::sa_types::PrimType::V128)) => {
         false
     }
     Ty::Prim(_)|Ty::Ty_var(_) => {true
     }
-    Ty::Array_ty(elem,_) => {supported(ctx, derive, elem)
+    Ty::Array_ty(elem,_) => {supported(ctx, derive, *elem)
     }
-    Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_) => {
-        ctx.opt_payload(ty)==None&&ctx.res_payloads(ty)==None
+    Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_, _) => {
+        (ctx.opt_payload)(ty.clone())==None&&(ctx.res_payloads)(ty.clone())==None
     }
     _ => {false
     }
     }
-  } else{
   }
   match ty {
   Ty::Prim((crate::sa_types::PrimType::Void|crate::sa_types::PrimType::Blob_handle|crate::sa_types::PrimType::V128)) => {false
@@ -139,33 +141,33 @@ if derive=="PartialOrd" {
 // SLA and mono layout checks still reject.
 
 
-      derive!="Copy"||ctx.copy_field_ok(ty)
+      derive!="Copy"||(ctx.copy_field_ok)(ty.clone())
   }
   Ty::Prim(_)|Ty::Raw_ptr => {true
   }
   Ty::Ty_var(_) => {true// conditional: checked per instantiation
 
   }
-  Ty::Vec_ty(elem) => {derive!="Copy"&&supported(ctx, derive, elem)
+  Ty::Vec_ty(elem) => {derive!="Copy"&&supported(ctx, derive, *elem)
   }
-  Ty::Array_ty(elem,_) => {supported(ctx, derive, elem)
+  Ty::Array_ty(elem,_) => {supported(ctx, derive, *elem)
   }
   Ty::Box_ty(elem)|Ty::Refcell_ty(elem)|Ty::Rc_ty(_,elem) => {
-      derive!="Copy"&&supported(ctx, derive, elem)
+      derive!="Copy"&&supported(ctx, derive, *elem)
   }
-  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_) => {(match ctx.opt_payload(ty) {
+  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_, _) => {(match (ctx.opt_payload)(ty.clone()) {
       Some(payload) => {supported(ctx, derive, payload)
       }
-      None => {(match ctx.res_payloads(ty) {
+      None => {(match (ctx.res_payloads)(ty.clone()) {
           Some((t,e)) => {
               supported(ctx, derive, t)&&supported(ctx, derive, e)
           }
           None => {
               derive!="Copy"
-              ||(ctx.copy_field_ok(ty)
+              ||((ctx.copy_field_ok)(ty.clone())
                   &&(match ty {
                       Ty::Generic_ty(_,args) => {
-                          args.iter().all(|__x| (supported(ctx, derive))(__x))
+                          args.into_iter().all(|__x| supported(ctx, derive, __x))
                       }
                       _ => {true
                       }
@@ -183,12 +185,12 @@ if derive=="PartialOrd" {
 
 
       derive=="Copy"||derive=="Default"
-      ||supported(ctx, derive, elem)
+      ||supported(ctx, derive, *elem)
   }
   Ty::Map_ty(kind,key)|Ty::Set_ty(kind,key) => {
       derive!="Copy"
       &&
-      (match (*key) {
+      (match key.get() {
        Some(CollKey::I32_key) => {kind==CollKind::Hash
        }
        Some(CollKey::Str_key) => {true
@@ -205,9 +207,9 @@ if derive=="PartialOrd" {
 // ([copy_field_ok]), plain SLA/mono still reject.
 
 
-      derive=="Copy"&&ctx.copy_field_ok(ty)
+      derive=="Copy"&&(ctx.copy_field_ok)(ty.clone())
   }
-  Ty::Iter_ty(_)|Ty::Closure_ty(_)|Ty::Future_ty(_)|Ty::Task_ty(_) => {false
+  Ty::Iter_ty(_)|Ty::Closure_ty(_, _)|Ty::Future_ty(_)|Ty::Task_ty(_) => {false
   }
   }
 }
@@ -216,9 +218,9 @@ if derive=="PartialOrd" {
 // [supported] has already rejected unresolved and B-tree
 // [i32] keys before synthesis.
 // TODO-RS: infer param/return types (sla_derive.ml:154)
-pub fn coll_key_of(__arg: Todo) -> Todo {
+pub fn coll_key_of(__arg: &Ty) -> CollKey {
 match __arg {
-  Ty::Map_ty(_,key)|Ty::Set_ty(_,key) => {(match (*key) {Some(k) => {k
+  Ty::Map_ty(_,key)|Ty::Set_ty(_,key) => {(match key.get() {Some(k) => {k
                       }
                                   None => {CollKey::Str_key
                                   }
@@ -231,7 +233,7 @@ match __arg {
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:159)
-pub fn coll_name(__arg: Todo) -> Todo {
+pub fn coll_name(__arg: &Ty) -> &'static str {
 match __arg {
   Ty::Map_ty(CollKind::Hash,_) => {"HashMap"
   }
@@ -247,8 +249,8 @@ match __arg {
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:166)
-pub fn is_map_ty(__arg: Todo) -> Todo {
-match __arg {Ty::Map_ty(_) => {true
+pub fn is_map_ty(__arg: &Ty) -> bool {
+match __arg {Ty::Map_ty(_, _) => {true
                          }
                                           _ => {false
                                           }
@@ -258,6 +260,7 @@ match __arg {Ty::Map_ty(_) => {true
 // Synthesis state: deterministic fresh names and the debug
 // helper methods collected while generating [debug].
 // impl type name: assoc-helper/default call target
+#[derive(Drop)]
 pub struct Gen {
     pub ctx: Ctx,
     pub span: crate::sla_error::Span,
@@ -267,101 +270,104 @@ pub struct Gen {
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:179)
-pub fn expr(g: Todo, edesc: Todo) -> Todo {
-Expr { edesc, espan: g.span }
+pub fn expr(span: crate::sla_error::Span, edesc: ExprDesc) -> Expr {
+Expr { edesc, espan: span }
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:180)
-pub fn stmt(g: Todo, sdesc: Todo) -> Todo {
-Stmt { sdesc, sspan: g.span }
+pub fn stmt(span: crate::sla_error::Span, sdesc: StmtDesc) -> Stmt {
+Stmt { sdesc, sspan: span }
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:181)
-pub fn ident(g: Todo, name: Todo) -> Todo {
-expr(g, (ExprDesc::Ident(name)))
+pub fn ident(span: crate::sla_error::Span, name: &str) -> Expr {
+expr(span, ExprDesc::Ident(name.to_string()))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:182)
-pub fn int_lit(g: Todo, n: Todo) -> Todo {
-expr(g, (ExprDesc::Int_lit(n.to_string(),None)))
+pub fn int_lit(span: crate::sla_error::Span, n: i64) -> Expr {
+expr(span, (ExprDesc::Int_lit(n.to_string(),None)))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:184)
-pub fn fresh(g: Todo, prefix: Todo) -> Todo {
-let n =g.counter;
-  g.counter=n+1;
+pub fn fresh(g: &mut Gen, prefix: &str) -> String {
+let n = g.counter;
+  g.counter = n + 1;
   format!("__derive_{:}{:}", prefix, n)
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:189)
-pub fn mk_method(_g: Todo, fname: Todo, params: Todo, ret_ty: Todo, body: Todo, has_self: Todo) -> Todo {
-(FuncDecl { fname, ftparams: vec![], params, ret_ty, ret_borrow_origin: None, body, fpub: false, is_extern: false, is_proto: false, fno_mangle: false, is_variadic: false, va_name: None, fcaps: None, ffails: None, is_async: false, fspan: _g.span }
+pub fn mk_method(_g: &Gen, fname: &str, params: Vec<Param>, ret_ty: Ty, body: Block, has_self: SelfKind) -> (FuncDecl, SelfKind) {
+(FuncDecl { fname: fname.to_string(), ftparams: vec![], params, ret_ty, ret_borrow_origin: None, body, fpub: false, is_extern: false, is_proto: false, fno_mangle: false, is_variadic: false, va_name: None, fcaps: None, ffails: None, is_async: false, fspan: _g.span }
 
                        ,
     has_self)
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:198)
-pub fn param(pname: Todo, pty: Todo) -> Todo {
-Param { pname, pty, pborrow: false, pref: false, pmut: false, pstr: false }
+pub fn param(pname: &str, pty: Ty) -> Param {
+Param { pname: pname.to_string(), pty, pborrow: false, pref: false, pmut: false, pstr: false }
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:200)
-pub fn if_stmt(g: Todo, cond: Todo, body_stmts: Todo) -> Todo {
-stmt(g, (StmtDesc::Expr_stmt((expr(g, (ExprDesc::If_expr(cond,Block { stmts: body_stmts, tail: None },None)))))))
+pub fn if_stmt(span: crate::sla_error::Span, cond: Expr, body_stmts: Vec<Stmt>) -> Stmt {
+stmt(span, (StmtDesc::Expr_stmt(Box::new((expr(span, (ExprDesc::If_expr(Box::new(cond),Block { stmts: body_stmts, tail: None },None))))))))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:206)
-pub fn assign(g: Todo, name: Todo, value: Todo) -> Todo {
-stmt(g, (StmtDesc::Place_assign(ident(g, name),None,value)))
+pub fn assign(span: crate::sla_error::Span, name: &str, value: Expr) -> Stmt {
+stmt(span, StmtDesc::Place_assign(Box::new(ident(span, &name)), None, Box::new(value)))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:209)
-pub fn return_stmt(g: Todo, value: Todo) -> Todo {
-stmt(g, (StmtDesc::Return((Some(value)))))
+pub fn return_stmt(span: crate::sla_error::Span, value: Expr) -> Stmt {
+stmt(span, StmtDesc::Return(Some(Box::new(value))))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:211)
-pub fn format_call(g: Todo, fmt: Todo, args: Todo) -> Todo {
-expr(g, (ExprDesc::Call("format",list_cons(expr(g, (ExprDesc::String_lit(fmt))),args))))
+pub fn format_call(span: crate::sla_error::Span, fmt: &str, args: Vec<Expr>) -> Expr {
+expr(span, ExprDesc::Call("format".to_string().to_string(), list_cons(expr(span, ExprDesc::String_lit(fmt.to_string())), args)))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:214)
-pub fn len_call(g: Todo, v: Todo) -> Todo {
-expr(g, (ExprDesc::Call("len",vec![v])))
+pub fn len_call(span: crate::sla_error::Span, v: Expr) -> Expr {
+expr(span, (ExprDesc::Call("len".to_string(),vec![v])))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:216)
-pub fn lt_len(g: Todo, i: Todo, v: Todo) -> Todo {
-expr(g, (ExprDesc::Binary(Binop::Lt,ident(g, i),expr(g, (ExprDesc::Cast(len_call(g, v),Ty::Prim(crate::sa_types::PrimType::I32)))))))
+pub fn lt_len(span: crate::sla_error::Span, i: &str, v: Expr) -> Expr {
+expr(span, (ExprDesc::Binary(Binop::Lt,Box::new(ident(span, &i)),Box::new(expr(span, (ExprDesc::Cast(Box::new(len_call(span, v)),Ty::Prim(crate::sa_types::PrimType::I32))))))))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:221)
-pub fn combine(g: Todo, acc: Todo, mul: Todo, h: Todo) -> Todo {
-expr(g, (ExprDesc::Binary(Binop::Add,expr(g, (ExprDesc::Binary(Binop::Mul,acc,int_lit(g, mul)))),h)))
+pub fn combine(span: crate::sla_error::Span, acc: Expr, mul: i64, h: Expr) -> Expr {
+expr(span, (ExprDesc::Binary(Binop::Add,Box::new(expr(span, (ExprDesc::Binary(Binop::Mul,Box::new(acc),Box::new(int_lit(span, mul)))))),Box::new(h))))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:226)
-pub fn incr(g: Todo, i: Todo) -> Todo {
-assign(g, i, (expr(g, (ExprDesc::Binary(Binop::Add,ident(g, i),int_lit(g, 1))))))
+pub fn incr(span: crate::sla_error::Span, i: &str) -> Stmt {
+assign(span, &i, expr(span, ExprDesc::Binary(Binop::Add, Box::new(ident(span, &i)), Box::new(int_lit(span, 1)))))
 }
 
 // ---- eq ----
+fn mk_arm(pat: Pattern, body: Block) -> MatchArm { MatchArm { pat, guard: None, body } }
+fn mk_pat(span: crate::sla_error::Span, desc: PatternDesc) -> Pattern { Pattern { pdesc: desc, pspan: span } }
+
 // TODO-RS: infer param/return types (sla_derive.ml:231)
-pub fn gen_eq(g: Todo, ty: Todo, a: Todo, b: Todo) -> (Vec<Stmt>, Expr) {
+pub fn gen_eq(g: &mut Gen, ty: Ty, a: Expr, b: Expr) -> (Vec<Stmt>, Expr) {
 match ty {
-  Ty::Prim(crate::sa_types::PrimType::Ptr) => {(vec![],expr(g, (ExprDesc::Call("str_eq",vec![a, b]))))
+  Ty::Prim(crate::sa_types::PrimType::Ptr) => {(vec![],expr(g.span, (ExprDesc::Call("str_eq".to_string(),vec![a, b]))))
   }
   Ty::Prim(_)|Ty::Raw_ptr|Ty::Ty_var(_) => {
-      (vec![],expr(g, (ExprDesc::Binary(Binop::Eq,a,b))))
+      (vec![],expr(g.span, (ExprDesc::Binary(Binop::Eq,Box::new(a),Box::new(b)))))
   }
-  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_) => {(match g.ctx.opt_payload(ty) {
+  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_, _) => {(match (g.ctx.opt_payload)(ty.clone()) {
       Some(payload) => {gen_eq_opt(g, payload, a, b)
       }
-      None => {(match g.ctx.res_payloads(ty) {
+      None => {(match (g.ctx.res_payloads)(ty.clone()) {
           Some((t,e)) => {gen_eq_res(g, t, e, a, b)
           }
-          None => {(vec![],expr(g, (ExprDesc::Method_call(a,"eq",vec![b]))))
+          None => {(vec![],expr(g.span, (ExprDesc::Method_call(Box::new(a),"eq".to_string(),vec![b]))))
           }
           })
       }
@@ -369,55 +375,45 @@ match ty {
 
   }
   Ty::Vec_ty(elem)|Ty::Slice_ty(elem) => {
-      let ok =fresh(g, "e");
-      let i =fresh(g, "e");
-      fn idx(v: Todo) -> Todo {expr(g, (ExprDesc::Index(v,ident(g, i))))}
-      let (elem_stmts,elem_eq) =gen_eq(g, elem, (idx(a)), (idx(b)));
-      let cond =
-        expr(g, (ExprDesc::Binary(Binop::And,lt_len(g, i, a),lt_len(g, i, b))))
-      ;
-      let body =
-        Block { stmts: list_append(elem_stmts,vec![if_stmt(g, (expr(g, (ExprDesc::Unary(Unop::Not,elem_eq)))), vec![assign(g, ok, (expr(g, (ExprDesc::Bool_lit(false)))))]), { *g+=1; }i]), tail: None }
-
-      ;
-      let stmts =
-        vec![stmt(g, (StmtDesc::Let(ok,None,expr(g, (ExprDesc::Binary(Binop::Eq,len_call(g, a),len_call(g, b))))))), stmt(g, (StmtDesc::Let(i,None,int_lit(g, 0)))), stmt(g, (StmtDesc::While(cond,body)))]
-
-      ;
-      (stmts,ident(g, ok))
+      let ok = fresh(g, "e");
+      let i = fresh(g, "e");
+      let idx_a = expr(g.span, ExprDesc::Index(Box::new(a.clone()), Box::new(ident(g.span, &i))));
+      let idx_b = expr(g.span, ExprDesc::Index(Box::new(b.clone()), Box::new(ident(g.span, &i))));
+      let (elem_stmts, elem_eq) = gen_eq(g, *elem, idx_a, idx_b);
+      let cond = expr(g.span, ExprDesc::Binary(Binop::And, Box::new(lt_len(g.span, &i, a.clone())), Box::new(lt_len(g.span, &i, b.clone()))));
+      let body = Block { stmts: list_append(elem_stmts, vec![
+          if_stmt(g.span, expr(g.span, ExprDesc::Unary(Unop::Not, Box::new(elem_eq))), vec![assign(g.span, &ok, expr(g.span, ExprDesc::Bool_lit(false)))]),
+          incr(g.span, &i)]), tail: None };
+      let stmts = vec![
+          stmt(g.span, StmtDesc::Let(ok.clone(), None, Box::new(expr(g.span, ExprDesc::Binary(Binop::Eq, Box::new(len_call(g.span, a.clone())), Box::new(len_call(g.span, b))))))),
+          stmt(g.span, StmtDesc::Let(i.clone(), None, Box::new(int_lit(g.span, 0)))),
+          stmt(g.span, StmtDesc::While(Box::new(cond), body))];
+      (stmts, ident(g.span, &ok))
   }
   Ty::Array_ty(elem,n) => {
-      let parts =
-        (0..n).map(|__i| (|i| {
-                     }
-            gen_eq(g, elem, (expr(g, (ExprDesc::Index(a,int_lit(g, i))))), (expr(g, (ExprDesc::Index(b,int_lit(g, i)))))))(__i)).collect::<Vec<_>>()
-
-      ;
-      let stmts =parts.iter().flat_map(|__x| fst(__x)).collect::<Vec<_>>();
-      let tail =
-        match parts.iter().map(|__x| snd(__x)).collect::<Vec<_>>() {
-        [] => {expr(g, (ExprDesc::Bool_lit(true)))
-        }
-        Cons(first,rest) => {
-            rest.iter().fold(first,|__acc,__x| (|acc, e| {expr(g, (ExprDesc::Binary(Binop::And,acc,e)))
-               })(__acc,__x))
-
-        }
-        }
-      ;
-      (stmts,tail)
+      let mut stmts = Vec::new();
+      let mut eqs = Vec::new();
+      let mut i = 0i64;
+      while i < n {
+          let ia = expr(g.span, ExprDesc::Index(Box::new(a.clone()), Box::new(int_lit(g.span, i))));
+          let ib = expr(g.span, ExprDesc::Index(Box::new(b.clone()), Box::new(int_lit(g.span, i))));
+          let (s2, e2) = gen_eq(g, (*elem).clone(), ia, ib);
+          stmts.extend(s2);
+          eqs.push(e2);
+          i += 1;
+      }
+      (stmts, fold_and(g.span, eqs))
   }
-  Ty::Box_ty(elem) => {gen_eq(g, elem, (expr(g, (ExprDesc::Deref(a)))), (expr(g, (ExprDesc::Deref(b)))))
+  Ty::Box_ty(elem) => {gen_eq(g, *elem, (expr(g.span, (ExprDesc::Deref(Box::new(a))))), (expr(g.span, (ExprDesc::Deref(Box::new(b))))))
   }
-  Ty::Rc_ty(_,elem) => {gen_eq(g, elem, (expr(g, (ExprDesc::Deref(a)))), (expr(g, (ExprDesc::Deref(b)))))
+  Ty::Rc_ty(_,elem) => {gen_eq(g, *elem, (expr(g.span, (ExprDesc::Deref(Box::new(a))))), (expr(g.span, (ExprDesc::Deref(Box::new(b))))))
   }
   Ty::Refcell_ty(elem) => {
-      fn borrow(v: Todo) -> Todo {
-        expr(g, (ExprDesc::Deref((expr(g, (ExprDesc::Method_call(v,"borrow",vec![])))))))
-      }
-      gen_eq(g, elem, (borrow(a)), (borrow(b)))
+      let ba = expr(g.span, ExprDesc::Deref(Box::new(expr(g.span, ExprDesc::Method_call(Box::new(a), "borrow".to_string(), vec![])))));
+      let bb = expr(g.span, ExprDesc::Deref(Box::new(expr(g.span, ExprDesc::Method_call(Box::new(b), "borrow".to_string(), vec![])))));
+      gen_eq(g, *elem, ba, bb)
   }
-  (Ty::Map_ty(_)|Ty::Set_ty(_))/* as */ty => {
+  ty @ (Ty::Map_ty(_, _) | Ty::Set_ty(_, _)) => {
       // Order-insensitive: equal lengths and every entry of
 // [a] present in [b] with the same value.  Entries are
 // read through the lowering's [__derive_coll_*]
@@ -427,86 +423,84 @@ match ty {
       let ok =fresh(g, "e");
       let i =fresh(g, "e");
       let key_call =
-        match coll_key_of(ty) {
+        match coll_key_of(&ty) {
         CollKey::Str_key => {"__derive_coll_key_str"
         }
         CollKey::I32_key => {"__derive_coll_key_i32"
         }
         }
       ;
-      let key =expr(g, (ExprDesc::Call(key_call,vec![a, ident(g, i)])));
+      let key =expr(g.span, (ExprDesc::Call(key_call.to_string(),vec![a.clone(), ident(g.span, &i)])));
       let contains =
-        expr(g, (ExprDesc::Call("__derive_coll_contains",vec![b, key])))
+        expr(g.span, (ExprDesc::Call("__derive_coll_contains".to_string(),vec![b.clone(), key.clone()])))
       ;
       let checks =
-        vec![if_stmt(g, (expr(g, (ExprDesc::Unary(Unop::Not,contains)))), vec![assign(g, ok, (expr(g, (ExprDesc::Bool_lit(false)))))])]
+        vec![if_stmt(g.span, (expr(g.span, (ExprDesc::Unary(Unop::Not,Box::new(contains))))), vec![assign(g.span, &ok, (expr(g.span, (ExprDesc::Bool_lit(false)))))])]
 
       ;
       let checks =
-        if is_map_ty(ty) {
-          list_append(checks,vec![if_stmt(g, (expr(g, (ExprDesc::Binary(Binop::Ne,
-                        expr(g, (ExprDesc::Call("__derive_coll_get",vec![b, key]))),
-                        expr(g, (ExprDesc::Call("__derive_coll_val",vec![a, ident(g, i)]))))))), vec![assign(g, ok, (expr(g, (ExprDesc::Bool_lit(false)))))])])
+        if is_map_ty(&ty) {
+          list_append(checks,vec![if_stmt(g.span, (expr(g.span, (ExprDesc::Binary(Binop::Ne,
+                        Box::new(expr(g.span, (ExprDesc::Call("__derive_coll_get".to_string(),vec![b.clone(), key])))),
+                        Box::new(expr(g.span, (ExprDesc::Call("__derive_coll_val".to_string(),vec![a.clone(), ident(g.span, &i)])))))))), vec![assign(g.span, &ok, (expr(g.span, (ExprDesc::Bool_lit(false)))))])])
 
         } else{checks
         }
       ;
       let body =
-        Block { stmts: list_append(checks,vec![{ *g+=1; }i]), tail: None }
+        Block { stmts: list_append(checks,vec![incr(g.span, &i)]), tail: None }
       ;
       let stmts =
-        vec![stmt(g, (StmtDesc::Let(ok,None,expr(g, (ExprDesc::Binary(Binop::Eq,len_call(g, a),len_call(g, b))))))), stmt(g, (StmtDesc::Let(i,None,int_lit(g, 0)))), stmt(g, (StmtDesc::While(lt_len(g, i, a),body)))]
+        vec![stmt(g.span, (StmtDesc::Let(ok.clone(),None,Box::new(expr(g.span, (ExprDesc::Binary(Binop::Eq,Box::new(len_call(g.span, a.clone())),Box::new(len_call(g.span, b))))))))), stmt(g.span, (StmtDesc::Let(i.clone(),None,Box::new(int_lit(g.span, 0))))), stmt(g.span, (StmtDesc::While(Box::new(lt_len(g.span, &i, a.clone())),body)))]
 
       ;
-      (stmts,ident(g, ok))
+      (stmts,ident(g.span, &ok))
   }
-  Ty::Iter_ty(_)|Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)|Ty::Closure_ty(_)|Ty::Future_ty(_)|Ty::Task_ty(_) => {
+  Ty::Iter_ty(_)|Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)|Ty::Closure_ty(_, _)|Ty::Future_ty(_)|Ty::Task_ty(_) => {
       // rejected by [supported] before synthesis
 
-      (vec![],expr(g, (ExprDesc::Bool_lit(false))))
+      (vec![],expr(g.span, (ExprDesc::Bool_lit(false))))
   }
   }
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:340)
-pub fn gen_eq_opt(g: Todo, payload: Todo, a: Todo, b: Todo) -> Todo {
-let x =fresh(g, "e");
-  let y =fresh(g, "e");
-  let (stmts,inner_eq) =gen_eq(g, payload, (ident(g, x)), (ident(g, y)));
-  fn arm(pat: Todo, body: Todo) -> Todo {MatchArm { pat, guard: None, body }}
-  fn pat(desc: Todo) -> Todo {Pattern { pdesc: desc, pspan: g.span }}
-  let inner =
-    expr(g, (ExprDesc::Match_expr(b,
-           vec![arm((pat((g.ctx.some_pat(payload, y)))), Block { stmts, tail: Some(inner_eq) }), arm((pat((g.ctx.none_pat(payload)))), Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Bool_lit(false))))) })])))
-
-  ;
-  (vec![],
-    expr(g, (ExprDesc::Match_expr(a,
-           vec![arm((pat((g.ctx.some_pat(payload, x)))), Block { stmts: vec![], tail: Some(inner) }), arm((pat((g.ctx.none_pat(payload)))), Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Match_expr(b,
-                             vec![arm((pat((g.ctx.some_pat(payload, y)))), Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Bool_lit(false))))) }), arm((pat((g.ctx.none_pat(payload)))), Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Bool_lit(true))))) })]))))) })]))))
+pub fn gen_eq_opt(g: &mut Gen, payload: Ty, a: Expr, b: Expr) -> (Vec<Stmt>, Expr) {
+    let x = fresh(g, "e");
+    let y = fresh(g, "e");
+    let (stmts, inner_eq) = gen_eq(g, payload.clone(), ident(g.span, &x), ident(g.span, &y));
+    let span = g.span;
+    let inner = expr(g.span, ExprDesc::Match_expr(Box::new(b.clone()), vec![
+        mk_arm(mk_pat(span, (g.ctx.some_pat)(payload.clone(), y.clone())), Block { stmts, tail: Some(Box::new(inner_eq)) }),
+        mk_arm(mk_pat(span, (g.ctx.none_pat)(payload.clone())), Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::Bool_lit(false)))) }),
+    ]));
+    (vec![], expr(g.span, ExprDesc::Match_expr(Box::new(a), vec![
+        mk_arm(mk_pat(span, (g.ctx.some_pat)(payload.clone(), x)), Block { stmts: vec![], tail: Some(Box::new(inner)) }),
+        mk_arm(mk_pat(span, (g.ctx.none_pat)(payload.clone())), Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::Match_expr(Box::new(b), vec![
+            mk_arm(mk_pat(span, (g.ctx.some_pat)(payload.clone(), y)), Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::Bool_lit(false)))) }),
+            mk_arm(mk_pat(span, (g.ctx.none_pat)(payload)), Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::Bool_lit(true)))) }),
+        ])))) }),
+    ])))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:384)
-pub fn gen_eq_res(g: Todo, t: Todo, e: Todo, a: Todo, b: Todo) -> Todo {
-let x =fresh(g, "e");
-  let y =fresh(g, "e");
-  let (ok_stmts,ok_eq) =gen_eq(g, t, (ident(g, x)), (ident(g, y)));
-  let (err_stmts,err_eq) =gen_eq(g, e, (ident(g, x)), (ident(g, y)));
-  fn arm(pat: Todo, body: Todo) -> Todo {MatchArm { pat, guard: None, body }}
-  fn pat(desc: Todo) -> Todo {Pattern { pdesc: desc, pspan: g.span }}
-  let inner_ok =
-    expr(g, (ExprDesc::Match_expr(b,
-           vec![arm((pat((g.ctx.ok_pat(t, e, y)))), Block { stmts: ok_stmts, tail: Some(ok_eq) }), arm((pat((g.ctx.err_pat(t, e, y)))), Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Bool_lit(false))))) })])))
-
-  ;
-  let inner_err =
-    expr(g, (ExprDesc::Match_expr(b,
-           vec![arm((pat((g.ctx.ok_pat(t, e, y)))), Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Bool_lit(false))))) }), arm((pat((g.ctx.err_pat(t, e, y)))), Block { stmts: err_stmts, tail: Some(err_eq) })])))
-
-  ;
-  (vec![],
-    expr(g, (ExprDesc::Match_expr(a,
-           vec![arm((pat((g.ctx.ok_pat(t, e, x)))), Block { stmts: vec![], tail: Some(inner_ok) }), arm((pat((g.ctx.err_pat(t, e, x)))), Block { stmts: vec![], tail: Some(inner_err) })]))))
+pub fn gen_eq_res(g: &mut Gen, t: Ty, e: Ty, a: Expr, b: Expr) -> (Vec<Stmt>, Expr) {
+    let x = fresh(g, "e");
+    let y = fresh(g, "e");
+    let (ok_stmts, ok_eq) = gen_eq(g, t.clone(), ident(g.span, &x), ident(g.span, &y));
+    let (err_stmts, err_eq) = gen_eq(g, e.clone(), ident(g.span, &x), ident(g.span, &y));
+    let span = g.span;
+    let inner_ok = expr(g.span, ExprDesc::Match_expr(Box::new(b.clone()), vec![
+        mk_arm(mk_pat(span, (g.ctx.ok_pat)(t.clone(), e.clone(), y.clone())), Block { stmts: ok_stmts, tail: Some(Box::new(ok_eq)) }),
+        mk_arm(mk_pat(span, (g.ctx.err_pat)(t.clone(), e.clone(), y.clone())), Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::Bool_lit(false)))) }),
+    ]));
+    let inner_err = expr(g.span, ExprDesc::Match_expr(Box::new(b), vec![
+        mk_arm(mk_pat(span, (g.ctx.ok_pat)(t.clone(), e.clone(), y.clone())), Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::Bool_lit(false)))) }),
+        mk_arm(mk_pat(span, (g.ctx.err_pat)(t.clone(), e.clone(), y)), Block { stmts: err_stmts, tail: Some(Box::new(err_eq)) }),
+    ]));
+    (vec![], expr(g.span, ExprDesc::Match_expr(Box::new(a), vec![
+        mk_arm(mk_pat(span, (g.ctx.ok_pat)(t.clone(), e.clone(), x.clone())), Block { stmts: vec![], tail: Some(Box::new(inner_ok)) }),
+        mk_arm(mk_pat(span, (g.ctx.err_pat)(t, e, x)), Block { stmts: vec![], tail: Some(Box::new(inner_err)) }),
+    ])))
 }
 
 // ---- debug ----
@@ -515,70 +509,74 @@ let x =fresh(g, "e");
 // methods (collected in [g.helpers], named pre-order,
 // listed post-order).
 // TODO-RS: infer param/return types (sla_derive.ml:430)
-pub fn gen_debug(g: Todo, ty: Todo, a: Todo) -> Expr {
+fn gen_debug_vec(g: &mut Gen, ty_clone: Ty, elem: Ty, a: Expr) -> Expr {
+      let helper =fresh(g, "debug_");
+      let elem_debug =
+        gen_debug_arg(g, elem, (expr(g.span, (ExprDesc::Index(Box::new(ident(g.span, "xs")),Box::new(ident(g.span, "i")))))))
+      ;
+      let recurse =
+        expr(g.span, (ExprDesc::Assoc_call(g.self_name.clone(),helper.clone(),
+               vec![ident(g.span, "xs"), expr(g.span, (ExprDesc::Binary(Binop::Add,Box::new(ident(g.span, "i")),Box::new(int_lit(g.span, 1)))))])))
+
+      ;
+      let body =
+        Block { stmts: vec![if_stmt(g.span, (expr(g.span, (ExprDesc::Binary(Binop::Ge,Box::new(ident(g.span, "i")),
+                        Box::new(expr(g.span, (ExprDesc::Cast(Box::new(expr(g.span, (ExprDesc::Call("len".to_string(),vec![ident(g.span, "xs")])))),
+                               Ty::Prim(crate::sa_types::PrimType::I32))))))))), vec![return_stmt(g.span, (expr(g.span, (ExprDesc::String_lit("]".to_string())))))]), if_stmt(g.span, (expr(g.span, (ExprDesc::Binary(Binop::Gt,Box::new(ident(g.span, "i")),Box::new(int_lit(g.span, 0)))))), vec![return_stmt(g.span, (format_call(g.span, ", {}{}", vec![elem_debug.clone(), recurse.clone()])))]), return_stmt(g.span, (format_call(g.span, "{}{}", vec![elem_debug.clone(), recurse.clone()])))], tail: None }
+
+      ;
+      let __m = mk_method(g, &helper, vec![param("xs", ty_clone), param("i", (Ty::Prim(crate::sa_types::PrimType::I32)))], (Ty::Prim(crate::sa_types::PrimType::Ptr)), body, SelfKind::No_self);
+      g.helpers = list_cons(__m, std::mem::take(&mut g.helpers))
+
+                    ;
+      format_call(g.span, "[{}", vec![expr(g.span, (ExprDesc::Assoc_call(g.self_name.clone(),helper.clone(),vec![a, int_lit(g.span, 0)])))])
+
+}
+
+pub fn gen_debug(g: &mut Gen, ty: Ty, a: Expr) -> Expr {
 match ty {
   Ty::Prim(crate::sa_types::PrimType::Ptr) => {a
   }
-  Ty::Prim(_)|Ty::Raw_ptr|Ty::Ty_var(_) => {format_call(g, "{}", vec![a])
+  Ty::Prim(_)|Ty::Raw_ptr|Ty::Ty_var(_) => {format_call(g.span, "{}", vec![a])
   }
-  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_) => {(match g.ctx.opt_payload(ty) {
+  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_, _) => {(match (g.ctx.opt_payload)(ty.clone()) {
       Some(payload) => {gen_debug_opt(g, payload, a)
       }
-      None => {(match g.ctx.res_payloads(ty) {
+      None => {(match (g.ctx.res_payloads)(ty.clone()) {
           Some((t,e)) => {gen_debug_res(g, t, e, a)
           }
-          None => {expr(g, (ExprDesc::Method_call(a,"debug",vec![])))
+          None => {expr(g.span, (ExprDesc::Method_call(Box::new(a),"debug".to_string(),vec![])))
           }
           })
       }
       })
 
   }
-  (Ty::Vec_ty(elem)|Ty::Slice_ty(elem))/* as */ty => {
-      let helper =fresh(g, "debug_");
-      let elem_debug =
-        gen_debug_arg(g, elem, (expr(g, (ExprDesc::Index(ident(g, "xs"),ident(g, "i"))))))
-      ;
-      let recurse =
-        expr(g, (ExprDesc::Assoc_call(g.self_name,helper,
-               vec![ident(g, "xs"), expr(g, (ExprDesc::Binary(Binop::Add,ident(g, "i"),int_lit(g, 1))))])))
-
-      ;
-      let body =
-        Block { stmts: vec![if_stmt(g, (expr(g, (ExprDesc::Binary(Binop::Ge,ident(g, "i"),
-                        expr(g, (ExprDesc::Cast(expr(g, (ExprDesc::Call("len",vec![ident(g, "xs")]))),
-                               Ty::Prim(crate::sa_types::PrimType::I32)))))))), vec![return_stmt(g, (expr(g, (ExprDesc::String_lit("]")))))]), if_stmt(g, (expr(g, (ExprDesc::Binary(Binop::Gt,ident(g, "i"),int_lit(g, 0))))), vec![return_stmt(g, (format_call(g, ", {}{}", vec![elem_debug, recurse])))]), return_stmt(g, (format_call(g, "{}{}", vec![elem_debug, recurse])))], tail: None }
-
-      ;
-      g.helpers=
-        list_cons(mk_method(g, helper, vec![param("xs", ty), param("i", (Ty::Prim(crate::sa_types::PrimType::I32)))], (Ty::Prim(crate::sa_types::PrimType::Ptr)), body, SelfKind::No_self),g.helpers)
-
-                    ;
-      format_call(g, "[{}", vec![expr(g, (ExprDesc::Assoc_call(g.self_name,helper,vec![a, int_lit(g, 0)])))])
-
+  Ty::Vec_ty(elem) => {gen_debug_vec(g, Ty::Vec_ty(elem.clone()), *elem, a)
+  }
+  Ty::Slice_ty(elem) => {gen_debug_vec(g, Ty::Slice_ty(elem.clone()), *elem, a)
   }
   Ty::Array_ty(elem,n) => {
-      let args =
-        (0..n).map(|__i| (|i| {
-                     }
-            gen_debug_arg(g, elem, (expr(g, (ExprDesc::Index(a,int_lit(g, i)))))))(__i)).collect::<Vec<_>>()
-
-      ;
-      let fmt =
-        "["+((0..n).map(|__i| (|_| {"{}"
-                                               })(__i)).collect::<Vec<_>>()).join(&", ")+"]"
-      ;
-      format_call(g, fmt, args)
+      let mut args = Vec::new();
+      let mut i = 0i64;
+      while i < n {
+          let ia = expr(g.span, ExprDesc::Index(Box::new(a.clone()), Box::new(int_lit(g.span, i))));
+          args.push(gen_debug_arg(g, (*elem).clone(), ia));
+          i += 1;
+      }
+      let parts: Vec<&str> = (0..n).map(|_| "{}").collect();
+      let fmt = "[".to_string() + &parts.join(", ") + "]";
+      format_call(g.span, &fmt, args)
   }
-  Ty::Box_ty(elem) => {gen_debug(g, elem, (expr(g, (ExprDesc::Deref(a)))))
+  Ty::Box_ty(elem) => {gen_debug(g, *elem, (expr(g.span, (ExprDesc::Deref(Box::new(a))))))
   }
-  Ty::Rc_ty(_,elem) => {gen_debug(g, elem, (expr(g, (ExprDesc::Deref(a)))))
+  Ty::Rc_ty(_,elem) => {gen_debug(g, *elem, (expr(g.span, (ExprDesc::Deref(Box::new(a))))))
   }
   Ty::Refcell_ty(elem) => {
-      gen_debug(g, elem, (expr(g, (ExprDesc::Deref((expr(g, (ExprDesc::Method_call(a,"borrow",vec![])))))))))
+      gen_debug(g, *elem, (expr(g.span, (ExprDesc::Deref(Box::new((expr(g.span, (ExprDesc::Method_call(Box::new(a),"borrow".to_string(),vec![]))))))))))
 
   }
-  (Ty::Map_ty(_)|Ty::Set_ty(_))/* as */ty => {
+  ty @ (Ty::Map_ty(_, _) | Ty::Set_ty(_, _)) => {
       // Insertion-order [{k: v, ...}] / [{k, ...}] through a
 // recursive assoc helper over the entry intrinsics,
 // like the [Vec] debug helper.
@@ -586,7 +584,7 @@ match ty {
 
       let helper =fresh(g, "debug_");
       let key_call =
-        match coll_key_of(ty) {
+        match coll_key_of(&ty) {
         CollKey::Str_key => {"__derive_coll_key_str"
         }
         CollKey::I32_key => {"__derive_coll_key_i32"
@@ -594,43 +592,43 @@ match ty {
         }
       ;
       let key =
-        expr(g, (ExprDesc::Call(key_call,vec![ident(g, "m"), ident(g, "i")])))
+        expr(g.span, (ExprDesc::Call(key_call.to_string(),vec![ident(g.span, "m"), ident(g.span, "i")])))
       ;
       let entry =
-        match (is_map_ty(ty),coll_key_of(ty)) {
-        true,CollKey::Str_key => {
-            format_call(g, "\"{}\": {}", vec![key, expr(g, (ExprDesc::Call("__derive_coll_val",vec![ident(g, "m"), ident(g, "i")])))])
+        match (is_map_ty(&ty),coll_key_of(&ty)) {
+        (true, CollKey::Str_key) => {
+            format_call(g.span, "\"{}\": {}", vec![key, expr(g.span, (ExprDesc::Call("__derive_coll_val".to_string(),vec![ident(g.span, "m"), ident(g.span, "i")])))])
 
         }
-        true,CollKey::I32_key => {
-            format_call(g, "{}: {}", vec![key, expr(g, (ExprDesc::Call("__derive_coll_val",vec![ident(g, "m"), ident(g, "i")])))])
+        (true, CollKey::I32_key) => {
+            format_call(g.span, "{}: {}", vec![key, expr(g.span, (ExprDesc::Call("__derive_coll_val".to_string(),vec![ident(g.span, "m"), ident(g.span, "i")])))])
 
         }
-        false,CollKey::Str_key => {format_call(g, "\"{}\"", vec![key])
+        (false, CollKey::Str_key) => {format_call(g.span, "\"{}\"", vec![key])
         }
-        false,CollKey::I32_key => {format_call(g, "{}", vec![key])
+        (false, CollKey::I32_key) => {format_call(g.span, "{}", vec![key])
         }
         }
       ;
       let recurse =
-        expr(g, (ExprDesc::Assoc_call(g.self_name,helper,
-               vec![ident(g, "m"), expr(g, (ExprDesc::Binary(Binop::Add,ident(g, "i"),int_lit(g, 1))))])))
+        expr(g.span, (ExprDesc::Assoc_call(g.self_name.clone(),helper.clone(),
+               vec![ident(g.span, "m"), expr(g.span, (ExprDesc::Binary(Binop::Add,Box::new(ident(g.span, "i")),Box::new(int_lit(g.span, 1)))))])))
 
       ;
       let body =
-        Block { stmts: vec![if_stmt(g, (expr(g, (ExprDesc::Binary(Binop::Ge,ident(g, "i"),
-                        expr(g, (ExprDesc::Cast(expr(g, (ExprDesc::Call("len",vec![ident(g, "m")]))),
-                               Ty::Prim(crate::sa_types::PrimType::I32)))))))), vec![return_stmt(g, (expr(g, (ExprDesc::String_lit("}")))))]), if_stmt(g, (expr(g, (ExprDesc::Binary(Binop::Gt,ident(g, "i"),int_lit(g, 0))))), vec![return_stmt(g, (format_call(g, ", {}{}", vec![entry, recurse])))]), return_stmt(g, (format_call(g, "{}{}", vec![entry, recurse])))], tail: None }
+        Block { stmts: vec![if_stmt(g.span, (expr(g.span, (ExprDesc::Binary(Binop::Ge,Box::new(ident(g.span, "i")),
+                        Box::new(expr(g.span, (ExprDesc::Cast(Box::new(expr(g.span, (ExprDesc::Call("len".to_string(),vec![ident(g.span, "m")])))),
+                               Ty::Prim(crate::sa_types::PrimType::I32))))))))), vec![return_stmt(g.span, (expr(g.span, (ExprDesc::String_lit("}".to_string())))))]), if_stmt(g.span, (expr(g.span, (ExprDesc::Binary(Binop::Gt,Box::new(ident(g.span, "i")),Box::new(int_lit(g.span, 0)))))), vec![return_stmt(g.span, (format_call(g.span, ", {}{}", vec![entry.clone(), recurse.clone()])))]), return_stmt(g.span, (format_call(g.span, "{}{}", vec![entry.clone(), recurse.clone()])))], tail: None }
 
       ;
-      g.helpers=
-        list_cons(mk_method(g, helper, vec![param("m", ty), param("i", (Ty::Prim(crate::sa_types::PrimType::I32)))], (Ty::Prim(crate::sa_types::PrimType::Ptr)), body, SelfKind::No_self),g.helpers)
+      let __m = mk_method(g, &helper, vec![param("m", ty.clone()), param("i", (Ty::Prim(crate::sa_types::PrimType::I32)))], (Ty::Prim(crate::sa_types::PrimType::Ptr)), body, SelfKind::No_self);
+      g.helpers = list_cons(__m, std::mem::take(&mut g.helpers))
 
                     ;
-      format_call(g, "{{{}", vec![expr(g, (ExprDesc::Assoc_call(g.self_name,helper,vec![a, int_lit(g, 0)])))])
+      format_call(g.span, "{{{}", vec![expr(g.span, (ExprDesc::Assoc_call(g.self_name.clone(),helper.clone(),vec![a, int_lit(g.span, 0)])))])
 
   }
-  Ty::Iter_ty(_)|Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)|Ty::Closure_ty(_)|Ty::Future_ty(_)|Ty::Task_ty(_) => {format_call(g, "{}", vec![a])
+  Ty::Iter_ty(_)|Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)|Ty::Closure_ty(_, _)|Ty::Future_ty(_)|Ty::Task_ty(_) => {format_call(g.span, "{}", vec![a])
   }
   }
 }
@@ -639,7 +637,7 @@ match ty {
 // pass through directly (the pre-container shape), aggregates
 // render through [gen_debug].
 // TODO-RS: infer param/return types (sla_derive.ml:559)
-pub fn gen_debug_arg(g: Todo, ty: Todo, a: Todo) -> Expr {
+pub fn gen_debug_arg(g: &mut Gen, ty: Ty, a: Expr) -> Expr {
 match ty {
   Ty::Prim(_)|Ty::Raw_ptr => {a
   }
@@ -649,42 +647,44 @@ match ty {
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:564)
-pub fn gen_debug_opt(g: Todo, payload: Todo, a: Todo) -> Todo {
-let helper =fresh(g, "debug_");
-  fn arm(pat: Todo, body: Todo) -> Todo {MatchArm { pat, guard: None, body }}
-  fn pat(desc: Todo) -> Todo {Pattern { pdesc: desc, pspan: g.span }}
-  let body =
-    Block { stmts: vec![stmt(g, (StmtDesc::Expr_stmt((expr(g, (ExprDesc::Match_expr(ident(g, "o"),
-                       vec![arm((pat((g.ctx.some_pat(payload, "v")))), Block { stmts: vec![return_stmt(g, (format_call(g, "Some({})", vec![gen_debug_arg(g, payload, (ident(g, "v")))])))], tail: None }), arm((pat((g.ctx.none_pat(payload)))), Block { stmts: vec![return_stmt(g, (format_call(g, "None", vec![])))], tail: None })]))))))), return_stmt(g, (expr(g, (ExprDesc::String_lit("")))))], tail: None }
-
-  ;
-  g.helpers=
-    list_cons(mk_method(g, helper, vec![param("o", (g.ctx.opt_ty(payload)))], (Ty::Prim(crate::sa_types::PrimType::Ptr)), body, SelfKind::No_self),g.helpers)
-
-                ;
-  expr(g, (ExprDesc::Assoc_call(g.self_name,helper,vec![a])))
+pub fn gen_debug_opt(g: &mut Gen, payload: Ty, a: Expr) -> Expr {
+    let helper = fresh(g, "debug_");
+    let span = g.span;
+    let some_dbg = gen_debug_arg(g, payload.clone(), ident(g.span, "v"));
+    let body = Block { stmts: vec![
+        stmt(g.span, StmtDesc::Expr_stmt(Box::new(expr(g.span, ExprDesc::Match_expr(Box::new(ident(g.span, "o")), vec![
+            mk_arm(mk_pat(span, (g.ctx.some_pat)(payload.clone(), "v".to_string())), Block { stmts: vec![return_stmt(g.span, format_call(g.span, "Some({})", vec![some_dbg]))], tail: None }),
+            mk_arm(mk_pat(span, (g.ctx.none_pat)(payload.clone())), Block { stmts: vec![return_stmt(g.span, format_call(g.span, "None", vec![]))], tail: None }),
+        ]))))),
+        return_stmt(g.span, expr(g.span, ExprDesc::String_lit("".to_string()))),
+    ], tail: None };
+    let opt_ty = (g.ctx.opt_ty)(payload);
+    let m = mk_method(g, &helper, vec![param("o", opt_ty)], Ty::Prim(crate::sa_types::PrimType::Ptr), body, SelfKind::No_self);
+    g.helpers = list_cons(m, std::mem::take(&mut g.helpers));
+    expr(g.span, ExprDesc::Assoc_call(g.self_name.clone(), helper, vec![a]))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:599)
-pub fn gen_debug_res(g: Todo, t: Todo, e: Todo, a: Todo) -> Todo {
-let helper =fresh(g, "debug_");
-  fn arm(pat: Todo, body: Todo) -> Todo {MatchArm { pat, guard: None, body }}
-  fn pat(desc: Todo) -> Todo {Pattern { pdesc: desc, pspan: g.span }}
-  let body =
-    Block { stmts: vec![stmt(g, (StmtDesc::Expr_stmt((expr(g, (ExprDesc::Match_expr(ident(g, "o"),
-                       vec![arm((pat((g.ctx.ok_pat(t, e, "v")))), Block { stmts: vec![return_stmt(g, (format_call(g, "Ok({})", vec![gen_debug_arg(g, t, (ident(g, "v")))])))], tail: None }), arm((pat((g.ctx.err_pat(t, e, "v")))), Block { stmts: vec![return_stmt(g, (format_call(g, "Err({})", vec![gen_debug_arg(g, e, (ident(g, "v")))])))], tail: None })]))))))), return_stmt(g, (expr(g, (ExprDesc::String_lit("")))))], tail: None }
-
-  ;
-  g.helpers=
-    list_cons(mk_method(g, helper, vec![param("o", (g.ctx.res_ty(t, e)))], (Ty::Prim(crate::sa_types::PrimType::Ptr)), body, SelfKind::No_self),g.helpers)
-
-                ;
-  expr(g, (ExprDesc::Assoc_call(g.self_name,helper,vec![a])))
+pub fn gen_debug_res(g: &mut Gen, t: Ty, e: Ty, a: Expr) -> Expr {
+    let helper = fresh(g, "debug_");
+    let span = g.span;
+    let ok_dbg = gen_debug_arg(g, t.clone(), ident(g.span, "v"));
+    let err_dbg = gen_debug_arg(g, e.clone(), ident(g.span, "v"));
+    let body = Block { stmts: vec![
+        stmt(g.span, StmtDesc::Expr_stmt(Box::new(expr(g.span, ExprDesc::Match_expr(Box::new(ident(g.span, "o")), vec![
+            mk_arm(mk_pat(span, (g.ctx.ok_pat)(t.clone(), e.clone(), "v".to_string())), Block { stmts: vec![return_stmt(g.span, format_call(g.span, "Ok({})", vec![ok_dbg]))], tail: None }),
+            mk_arm(mk_pat(span, (g.ctx.err_pat)(t.clone(), e.clone(), "v".to_string())), Block { stmts: vec![return_stmt(g.span, format_call(g.span, "Err({})", vec![err_dbg]))], tail: None }),
+        ]))))),
+        return_stmt(g.span, expr(g.span, ExprDesc::String_lit("".to_string()))),
+    ], tail: None };
+    let res_ty = (g.ctx.res_ty)(t, e);
+    let m = mk_method(g, &helper, vec![param("o", res_ty)], Ty::Prim(crate::sa_types::PrimType::Ptr), body, SelfKind::No_self);
+    g.helpers = list_cons(m, std::mem::take(&mut g.helpers));
+    expr(g.span, ExprDesc::Assoc_call(g.self_name.clone(), helper, vec![a]))
 }
 
 // ---- hash ----
 // TODO-RS: infer param/return types (sla_derive.ml:636)
-pub fn gen_hash(g: Todo, ty: Todo, a: Todo) -> (Vec<Stmt>, Expr) {
+pub fn gen_hash(g: &mut Gen, ty: Ty, a: Expr) -> (Vec<Stmt>, Expr) {
 match ty {
   Ty::Prim(crate::sa_types::PrimType::Ptr) => {
       let acc =fresh(g, "h");
@@ -695,107 +695,100 @@ match ty {
 // generated body owns: trusted, under [unsafe].
 
 
-        expr(g, (ExprDesc::Unsafe_expr(Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Cast(expr(g, (ExprDesc::Call("PTR_BYTE_AT",
-                                  vec![expr(g, (ExprDesc::Call("STR_PTR",vec![ident(g, s)]))), ident(g, i)])))
-
-                                                  ,
-                           Ty::Prim(crate::sa_types::PrimType::I64)))))) })))
+        expr(g.span, (ExprDesc::Unsafe_expr(Block { stmts: vec![], tail: Some(Box::new((expr(g.span, (ExprDesc::Cast(Box::new(expr(g.span, (ExprDesc::Call("PTR_BYTE_AT".to_string(),
+                                  vec![expr(g.span, (ExprDesc::Call("STR_PTR".to_string(),vec![ident(g.span, &s)]))), ident(g.span, &i)])))),
+                           Ty::Prim(crate::sa_types::PrimType::I64))))))) })))
 
       ;
       let body =
-        Block { stmts: vec![assign(g, acc, (combine(g, (ident(g, acc)), 33, byte))), { *g+=1; }i], tail: None }
+        Block { stmts: vec![assign(g.span, &acc, (combine(g.span, (ident(g.span, &acc)), 33, byte))), incr(g.span, &i)], tail: None }
 
       ;
       let stmts =
-        vec![stmt(g, (StmtDesc::Let(acc,Some((Ty::Prim(crate::sa_types::PrimType::I64))),int_lit(g, 5381)))), stmt(g, (StmtDesc::Let(s,None,format_call(g, "{}", vec![a])))), stmt(g, (StmtDesc::Let(i,None,int_lit(g, 0)))), stmt(g, (StmtDesc::While(lt_len(g, i, (ident(g, s))),body)))]
+        vec![stmt(g.span, (StmtDesc::Let(acc.clone(),Some((Ty::Prim(crate::sa_types::PrimType::I64))),Box::new(int_lit(g.span, 5381))))), stmt(g.span, (StmtDesc::Let(s.clone(),None,Box::new(format_call(g.span, "{}", vec![a]))))), stmt(g.span, (StmtDesc::Let(i.clone(),None,Box::new(int_lit(g.span, 0))))), stmt(g.span, (StmtDesc::While(Box::new(lt_len(g.span, &i, (ident(g.span, &s)))),body)))]
 
       ;
-      (stmts,ident(g, acc))
+      (stmts,ident(g.span, &acc))
   }
   Ty::Prim(_)|Ty::Raw_ptr|Ty::Ty_var(_) => {
-      (vec![],expr(g, (ExprDesc::Cast(a,Ty::Prim(crate::sa_types::PrimType::I64)))))
+      (vec![],expr(g.span, (ExprDesc::Cast(Box::new(a),Ty::Prim(crate::sa_types::PrimType::I64)))))
   }
-  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_) => {(match g.ctx.opt_payload(ty) {
+  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_, _) => {
+      match (g.ctx.opt_payload)(ty.clone()) {
       Some(payload) => {
-          let x =fresh(g, "h");
-          let (stmts,h) =gen_hash(g, payload, (ident(g, x)));
-          fn arm(pat: Todo, body: Todo) -> Todo {MatchArm { pat, guard: None, body }}
-          fn pat(desc: Todo) -> Todo {Pattern { pdesc: desc, pspan: g.span }}
-          (vec![],
-            expr(g, (ExprDesc::Match_expr(a,
-                   vec![arm((pat((g.ctx.some_pat(payload, x)))), Block { stmts, tail: Some((expr(g, (ExprDesc::Binary(Binop::Add,
-                                     expr(g, (ExprDesc::Binary(Binop::Mul,h,int_lit(g, 31))))
-                                                                      ,
-                                     int_lit(g, 1)))))) }), arm((pat((g.ctx.none_pat(payload)))), Block { stmts: vec![], tail: Some((int_lit(g, 0))) })]))))
-
+          let x = fresh(g, "h");
+          let (stmts, h) = gen_hash(g, payload.clone(), ident(g.span, &x));
+          let span = g.span;
+          let tail = expr(g.span, ExprDesc::Binary(Binop::Add,
+              Box::new(expr(g.span, ExprDesc::Binary(Binop::Mul, Box::new(h), Box::new(int_lit(g.span, 31))))),
+              Box::new(int_lit(g.span, 1))));
+          (vec![], expr(g.span, ExprDesc::Match_expr(Box::new(a), vec![
+              mk_arm(mk_pat(span, (g.ctx.some_pat)(payload.clone(), x)), Block { stmts, tail: Some(Box::new(tail)) }),
+              mk_arm(mk_pat(span, (g.ctx.none_pat)(payload)), Block { stmts: vec![], tail: Some(Box::new(int_lit(g.span, 0))) }),
+          ])))
       }
-      None => {(match g.ctx.res_payloads(ty) {
-          Some((t,e)) => {
-              let x =fresh(g, "h");
-              let (ok_stmts,ok_h) =gen_hash(g, t, (ident(g, x)));
-              let (err_stmts,err_h) =gen_hash(g, e, (ident(g, x)));
-              fn arm(pat: Todo, body: Todo) -> Todo {MatchArm { pat, guard: None, body }}
-              fn pat(desc: Todo) -> Todo {Pattern { pdesc: desc, pspan: g.span }}
-              fn combine(h: Todo, tag: Todo) -> Todo {
-                expr(g, (ExprDesc::Binary(Binop::Add,
-                       expr(g, (ExprDesc::Binary(Binop::Mul,h,int_lit(g, 31)))),
-                       int_lit(g, tag))))
-
-              }
-              (vec![],
-                expr(g, (ExprDesc::Match_expr(a,
-                       vec![arm((pat((g.ctx.ok_pat(t, e, x)))), Block { stmts: ok_stmts, tail: Some((combine(ok_h, 1))) }), arm((pat((g.ctx.err_pat(t, e, x)))), Block { stmts: err_stmts, tail: Some((combine(err_h, 2))) })]))))
-
+      None => match (g.ctx.res_payloads)(ty.clone()) {
+          Some((t, e)) => {
+              let x = fresh(g, "h");
+              let (ok_stmts, ok_h) = gen_hash(g, t.clone(), ident(g.span, &x));
+              let (err_stmts, err_h) = gen_hash(g, e.clone(), ident(g.span, &x));
+              let span = g.span;
+              let ok_tail = expr(g.span, ExprDesc::Binary(Binop::Add,
+                  Box::new(expr(g.span, ExprDesc::Binary(Binop::Mul, Box::new(ok_h), Box::new(int_lit(g.span, 31))))),
+                  Box::new(int_lit(g.span, 1))));
+              let err_tail = expr(g.span, ExprDesc::Binary(Binop::Add,
+                  Box::new(expr(g.span, ExprDesc::Binary(Binop::Mul, Box::new(err_h), Box::new(int_lit(g.span, 31))))),
+                  Box::new(int_lit(g.span, 2))));
+              (vec![], expr(g.span, ExprDesc::Match_expr(Box::new(a), vec![
+                  mk_arm(mk_pat(span, (g.ctx.ok_pat)(t.clone(), e.clone(), x.clone())), Block { stmts: ok_stmts, tail: Some(Box::new(ok_tail)) }),
+                  mk_arm(mk_pat(span, (g.ctx.err_pat)(t, e, x)), Block { stmts: err_stmts, tail: Some(Box::new(err_tail)) }),
+              ])))
           }
-          None => {(vec![],expr(g, (ExprDesc::Method_call(a,"hash",vec![]))))
-          }
-          })
+          None => (vec![], expr(g.span, ExprDesc::Method_call(Box::new(a), "hash".to_string(), vec![]))),
       }
-      })
-
+      }
   }
   Ty::Vec_ty(elem)|Ty::Slice_ty(elem) => {
       let acc =fresh(g, "h");
       let i =fresh(g, "h");
       let (elem_stmts,elem_h) =
-        gen_hash(g, elem, (expr(g, (ExprDesc::Index(a,ident(g, i))))))
+        gen_hash(g, *elem, (expr(g.span, (ExprDesc::Index(Box::new(a.clone()),Box::new(ident(g.span, &i)))))))
       ;
       let body =
-        Block { stmts: list_append(elem_stmts,vec![assign(g, acc, (combine(g, (ident(g, acc)), 31, elem_h))), { *g+=1; }i]), tail: None }
+        Block { stmts: list_append(elem_stmts,vec![assign(g.span, &acc, (combine(g.span, (ident(g.span, &acc)), 31, elem_h))), incr(g.span, &i)]), tail: None }
 
       ;
       let stmts =
-        vec![stmt(g, (StmtDesc::Let(acc,Some((Ty::Prim(crate::sa_types::PrimType::I64))),
-                 expr(g, (ExprDesc::Cast(len_call(g, a),Ty::Prim(crate::sa_types::PrimType::I64))))))), stmt(g, (StmtDesc::Let(i,None,int_lit(g, 0)))), stmt(g, (StmtDesc::While(lt_len(g, i, a),body)))]
+        vec![stmt(g.span, (StmtDesc::Let(acc.clone(),Some((Ty::Prim(crate::sa_types::PrimType::I64))),
+                 Box::new(expr(g.span, (ExprDesc::Cast(Box::new(len_call(g.span, a.clone())),Ty::Prim(crate::sa_types::PrimType::I64)))))))), stmt(g.span, (StmtDesc::Let(i.clone(),None,Box::new(int_lit(g.span, 0))))), stmt(g.span, (StmtDesc::While(Box::new(lt_len(g.span, &i, a.clone())),body)))]
 
       ;
-      (stmts,ident(g, acc))
+      (stmts,ident(g.span, &acc))
   }
   Ty::Array_ty(elem,n) => {
-      let parts =
-        (0..n).map(|__i| (|i| {
-                     }
-            gen_hash(g, elem, (expr(g, (ExprDesc::Index(a,int_lit(g, i)))))))(__i)).collect::<Vec<_>>()
-
-      ;
-      let stmts =parts.iter().flat_map(|__x| fst(__x)).collect::<Vec<_>>();
-      let tail =
-        (parts.iter().map(|__x| snd(__x)).collect::<Vec<_>>()).iter().fold((int_lit(g, 5381)),|__acc,__x| (|acc, h| {
-             expr(g, (ExprDesc::Binary(Binop::Add,expr(g, (ExprDesc::Binary(Binop::Mul,acc,int_lit(g, 31)))),h)))
-           })(__acc,__x))
-
-      ;
-      (stmts,tail)
+      let mut stmts = Vec::new();
+      let mut tail = int_lit(g.span, 5381);
+      let mut i = 0i64;
+      while i < n {
+          let ia = expr(g.span, ExprDesc::Index(Box::new(a.clone()), Box::new(int_lit(g.span, i))));
+          let (s2, h) = gen_hash(g, (*elem).clone(), ia);
+          stmts.extend(s2);
+          tail = expr(g.span, ExprDesc::Binary(Binop::Add,
+              Box::new(expr(g.span, ExprDesc::Binary(Binop::Mul, Box::new(tail), Box::new(int_lit(g.span, 31))))),
+              Box::new(h)));
+          i += 1;
+      }
+      (stmts, tail)
   }
-  Ty::Box_ty(elem) => {gen_hash(g, elem, (expr(g, (ExprDesc::Deref(a)))))
+  Ty::Box_ty(elem) => {gen_hash(g, *elem, (expr(g.span, (ExprDesc::Deref(Box::new(a))))))
   }
-  Ty::Rc_ty(_,elem) => {gen_hash(g, elem, (expr(g, (ExprDesc::Deref(a)))))
+  Ty::Rc_ty(_,elem) => {gen_hash(g, *elem, (expr(g.span, (ExprDesc::Deref(Box::new(a))))))
   }
   Ty::Refcell_ty(elem) => {
-      gen_hash(g, elem, (expr(g, (ExprDesc::Deref((expr(g, (ExprDesc::Method_call(a,"borrow",vec![])))))))))
+      gen_hash(g, *elem, (expr(g.span, (ExprDesc::Deref(Box::new((expr(g.span, (ExprDesc::Method_call(Box::new(a),"borrow".to_string(),vec![]))))))))))
 
   }
-  (Ty::Map_ty(_)|Ty::Set_ty(_))/* as */ty => {
+  ty @ (Ty::Map_ty(_, _) | Ty::Set_ty(_, _)) => {
       // Order-insensitive: the length plus the sum of the
 // per-entry hashes, so equal collections hash equally
 // whatever their insertion order.
@@ -804,104 +797,104 @@ match ty {
       let acc =fresh(g, "h");
       let i =fresh(g, "h");
       let (key_ty,key_call) =
-        match coll_key_of(ty) {
+        match coll_key_of(&ty) {
         CollKey::Str_key => {(Ty::Prim(crate::sa_types::PrimType::Ptr),"__derive_coll_key_str")
         }
         CollKey::I32_key => {(Ty::Prim(crate::sa_types::PrimType::I32),"__derive_coll_key_i32")
         }
         }
       ;
-      let key =expr(g, (ExprDesc::Call(key_call,vec![a, ident(g, i)])));
+      let key =expr(g.span, (ExprDesc::Call(key_call.to_string(),vec![a.clone(), ident(g.span, &i)])));
       let (key_stmts,key_h) =gen_hash(g, key_ty, key);
       let entry_h =
-        if is_map_ty(ty) {
-          combine(g, key_h, 31, (expr(g, (ExprDesc::Cast(expr(g, (ExprDesc::Call("__derive_coll_val",vec![a, ident(g, i)]))),
+        if is_map_ty(&ty) {
+          combine(g.span, key_h, 31, (expr(g.span, (ExprDesc::Cast(Box::new(expr(g.span, (ExprDesc::Call("__derive_coll_val".to_string(),vec![a.clone(), ident(g.span, &i)])))),
                     Ty::Prim(crate::sa_types::PrimType::I64))))))
 
         } else{key_h
         }
       ;
       let body =
-        Block { stmts: list_append(key_stmts,vec![assign(g, acc, (expr(g, (ExprDesc::Binary(Binop::Add,ident(g, acc),entry_h))))), { *g+=1; }i]), tail: None }
+        Block { stmts: list_append(key_stmts,vec![assign(g.span, &acc, (expr(g.span, (ExprDesc::Binary(Binop::Add,Box::new(ident(g.span, &acc)),Box::new(entry_h)))))), incr(g.span, &i)]), tail: None }
 
       ;
       let stmts =
-        vec![stmt(g, (StmtDesc::Let(acc,Some((Ty::Prim(crate::sa_types::PrimType::I64))),
-                 expr(g, (ExprDesc::Cast(len_call(g, a),Ty::Prim(crate::sa_types::PrimType::I64))))))), stmt(g, (StmtDesc::Let(i,None,int_lit(g, 0)))), stmt(g, (StmtDesc::While(lt_len(g, i, a),body)))]
+        vec![stmt(g.span, (StmtDesc::Let(acc.clone(),Some((Ty::Prim(crate::sa_types::PrimType::I64))),
+                 Box::new(expr(g.span, (ExprDesc::Cast(Box::new(len_call(g.span, a.clone())),Ty::Prim(crate::sa_types::PrimType::I64)))))))), stmt(g.span, (StmtDesc::Let(i.clone(),None,Box::new(int_lit(g.span, 0))))), stmt(g.span, (StmtDesc::While(Box::new(lt_len(g.span, &i, a.clone())),body)))]
 
       ;
-      (stmts,ident(g, acc))
+      (stmts,ident(g.span, &acc))
   }
-  Ty::Iter_ty(_)|Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)|Ty::Closure_ty(_)|Ty::Future_ty(_)|Ty::Task_ty(_) => {(vec![],int_lit(g, 0))
+  Ty::Iter_ty(_)|Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)|Ty::Closure_ty(_, _)|Ty::Future_ty(_)|Ty::Task_ty(_) => {(vec![],int_lit(g.span, 0))
   }
   }
 }
 
 // ---- default ----
 // TODO-RS: infer param/return types (sla_derive.ml:813)
-pub fn gen_default(g: Todo, ty: Todo) -> Expr {
-match ty {
-  Ty::Prim(crate::sa_types::PrimType::I1) => {expr(g, (ExprDesc::Bool_lit(false)))
+pub fn gen_default(g: &mut Gen, ty: Ty) -> Expr {
+match ty.clone() {
+  Ty::Prim(crate::sa_types::PrimType::I1) => {expr(g.span, (ExprDesc::Bool_lit(false)))
   }
-  Ty::Prim(crate::sa_types::PrimType::Ptr) => {expr(g, (ExprDesc::String_lit("")))
+  Ty::Prim(crate::sa_types::PrimType::Ptr) => {expr(g.span, (ExprDesc::String_lit("".to_string())))
   }
-  Ty::Prim(t) if is_float_prim(t) => {expr(g, (ExprDesc::Float_lit(0.0,None)))
+  Ty::Prim(t) if is_float_prim(t) => {expr(g.span, (ExprDesc::Float_lit(0.0,None)))
   }
-  Ty::Prim(_)|Ty::Ty_var(_) => {int_lit(g, 0)
+  Ty::Prim(_)|Ty::Ty_var(_) => {int_lit(g.span, 0)
   }
-  Ty::Raw_ptr => {expr(g, (ExprDesc::Cast(int_lit(g, 0),Ty::Raw_ptr)))
+  Ty::Raw_ptr => {expr(g.span, (ExprDesc::Cast(Box::new(int_lit(g.span, 0)),Ty::Raw_ptr)))
   }
-  Ty::Struct_ty(name)|Ty::Enum_ty(name) => {(match g.ctx.opt_payload(ty) {
-      Some(payload) => {expr(g, (g.ctx.none_ctor(payload)))
+  Ty::Struct_ty(name)|Ty::Enum_ty(name) => {(match (g.ctx.opt_payload)(ty.clone()) {
+      Some(payload) => {expr(g.span, ((g.ctx.none_ctor)(payload.clone())))
       }
-      None => {(match g.ctx.res_payloads(ty) {
+      None => {(match (g.ctx.res_payloads)(ty.clone()) {
           Some((t,e)) => {
-              expr(g, (g.ctx.ok_ctor(t, e, (gen_default(g, t)))))
+              { let d = gen_default(g, t.clone()); expr(g.span, (g.ctx.ok_ctor)(t, e, d)) }
           }
-          None => {expr(g, (ExprDesc::Assoc_call(name,"default",vec![])))
+          None => {expr(g.span, (ExprDesc::Assoc_call(name.clone(),"default".to_string(),vec![])))
           }
           })
       }
       })
 
   }
-  Ty::Generic_ty(_) => {(match g.ctx.opt_payload(ty) {
-      Some(payload) => {expr(g, (g.ctx.none_ctor(payload)))
+  Ty::Generic_ty(_, _) => {(match (g.ctx.opt_payload)(ty.clone()) {
+      Some(payload) => {expr(g.span, ((g.ctx.none_ctor)(payload.clone())))
       }
-      None => {(match g.ctx.res_payloads(ty) {
+      None => {(match (g.ctx.res_payloads)(ty.clone()) {
           Some((t,e)) => {
-              expr(g, (g.ctx.ok_ctor(t, e, (gen_default(g, t)))))
+              { let d = gen_default(g, t.clone()); expr(g.span, (g.ctx.ok_ctor)(t, e, d)) }
           }
           None => {
-              expr(g, (ExprDesc::Assoc_call(ty_mangle(ty),"default",vec![])))
+              expr(g.span, (ExprDesc::Assoc_call((ty_mangle(&ty)).to_string(),"default".to_string(),vec![])))
           }
           })
       }
       })
 
   }
-  Ty::Vec_ty(_) => {expr(g, (ExprDesc::Assoc_call("Vec","new",vec![])))
+  Ty::Vec_ty(_) => {expr(g.span, (ExprDesc::Assoc_call("Vec".to_string(),"new".to_string(),vec![])))
   }
-  Ty::Array_ty(elem,n) => {expr(g, (ExprDesc::Array_repeat(gen_default(g, elem),n)))
+  Ty::Array_ty(elem,n) => {expr(g.span, (ExprDesc::Array_repeat(Box::new(gen_default(g, *elem)),n)))
   }
   Ty::Box_ty(elem) => {
-      expr(g, (ExprDesc::Assoc_call("Box","new",vec![gen_default(g, elem)])))
+      expr(g.span, (ExprDesc::Assoc_call("Box".to_string(),"new".to_string(),vec![gen_default(g, *elem)])))
   }
   Ty::Refcell_ty(elem) => {
-      expr(g, (ExprDesc::Assoc_call("RefCell","new",vec![gen_default(g, elem)])))
+      expr(g.span, (ExprDesc::Assoc_call("RefCell".to_string(),"new".to_string(),vec![gen_default(g, *elem)])))
   }
-  Ty::Rc_ty((RcKind::Rc|RcKind::Arc)/* as */kind,elem) => {
-      expr(g, (ExprDesc::Assoc_call(rc_kind_name(kind),"new",vec![gen_default(g, elem)])))
+  Ty::Rc_ty(kind @ (RcKind::Rc | RcKind::Arc), elem) => {
+      expr(g.span, (ExprDesc::Assoc_call((rc_kind_name(kind)).to_string(),"new".to_string(),vec![gen_default(g, *elem)])))
 
   }
-  Ty::Rc_ty(RcKind::Weak,_) => {int_lit(g, 0)
+  Ty::Rc_ty(RcKind::Weak,_) => {int_lit(g.span, 0)
   }
-  (Ty::Map_ty(_)|Ty::Set_ty(_))/* as */ty => {
-      expr(g, (ExprDesc::Assoc_call(coll_name(ty),"new",vec![])))
+  ty @ (Ty::Map_ty(_, _) | Ty::Set_ty(_, _)) => {
+      expr(g.span, (ExprDesc::Assoc_call((coll_name(&ty)).to_string(),"new".to_string(),vec![])))
   }
-  Ty::Slice_ty(_) => {expr(g, (ExprDesc::Call("__derive_empty_slice",vec![])))
+  Ty::Slice_ty(_) => {expr(g.span, (ExprDesc::Call("__derive_empty_slice".to_string(),vec![])))
   }
-  Ty::Iter_ty(_)|Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)|Ty::Closure_ty(_)|Ty::Future_ty(_)|Ty::Task_ty(_) => {int_lit(g, 0)
+  Ty::Iter_ty(_)|Ty::Ref_ty(_)|Ty::Mut_ref_ty(_)|Ty::Closure_ty(_, _)|Ty::Future_ty(_)|Ty::Task_ty(_) => {int_lit(g.span, 0)
   }
   }
 }
@@ -911,26 +904,24 @@ match ty {
 pub const subset_note: &'static str = "(primitive, string, raw ptr, struct, enum, Vec, array, Box, RefCell, Rc, Arc, Weak, Option, Result, slice, map or set fields only; Eq/Hash exclude float fields, Copy excludes owning fields)";
 
 // TODO-RS: infer param/return types (sla_derive.ml:861)
-pub fn validate_fields(ctx: Todo, span: Todo, kind: Todo, type_name: Todo, variant: Todo, fields: Todo, names: Todo) -> Todo {
-for __x in names.iter() { (|derive| {
-       if derive!="Clone" {
-         for __x in fields.iter() { (|__p0| {
-              if !((supported(ctx, derive, fty))) {
-                crate::sla_error::error(span, (format!("@derive({:}) on {:} '{:}': field '{:}'{:} has a type outside the sla unit 21 S4d derive subset {:}", derive, kind, type_name, fname, (match variant {
-                      Some(v) => {format!(" of variant '{:}'", v)
-                      }
-                      None => {""
-                      }
-                      }), subset_note)))
-              }
-            })(__x) }
-       }
-     })(__x) }
+pub fn validate_fields(ctx: &Ctx, span: crate::sla_error::Span, kind: &str, type_name: &str, variant: Option<&str>, fields: &[(String, Ty)], names: &[String]) {
+    for derive in names {
+        if derive != "Clone" {
+            for (fname, fty) in fields {
+                if !supported(ctx, derive, fty.clone()) {
+                    crate::sla_error::error(span, format!("@derive({}) on {} '{}': field '{}'{} has a type outside the sla unit 21 S4d derive subset {}", derive, kind, type_name, fname, match variant {
+                        Some(v) => format!(" of variant '{}'", v),
+                        None => "".to_string(),
+                    }, subset_note));
+                }
+            }
+        }
+    }
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:881)
-pub fn wants_eq(names: Todo) -> Todo {
-names.contains(&"PartialEq")||names.contains(&"Eq")
+pub fn wants_eq(names: &[String]) -> bool {
+    names.iter().any(|n| n == "PartialEq" || n == "Eq")
 }
 
 // Derived ordering (slabob P0-B): [lt]/[le]/[gt]/[ge] over
@@ -943,7 +934,7 @@ names.contains(&"PartialEq")||names.contains(&"Eq")
 // (only Vec/map/set eq does, and those fields are rejected
 // by [supported]), so the fold is expression-only.
 // TODO-RS: infer param/return types (sla_derive.ml:892)
-pub fn ord_method_name(__arg: Todo) -> Todo {
+pub fn ord_method_name(__arg: Binop) -> &'static str {
 match __arg {
   Binop::Lt => {"lt"
   }
@@ -953,162 +944,129 @@ match __arg {
                             }
                                          Binop::Ge => {"ge"
                                          }
-  _ => {unreachable!()
+  _ => {std::panic::panic_any("ord_method_name")
   }
                       }
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:896)
-pub fn gen_ord(g: Todo, op: Todo, ty: Todo, a: Todo, b: Todo) -> Todo {
-match ty {
-  Ty::Array_ty(elem,n) => {
-      gen_ord_fields(g, op, ((0..n).map(|__i| (|i| {
-                      }
-             (elem,
-               expr(g, (ExprDesc::Index(a,int_lit(g, i)))),
-               expr(g, (ExprDesc::Index(b,int_lit(g, i))))))(__i)).collect::<Vec<_>>()))
-
-  }
-  Ty::Struct_ty(_)|Ty::Enum_ty(_)|Ty::Generic_ty(_) => {
-      expr(g, (ExprDesc::Method_call(a,ord_method_name(op),vec![b])))
-  }
-  _ => {expr(g, (ExprDesc::Binary(op,a,b)))
-  }
-  }
+pub fn gen_ord(g: &mut Gen, op: Binop, ty: Ty, a: Expr, b: Expr) -> Expr {
+    match ty {
+        Ty::Array_ty(elem, n) => {
+            let mut fields = Vec::new();
+            let mut i = 0i64;
+            while i < n {
+                fields.push(((*elem).clone(),
+                    expr(g.span, ExprDesc::Index(Box::new(a.clone()), Box::new(int_lit(g.span, i)))),
+                    expr(g.span, ExprDesc::Index(Box::new(b.clone()), Box::new(int_lit(g.span, i))))));
+                i += 1;
+            }
+            gen_ord_fields(g, op, fields)
+        }
+        Ty::Struct_ty(_) | Ty::Enum_ty(_) | Ty::Generic_ty(_, _) => {
+            expr(g.span, ExprDesc::Method_call(Box::new(a), ord_method_name(op).to_string(), vec![b]))
+        }
+        _ => expr(g.span, ExprDesc::Binary(op, Box::new(a), Box::new(b))),
+    }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:908)
-pub fn gen_ord_fields(g: Todo, op: Todo, fields: Todo) -> Todo {
-match fields {
-  [] => {expr(g, (ExprDesc::Bool_lit((op==Binop::Le||op==Binop::Ge))))
-  }
-  [(ty,a,b)] => {gen_ord(g, op, ty, a, b)
-  }
-  Cons((ty,a,b),rest) => {
-      let strict =match op {Binop::Lt|Binop::Le => {Binop::Lt
-                                 }
-                                               _ => {Binop::Gt
-                                               }
-      }
-                                                         ;
-      let (_stmts,field_eq) =gen_eq(g, ty, a, b);
-      expr(g, (ExprDesc::Binary(Binop::Or,
-             gen_ord(g, strict, ty, a, b),
-             expr(g, (ExprDesc::Binary(Binop::And,field_eq,gen_ord_fields(g, op, rest)))))))
-  }
-  }
+pub fn gen_ord_fields(g: &mut Gen, op: Binop, fields: Vec<(Ty, Expr, Expr)>) -> Expr {
+    if fields.is_empty() {
+        return expr(g.span, ExprDesc::Bool_lit(op == Binop::Le || op == Binop::Ge));
+    }
+    let mut it = fields.into_iter();
+    let (ty, a, b) = it.next().unwrap();
+    let rest: Vec<(Ty, Expr, Expr)> = it.collect();
+    if rest.is_empty() {
+        return gen_ord(g, op, ty, a, b);
+    }
+    let strict = match op { Binop::Lt | Binop::Le => Binop::Lt, _ => Binop::Gt };
+    let (_stmts, field_eq) = gen_eq(g, ty.clone(), a.clone(), b.clone());
+    let strict_e = gen_ord(g, strict, ty, a, b);
+    let rest_e = gen_ord_fields(g, op, rest);
+    expr(g.span, ExprDesc::Binary(Binop::Or, Box::new(strict_e),
+        Box::new(expr(g.span, ExprDesc::Binary(Binop::And, Box::new(field_eq), Box::new(rest_e))))))
 }
 
 // TODO-RS: infer param/return types (sla_derive.ml:922)
-pub fn synthesize_struct(ctx: Todo, span: Todo, validate: Todo, display: Todo, self_name: Todo, self_ty: Todo, fields: Todo, names: Todo) -> Todo {
-if validate {
-    validate_fields(ctx, span, "struct", display, None, fields, names)
-                                ;
-  }
-  let g =
-    { ctx, span, self_name, counter: 0, helpers: vec![] }
-  ;
-  fn field_of(who: Todo, fname: Todo) -> Todo {expr(g, (ExprDesc::Field(ident(g, who),fname)))}
-  let methods =Box::new(vec![]);
-  if wants_eq(names) {{
-    let stmts =Box::new(vec![stmt(g, (StmtDesc::Let("__derive_ok",None,expr(g, (ExprDesc::Bool_lit(true))))))]);
-    for __x in fields.iter() { (|__p0| {
-         let (field_stmts,field_eq) =
-           gen_eq(g, fty, (field_of("self", fname)), (field_of("other", fname)))
-         ;
-         stmts=
-           (*stmts)/* @ */list_append(field_stmts,vec![if_stmt(g, (expr(g, (ExprDesc::Unary(Unop::Not,field_eq)))), vec![assign(g, "__derive_ok", (expr(g, (ExprDesc::Bool_lit(false)))))])])
-       })(__x) }
-
-            ;
-    methods=
-      list_cons(mk_method(g, "eq", vec![param("other", self_ty)], (Ty::Prim(crate::sa_types::PrimType::I1)), Block { stmts: (*stmts), tail: Some((ident(g, "__derive_ok"))) }, SelfKind::Self_copy),(*methods))
-
-  };
-  }
-  if names.contains(&"PartialOrd") {
-    for __x in vec![Binop::Lt, Binop::Le, Binop::Gt, Binop::Ge].iter() { (|op| {
-         let body =
-           gen_ord_fields(g, op, (fields.iter().map(|__x| (|__p0| {
-                   (fty,field_of("self", fname),field_of("other", fname))
-                 })(__x)).collect::<Vec<_>>()))
-
-         ;
-         methods=
-           list_cons(mk_method(g, (ord_method_name(op)), vec![param("other", self_ty)], (Ty::Prim(crate::sa_types::PrimType::I1)), Block { stmts: vec![], tail: Some(body) }, SelfKind::Self_copy),(*methods))
-       })(__x) }
-
-                        ;
-  }
-  if names.contains(&"Debug") {{
-    let fmt =
-      match fields {
-      [] => {display+" {{}}"
-      }
-      _ => {
-          display+" {{ "
-          +(fields.iter().map(|__x| (|__p0| {fname+": {}"
-                         })(__x)).collect::<Vec<_>>()).join(&", ")
-
-          +" }}"
-      }
-      }
-    ;
-    let args =
-      fields.iter().map(|__x| (|__p0| {
-           gen_debug_arg(g, fty, (field_of("self", fname)))
-         })(__x)).collect::<Vec<_>>()
-
-    ;
-    methods=
-      list_cons(mk_method(g, "debug", vec![], (Ty::Prim(crate::sa_types::PrimType::Ptr)), Block { stmts: vec![], tail: Some((format_call(g, fmt, args))) }, SelfKind::Self_copy),(*methods))
-
-                 ;
-    // helpers collected during debug generation, post-order
-
-    methods=list_append({ let mut __v=g.helpers.clone(); __v.reverse(); __v },(*methods));
-    g.helpers=vec![]
-  };
-  }
-  if names.contains(&"Hash") {{
-    let stmts =
-      Box::new(vec![stmt(g, (StmtDesc::Let("__derive_h",Some((Ty::Prim(crate::sa_types::PrimType::I64))),int_lit(g, 5381))))])
-
-    ;
-    for __x in fields.iter() { (|__p0| {
-         let (field_stmts,field_h) =
-           gen_hash(g, fty, (field_of("self", fname)))
-         ;
-         stmts=
-           (*stmts)/* @ */list_append(field_stmts,vec![assign(g, "__derive_h", (expr(g, (ExprDesc::Binary(Binop::Add,
-                         expr(g, (ExprDesc::Binary(Binop::Mul,ident(g, "__derive_h"),int_lit(g, 31))))
-
-                                                                        ,
-                         field_h)))))])
-       })(__x) }
-
-            ;
-    methods=
-      list_cons(mk_method(g, "hash", vec![], (Ty::Prim(crate::sa_types::PrimType::I64)), Block { stmts: (*stmts), tail: Some((ident(g, "__derive_h"))) }, SelfKind::Self_copy),(*methods))
-
-  };
-  }
-  if names.contains(&"Default") {{
-    let lit =
-      expr(g, (ExprDesc::Struct_lit(self_name,
-             fields.iter().map(|__x| (|__p0| {(fname,gen_default(g, fty))
-                })(__x)).collect::<Vec<_>>()
-
-                     ,
-             None)))
-
-    ;
-    methods=
-      list_cons(mk_method(g, "default", vec![], self_ty, Block { stmts: vec![return_stmt(g, lit)], tail: None }, SelfKind::No_self),(*methods))
-
-  };
-  }
-  { let mut __v=(*methods).clone(); __v.reverse(); __v }
+pub fn synthesize_struct(ctx: Ctx, span: crate::sla_error::Span, validate: bool, display: String, self_name: String, self_ty: Ty, fields: Vec<(String, Ty)>, names: Vec<String>) -> Vec<(FuncDecl, SelfKind)> {
+    if validate {
+        validate_fields(&ctx, span, "struct", &display, None, &fields, &names);
+    }
+    let mut g = Gen { ctx, span, self_name: self_name.clone(), counter: 0, helpers: vec![] };
+    let mut methods: Vec<(FuncDecl, SelfKind)> = vec![];
+    if wants_eq(&names) {
+        let mut stmts = vec![stmt(g.span, StmtDesc::Let("__derive_ok".to_string(), None, Box::new(expr(g.span, ExprDesc::Bool_lit(true)))))];
+        for (fname, fty) in &fields {
+            let a = expr(g.span, ExprDesc::Field(Box::new(ident(g.span, "self")), fname.clone()));
+            let b = expr(g.span, ExprDesc::Field(Box::new(ident(g.span, "other")), fname.clone()));
+            let (field_stmts, field_eq) = gen_eq(&mut g, fty.clone(), a, b);
+            stmts.extend(field_stmts);
+            let cond = expr(g.span, ExprDesc::Unary(Unop::Not, Box::new(field_eq)));
+            let set_false = assign(g.span, "__derive_ok", expr(g.span, ExprDesc::Bool_lit(false)));
+            stmts.push(if_stmt(g.span, cond, vec![set_false]));
+        }
+        let body = Block { stmts, tail: Some(Box::new(ident(g.span, "__derive_ok"))) };
+        methods = list_cons(mk_method(&g, "eq", vec![param("other", self_ty.clone())], Ty::Prim(crate::sa_types::PrimType::I1), body, SelfKind::Self_copy), methods);
+    }
+    if names.iter().any(|n| n == "PartialOrd") {
+        for op in [Binop::Lt, Binop::Le, Binop::Gt, Binop::Ge] {
+            let mut ord_fields = Vec::new();
+            for (fname, fty) in &fields {
+                ord_fields.push((fty.clone(),
+                    expr(g.span, ExprDesc::Field(Box::new(ident(g.span, "self")), fname.clone())),
+                    expr(g.span, ExprDesc::Field(Box::new(ident(g.span, "other")), fname.clone()))));
+            }
+            let tail = gen_ord_fields(&mut g, op, ord_fields);
+            let body = Block { stmts: vec![], tail: Some(Box::new(tail)) };
+            methods = list_cons(mk_method(&g, ord_method_name(op), vec![param("other", self_ty.clone())], Ty::Prim(crate::sa_types::PrimType::I1), body, SelfKind::Self_copy), methods);
+        }
+    }
+    if names.iter().any(|n| n == "Debug") {
+        let fmt = if fields.is_empty() {
+            display.clone() + " {{}}"
+        } else {
+            let parts: Vec<String> = fields.iter().map(|(fname, _)| fname.clone() + ": {}").collect();
+            display.clone() + " {{ " + &parts.join(", ") + " }}"
+        };
+        let mut args = Vec::new();
+        for (fname, fty) in &fields {
+            let a = expr(g.span, ExprDesc::Field(Box::new(ident(g.span, "self")), fname.clone()));
+            args.push(gen_debug_arg(&mut g, fty.clone(), a));
+        }
+        let tail = format_call(g.span, &fmt, args);
+        let body = Block { stmts: vec![], tail: Some(Box::new(tail)) };
+        methods = list_cons(mk_method(&g, "debug", vec![], Ty::Prim(crate::sa_types::PrimType::Ptr), body, SelfKind::Self_copy), methods);
+        // helpers collected during debug generation, post-order
+        let mut helpers = std::mem::take(&mut g.helpers);
+        helpers.reverse();
+        methods = list_append(helpers, methods);
+    }
+    if names.iter().any(|n| n == "Hash") {
+        let mut stmts = vec![stmt(g.span, StmtDesc::Let("__derive_h".to_string(), Some(Ty::Prim(crate::sa_types::PrimType::I64)), Box::new(int_lit(g.span, 5381))))];
+        for (fname, fty) in &fields {
+            let a = expr(g.span, ExprDesc::Field(Box::new(ident(g.span, "self")), fname.clone()));
+            let (field_stmts, field_h) = gen_hash(&mut g, fty.clone(), a);
+            stmts.extend(field_stmts);
+            let combined = expr(g.span, ExprDesc::Binary(Binop::Add,
+                Box::new(expr(g.span, ExprDesc::Binary(Binop::Mul, Box::new(ident(g.span, "__derive_h")), Box::new(int_lit(g.span, 31))))),
+                Box::new(field_h)));
+            stmts.push(assign(g.span, "__derive_h", combined));
+        }
+        let body = Block { stmts, tail: Some(Box::new(ident(g.span, "__derive_h"))) };
+        methods = list_cons(mk_method(&g, "hash", vec![], Ty::Prim(crate::sa_types::PrimType::I64), body, SelfKind::Self_copy), methods);
+    }
+    if names.iter().any(|n| n == "Default") {
+        let mut inits = Vec::new();
+        for (fname, fty) in &fields {
+            inits.push((fname.clone(), gen_default(&mut g, fty.clone())));
+        }
+        let lit = expr(g.span, ExprDesc::Struct_lit(self_name.clone(), inits, None));
+        let body = Block { stmts: vec![return_stmt(g.span, lit)], tail: None };
+        methods = list_cons(mk_method(&g, "default", vec![], self_ty.clone(), body, SelfKind::No_self), methods);
+    }
+    methods.reverse();
+    methods
 }
 
 // Enum synthesis: nested-[match] bodies exactly as a
@@ -1121,289 +1079,201 @@ if validate {
 // because string-valued [match] arms may not end in a
 // [format] call.
 // TODO-RS: infer param/return types (sla_derive.ml:1052)
-pub fn synthesize_enum(ctx: Todo, validate: Todo, display: Todo, self_name: Todo, self_ty: Todo, ed: EnumDecl, names: Todo) -> Todo {
-let span =ed.espan;
-  let display =ed.ename.unwrap_or(display);
-  let self_name =ed.ename.unwrap_or(self_name);
-  let self_ty =(Ty::Enum_ty(ed.ename)).unwrap_or(self_ty);
-  for __x in ed.evariants.iter() { (|v| {
-       for __x in v.vfields.iter() { (|__p0| {
-            if fname=="__derive_other"
-              &&(wants_eq(names)||names.contains(&"PartialOrd")) {
-
-              crate::sla_error::error(span, (format!("@derive(PartialEq) on enum '{:}': payload field '{:}' of variant '{:}' collides with the sla unit 21 S4d derive synthesis", display, fname, v.vname)))
+pub fn synthesize_enum(ctx: Ctx, validate: bool, display: Option<String>, self_name: Option<String>, self_ty: Option<Ty>, ed: EnumDecl, names: Vec<String>) -> Vec<(FuncDecl, SelfKind)> {
+    let span = ed.espan;
+    let display = display.unwrap_or_else(|| ed.ename.clone());
+    let self_name = self_name.unwrap_or_else(|| ed.ename.clone());
+    let self_ty = self_ty.unwrap_or_else(|| Ty::Enum_ty(ed.ename.clone()));
+    for v in &ed.evariants {
+        for (fname, _) in &v.vfields {
+            if fname == "__derive_other" && (wants_eq(&names) || names.iter().any(|n| n == "PartialOrd")) {
+                crate::sla_error::error(span, format!("@derive(PartialEq) on enum '{}': payload field '{}' of variant '{}' collides with the sla unit 21 S4d derive synthesis", display, fname, v.vname));
             }
-          })(__x) }
+        }
+        if validate {
+            validate_fields(&ctx, span, "enum", &display, Some(&v.vname), &v.vfields, &names);
+        }
+    }
+    if names.iter().any(|n| n == "Default") && ed.evariants.is_empty() {
+        crate::sla_error::error(span, format!("@derive(Default) on enum '{}': an empty enum has no default variant in the sla unit 21 S4d derive synthesis", display));
+    }
+    let mut g = Gen { ctx, span, self_name: self_name.clone(), counter: 0, helpers: vec![] };
+    let mut methods: Vec<(FuncDecl, SelfKind)> = vec![];
+    if wants_eq(&names) {
+        let mut arms = Vec::new();
+        for v in &ed.evariants {
+            let a_binds = bindings("a", v);
+            let b_binds = bindings("b", v);
+            let copies = payload_copies(g.span, v, &a_binds);
+            let mut inner_stmts = Vec::new();
+            let mut eqs = Vec::new();
+            for (i, (_, fty)) in v.vfields.iter().enumerate() {
+                let a = ident(g.span, &format!("__derive_a{}", i));
+                let b = ident(g.span, &b_binds[i]);
+                let (s2, e2) = gen_eq(&mut g, fty.clone(), a, b);
+                inner_stmts.extend(s2);
+                eqs.push(e2);
+            }
+            let inner_tail = fold_and(g.span, eqs);
+            let inner = expr(g.span, ExprDesc::Match_expr(Box::new(ident(g.span, "__derive_other")), vec![
+                mk_arm(enum_pat(&self_name, span, v, b_binds), Block { stmts: inner_stmts, tail: Some(Box::new(inner_tail)) }),
+                wildcard_arm(span, expr(g.span, ExprDesc::Bool_lit(false))),
+            ]));
+            arms.push(mk_arm(enum_pat(&self_name, span, v, a_binds), Block { stmts: copies, tail: Some(Box::new(inner)) }));
+        }
+        let body = if ed.evariants.is_empty() {
+            Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::Bool_lit(false)))) }
+        } else {
+            let m = expr(g.span, ExprDesc::Match_expr(Box::new(ident(g.span, "self")), arms));
+            Block { stmts: vec![stmt(g.span, StmtDesc::Let("__derive_other".to_string(), None, Box::new(ident(g.span, "other"))))], tail: Some(Box::new(m)) }
+        };
+        methods = list_cons(mk_method(&g, "eq", vec![param("other", self_ty.clone())], Ty::Prim(crate::sa_types::PrimType::I1), body, SelfKind::Self_copy), methods);
+    }
+    if names.iter().any(|n| n == "PartialOrd") {
+        for op in [Binop::Lt, Binop::Le, Binop::Gt, Binop::Ge] {
+            let mut arms = Vec::new();
+            for (i, v) in ed.evariants.iter().enumerate() {
+                let a_binds = bindings("a", v);
+                let copies = payload_copies(g.span, v, &a_binds);
+                let mut inner_arms = Vec::new();
+                for (j, w) in ed.evariants.iter().enumerate() {
+                    let b_binds = bindings("b", w);
+                    let tail = if j < i {
+                        expr(g.span, ExprDesc::Bool_lit(op == Binop::Gt || op == Binop::Ge))
+                    } else if j > i {
+                        expr(g.span, ExprDesc::Bool_lit(op == Binop::Lt || op == Binop::Le))
+                    } else {
+                        let mut ord_fields = Vec::new();
+                        for (k, (_, fty)) in v.vfields.iter().enumerate() {
+                            ord_fields.push((fty.clone(), ident(g.span, &format!("__derive_a{}", k)), ident(g.span, &b_binds[k])));
+                        }
+                        gen_ord_fields(&mut g, op, ord_fields)
+                    };
+                    inner_arms.push(mk_arm(enum_pat(&self_name, span, w, b_binds), Block { stmts: vec![], tail: Some(Box::new(tail)) }));
+                }
+                let inner = expr(g.span, ExprDesc::Match_expr(Box::new(ident(g.span, "__derive_other")), inner_arms));
+                arms.push(mk_arm(enum_pat(&self_name, span, v, a_binds), Block { stmts: copies, tail: Some(Box::new(inner)) }));
+            }
+            let body = if ed.evariants.is_empty() {
+                Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::Bool_lit(op == Binop::Le || op == Binop::Ge)))) }
+            } else {
+                let m = expr(g.span, ExprDesc::Match_expr(Box::new(ident(g.span, "self")), arms));
+                Block { stmts: vec![stmt(g.span, StmtDesc::Let("__derive_other".to_string(), None, Box::new(ident(g.span, "other"))))], tail: Some(Box::new(m)) }
+            };
+            methods = list_cons(mk_method(&g, ord_method_name(op), vec![param("other", self_ty.clone())], Ty::Prim(crate::sa_types::PrimType::I1), body, SelfKind::Self_copy), methods);
+        }
+    }
+    if names.iter().any(|n| n == "Debug") {
+        let mut arms = Vec::new();
+        for v in &ed.evariants {
+            let binds = bindings("a", v);
+            let fmt = if v.vfields.is_empty() {
+                v.vname.clone()
+            } else if v.vtuple {
+                let parts: Vec<&str> = v.vfields.iter().map(|_| "{}").collect();
+                v.vname.clone() + "(" + &parts.join(", ") + ")"
+            } else {
+                let parts: Vec<String> = v.vfields.iter().map(|(fname, _)| fname.clone() + ": {}").collect();
+                v.vname.clone() + " {{ " + &parts.join(", ") + " }}"
+            };
+            let mut args = Vec::new();
+            for ((_, fty), bind) in v.vfields.iter().zip(binds.iter()) {
+                let a = ident(g.span, bind);
+                args.push(gen_debug_arg(&mut g, fty.clone(), a));
+            }
+            let ret = return_stmt(g.span, format_call(g.span, &fmt, args));
+            arms.push(mk_arm(enum_pat(&self_name, span, v, binds), Block { stmts: vec![ret], tail: None }));
+        }
+        let body = if ed.evariants.is_empty() {
+            Block { stmts: vec![], tail: Some(Box::new(expr(g.span, ExprDesc::String_lit("".to_string())))) }
+        } else {
+            let m = expr(g.span, ExprDesc::Match_expr(Box::new(ident(g.span, "self")), arms));
+            Block { stmts: vec![stmt(g.span, StmtDesc::Expr_stmt(Box::new(m)))], tail: Some(Box::new(expr(g.span, ExprDesc::String_lit("".to_string())))) }
+        };
+        methods = list_cons(mk_method(&g, "debug", vec![], Ty::Prim(crate::sa_types::PrimType::Ptr), body, SelfKind::Self_copy), methods);
+        let mut helpers = std::mem::take(&mut g.helpers);
+        helpers.reverse();
+        methods = list_append(helpers, methods);
+    }
+    if names.iter().any(|n| n == "Hash") {
+        let mut arms = Vec::new();
+        for (idx, v) in ed.evariants.iter().enumerate() {
+            let binds = bindings("a", v);
+            let mut stmts = vec![stmt(g.span, StmtDesc::Let("__derive_h".to_string(), Some(Ty::Prim(crate::sa_types::PrimType::I64)), Box::new(int_lit(g.span, idx as i64))))];
+            for ((_, fty), bind) in v.vfields.iter().zip(binds.iter()) {
+                let a = ident(g.span, bind);
+                let (field_stmts, field_h) = gen_hash(&mut g, fty.clone(), a);
+                stmts.extend(field_stmts);
+                let combined = expr(g.span, ExprDesc::Binary(Binop::Add,
+                    Box::new(expr(g.span, ExprDesc::Binary(Binop::Mul, Box::new(ident(g.span, "__derive_h")), Box::new(int_lit(g.span, 31))))),
+                    Box::new(field_h)));
+                stmts.push(assign(g.span, "__derive_h", combined));
+            }
+            arms.push(mk_arm(enum_pat(&self_name, span, v, binds), Block { stmts, tail: Some(Box::new(ident(g.span, "__derive_h"))) }));
+        }
+        let body = if ed.evariants.is_empty() {
+            Block { stmts: vec![], tail: Some(Box::new(int_lit(g.span, 5381))) }
+        } else {
+            let m = expr(g.span, ExprDesc::Match_expr(Box::new(ident(g.span, "self")), arms));
+            Block { stmts: vec![], tail: Some(Box::new(m)) }
+        };
+        methods = list_cons(mk_method(&g, "hash", vec![], Ty::Prim(crate::sa_types::PrimType::I64), body, SelfKind::Self_copy), methods);
+    }
+    if names.iter().any(|n| n == "Default") {
+        let v = &ed.evariants[0];
+        let mut inits = Vec::new();
+        for (fname, fty) in &v.vfields {
+            inits.push((fname.clone(), gen_default(&mut g, fty.clone())));
+        }
+        let lit = expr(g.span, ExprDesc::Enum_lit(self_name.clone(), v.vname.clone(), inits));
+        let body = Block { stmts: vec![return_stmt(g.span, lit)], tail: None };
+        methods = list_cons(mk_method(&g, "default", vec![], self_ty.clone(), body, SelfKind::No_self), methods);
+    }
+    methods.reverse();
+    methods
+}
 
-                  ;
-       if validate {
-         validate_fields(ctx, span, "enum", display, (Some(v.vname)), v.vfields, names)
-       }
-     })(__x) }
-
-                ;
-  if names.contains(&"Default")&&ed.evariants==vec![] {
-    crate::sla_error::error(span, (format!("@derive(Default) on enum '{:}': an empty enum has no default variant in the sla unit 21 S4d derive subset", display)))
-
-                 ;
-  }
-  let g =
-    { ctx, span, self_name, counter: 0, helpers: vec![] }
-  ;
-  fn bindings(prefix: Todo, v: EnumVariant) -> Todo {
+fn bindings(prefix: &str, v: &EnumVariant) -> Vec<String> {
     if v.vtuple {
-      v.vfields.iter().enumerate().map(|(__i,__x)| (|i, _| {format!("__derive_{:}{:}", prefix, i)
-         })(__i as i64,__x)).collect::<Vec<_>>()
-
-    } else{v.vfields.iter().map(|__x| fst(__x)).collect::<Vec<_>>()
+        v.vfields.iter().enumerate().map(|(i, _)| format!("__derive_{}{}", prefix, i)).collect()
+    } else {
+        v.vfields.iter().map(|(fname, _)| fname.clone()).collect()
     }
-  }
-  fn pat(v: Todo, binds: Todo) -> Todo {
-    Pattern { pdesc: PatternDesc::PEnum(self_name,v.vname,binds), pspan: span }
-  }
-  fn wildcard_arm(tail: Todo) -> Todo {
-    MatchArm { pat: Pattern { pdesc: PatternDesc::PWildcard, pspan: span }, guard: None, body: Block { stmts: vec![], tail: Some(tail) } }
+}
 
-  }
-  let methods =Box::new(vec![]);
-  if wants_eq(names) {{
-    fn arm(v: EnumVariant) -> Todo {
-      let a_binds =bindings("a", v);
-      let b_binds =bindings("b", v);
-      let copies =
-        if v.vtuple {vec![]
-        } else{
-          a_binds.iter().enumerate().map(|(__i,__x)| (|i, bind| {
-               let (_,fty) =v.vfields[i as usize].clone();
-               let init =
-                 match fty {
-                 Ty::Prim(crate::sa_types::PrimType::Ptr) => {format_call(g, "{}", vec![ident(g, bind)])
-                 }
-                 _ => {ident(g, bind)
-                 }
-                 }
-               ;
-               stmt(g, (StmtDesc::Let(format!("__derive_a{:}", i),None,init)))
-             })(__i as i64,__x)).collect::<Vec<_>>()
+fn enum_pat(self_name: &str, span: crate::sla_error::Span, v: &EnumVariant, binds: Vec<String>) -> Pattern {
+    Pattern { pdesc: PatternDesc::PEnum(self_name.to_string(), v.vname.clone(), binds), pspan: span }
+}
 
-        }
-      ;
-      let parts =
-        v.vfields.iter().enumerate().map(|(__i,__x)| (|i, __p1| {
-             gen_eq(g, fty, (ident(g, (format!("__derive_a{:}", i)))), (ident(g, (b_binds[i as usize].clone()))))
-           })(__i as i64,__x)).collect::<Vec<_>>()
+fn wildcard_arm(span: crate::sla_error::Span, tail: Expr) -> MatchArm {
+    MatchArm { pat: Pattern { pdesc: PatternDesc::PWildcard, pspan: span }, guard: None, body: Block { stmts: vec![], tail: Some(Box::new(tail)) } }
+}
 
-      ;
-      let inner_stmts =parts.iter().flat_map(|__x| fst(__x)).collect::<Vec<_>>();
-      let inner_tail =
-        match parts.iter().map(|__x| snd(__x)).collect::<Vec<_>>() {
-        [] => {expr(g, (ExprDesc::Bool_lit(true)))
-        }
-        Cons(first,rest) => {
-            rest.iter().fold(first,|__acc,__x| (|acc, e| {expr(g, (ExprDesc::Binary(Binop::And,acc,e)))
-               })(__acc,__x))
-
-        }
-        }
-      ;
-      let inner =
-        expr(g, (ExprDesc::Match_expr(ident(g, "__derive_other"),
-               vec![MatchArm { pat: pat(v, b_binds), guard: None, body: Block { stmts: inner_stmts, tail: Some(inner_tail) } }, wildcard_arm((expr(g, (ExprDesc::Bool_lit(false)))))])))
-
-      ;
-      MatchArm { pat: pat(v, a_binds), guard: None, body: Block { stmts: copies, tail: Some(inner) } }
-
+// Copy outer payload bindings into fresh __derive_a<i> locals before
+// the inner match (struct variants only; tuple bindings are already
+// fresh).  A string payload copies through [format].
+fn payload_copies(span: crate::sla_error::Span, v: &EnumVariant, a_binds: &[String]) -> Vec<Stmt> {
+    if v.vtuple {
+        return vec![];
     }
-    let body =
-      match ed.evariants {
-      [] => {Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Bool_lit(false))))) }
-      }
-      variants => {
-          Block { stmts: vec![stmt(g, (StmtDesc::Let("__derive_other",None,ident(g, "other"))))], tail: Some((expr(g, (ExprDesc::Match_expr(ident(g, "self"),variants.iter().map(|__x| arm(__x)).collect::<Vec<_>>()))))) }
-
-      }
-      }
-    ;
-    methods=
-      list_cons(mk_method(g, "eq", vec![param("other", self_ty)], (Ty::Prim(crate::sa_types::PrimType::I1)), body, SelfKind::Self_copy),(*methods))
-
-  };
-  }
-  if names.contains(&"PartialOrd") {
-    // Z1 derived enum ordering (Rust [PartialOrd] derive
-// shape, the rattle surface): variant declaration order
-// first, then payload fields lexicographically within
-// the same variant.  Nested [match] exactly like [eq]
-// above; the inner match has one arm per variant, so a
-// cross-variant comparison is a constant and only the
-// same-variant arm reads payloads.  Payload field types
-// were validated by [supported] (string payloads order
-// lexicographically; Vec/Option/Result payloads stay
-// loud).
-
-
-    for __x in vec![Binop::Lt, Binop::Le, Binop::Gt, Binop::Ge].iter() { (|op| {
-         fn arm(i: Todo, v: EnumVariant) -> Todo {
-           let a_binds =bindings("a", v);
-           let copies =
-             if v.vtuple {vec![]
-             } else{
-               a_binds.iter().enumerate().map(|(__i,__x)| (|k, bind| {
-                    let (_,fty) =v.vfields[k as usize].clone();
-                    let init =
-                      match fty {
-                      Ty::Prim(crate::sa_types::PrimType::Ptr) => {
-                          format_call(g, "{}", vec![ident(g, bind)])
-                      }
-                      _ => {ident(g, bind)
-                      }
-                      }
-                    ;
-                    stmt(g, (StmtDesc::Let(format!("__derive_a{:}", k),
-                           None,init)))
-                  })(__i as i64,__x)).collect::<Vec<_>>()
-
-             }
-           ;
-           fn inner_arm(j: Todo, w: EnumVariant) -> Todo {
-             let b_binds =bindings("b", w);
-             let tail =
-               if j<i {
-                 expr(g, (ExprDesc::Bool_lit((op==Binop::Gt||op==Binop::Ge))))
-               } else if j>i {
-                 expr(g, (ExprDesc::Bool_lit((op==Binop::Lt||op==Binop::Le))))
-               } else{
-                 gen_ord_fields(g, op, (v.vfields.iter().enumerate().map(|(__i,__x)| (|k, __p1| {
-                         (fty,
-                           ident(g, (format!("__derive_a{:}", k)))
-                                                              ,
-                           ident(g, (b_binds[k as usize].clone())))
-                       })(__i as i64,__x)).collect::<Vec<_>>()))
-
-               }
-             ;
-             MatchArm { pat: pat(w, b_binds), guard: None, body: Block { stmts: vec![], tail: Some(tail) } }
-
-           }
-           let inner =
-             expr(g, (ExprDesc::Match_expr(ident(g, "__derive_other"),
-                    ed.evariants.iter().enumerate().map(|(__i,__x)| inner_arm(__i as i64,__x)).collect::<Vec<_>>())))
-
-           ;
-           MatchArm { pat: pat(v, a_binds), guard: None, body: Block { stmts: copies, tail: Some(inner) } }
-
-         }
-         let body =
-           match ed.evariants {
-           [] => {
-               Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Bool_lit((op==Binop::Le||op==Binop::Ge)))))) }
-
-           }
-           variants => {
-               Block { stmts: vec![stmt(g, (StmtDesc::Let("__derive_other",None,
-                            ident(g, "other"))))], tail: Some((expr(g, (ExprDesc::Match_expr(ident(g, "self"),
-                             variants.iter().enumerate().map(|(__i,__x)| arm(__i as i64,__x)).collect::<Vec<_>>()))))) }
-
-           }
-           }
-         ;
-         methods=
-           list_cons(mk_method(g, (ord_method_name(op)), vec![param("other", self_ty)], (Ty::Prim(crate::sa_types::PrimType::I1)), body, SelfKind::Self_copy),(*methods))
-       })(__x) }
-
-                        ;
-  }
-  if names.contains(&"Debug") {{
-    fn arm(v: EnumVariant) -> Todo {
-      let binds =bindings("a", v);
-      let fmt =
-        if v.vfields==vec![] {v.vname
-        } else if v.vtuple {
-          v.vname+"("
-          +(v.vfields.iter().map(|__x| (|_| {"{}"
-                                          })(__x)).collect::<Vec<_>>()).join(&", ")
-          +")"
-        } else{
-          v.vname+" {{ "
-          +(v.vfields.iter().map(|__x| (|__p0| {fname+": {}"
-                         })(__x)).collect::<Vec<_>>()).join(&", ")
-
-          +" }}"
-        }
-      ;
-      let args =
-        v.vfields.iter().zip(binds.iter()).map(|(__x,__y)| (|__p0, bind| {gen_debug_arg(g, fty, (ident(g, bind)))
-           })(__x,__y)).collect::<Vec<_>>()
-
-      ;
-      MatchArm { pat: pat(v, binds), guard: None, body: Block { stmts: vec![return_stmt(g, (format_call(g, fmt, args)))], tail: None } }
-
+    let mut copies = Vec::new();
+    for (i, bind) in a_binds.iter().enumerate() {
+        let fty = &v.vfields[i].1;
+        let init = match fty {
+            Ty::Prim(crate::sa_types::PrimType::Ptr) => format_call(span, "{}", vec![ident(span, &bind)]),
+            _ => ident(span, &bind),
+        };
+        copies.push(stmt(span, StmtDesc::Let(format!("__derive_a{}", i), None, Box::new(init))));
     }
-    let body =
-      match ed.evariants {
-      [] => {Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::String_lit(""))))) }
-      }
-      variants => {
-          Block { stmts: vec![stmt(g, (StmtDesc::Expr_stmt((expr(g, (ExprDesc::Match_expr(ident(g, "self"),variants.iter().map(|__x| arm(__x)).collect::<Vec<_>>())))))))], tail: Some((expr(g, (ExprDesc::String_lit(""))))) }
+    copies
+}
 
-      }
-      }
-    ;
-    methods=
-      list_cons(mk_method(g, "debug", vec![], (Ty::Prim(crate::sa_types::PrimType::Ptr)), body, SelfKind::Self_copy),(*methods));
-    methods=list_append({ let mut __v=g.helpers.clone(); __v.reverse(); __v },(*methods));
-    g.helpers=vec![]
-  };
-  }
-  if names.contains(&"Hash") {{
-    fn arm(idx: Todo, v: EnumVariant) -> Todo {
-      let binds =bindings("a", v);
-      let stmts =
-        Box::new(vec![stmt(g, (StmtDesc::Let("__derive_h",Some((Ty::Prim(crate::sa_types::PrimType::I64))),int_lit(g, idx))))])
-
-      ;
-      for (__x,__y) in v.vfields.iter().zip(binds.iter()) { (|__p0, bind| {
-           let (field_stmts,field_h) =gen_hash(g, fty, (ident(g, bind)));
-           stmts=
-             (*stmts)/* @ */list_append(field_stmts,vec![assign(g, "__derive_h", (expr(g, (ExprDesc::Binary(Binop::Add,
-                           expr(g, (ExprDesc::Binary(Binop::Mul,ident(g, "__derive_h"),int_lit(g, 31))))
-
-                                                                          ,
-                           field_h)))))])
-         })(__x,__y) }
-
-                       ;
-      MatchArm { pat: pat(v, binds), guard: None, body: Block { stmts: (*stmts), tail: Some((ident(g, "__derive_h"))) } }
-
+fn fold_and(span: crate::sla_error::Span, eqs: Vec<Expr>) -> Expr {
+    let mut it = eqs.into_iter();
+    match it.next() {
+        None => expr(span, ExprDesc::Bool_lit(true)),
+        Some(first) => it.fold(first, |acc, e| expr(span, ExprDesc::Binary(Binop::And, Box::new(acc), Box::new(e)))),
     }
-    let body =
-      match ed.evariants {
-      [] => {Block { stmts: vec![], tail: Some((int_lit(g, 5381))) }
-      }
-      variants => {
-          Block { stmts: vec![], tail: Some((expr(g, (ExprDesc::Match_expr(ident(g, "self"),variants.iter().enumerate().map(|(__i,__x)| arm(__i as i64,__x)).collect::<Vec<_>>()))))) }
-
-      }
-      }
-    ;
-    methods=
-      list_cons(mk_method(g, "hash", vec![], (Ty::Prim(crate::sa_types::PrimType::I64)), body, SelfKind::Self_copy),(*methods))
-  };
-  }
-  if names.contains(&"Default") {{
-    let v =ed.evariants[0].clone();
-    let lit =
-      expr(g, (ExprDesc::Enum_lit(self_name,v.vname,
-             v.vfields.iter().map(|__x| (|__p0| {(fname,gen_default(g, fty))
-                })(__x)).collect::<Vec<_>>())))
-
-    ;
-    methods=
-      list_cons(mk_method(g, "default", vec![], self_ty, Block { stmts: vec![return_stmt(g, lit)], tail: None }, SelfKind::No_self),(*methods))
-
-  };
-  }
-  { let mut __v=(*methods).clone(); __v.reverse(); __v }
 }
 
 

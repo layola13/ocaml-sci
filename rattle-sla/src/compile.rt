@@ -1,0 +1,105 @@
+// Transcribed from lib/compile.ml (32 lines) -- F1, 2027-01-01.
+// Optional/labelled OCaml arguments become explicit parameters in
+// written order (defaults noted at each fn), matching sla_frontend's
+// contract: load_source(&str, &str) -> syntax::Module,
+// verify(&syntax::Module) -> _ (ignored there; OCaml returns the
+// referee gas count, i64 here).
+//
+// TODO-RS: compile.ml:1-32 -- every body delegates to SA-side
+// modules that are NOT in this crate yet: Util (ends_with,
+// read_channel_capped), Sab.decode, Flattener.parse_file/
+// parse_string, Referee.verify + fn_size_warn/fn_size_limit refs
+// (defaults 2000/5000 in referee.ml:2100-2106).  Bodies below keep
+// the faithful control flow where it is expressible (.sab branch,
+// threshold validation, local threshold state) and panic loudly at
+// the exact delegation point instead of faking a Module.  BEAR
+// question: are util/sab/flattener/referee/interp coming from the
+// SA-in-Rattle side (heck) as dependency crates, or transcribed
+// into this crate next?  sla_frontend also calls crate::interp::
+// run_module, which has no module here yet.
+
+use crate::syntax::Module;
+use std::sync::Mutex;
+
+// load_path ?extra_paths ?contents ?root_lines path
+// OCaml: extra_paths defaults [], contents/root_lines pass through
+// to Flattener.parse_file.
+pub fn load_path(
+    extra_paths: Option<Vec<String>>,
+    contents: Option<&str>,
+    root_lines: Option<i64>,
+    path: &str,
+) -> Module {
+    let _extra_paths: Vec<String> = match extra_paths {
+        Some(p) => p,
+        None => Vec::new(),
+    };
+    let _ = contents;
+    let _ = root_lines;
+    if path.ends_with(".sab") {
+        // OCaml: open_in_bin path; Util.read_channel_capped ic path;
+        // close_in ic; Sab.decode s
+        panic!(
+            "TODO-RS compile.ml:3-7: Sab.decode / Util.read_channel_capped not in crate (path {})",
+            path
+        );
+    } else {
+        // OCaml: Flattener.parse_file ~extra_paths ?contents
+        // ?root_lines path
+        panic!(
+            "TODO-RS compile.ml:9: Flattener.parse_file not in crate (path {})",
+            path
+        );
+    }
+}
+
+// load_source ?filename source   (filename defaults "<string>")
+pub fn load_source(filename: &str, source: &str) -> Module {
+    // OCaml: Flattener.parse_string ~filename source
+    let _ = source;
+    panic!(
+        "TODO-RS compile.ml:11-13: Flattener.parse_string not in crate (filename {})",
+        filename
+    );
+}
+
+// verify m = Referee.verify m   (returns gas count)
+pub fn verify(m: &Module) -> i64 {
+    let _ = m;
+    panic!("TODO-RS compile.ml:15: Referee.verify not in crate");
+}
+
+// Referee.default_fn_size_warn / default_fn_size_limit
+// (referee.ml:2100-2102)
+pub const default_fn_size_warn: i64 = 2000;
+pub const default_fn_size_limit: i64 = 5000;
+
+// Referee.fn_size_warn / fn_size_limit refs, held locally until the
+// referee module lands; initialised to the defaults above.
+static FN_SIZE_WARN: Mutex<i64> = Mutex::new(default_fn_size_warn);
+static FN_SIZE_LIMIT: Mutex<i64> = Mutex::new(default_fn_size_limit);
+
+pub fn fn_size_warn() -> i64 {
+    *FN_SIZE_WARN.lock()
+}
+
+pub fn fn_size_limit() -> i64 {
+    *FN_SIZE_LIMIT.lock()
+}
+
+// Thresholds must be positive: 0 does not disable the guard.
+// OCaml invalid_arg -> panic (no catchable exception under
+// --unproved; see STATUS BEAR question 1).
+pub fn set_fn_size_warn(n: i64) {
+    if n <= 0 {
+        panic!("fn-size warn threshold must be positive");
+    }
+    *FN_SIZE_WARN.lock() = n;
+}
+
+pub fn set_fn_size_limit(n: i64) {
+    if n <= 0 {
+        panic!("fn-size error threshold must be positive");
+    }
+    *FN_SIZE_LIMIT.lock() = n;
+}
