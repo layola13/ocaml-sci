@@ -18167,6 +18167,58 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_process_read_stdout"
         when n >= 4 ->
           Some ([ "sa_cx_proc_read_pipe" ], false)
+      (* segment228 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_process_run/
+         sa_std_process_run_command_ext/
+         sa_std_process_run_command_ext_chroot/
+         sa_std_process_run_command_ext_groups/
+         sa_std_process_run_command_ext_pidfd/
+         sa_std_process_run_command_ext_uid_gid/
+         sa_std_process_run_cwd/
+         sa_std_process_send_process_group_signal/
+         sa_std_process_spawn_bidi/
+         sa_std_process_spawn_bidi_cwd
+         (10 names, residual order after
+         sa_std_process_read_stdout),
+         the segment164-227 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core /
+         proc_ext_call generic arm. *)
+      | "sa_std_process_run"
+        when n >= 3 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_run_command_ext"
+        when n >= 12 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_run_command_ext_chroot"
+        when n >= 15 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_run_command_ext_groups"
+        when n >= 15 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_run_command_ext_pidfd"
+        when n >= 13 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_run_command_ext_uid_gid"
+        when n >= 16 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_run_cwd"
+        when n >= 5 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_send_process_group_signal"
+        when n >= 2 ->
+          Some ([ "sa_cx_proc_signal" ], false)
+      | "sa_std_process_spawn_bidi"
+        when n >= 6 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_bidi_cwd"
+        when n >= 8 ->
+          Some ([ "sa_cx_proc_arm" ], false)
       | _ -> None
     in
     match arm with
