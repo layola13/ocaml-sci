@@ -1,3 +1,0 @@
-
-fn f(s:&str)->Result<(i64,Option<String>),String>{if s=="x"{Ok((7,None))}else{Err(String::from(s))}}
-fn main()->u8{match f("x"){Ok((n,_))=>(n&255) as u8,Err(_)=>1}}

@@ -1,6 +1,0 @@
-
-#[derive(Clone,Copy,PartialEq,Eq)]
-enum Ty { Void, I32, Ptr }
-fn tag(t:Ty)->i64{match t{Ty::Void=>0,Ty::I32=>4,Ty::Ptr=>12}}
-fn of_tag(n:i64)->Option<Ty>{match n{0=>Some(Ty::Void),4=>Some(Ty::I32),_=>None}}
-fn main()->u8{let a=tag(Ty::Ptr);let b=match of_tag(4){Some(t)=>tag(t),None=>99};((a+b)&255) as u8}

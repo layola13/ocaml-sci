@@ -1,6 +1,0 @@
-dce: ocaml_top_lets=14 rattle_pub_fns=17 missing=['hash_slice_go', 'slice_eq_go', 'find_in_bucket']
-  ocaml_lines=336 rtfrag_lines=511
-constprop_asm: ocaml_top_lets=8 rattle_pub_fns=15 missing=[]
-  ocaml_lines=439 rtfrag_lines=785
-inline_asm: ocaml_top_lets=19 rattle_pub_fns=28 missing=[]
-  ocaml_lines=1096 rtfrag_lines=816

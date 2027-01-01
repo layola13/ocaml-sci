@@ -1,6 +1,0 @@
-
-const M:i64=0x0100;
-#[derive(Clone,Drop)]
-struct R{pub xs:Vec<String>,pub o:Option<i64>,pub m:String}
-fn raise_it(r:&R)->!{panic!("trap {}",r.m)}
-fn main()->u8{let mut r=R{xs:Vec::new(),o:None,m:String::from("x")};r.xs.push(String::from("a"));r.o=Some(M);if r.xs.len()==1{42}else{raise_it(&r)}}

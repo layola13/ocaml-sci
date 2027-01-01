@@ -1,5 +1,0 @@
-sa_env_buffer_data
-sa_env_buffer_free
-sa_env_buffer_len
-sa_std_fs_read_file_base64
-sa_std_fs_read_to_string

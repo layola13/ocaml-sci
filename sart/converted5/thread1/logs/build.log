@@ -1,9 +1,0 @@
-range 56199..79496 lines=23298 accounted=23298 stats={'template_span_lines': 22468, 'code_transformed': 189, 'comment': 4, 'blank': 0, 'manual_pattern': 0, 'condition_lines': 590, 'generator_lines': 47}
-templates=85 template_bytes=470232 list_iters=8
-batch4.rt lines=22900 app.rt lines=23150 scenarios=10
-transform OK, manual queue empty
-/home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle build core=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/core.rti os=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/os.rti,core access=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/access.rti,core,os global=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/global.rti,core heap=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/heap.rti,core,access,os alloc=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/alloc.rti,core,global std=/home/hatch/workspace/bear-ocaml/rt-refactor-pilot-20261231/pre/std.rti,core,access,alloc,global,heap,os app=src/app.rt,core,std --crate-name app --output bin/app --unproved --library-crates core,alloc,os,access,heap,global,std
-rc=0 compile_s=0.069
-
-note: this build checks no proof, so no theorem covers it
-

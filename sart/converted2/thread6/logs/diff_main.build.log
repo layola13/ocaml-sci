@@ -1,7 +1,0 @@
-error: nothing named `obj_parse` is in scope
- --> diff/diff_main.rt:2:5
-  |
-2 | use obj_parse::*;
-  |     ^^^^^^^^^
-
-found 1 error

@@ -1,3 +1,0 @@
-
-mod inner { pub fn f(x:i64)->i64{x+1} pub struct S{pub a:i64,pub b:Option<String>} }
-fn main()->u8{let s=inner::S{a:inner::f(41),b:None};(s.a&255) as u8}

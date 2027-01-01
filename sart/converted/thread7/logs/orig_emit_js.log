@@ -1,9 +1,0 @@
-$ /home/hatch/workspace/bear-ocaml/rattle-compare-20261227/pkg/rattle build app=/home/hatch/workspace/bear-ocaml/sart-wt/sart/thread7/emit_js.rt --crate-name app --output bin/orig_emit_js --unproved
-rc=1 wall=0.005s
-error: expected another token
-  --> /home/hatch/workspace/bear-ocaml/sart-wt/sart/thread7/emit_js.rt:22:11
-   |
-22 | exception Emit_error of string
-   |           ^^^^^^^^^^
-
-found 1 error

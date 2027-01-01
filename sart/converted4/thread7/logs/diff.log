@@ -1,4 +1,0 @@
-+ ocamlopt -o oracle unix.cmxa sa_types.ml trap.mli trap.ml util.ml syntax.mli syntax.ml capability.ml cap_contract.ml flattener.ml referee.ml sab.ml compile.ml ocaml_diff.ml rc= 0
-oracle rc=0 bytes=16978 stderr=0
-rattle rc=0 bytes=16978 stderr=0
-DIFF OK byte-identical 16978B lines=208

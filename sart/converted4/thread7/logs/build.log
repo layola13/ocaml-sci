@@ -1,5 +1,0 @@
-note: this build checks no proof, so no theorem covers it
-app.rt lines=12513
-build rc=0 error_mentions=0 wall=0.53s
-positive 84/84 bad=0
-probe run rc=42 (42=all pass) bin_size=996328

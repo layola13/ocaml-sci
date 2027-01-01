@@ -1,5 +1,0 @@
-corpus SA_NO_REL8=1: ocaml 2896B sha256=f661f482e8f29ef78be8483ce6612847b0a563838a6a3341c8d4530a87a0e86f
-corpus rattle:       2896B sha256=f661f482e8f29ef78be8483ce6612847b0a563838a6a3341c8d4530a87a0e86f
-byte_identical=True
-corpus relax ON (known delta, relax_text unconverted): ocaml 2792B vs rattle 2896B (delta 104B)
-errors: ocaml=15 rattle=15 differing=0

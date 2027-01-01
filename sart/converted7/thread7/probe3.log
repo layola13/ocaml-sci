@@ -1,9 +1,0 @@
-ocaml split .s rc=0 592ms outsize=1433990 sha=c12db868686b2c10 stderr_tail=''
-ocaml split check rc=0 221ms outsize=-1 sha=- stderr_tail=''
-rattle-reuse split rc=0 185ms outsize=121376 sha=e07a1b60ba26ecdb stderr_tail='note: this build checks no proof, so no theorem covers it\n'
-rattle-nostd split rc=0 107ms outsize=121376 sha=e07a1b60ba26ecdb stderr_tail='note: this build checks no proof, so no theorem covers it\n'
-sart-thread5 split .s rc=0 40032ms outsize=1725729 sha=feca8d7603128977 stderr_tail=''
-sart-thread6 split .s rc=0 35881ms outsize=1724522 sha=d17118885dcda08a stderr_tail=''
-sart-thread7 split .s rc=-4 40395ms outsize=-1 sha=- stderr_tail=''
-sart-thread8 split .s rc=-4 55687ms outsize=-1 sha=- stderr_tail=''
-load (0.9140625, 3.56494140625, 3.26025390625)
