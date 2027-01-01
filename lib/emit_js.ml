@@ -4277,7 +4277,36 @@ function __fmt_f64(v, prec) {
   if (Number.isNaN(v)) return "nan";
   if (v === Infinity) return "inf";
   if (v === -Infinity) return "-inf";
-  return v.toFixed(Math.max(0, Math.min(100, $t(prec))));
+  /* js230: exact decimal form, mirroring the interpreter's
+     Printf "%.*f".  toFixed leaked exponent form for
+     |v| >= 1e21, dropped the sign of -0, clamped prec to
+     [0, 100] (OCaml takes abs(prec), unbounded), and rounds
+     ties up where OCaml rounds half to even.  Scale the
+     exact binary value by 10^prec in BigInt and round half
+     to even; past 2000 digits the exact expansion has
+     terminated, so compute there and pad zeros. */
+  prec = Math.abs($t(prec));
+  const neg = Object.is(v, -0) || v < 0;
+  const dv = new DataView(new ArrayBuffer(8));
+  dv.setFloat64(0, Math.abs(v));
+  const hi = dv.getUint32(0), lo = dv.getUint32(4);
+  let m = BigInt(hi & 0xfffff) * 4294967296n + BigInt(lo);
+  let e = ((hi >>> 20) & 0x7ff) - 1075;
+  if (e === -1075) e = -1074; else m += 4503599627370496n;
+  const cp = Math.min(prec, 2000);
+  let q = m * 10n ** BigInt(cp);
+  if (e >= 0) q <<= BigInt(e);
+  else {
+    const den = 1n << BigInt(-e), r = q % den;
+    q /= den;
+    if (r * 2n > den || (r * 2n === den && q % 2n === 1n)) q += 1n;
+  }
+  let digits = q.toString();
+  if (prec > cp) digits += "0".repeat(prec - cp);
+  digits = digits.padStart(prec + 1, "0");
+  const cut = digits.length - prec;
+  return (neg ? "-" : "") + digits.slice(0, cut)
+    + (prec > 0 ? "." + digits.slice(cut) : "");
 }
 function __fmt_f64_shortest(v) {
   if (Number.isNaN(v)) return "nan";
