@@ -1445,6 +1445,14 @@ function $V(v, c) {
 const __decoder = new TextDecoder();
 function __print(ptr, len) {
   ptr = $t(__num(ptr)); len = $t(__num(len));
+  /* js226 print bounds: subarray silently clamps an OOB
+     length to the end of memory and wraps a negative ptr
+     to the tail, printing wrong bytes with success; the
+     interpreter no-ops len<=0 (even a bad ptr) and raises
+     on a bad ptr / OOB range when len>0.  Mirror that. */
+  if (len <= 0) return;
+  if (ptr <= 0 || ptr + len > __mem.length)
+    throw new Error("sa-js: print out of bounds");
   if (typeof process !== "undefined" && process.stdout)
     process.stdout.write(Buffer.from(__mem.subarray(ptr, ptr + len)));
   else console.log(__decoder.decode(__mem.subarray(ptr, ptr + len)));
