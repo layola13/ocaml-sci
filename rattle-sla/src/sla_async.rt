@@ -394,12 +394,12 @@ pub fn bool_lit(span: Span, b: bool) -> Expr {
 
 // OCaml top-level value i64_ty (line 118) as accessor fn; call sites use i64_ty()
 pub fn i64_ty() -> Ty {
-    Prim(sa_types::prim_type::I64)
+    Prim(sa_types::PrimType::I64)
 }
 
 // OCaml top-level value bool_ty (line 119) as accessor fn; call sites use bool_ty()
 pub fn bool_ty() -> Ty {
-    Prim(sa_types::prim_type::I1)
+    Prim(sa_types::PrimType::I1)
 }
 
 // OCaml top-level value fut_struct_ty (line 120) as accessor fn; call sites use fut_struct_ty()
@@ -414,7 +414,7 @@ pub fn task_struct_ty() -> Ty {
 
 pub fn is_int_prim(__arg: PrimType) -> bool {
     match __arg {
-        sa_types::prim_type::I8 | sa_types::prim_type::I16 | sa_types::prim_type::I32 | sa_types::prim_type::I64 | sa_types::prim_type::U8 | sa_types::prim_type::U16 | sa_types::prim_type::U32 | sa_types::prim_type::U64 => {
+        sa_types::PrimType::I8 | sa_types::PrimType::I16 | sa_types::PrimType::I32 | sa_types::PrimType::I64 | sa_types::PrimType::U8 | sa_types::PrimType::U16 | sa_types::PrimType::U32 | sa_types::PrimType::U64 => {
             true
         },
         _ => {
@@ -428,7 +428,7 @@ pub fn is_int_prim(__arg: PrimType) -> bool {
 
 pub fn check_elem(span: Span, __arg: Ty) -> () {
     match __arg {
-        Prim(p) if ((is_int_prim(p) || (p == sa_types::prim_type::I1)) || (p == sa_types::prim_type::Void)) => {
+        Prim(p) if ((is_int_prim(p) || (p == sa_types::PrimType::I1)) || (p == sa_types::PrimType::Void)) => {
             ()
         },
         Struct_ty(__n) if (__n == "__SlaPair" || __n == "__SlaEither") => {
@@ -436,7 +436,7 @@ pub fn check_elem(span: Span, __arg: Ty) -> () {
         },
         Rc_ty(_, elem) | Box_ty(elem) => {
             (match *elem {
-                    Prim(p) if (is_int_prim(p) || (p == sa_types::prim_type::I1)) => {
+                    Prim(p) if (is_int_prim(p) || (p == sa_types::PrimType::I1)) => {
                         ()
                     },
                     Struct_ty(_) => {
@@ -710,7 +710,7 @@ pub fn guard_struct_name(elem: Ty) -> String {
 pub fn rewrite_ty(__arg: Ty) -> Ty {
     match __arg {
         Generic_ty(__n, __args) if (__n == "Chan" && __args.len() == 1) => {
-            Prim(sa_types::prim_type::U64)
+            Prim(sa_types::PrimType::U64)
         },
         Generic_ty(__n, tys) if __n == "__SlaTuple" => {
             tuple_struct_ty((list_map(rewrite_ty, tys)))
@@ -930,13 +930,13 @@ pub fn vty_of_ty(__arg: Ty) -> Vty {
                         None => {
                             (match string_sub(name.clone(), 10, ((string_length(name.clone()) - 10))).as_str() {
                                     "i32" => {
-                                        Prim(sa_types::prim_type::I32)
+                                        Prim(sa_types::PrimType::I32)
                                     },
                                     "u64" => {
-                                        Prim(sa_types::prim_type::U64)
+                                        Prim(sa_types::PrimType::U64)
                                     },
                                     "u32" => {
-                                        Prim(sa_types::prim_type::U32)
+                                        Prim(sa_types::PrimType::U32)
                                     },
                                     _ => {
                                         i64_ty()
@@ -955,13 +955,13 @@ pub fn vty_of_ty(__arg: Ty) -> Vty {
                         None => {
                             (match string_sub(name.clone(), 10, ((string_length(name.clone()) - 10))).as_str() {
                                     "i32" => {
-                                        Prim(sa_types::prim_type::I32)
+                                        Prim(sa_types::PrimType::I32)
                                     },
                                     "u64" => {
-                                        Prim(sa_types::prim_type::U64)
+                                        Prim(sa_types::PrimType::U64)
                                     },
                                     "u32" => {
-                                        Prim(sa_types::prim_type::U32)
+                                        Prim(sa_types::PrimType::U32)
                                     },
                                     _ => {
                                         i64_ty()
@@ -1031,13 +1031,13 @@ pub fn ty_of_vty(__arg: Vty) -> Ty {
             i64_ty()
         },
         VChan(_) => {
-            Prim(sa_types::prim_type::U64)
+            Prim(sa_types::PrimType::U64)
         },
         VChanRecv(elem) => {
             Struct_ty((format!("{}{}", "__SlaChanRecv_", ty_mangle((&rewrite_ty(elem.clone()))))))
         },
         VGoHandle => {
-            Prim(sa_types::prim_type::U64)
+            Prim(sa_types::PrimType::U64)
         },
         VOther(ty) => {
             ty
@@ -1075,13 +1075,13 @@ pub fn mutex_payload_place(span: Span, elem: Ty, base: Expr) -> Expr {
 
 pub fn of_i64(span: Span, ty: Ty, e: Expr) -> Expr {
     match ty {
-        Prim(sa_types::prim_type::I1) => {
+        Prim(sa_types::PrimType::I1) => {
             expr(/*span=*/span, (Binary(Ne, Box::new(e.clone()), Box::new(int_lit(/*span=*/span, 0)))))
         },
-        Prim(sa_types::prim_type::Void) => {
+        Prim(sa_types::PrimType::Void) => {
             int_lit(/*span=*/span, 0)
         },
-        Prim(sa_types::prim_type::I64) => {
+        Prim(sa_types::PrimType::I64) => {
             e
         },
         Prim(_) => {
@@ -1098,7 +1098,7 @@ pub fn of_i64(span: Span, ty: Ty, e: Expr) -> Expr {
 
 pub fn to_i64(span: Span, ty: Ty, e: Expr) -> Expr {
     match ty {
-        Prim(sa_types::prim_type::I1) => {
+        Prim(sa_types::PrimType::I1) => {
             expr(
                 /*span=*/span,
                 (If_expr(
@@ -1108,10 +1108,10 @@ pub fn to_i64(span: Span, ty: Ty, e: Expr) -> Expr {
                     ))
             )
         },
-        Prim(sa_types::prim_type::Void) => {
+        Prim(sa_types::PrimType::Void) => {
             int_lit(/*span=*/span, 0)
         },
-        Prim(sa_types::prim_type::I64) => {
+        Prim(sa_types::PrimType::I64) => {
             e
         },
         Prim(_) => {
@@ -1253,7 +1253,7 @@ pub fn chan_recv_name(elem: Ty) -> String {
 
 pub fn chan_payload_size(ctx: &mut Ctx, span: Span, ty: Ty) -> i64 {
     match ty {
-        Prim(sa_types::prim_type::Ptr) => {
+        Prim(sa_types::PrimType::Ptr) => {
             16
         },
         Prim(_) => {
@@ -1304,13 +1304,13 @@ pub fn register_chan_payload(ctx: &mut Ctx, span: Span, elem: Ty) -> i64 {
 
 pub fn chan_zero_expr(ctx: &mut Ctx, span: Span, ty: Ty) -> Expr {
     match ty {
-        Prim(sa_types::prim_type::I1) => {
+        Prim(sa_types::PrimType::I1) => {
             bool_lit(/*span=*/span, false)
         },
-        Prim(sa_types::prim_type::Ptr) => {
+        Prim(sa_types::PrimType::Ptr) => {
             expr(/*span=*/span, (Call("format".to_string(), vec![expr(/*span=*/span, (String_lit("".to_string())))])))
         },
-        Prim(sa_types::prim_type::F64) | Prim(sa_types::prim_type::F32) => {
+        Prim(sa_types::PrimType::F64) | Prim(sa_types::PrimType::F32) => {
             expr(/*span=*/span, (Float_lit(0.0, None)))
         },
         Prim(_) => {
@@ -1380,10 +1380,10 @@ pub fn chan_pack(ctx: &mut Ctx, span: Span, elem: Ty, value_p: Expr) -> (Vec<Stm
         let w0 = fresh(&mut *ctx, "chanw0".to_string());
         let w1 = fresh(&mut *ctx, "chanw1".to_string());
         let let_word = |name: String, e: Expr| -> Stmt {
-            stmt(/*span=*/span, (Let(name.clone(), Some((Prim(sa_types::prim_type::U64))), Box::new(e.clone()))))
+            stmt(/*span=*/span, (Let(name.clone(), Some((Prim(sa_types::PrimType::U64))), Box::new(e.clone()))))
         };
         let __big = match elem.clone() {
-            Prim((sa_types::prim_type::Ptr | sa_types::prim_type::F64 | sa_types::prim_type::F32)) | Struct_ty(_) => true,
+            Prim((sa_types::PrimType::Ptr | sa_types::PrimType::F64 | sa_types::PrimType::F32)) | Struct_ty(_) => true,
             Generic_ty(__n, _) => __n == "__SlaTuple",
             _ => false
         };
@@ -1447,7 +1447,7 @@ pub fn chan_pack(ctx: &mut Ctx, span: Span, elem: Ty, value_p: Expr) -> (Vec<Stm
             },
             false => {
                 let pre = vec![
-                    let_word(w0.clone(), (expr(/*span=*/span, (Cast(Box::new(to_i64(span, elem.clone(), value_p.clone())), Prim(sa_types::prim_type::U64)))))),
+                    let_word(w0.clone(), (expr(/*span=*/span, (Cast(Box::new(to_i64(span, elem.clone(), value_p.clone())), Prim(sa_types::PrimType::U64)))))),
                     let_word(w1.clone(), (int_lit(/*span=*/span, 0)))
                 ];
                 (pre.clone(), ident(/*span=*/span, w0), ident(/*span=*/span, w1))
@@ -1462,7 +1462,7 @@ pub fn chan_pack(ctx: &mut Ctx, span: Span, elem: Ty, value_p: Expr) -> (Vec<Stm
 pub fn chan_unpack(ctx: &mut Ctx, span: Span, elem: Ty, w0: Expr, w1: Expr) -> (Vec<Stmt>, Expr) {
     ignore((register_chan_payload(ctx, span, elem.clone())));
     match elem.clone() {
-        Prim(__p) if ((__p != sa_types::prim_type::Ptr) && (__p != sa_types::prim_type::F64) && (__p != sa_types::prim_type::F32)) => {
+        Prim(__p) if ((__p != sa_types::PrimType::Ptr) && (__p != sa_types::PrimType::F64) && (__p != sa_types::PrimType::F32)) => {
             (Vec::new(), of_i64(span, elem.clone(), (expr(/*span=*/span, (Cast(Box::new(w0), i64_ty()))))))
         },
         Generic_ty(__n, __args) if (__n == "Chan" && __args.len() == 1) => {
@@ -2140,10 +2140,10 @@ pub fn infer_ty(ctx: &mut Ctx, env: Vec<Binding>, e: Expr) -> Option<Ty> {
             Some(i64_ty())
         },
         Float_lit(_, suf) => {
-            Some((Prim((option_value(suf, sa_types::prim_type::F64)))))
+            Some((Prim((option_value(suf, sa_types::PrimType::F64)))))
         },
         String_lit(_) => {
-            Some((Prim(sa_types::prim_type::Ptr)))
+            Some((Prim(sa_types::PrimType::Ptr)))
         },
         Bool_lit(_) => {
             Some(bool_ty())
@@ -2176,8 +2176,8 @@ pub fn infer_ty(ctx: &mut Ctx, env: Vec<Binding>, e: Expr) -> Option<Ty> {
                             _ => None
                         }
                     },
-                    Some((Prim(sa_types::prim_type::Ptr))) => {
-                        Some(Slice_ty(Box::new(Prim(sa_types::prim_type::U8))))
+                    Some((Prim(sa_types::PrimType::Ptr))) => {
+                        Some(Slice_ty(Box::new(Prim(sa_types::PrimType::U8))))
                     },
                     _ => {
                         None
@@ -2202,7 +2202,7 @@ pub fn infer_ty(ctx: &mut Ctx, env: Vec<Binding>, e: Expr) -> Option<Ty> {
                 })
         },
         Assoc_call(__t, __m, _) if (__t == "String" && (__m == "new" || __m == "from" || __m == "with_capacity")) => {
-            Some((Prim(sa_types::prim_type::Ptr)))
+            Some((Prim(sa_types::PrimType::Ptr)))
         },
         Assoc_call(__t, __m, __args) if (__t == "Box" && __m == "new" && __args.len() == 1) => {
             option_map((|t| Box_ty(Box::new(t.clone()))), (infer_ty(&mut *ctx, env.clone(), __args[0].clone())))
@@ -2226,7 +2226,7 @@ pub fn infer_ty(ctx: &mut Ctx, env: Vec<Binding>, e: Expr) -> Option<Ty> {
             Some((Struct_ty(tname)))
         },
         Assoc_call(__t, __m, __args) if (__t == "Ordering" && (__m == "Relaxed" || __m == "Acquire" || __m == "Release" || __m == "AcqRel" || __m == "SeqCst") && __args.is_empty()) => {
-            Some((Prim(sa_types::prim_type::U64)))
+            Some((Prim(sa_types::PrimType::U64)))
         },
         Assoc_call(__t, __m, __args) if (__t == "Mutex" && __m == "new" && __args.len() == 1) => {
             option_map((|t| Generic_ty("Mutex".to_string(), vec![t])), (infer_ty(&mut *ctx, env.clone(), __args[0].clone())))
@@ -2466,7 +2466,7 @@ pub fn infer_ty(ctx: &mut Ctx, env: Vec<Binding>, e: Expr) -> Option<Ty> {
                         infer_ty(&mut *ctx, env.clone(), (*recv).clone())
                     },
                     "len" => {
-                        Some((Prim(sa_types::prim_type::U64)))
+                        Some((Prim(sa_types::PrimType::U64)))
                     },
                     "is_empty" | "is_ok" | "is_err" | "is_some" | "is_none" => {
                         Some(bool_ty())
@@ -3252,7 +3252,7 @@ pub fn sleep_stmt(span: Span, ms: Expr) -> Stmt {
         (Expr_stmt(
                 (Box::new(expr(
                         /*span=*/span,
-                        (Call("sa_time_sleep_ms".to_string(), vec![expr(/*span=*/span, (Cast(Box::new(ms), Prim(sa_types::prim_type::U64))))]))
+                        (Call("sa_time_sleep_ms".to_string(), vec![expr(/*span=*/span, (Cast(Box::new(ms), Prim(sa_types::PrimType::U64))))]))
                     )))
             ))
     )
@@ -3868,10 +3868,10 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
             (Vec::new(), e.clone(), VScalar(i64_ty()))
         },
         Float_lit(_, suf) => {
-            (Vec::new(), e.clone(), VScalar((Prim((option_value(suf, sa_types::prim_type::F64))))))
+            (Vec::new(), e.clone(), VScalar((Prim((option_value(suf, sa_types::PrimType::F64))))))
         },
         String_lit(_) => {
-            (Vec::new(), e.clone(), VScalar((Prim(sa_types::prim_type::Ptr))))
+            (Vec::new(), e.clone(), VScalar((Prim(sa_types::PrimType::Ptr))))
         },
         Bool_lit(_) => {
             (Vec::new(), e.clone(), VScalar(bool_ty()))
@@ -3941,7 +3941,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                 });
                             ctx.go_chan_used = true;
                             {
-                                let elem = Generic_ty("__SlaTuple".to_string(), vec![Prim(sa_types::prim_type::U64), Prim(sa_types::prim_type::I32)]);
+                                let elem = Generic_ty("__SlaTuple".to_string(), vec![Prim(sa_types::PrimType::U64), Prim(sa_types::PrimType::I32)]);
                                 ignore((register_chan_payload(ctx, span, elem.clone())));
                                 {
                                     let chname = fresh(&mut *ctx, "monchan".to_string());
@@ -3953,7 +3953,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                         /*span=*/span,
                                                         (Let(
                                                                 chname.clone(),
-                                                                Some((Prim(sa_types::prim_type::U64))),
+                                                                Some((Prim(sa_types::PrimType::U64))),
                                                                 Box::new(expr(/*span=*/span, (Call("__sla_chan_make".to_string(), vec![int_lit(/*span=*/span, 1)]))))
                                                             ))
                                                     )
@@ -4064,11 +4064,11 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                         },
                         ("done_new", []) if (!user_defined) => {
                             ctx.go_chan_used = true;
-                            ignore((register_chan_payload(ctx, span, (Prim(sa_types::prim_type::U64)))));
+                            ignore((register_chan_payload(ctx, span, (Prim(sa_types::PrimType::U64)))));
                             (
                                 Vec::new(),
                                 expr(/*span=*/span, (Call("__sla_chan_make".to_string(), vec![int_lit(/*span=*/span, 1)]))),
-                                VChan((Prim(sa_types::prim_type::U64)))
+                                VChan((Prim(sa_types::PrimType::U64)))
                             )
                         },
                         ("done_signal", [ch]) if (!user_defined) => {
@@ -4085,7 +4085,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                             (
                                 pre.clone(),
                                 expr(/*span=*/span, (Call("__sla_chan_close_quiet".to_string(), vec![ch_p]))),
-                                VScalar((Prim(sa_types::prim_type::Void)))
+                                VScalar((Prim(sa_types::PrimType::Void)))
                             )
                         },
                         ("is_done", [ch]) if (!user_defined) => {
@@ -4144,7 +4144,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                 (
                                     pre2.clone(),
                                     expr(/*span=*/span, (Call("__sla_go_trap_info".to_string(), cons(h_p, outs)))),
-                                    VScalar((Prim(sa_types::prim_type::I32)))
+                                    VScalar((Prim(sa_types::PrimType::I32)))
                                 )
                             }
                         },
@@ -4159,14 +4159,14 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                         (
                                             pre.clone(),
                                             expr(/*span=*/span, (Call("__sla_go_join".to_string(), vec![h_p]))),
-                                            VScalar((Prim(sa_types::prim_type::I32)))
+                                            VScalar((Prim(sa_types::PrimType::I32)))
                                         )
                                     },
                                     _ => {
                                         (
                                             pre.clone(),
                                             expr(/*span=*/span, (Call("sa_task_join".to_string(), vec![h_p]))),
-                                            VScalar((Prim(sa_types::prim_type::I32)))
+                                            VScalar((Prim(sa_types::PrimType::I32)))
                                         )
                                     }
                                 })
@@ -4197,7 +4197,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                 /*child=*/None,
                                                 /*child2=*/None
                                             ),
-                                            VFut((Prim(sa_types::prim_type::I32)))
+                                            VFut((Prim(sa_types::PrimType::I32)))
                                         )
                                     },
                                     ("delay_ms", _) if (!user_defined) => {
@@ -4208,7 +4208,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                         (
                                             list_append(pre.clone(), vec![sleep_stmt(span, ms_p)]),
                                             int_lit(/*span=*/span, 0),
-                                            VScalar((Prim(sa_types::prim_type::Void)))
+                                            VScalar((Prim(sa_types::PrimType::Void)))
                                         )
                                     },
                                     ("thread_sleep", _) if (!user_defined) => {
@@ -4396,7 +4396,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                         (
                                             list_append(pre.clone(), vec![sleep_stmt(span, a_p.clone())]),
                                             int_lit(/*span=*/span, 0),
-                                            VScalar((Prim(sa_types::prim_type::Void)))
+                                            VScalar((Prim(sa_types::PrimType::Void)))
                                         )
                                     },
                                     _ => {
@@ -4793,7 +4793,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                                 (
                                                                 list_append(pre.clone(), list_append(pre2.clone(), pack_pre)),
                                                                 expr(/*span=*/span, (Call("__sla_chan_send_words".to_string(), vec![recv_p.clone(), w0, w1]))),
-                                                                VScalar((Prim(sa_types::prim_type::Void)))
+                                                                VScalar((Prim(sa_types::PrimType::Void)))
                                                                 )
                                                                 }
                                                                 },
@@ -4855,7 +4855,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                             (
                                                                 list_append(pre.clone(), pre2.clone()),
                                                                 expr(/*span=*/span, (Call("__sla_chan_close".to_string(), vec![recv_p]))),
-                                                                VScalar((Prim(sa_types::prim_type::Void)))
+                                                                VScalar((Prim(sa_types::PrimType::Void)))
                                                             )
                                                         },
                                                         (VChan(_), "destroy") => {
@@ -4863,7 +4863,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                             (
                                                                 list_append(pre.clone(), pre2.clone()),
                                                                 expr(/*span=*/span, (Call("__sla_chan_destroy".to_string(), vec![recv_p]))),
-                                                                VScalar((Prim(sa_types::prim_type::Void)))
+                                                                VScalar((Prim(sa_types::PrimType::Void)))
                                                             )
                                                         },
                                                         (VChan(_), "len") => {
@@ -4871,7 +4871,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                             (
                                                                 list_append(pre.clone(), pre2.clone()),
                                                                 expr(/*span=*/span, (Call("__sla_chan_len".to_string(), vec![recv_p]))),
-                                                                VScalar((Prim(sa_types::prim_type::U64)))
+                                                                VScalar((Prim(sa_types::PrimType::U64)))
                                                             )
                                                         },
                                                         (VChan(_), "cap") => {
@@ -4879,7 +4879,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                             (
                                                                 list_append(pre.clone(), pre2.clone()),
                                                                 expr(/*span=*/span, (Call("__sla_chan_cap".to_string(), vec![recv_p]))),
-                                                                VScalar((Prim(sa_types::prim_type::U64)))
+                                                                VScalar((Prim(sa_types::PrimType::U64)))
                                                             )
                                                         },
                                                         (VChan(_), _) => {
@@ -5069,7 +5069,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                             (list_append(pre.clone(), pre2.clone()), recv_p.clone(), rv.clone())
                                                         },
                                                         (_, "raw_ns") => {
-                                                            (list_append(pre.clone(), pre2.clone()), recv_p.clone(), VScalar((Prim(sa_types::prim_type::U64))))
+                                                            (list_append(pre.clone(), pre2.clone()), recv_p.clone(), VScalar((Prim(sa_types::PrimType::U64))))
                                                         },
                                                         _ => {
                                                             let v = match (rv.clone(), mname.as_str()) {
@@ -5080,10 +5080,10 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                                 VFut(elem.clone())
                                                                 },
                                                                 (VVecFut(_), "len") => {
-                                                                VScalar((Prim(sa_types::prim_type::U64)))
+                                                                VScalar((Prim(sa_types::PrimType::U64)))
                                                                 },
                                                                 (VVecFut(_), "push") => {
-                                                                VScalar((Prim(sa_types::prim_type::Void)))
+                                                                VScalar((Prim(sa_types::PrimType::Void)))
                                                                 },
                                                                 (VOther(__ty), "split_at_mut") if slice_elem_ty(__ty.clone()).is_some() => {
                                                             let elem = slice_elem_ty(__ty).expect("slice");
@@ -5125,7 +5125,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                                 VOther((Generic_ty("Option".to_string(), vec![Rc_ty(Rc, elem.clone())])))
                                                                 },
                                                                 (VOther((Rc_ty(..))), ("strong_count" | "weak_count")) => {
-                                                                VScalar((Prim(sa_types::prim_type::I32)))
+                                                                VScalar((Prim(sa_types::PrimType::I32)))
                                                                 },
                                                                 (VOther((Struct_ty(_))), _) | (VOther((Enum_ty(_))), _) | (VScalar((Prim(_))), _) => {
                                                                 ({
@@ -5176,7 +5176,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                                 }
                                                             };
                                                             let char_receiver = match recv.clone().edesc {
-                                                                Cast(_, Prim(sa_types::prim_type::U32)) => {
+                                                                Cast(_, Prim(sa_types::PrimType::U32)) => {
                                                                 is_char_cast(recv.espan)
                                                                 },
                                                                 Int_lit(txt, _) => {
@@ -5195,7 +5195,7 @@ pub fn rw_expr(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool, 
                                                                 VScalar((Prim(_))) if char_receiver => {
                                                                 Some("char".to_string())
                                                                 },
-                                                                VScalar((Prim(sa_types::prim_type::U32))) => {
+                                                                VScalar((Prim(sa_types::PrimType::U32))) => {
                                                                 None
                                                                 },
                                                                 VScalar((Prim(t))) => {
@@ -5947,10 +5947,10 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
     let (member, turbo) = split_turbo(member.clone());
     let turbo_elem = || -> Ty {
         match turbo.clone() {
-            Some(__s) if __s == "i32" => Prim(sa_types::prim_type::I32),
+            Some(__s) if __s == "i32" => Prim(sa_types::PrimType::I32),
             Some(__s) if __s == "i64" => i64_ty(),
-            Some(__s) if __s == "u64" => Prim(sa_types::prim_type::U64),
-            Some(__s) if __s == "u32" => Prim(sa_types::prim_type::U32),
+            Some(__s) if __s == "u64" => Prim(sa_types::PrimType::U64),
+            Some(__s) if __s == "u32" => Prim(sa_types::PrimType::U32),
             Some(__s) if __s == "i1" => bool_ty(),
             Some(other) => err(span, (format!("future::pending::<{}> is not in the async subset", other))),
             None => i64_ty()
@@ -6024,10 +6024,10 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                         );
                         let v = match member.as_str() {
                             "read_to_end" => {
-                                VOther((Generic_ty("Result".to_string(), vec![Prim(sa_types::prim_type::U64), Struct_ty("__SlaIoError".to_string())])))
+                                VOther((Generic_ty("Result".to_string(), vec![Prim(sa_types::PrimType::U64), Struct_ty("__SlaIoError".to_string())])))
                             },
                             _ => {
-                                VOther((Generic_ty("Result".to_string(), vec![Prim(sa_types::prim_type::Void), Struct_ty("__SlaIoError".to_string())])))
+                                VOther((Generic_ty("Result".to_string(), vec![Prim(sa_types::PrimType::Void), Struct_ty("__SlaIoError".to_string())])))
                             }
                         };
                         ignore(rv.clone());
@@ -6047,7 +6047,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                             },
                             _ => {
                                 (match infer_ty(&mut *ctx, env.clone(), contents.clone()) {
-                                        Some((Prim(sa_types::prim_type::Ptr))) => {
+                                        Some((Prim(sa_types::PrimType::Ptr))) => {
                                             expr(/*span=*/span, (Method_call(Box::new(contents.clone()), "as_bytes".to_string(), Vec::new())))
                                         },
                                         _ => {
@@ -6061,7 +6061,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                         (
                             list_append(pre.clone(), pre2.clone()),
                             expr(/*span=*/span, (Call("__sla_fs_write".to_string(), vec![path_p, contents_p]))),
-                            VOther((Generic_ty("Result".to_string(), vec![Prim(sa_types::prim_type::Void), Struct_ty("__SlaIoError".to_string())])))
+                            VOther((Generic_ty("Result".to_string(), vec![Prim(sa_types::PrimType::Void), Struct_ty("__SlaIoError".to_string())])))
                         )
                     },
                     _ => {
@@ -6081,9 +6081,9 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                                         "Result".to_string(),
                                         vec![
                                             (if (member == "read") {
-                                                    Vec_ty((Box::new(Prim(sa_types::prim_type::U8))))
+                                                    Vec_ty((Box::new(Prim(sa_types::PrimType::U8))))
                                                 } else {
-                                                    Prim(sa_types::prim_type::Ptr)
+                                                    Prim(sa_types::PrimType::Ptr)
                                                 }),
                                             Struct_ty("__SlaIoError".to_string())
                                         ]
@@ -6107,7 +6107,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                             (
                                 Vec::new(),
                                 expr(/*span=*/span, (Call("__sla_env_args".to_string(), Vec::new()))),
-                                VOther((Vec_ty((Box::new(Prim(sa_types::prim_type::Ptr))))))
+                                VOther((Vec_ty((Box::new(Prim(sa_types::PrimType::Ptr))))))
                             )
                         },
                         _ => {
@@ -6183,7 +6183,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                     (
                         Vec::new(),
                         expr(/*span=*/span, (Int_lit(string_of_int(size), None))),
-                        VOther((Prim(sa_types::prim_type::U64)))
+                        VOther((Prim(sa_types::PrimType::U64)))
                     )
                 })
         },
@@ -6234,7 +6234,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                         (
                             pre.clone(),
                             expr(/*span=*/span, (Call("__sla_thread_sleep".to_string(), vec![a_p]))),
-                            VScalar((Prim(sa_types::prim_type::Void)))
+                            VScalar((Prim(sa_types::PrimType::Void)))
                         )
                     },
                     _ => {
@@ -6249,7 +6249,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                         (
                             pre.clone(),
                             expr(/*span=*/span, (Call("__sla_process_exit".to_string(), vec![a_p]))),
-                            VScalar((Prim(sa_types::prim_type::Void)))
+                            VScalar((Prim(sa_types::PrimType::Void)))
                         )
                     },
                     _ => {
@@ -6686,7 +6686,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                         (
                             pre.clone(),
                             expr(/*span=*/span, (Call("__sla_exec_poll_ready_count".to_string(), vec![expr(/*span=*/span, (Borrow(Box::new(a_p.clone()))))]))),
-                            VScalar((Prim(sa_types::prim_type::U64)))
+                            VScalar((Prim(sa_types::PrimType::U64)))
                         )
                     },
                     _ => {
@@ -6700,8 +6700,8 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                         let (pre, a_p, _) = rw_expr(&mut *ctx, mode.clone(), env.clone(), allow_await, a.clone());
                         (
                             pre.clone(),
-                            expr(/*span=*/span, (Cast(Box::new(a_p.clone()), Prim(sa_types::prim_type::U64)))),
-                            VScalar((Prim(sa_types::prim_type::U64)))
+                            expr(/*span=*/span, (Cast(Box::new(a_p.clone()), Prim(sa_types::PrimType::U64)))),
+                            VScalar((Prim(sa_types::PrimType::U64)))
                         )
                     },
                     _ => {
@@ -6716,7 +6716,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                         (
                             list_append(pre.clone(), vec![sleep_stmt(span, a_p.clone())]),
                             int_lit(/*span=*/span, 0),
-                            VScalar((Prim(sa_types::prim_type::Void)))
+                            VScalar((Prim(sa_types::PrimType::Void)))
                         )
                     },
                     _ => {
@@ -6729,9 +6729,9 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                 Vec::new(),
                 expr(
                     /*span=*/span,
-                    (Cast(Box::new(expr(/*span=*/span, (Call("sa_time_instant_ns".to_string(), Vec::new())))), Prim(sa_types::prim_type::U64)))
+                    (Cast(Box::new(expr(/*span=*/span, (Call("sa_time_instant_ns".to_string(), Vec::new())))), Prim(sa_types::PrimType::U64)))
                 ),
-                VScalar((Prim(sa_types::prim_type::U64)))
+                VScalar((Prim(sa_types::PrimType::U64)))
             )
         },
         ("Box", "new") => {
@@ -6868,7 +6868,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                                 pre.clone(),
                                 expr(
                                     /*span=*/span,
-                                    (Call("__sla_chan_make".to_string(), vec![expr(/*span=*/span, (Cast(Box::new(cap_p), Prim(sa_types::prim_type::U64))))]))
+                                    (Call("__sla_chan_make".to_string(), vec![expr(/*span=*/span, (Cast(Box::new(cap_p), Prim(sa_types::PrimType::U64))))]))
                                 ),
                                 VChan(elem.clone())
                             )
@@ -6885,7 +6885,7 @@ pub fn rw_assoc(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, allow_await: bool,
                         (
                             Vec::new(),
                             expr(/*span=*/span, (Assoc_call("String".to_string(), "new".to_string(), Vec::new()))),
-                            VScalar((Prim(sa_types::prim_type::Ptr)))
+                            VScalar((Prim(sa_types::PrimType::Ptr)))
                         )
                     },
                     _ => {
@@ -7386,7 +7386,7 @@ pub fn rw_go_spawn(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, span: Span, sup
                 vec![
                     Param {
                         pname: "h".to_string(),
-                        pty: Prim(sa_types::prim_type::U64),
+                        pty: Prim(sa_types::PrimType::U64),
                         pborrow: false,
                         pref: false,
                         pmut: false,
@@ -7394,14 +7394,14 @@ pub fn rw_go_spawn(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, span: Span, sup
                     },
                     Param {
                         pname: "ch".to_string(),
-                        pty: Prim(sa_types::prim_type::U64),
+                        pty: Prim(sa_types::PrimType::U64),
                         pborrow: false,
                         pref: false,
                         pmut: false,
                         pstr: false
                     }
                 ],
-                Prim(sa_types::prim_type::Void),
+                Prim(sa_types::PrimType::Void),
                 false,
                 false
             )
@@ -7464,7 +7464,7 @@ pub fn rw_go_spawn(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, span: Span, sup
             );
             let entry = fresh(&mut *ctx, "go_entry".to_string());
             let arg_struct = fresh(&mut *ctx, "GoArg".to_string());
-            let arg_fields = list_append(list_mapi((|i, prm: Param| (format!("a{}", i.clone()), rewrite_ty(prm.pty))), params.clone()), vec![("task".to_string(), Prim(sa_types::prim_type::U64))]);
+            let arg_fields = list_append(list_mapi((|i, prm: Param| (format!("a{}", i.clone()), rewrite_ty(prm.pty))), params.clone()), vec![("task".to_string(), Prim(sa_types::PrimType::U64))]);
             ctx.bt_decls = cons(Struct(
                     StructDecl {
                         sname: arg_struct.clone(),
@@ -7502,7 +7502,7 @@ pub fn rw_go_spawn(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, span: Span, sup
                                 /*span=*/span,
                                 (Let(
                                         "__go_prev_trap".to_string(),
-                                        Some((Prim(sa_types::prim_type::U64))),
+                                        Some((Prim(sa_types::PrimType::U64))),
                                         Box::new(expr(
                                             /*span=*/span,
                                             (Call(
@@ -7572,7 +7572,7 @@ pub fn rw_go_spawn(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, span: Span, sup
                                 /*span=*/span,
                                 (Let(
                                         task.clone(),
-                                        Some((Prim(sa_types::prim_type::U64))),
+                                        Some((Prim(sa_types::PrimType::U64))),
                                         Box::new(expr(
                                             /*span=*/span,
                                             (Call(
@@ -7717,7 +7717,7 @@ pub fn rw_select(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, span: Span, arms:
                                     let valname = fresh(&mut *ctx, "selval".to_string());
                                     let closedname = fresh(&mut *ctx, "selclosed".to_string());
                                     let pre = list_append(pre.clone(), vec![
-                                            stmt(/*span=*/span, (Let(chname.clone(), Some((Prim(sa_types::prim_type::U64))), Box::new(ch_p)))),
+                                            stmt(/*span=*/span, (Let(chname.clone(), Some((Prim(sa_types::PrimType::U64))), Box::new(ch_p)))),
                                             stmt(/*span=*/span, (Let(valname.clone(), Some((rewrite_ty(elem.clone()))), Box::new(chan_zero_expr(&mut *ctx, span, elem.clone()))))),
                                             stmt(/*span=*/span, (Let(closedname.clone(), Some(bool_ty()), Box::new(bool_lit(/*span=*/span, false)))))
                                         ]);
@@ -7737,7 +7737,7 @@ pub fn rw_select(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, span: Span, arms:
                                 let (pre2, value_p, _) = rw_expr(&mut *ctx, mode.clone(), env.clone(), /*allow_await=*/false, (*value).clone());
                                 let (pack_pre, w0, w1) = chan_pack(&mut *ctx, span, elem.clone(), value_p.clone());
                                 let chname = fresh(&mut *ctx, "selchan".to_string());
-                                let pre = list_append(pre.clone(), list_append(pre2.clone(), list_append(vec![stmt(/*span=*/span, (Let(chname.clone(), Some((Prim(sa_types::prim_type::U64))), Box::new(ch_p))))], pack_pre)));
+                                let pre = list_append(pre.clone(), list_append(pre2.clone(), list_append(vec![stmt(/*span=*/span, (Let(chname.clone(), Some((Prim(sa_types::PrimType::U64))), Box::new(ch_p))))], pack_pre)));
                                 (i.clone(), arm, Some(elem.clone()), Vec::new(), pre.clone(), chname.clone(), "".to_string(), "".to_string(), Some((w0, w1)))
                             },
                             Sel_default | Sel_timeout(_) => {
@@ -8083,7 +8083,7 @@ pub fn rw_block(ctx: &mut Ctx, mode: Mode, env: Vec<Binding>, b: Block) -> Block
                                             true
                                         },
                                         _ => {
-                                            (tv == VScalar((Prim(sa_types::prim_type::Void))))
+                                            (tv == VScalar((Prim(sa_types::PrimType::Void))))
                                         }
                                     }) {
                                     Block {
@@ -8532,7 +8532,7 @@ pub fn rw_stmts_go(ctx: &mut Ctx, mode: Mode, allow_await: bool, env: Vec<Bindin
                                                             (|(_, fty)| {
                                                             match fty {
                                                             Prim(prim) => {
-                                                            (is_int_prim(prim) || (prim == sa_types::prim_type::I1))
+                                                            (is_int_prim(prim) || (prim == sa_types::PrimType::I1))
                                                             },
                                                             _ => {
                                                             false
@@ -10264,7 +10264,7 @@ pub fn transform_async_body(ctx: &mut Ctx, kind_id: i64, seg_prefix: String, par
                 Some(fields) => {
                     for (fname, fty) in fields {
                                 match fty.clone() {
-                                    Prim(p) if (is_int_prim(p) || (p == sa_types::prim_type::I1)) => {
+                                    Prim(p) if (is_int_prim(p) || (p == sa_types::PrimType::I1)) => {
                                         let i = alloc_slot(&mut ast, span);
                                         *slot_inits = cons((i.clone(), to_i64(span, fty.clone(), (expr(/*span=*/span, (Field(Box::new(ident(/*span=*/span, "self".to_string())), fname.clone())))))), (*slot_inits).clone());
                                         *env = cons(Binding { bname: format!("{}{}", "self.", fname.clone()), bvty: VScalar(fty.clone()), bloc: LSlot(i.clone()) }, (*env.clone()).clone())
@@ -10295,7 +10295,7 @@ pub fn transform_async_body(ctx: &mut Ctx, kind_id: i64, seg_prefix: String, par
                                     *env = cons(Binding { bname: p.pname.clone(), bvty: VFut((*elem).clone()), bloc: LChild(c.clone()) }, (*env.clone()).clone())
                                 }
                             },
-                            Prim(prim) if (is_int_prim(prim) || (prim == sa_types::prim_type::I1)) => {
+                            Prim(prim) if (is_int_prim(prim) || (prim == sa_types::PrimType::I1)) => {
                                 let i = alloc_slot(&mut ast, span);
                                 *slot_inits = cons((i.clone(), to_i64(span, p.pty.clone(), (ident(/*span=*/span, p.pname.clone())))), (*slot_inits).clone());
                                 *env = cons(Binding { bname: p.pname.clone(), bvty: VScalar(p.pty.clone()), bloc: LSlot(i.clone()) }, (*env.clone()).clone())
@@ -10351,7 +10351,7 @@ pub fn transform_async_body(ctx: &mut Ctx, kind_id: i64, seg_prefix: String, par
                             list_append(pre.clone(), vec![
                                     stmt(
                                         /*span=*/span,
-                                        (if (ret_ty == Prim(sa_types::prim_type::Void)) {
+                                        (if (ret_ty == Prim(sa_types::PrimType::Void)) {
                                                 Expr_stmt(Box::new(t_p.clone()))
                                             } else {
                                                 Return((Some(Box::new(t_p.clone()))))
@@ -10732,10 +10732,10 @@ pub fn runtime_helpers(async_kinds: Vec<(i64, String, i64, Vec<i64>)>) -> Vec<De
     let exec_poll_ready_count = mk_fn(
         "__sla_exec_poll_ready_count".to_string(),
         vec![mk_borrow_param("e".to_string(), (Struct_ty("__SlaExec".to_string())))],
-        (Prim(sa_types::prim_type::U64)),
+        (Prim(sa_types::PrimType::U64)),
         vec![
             stmt(dummy(), (Let("i".to_string(), Some(i64_ty()), Box::new(int_lit(dummy(), 0))))),
-            stmt(dummy(), (Let("c".to_string(), Some((Prim(sa_types::prim_type::U64))), Box::new(int_lit(dummy(), 0))))),
+            stmt(dummy(), (Let("c".to_string(), Some((Prim(sa_types::PrimType::U64))), Box::new(int_lit(dummy(), 0))))),
             stmt(dummy(), (While(
                         Box::new(expr(dummy(), (Binary(
                                     Lt,
@@ -11457,7 +11457,7 @@ pub fn mono_infer_arg(env: Vec<Binding>, e: Expr) -> Option<Ty> {
             Some(bool_ty())
         },
         Float_lit(_, suf) => {
-            Some((Prim((option_value(suf, sa_types::prim_type::F64)))))
+            Some((Prim((option_value(suf, sa_types::PrimType::F64)))))
         },
         Ident(n) => {
             match lookup(env, n) { Some(b) => Some(ty_of_vty(b.bvty.clone())), None => None }
@@ -12909,37 +12909,37 @@ pub fn transform_method(ctx: &mut Ctx, async_kinds: &mut Vec<(i64, String, i64, 
                                                                 bname: "self".to_string(),
                                                                 bvty: (match itype.as_str() {
                                                                 "i1" => {
-                                                                VScalar((Prim(sa_types::prim_type::I1)))
+                                                                VScalar((Prim(sa_types::PrimType::I1)))
                                                                 },
                                                                 "i8" => {
-                                                                VScalar((Prim(sa_types::prim_type::I8)))
+                                                                VScalar((Prim(sa_types::PrimType::I8)))
                                                                 },
                                                                 "i16" => {
-                                                                VScalar((Prim(sa_types::prim_type::I16)))
+                                                                VScalar((Prim(sa_types::PrimType::I16)))
                                                                 },
                                                                 "i32" => {
-                                                                VScalar((Prim(sa_types::prim_type::I32)))
+                                                                VScalar((Prim(sa_types::PrimType::I32)))
                                                                 },
                                                                 "i64" | "isize" | "int" => {
-                                                                VScalar((Prim(sa_types::prim_type::I64)))
+                                                                VScalar((Prim(sa_types::PrimType::I64)))
                                                                 },
                                                                 "u8" => {
-                                                                VScalar((Prim(sa_types::prim_type::U8)))
+                                                                VScalar((Prim(sa_types::PrimType::U8)))
                                                                 },
                                                                 "u16" => {
-                                                                VScalar((Prim(sa_types::prim_type::U16)))
+                                                                VScalar((Prim(sa_types::PrimType::U16)))
                                                                 },
                                                                 "u32" => {
-                                                                VScalar((Prim(sa_types::prim_type::U32)))
+                                                                VScalar((Prim(sa_types::PrimType::U32)))
                                                                 },
                                                                 "u64" | "usize" => {
-                                                                VScalar((Prim(sa_types::prim_type::U64)))
+                                                                VScalar((Prim(sa_types::PrimType::U64)))
                                                                 },
                                                                 "f32" => {
-                                                                VScalar((Prim(sa_types::prim_type::F32)))
+                                                                VScalar((Prim(sa_types::PrimType::F32)))
                                                                 },
                                                                 "f64" | "float" => {
-                                                                VScalar((Prim(sa_types::prim_type::F64)))
+                                                                VScalar((Prim(sa_types::PrimType::F64)))
                                                                 },
                                                                 _ => {
                                                                 VOther((Struct_ty(itype.clone())))
@@ -13578,11 +13578,11 @@ pub fn transform_program(prog: Program) -> Program {
                                             }
                                         }),
                                     vec![
-                                        mk_extern("sa_time_instant_ns".to_string(), Vec::new(), (Prim(sa_types::prim_type::U64))),
+                                        mk_extern("sa_time_instant_ns".to_string(), Vec::new(), (Prim(sa_types::PrimType::U64))),
                                         mk_extern(
                                             "sa_time_sleep_ms".to_string(),
-                                            vec![mk_param("ms".to_string(), (Prim(sa_types::prim_type::U64)))],
-                                            (Prim(sa_types::prim_type::I32))
+                                            vec![mk_param("ms".to_string(), (Prim(sa_types::PrimType::U64)))],
+                                            (Prim(sa_types::PrimType::I32))
                                         )
                                     ]
                                 );
@@ -13604,17 +13604,17 @@ pub fn transform_program(prog: Program) -> Program {
                                                 mk_extern(
                                                     "sa_sync_mutex_new".to_string(),
                                                     vec![Param { pname: "out".to_string(), pty: i64_ty(), pborrow: false, pref: true, pmut: false, pstr: false }],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    (Prim(sa_types::PrimType::I32))
                                                 ),
-                                                mk_extern("sa_sync_mutex_lock".to_string(), vec![mk_param("handle".to_string(), i64_ty())], (Prim(sa_types::prim_type::I32))),
-                                                mk_extern("sa_sync_mutex_unlock".to_string(), vec![mk_param("handle".to_string(), i64_ty())], (Prim(sa_types::prim_type::I32))),
+                                                mk_extern("sa_sync_mutex_lock".to_string(), vec![mk_param("handle".to_string(), i64_ty())], (Prim(sa_types::PrimType::I32))),
+                                                mk_extern("sa_sync_mutex_unlock".to_string(), vec![mk_param("handle".to_string(), i64_ty())], (Prim(sa_types::PrimType::I32))),
                                                 mk_extern(
                                                     "sa_sync_mutex_try_lock".to_string(),
                                                     vec![
                                                         mk_param("handle".to_string(), i64_ty()),
                                                         Param { pname: "out".to_string(), pty: i64_ty(), pborrow: false, pref: true, pmut: false, pstr: false }
                                                     ],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    (Prim(sa_types::PrimType::I32))
                                                 )
                                             ]
                                         })
@@ -13670,7 +13670,7 @@ pub fn transform_program(prog: Program) -> Program {
                                                                 stmt(dummy(), (Let("__bt_r".to_string(), None, Box::new(call)))),
                                                                 stmt(dummy(), (Let(
                                                                 "__bt_f".to_string(),
-                                                                Some((Prim(sa_types::prim_type::U64))),
+                                                                Some((Prim(sa_types::PrimType::U64))),
                                                                 Box::new(expr(dummy(), (Assoc_call("Rc".to_string(), "into_raw".to_string(), vec![ident(dummy(), "__bt_o".to_string())]))))
                                                                 ))),
                                                                 stmt(dummy(), (Return((Some((Box::new(ident(dummy(), "__bt_r".to_string()))))))))
@@ -13694,10 +13694,10 @@ pub fn transform_program(prog: Program) -> Program {
                                                                 body: Block {
                                                                 stmts: list_append(branches, vec![stmt(dummy(), (Expr_stmt((Box::new(expr(dummy(), (Call("panic".to_string(), vec![int_lit(dummy(), 9601)]))))))))]),
                                                                 tail: (match mret.clone() {
-                                                                Prim(sa_types::prim_type::Void) => {
+                                                                Prim(sa_types::PrimType::Void) => {
                                                                 None
                                                                 },
-                                                                Prim(sa_types::prim_type::I1) => {
+                                                                Prim(sa_types::PrimType::I1) => {
                                                                 Some((Box::new(bool_lit(dummy(), false))))
                                                                 },
                                                                 _ => {
@@ -13910,30 +13910,30 @@ pub fn transform_program(prog: Program) -> Program {
                                                 mk_extern(
                                                     "sa_sync_mutex_new".to_string(),
                                                     vec![Param { pname: "out".to_string(), pty: i64_ty(), pborrow: false, pref: true, pmut: false, pstr: false }],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    (Prim(sa_types::PrimType::I32))
                                                 ),
-                                                mk_extern("sa_sync_mutex_lock".to_string(), vec![mk_param("handle".to_string(), i64_ty())], (Prim(sa_types::prim_type::I32))),
-                                                mk_extern("sa_sync_mutex_unlock".to_string(), vec![mk_param("handle".to_string(), i64_ty())], (Prim(sa_types::prim_type::I32))),
+                                                mk_extern("sa_sync_mutex_lock".to_string(), vec![mk_param("handle".to_string(), i64_ty())], (Prim(sa_types::PrimType::I32))),
+                                                mk_extern("sa_sync_mutex_unlock".to_string(), vec![mk_param("handle".to_string(), i64_ty())], (Prim(sa_types::PrimType::I32))),
                                                 mk_extern(
                                                     "sa_task_sleep_ns".to_string(),
-                                                    vec![mk_param("ns".to_string(), (Prim(sa_types::prim_type::U64)))],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    vec![mk_param("ns".to_string(), (Prim(sa_types::PrimType::U64)))],
+                                                    (Prim(sa_types::PrimType::I32))
                                                 ),
-                                                mk_extern("sa_task_yield".to_string(), Vec::new(), (Prim(sa_types::prim_type::I32))),
+                                                mk_extern("sa_task_yield".to_string(), Vec::new(), (Prim(sa_types::PrimType::I32))),
                                                 mk_extern(
                                                     "sa_task_sleep_ms".to_string(),
-                                                    vec![mk_param("ms".to_string(), (Prim(sa_types::prim_type::U64)))],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    vec![mk_param("ms".to_string(), (Prim(sa_types::PrimType::U64)))],
+                                                    (Prim(sa_types::PrimType::I32))
                                                 ),
                                                 mk_extern(
                                                     "sa_task_join".to_string(),
-                                                    vec![mk_param("handle".to_string(), (Prim(sa_types::prim_type::U64)))],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    vec![mk_param("handle".to_string(), (Prim(sa_types::PrimType::U64)))],
+                                                    (Prim(sa_types::PrimType::I32))
                                                 ),
                                                 mk_extern(
                                                     "sa_task_detach".to_string(),
-                                                    vec![mk_param("handle".to_string(), (Prim(sa_types::prim_type::U64)))],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    vec![mk_param("handle".to_string(), (Prim(sa_types::PrimType::U64)))],
+                                                    (Prim(sa_types::PrimType::I32))
                                                 ),
                                                 mk_extern("sa_thr_tls_get".to_string(), Vec::new(), i64_ty()),
                                                 mk_extern("sa_thr_tls_set".to_string(), vec![mk_param("v".to_string(), i64_ty())], i64_ty()),
@@ -13964,7 +13964,7 @@ pub fn transform_program(prog: Program) -> Program {
                                             list_concat_map(
                                                 (|elem| {
                                                         {
-                                                            let slot_fields = vec![("pad".to_string(), Prim(sa_types::prim_type::U64)), ("v".to_string(), rewrite_ty(elem.clone()))];
+                                                            let slot_fields = vec![("pad".to_string(), Prim(sa_types::PrimType::U64)), ("v".to_string(), rewrite_ty(elem.clone()))];
                                                             vec![
                                                                 Struct(
                                                                 StructDecl {
@@ -14035,52 +14035,52 @@ pub fn transform_program(prog: Program) -> Program {
                                                 mk_extern(
                                                     "sa_fd_read".to_string(),
                                                     vec![
-                                                        mk_param("fd".to_string(), (Prim(sa_types::prim_type::I32))),
+                                                        mk_param("fd".to_string(), (Prim(sa_types::PrimType::I32))),
                                                         mk_param("buf".to_string(), Raw_ptr),
-                                                        mk_param("cap".to_string(), (Prim(sa_types::prim_type::U64)))
+                                                        mk_param("cap".to_string(), (Prim(sa_types::PrimType::U64)))
                                                     ],
                                                     i64_ty()
                                                 ),
                                                 mk_extern(
                                                     "sa_fd_write".to_string(),
                                                     vec![
-                                                        mk_param("fd".to_string(), (Prim(sa_types::prim_type::I32))),
+                                                        mk_param("fd".to_string(), (Prim(sa_types::PrimType::I32))),
                                                         mk_param("buf".to_string(), Raw_ptr),
-                                                        mk_param("len".to_string(), (Prim(sa_types::prim_type::U64)))
+                                                        mk_param("len".to_string(), (Prim(sa_types::PrimType::U64)))
                                                     ],
                                                     i64_ty()
                                                 ),
-                                                mk_extern("sa_last_errno".to_string(), Vec::new(), (Prim(sa_types::prim_type::I32))),
+                                                mk_extern("sa_last_errno".to_string(), Vec::new(), (Prim(sa_types::PrimType::I32))),
                                                 mk_extern(
                                                     "sys_exit".to_string(),
-                                                    vec![mk_param("code".to_string(), (Prim(sa_types::prim_type::I32)))],
-                                                    (Prim(sa_types::prim_type::Void))
+                                                    vec![mk_param("code".to_string(), (Prim(sa_types::PrimType::I32)))],
+                                                    (Prim(sa_types::PrimType::Void))
                                                 ),
                                                 mk_extern("sys_argc".to_string(), Vec::new(), i64_ty()),
                                                 mk_extern("sys_argv".to_string(), vec![mk_param("i".to_string(), i64_ty())], Raw_ptr),
                                                 mk_extern(
                                                     "sa_fstat".to_string(),
-                                                    vec![mk_param("fd".to_string(), (Prim(sa_types::prim_type::I32))), mk_param("buf".to_string(), Raw_ptr)],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    vec![mk_param("fd".to_string(), (Prim(sa_types::PrimType::I32))), mk_param("buf".to_string(), Raw_ptr)],
+                                                    (Prim(sa_types::PrimType::I32))
                                                 ),
                                                 mk_extern(
                                                     "sa_std_fs_open_options".to_string(),
                                                     vec![
                                                         mk_param("path".to_string(), Raw_ptr),
-                                                        mk_param("path_len".to_string(), (Prim(sa_types::prim_type::U64))),
-                                                        mk_param("flags".to_string(), (Prim(sa_types::prim_type::U32))),
-                                                        mk_param("create_mode".to_string(), (Prim(sa_types::prim_type::U32))),
-                                                        mk_param("custom_flags".to_string(), (Prim(sa_types::prim_type::U32))),
+                                                        mk_param("path_len".to_string(), (Prim(sa_types::PrimType::U64))),
+                                                        mk_param("flags".to_string(), (Prim(sa_types::PrimType::U32))),
+                                                        mk_param("create_mode".to_string(), (Prim(sa_types::PrimType::U32))),
+                                                        mk_param("custom_flags".to_string(), (Prim(sa_types::PrimType::U32))),
                                                         Param {
                                                             pname: "out_handle".to_string(),
-                                                            pty: Prim(sa_types::prim_type::U64),
+                                                            pty: Prim(sa_types::PrimType::U64),
                                                             pborrow: false,
                                                             pref: true,
                                                             pmut: false,
                                                             pstr: false
                                                         }
                                                     ],
-                                                    (Prim(sa_types::prim_type::I32))
+                                                    (Prim(sa_types::PrimType::I32))
                                                 )
                                             ]
                                         );

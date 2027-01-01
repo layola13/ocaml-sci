@@ -8580,7 +8580,7 @@ pub mod duck_store {
     // ---- OCaml lines 5505-5505 ----
     pub fn text(__arg: duck_db::Value) -> String {
         match __arg {
-            duck_db::Text(s) => {
+            duck_db::Value::Text(s) => {
                 s
             },
             _ => {
@@ -8599,7 +8599,7 @@ pub mod duck_store {
     // ---- OCaml lines 5512-5519 ----
     pub fn fetch(t: &T, names: &Vec<String>) -> Vec<(String, String)> {
         let rows = die(duck_db::lookup_many_by(t.db.clone(), "sla_defs".to_string(), "name".to_string(), list_map(|n| {
-            duck_db::Text(n.clone())
+            duck_db::Value::Text(n.clone())
         }, &(names))));
         list_concat_map(|__pa0: Vec<Vec<duck_db::Value>>| list_map(|row| {
             (text(list_nth(&(row), 0)), text(list_nth(&(row), 2)))
@@ -8609,7 +8609,7 @@ pub mod duck_store {
     // ---- OCaml lines 5521-5526 ----
     pub fn reverse_dependents(t: &T, names: &Vec<String>) -> Vec<String> {
         let rows = die(duck_db::lookup_many_by(t.db.clone(), "sla_edges".to_string(), "dst".to_string(), list_map(|n| {
-            duck_db::Text(n.clone())
+            duck_db::Value::Text(n.clone())
         }, &(names))));
         list_concat_map(|__pa0: Vec<Vec<duck_db::Value>>| list_map(|row| {
             text(list_nth(&(row), 0))
@@ -8641,18 +8641,18 @@ pub mod duck_store {
         };
         if !(defs.is_empty()) {
             {{ let _ = die(duck_db::upsert_changed_rows(t.db.clone(), "sla_defs".to_string(), "name".to_string(), list_map(|d| {
-                cons(duck_db::Text((d).name.clone()), cons(duck_db::Text((d).hash.clone()), cons(duck_db::Text((d).section.clone()), Vec::new())))
+                cons(duck_db::Value::Text((d).name.clone()), cons(duck_db::Value::Text((d).hash.clone()), cons(duck_db::Value::Text((d).section.clone()), Vec::new())))
             }, defs))); }}
         };
         list_iter(|e| {
-            die(duck_db::insert(t.db.clone(), "sla_edges".to_string(), cons(duck_db::Text((e).src.clone()), cons(duck_db::Text((e).dst.clone()), cons(duck_db::Text(edge_kind_name(e.ekind.clone())), Vec::new())))))
+            die(duck_db::insert(t.db.clone(), "sla_edges".to_string(), cons(duck_db::Value::Text((e).src.clone()), cons(duck_db::Value::Text((e).dst.clone()), cons(duck_db::Value::Text(edge_kind_name(e.ekind.clone())), Vec::new())))))
         }, edges);
         (t).dirty = true
     }
 
     // ---- OCaml lines 5559-5564 ----
     pub fn get_meta(t: &T, k: &String) -> Option<String> {
-        let rows = die(duck_db::lookup_many_by(t.db.clone(), "sla_meta".to_string(), "k".to_string(), cons(duck_db::Text(k.clone()), Vec::new())));
+        let rows = die(duck_db::lookup_many_by(t.db.clone(), "sla_meta".to_string(), "k".to_string(), cons(duck_db::Value::Text(k.clone()), Vec::new())));
         if rows.is_empty() || rows[0].is_empty() || rows[0][0].len() < 2 {
             None
         } else {
@@ -8665,7 +8665,7 @@ pub mod duck_store {
         if !(kvs.is_empty()) {
             {{ let _ = die(duck_db::upsert_changed_rows(t.db.clone(), "sla_meta".to_string(), "k".to_string(), list_map(|__p0| {
                 let (k, v) = __p0;
-                cons(duck_db::Text(k.clone()), cons(duck_db::Text(v.clone()), Vec::new()))
+                cons(duck_db::Value::Text(k.clone()), cons(duck_db::Value::Text(v.clone()), Vec::new()))
             }, kvs))); }};
             (t).dirty = true
         }

@@ -44,7 +44,7 @@ use crate::sla_ast::{Binop::*, Decl::*, PatternDesc::*, RcKind::*,
 use crate::sla_ast::CollKey::*;
 use crate::sla_const_eval::Value::*;
 use crate::sla_lexer::{Kind::*, Symbol::*};
-use crate::sa_types::prim_type::*;
+use crate::sa_types::PrimType::*;
 use crate::sa_types::PrimType;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11974,7 +11974,8 @@ pub fn macro_def_tokens(toks: Vec<sla_lexer::Token>) -> Vec<(String, bool, Vec<s
   ocaml_list::rev( defs.borrow().clone())
 }
 
-/* NOTE-RS: signature of parse_program verified against call sites in batch2 (interface+bodies pass) (OCaml line 11596) */ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eval::Env>, seed_complete: bool, macro_seed: Vec<sla_lexer::Token>, toks: Vec<sla_lexer::Token>) -> Program {       
+/* NOTE-RS: signature of parse_program verified against call sites in batch2 (interface+bodies pass) (OCaml line 11596) */
+pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eval::Env>, seed_complete: bool, macro_seed: Vec<sla_lexer::Token>, toks: Vec<sla_lexer::Token>) -> Program {       
         
   /* Z2: imported [macro_rules!] definitions seed the
      expansion table before the file's own tokens, so an
