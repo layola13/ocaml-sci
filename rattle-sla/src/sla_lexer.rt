@@ -2,7 +2,7 @@
 // 2027-01-01.  OCaml strings are byte strings and the lexer indexes
 // bytes; here src stays String and all indexing is on
 // src.as_bytes(), char tests take u8.  int -> i64.
-// TODO-RS: sla_lexer.ml:181-183 -- an Invalid token lexeme can be a
+// NOTE-RS: sla_lexer.ml:181-183 -- an Invalid token lexeme can be a
 // lone byte of a multi-byte UTF-8 sequence in OCaml; Rattle String
 // cannot hold invalid UTF-8, so substrings go through
 // String::from_utf8_lossy (identical for valid UTF-8 input, which

@@ -5,16 +5,24 @@
 //   sla_import::expand_source(Target, Option<&str>, &str, &str)
 //       -> Program          (?decl_target ?filename ~dir src)
 //   sla_lower::lower_program(Program) -> String
-//   sla_parser::parse_source(&str) -> Program
-//   sla_def_cache::enabled_of_env() -> bool
-//   sla_def_cache::has_import(&str) -> bool
-//   sla_def_cache::cache_dir_of_env() -> String
-//   sla_def_cache::compile_import_or_whole(bool,
-//       Option<&dyn Fn() -> Program>, &str, &str, &str, &str,
-//       &dyn Fn(&str) -> String, &dyn Fn() -> String)
+//   sla_parser::parse_source(Option<TypeSurface>,
+//       Option<sla_const_eval::Env>, Option<bool>, String) -> Program
+//       (batch-2 assembly alignment: seed/const_seed/seed_complete
+//       are None here, as at the sla_cli/sla_import call sites)
+//   sla_def_cache::enabled_of_env(()) -> bool
+//   sla_def_cache::has_import(&String) -> bool
+//   sla_def_cache::cache_dir_of_env(()) -> String
+//   sla_def_cache::compile_import_or_whole(
+//       expand_prog: FnMut(()) -> Program, enabled: bool,
+//       cache_dir: &String, source_dir: &String, key: &String,
+//       root: &String, compile_textual: FnMut(String) -> String,
+//       whole: FnMut(()) -> String)
 //       -> (String, ImportAssembleOutcome)
-//   sla_def_cache::compile_cached_or_whole(bool, &str, &str, &str,
-//       &dyn Fn() -> String) -> (String, CompileOutcome)
+//   sla_def_cache::compile_cached_or_whole(enabled: bool,
+//       dir: &String, key: &String, source: &String,
+//       whole: FnMut(()) -> String) -> (String, CompileOutcome)
+//   (closures are passed by value: &closure Fn impls are not
+//   supported by Rattle, and the OCaml unit argument is explicit)
 //   compile::load_source(&str, &str) -> syntax::Module
 //   compile::verify(&syntax::Module) -> _ (ignored, as OCaml)
 //   interp::run_module(&syntax::Module, &[String], Option<i64>,
@@ -88,7 +96,7 @@ pub fn compile_to_sa(
         src
     };
     let rattle = is_rt || contains_needle(&src, "@rattle_compat");
-    let whole = || -> String {
+    let whole = |_: ()| -> String {
         let prog = match filename {
             Some(f) if f != "<sla>" && f != "<test>" => {
                 crate::sla_import::expand_source(
@@ -129,10 +137,13 @@ pub fn compile_to_sa(
                 && f != "<test>"
                 && decl_target == Target::Native
                 && !rattle
-                && crate::sla_def_cache::enabled_of_env() =>
+                && crate::sla_def_cache::enabled_of_env(()) =>
         {
+            let cache_dir = crate::sla_def_cache::cache_dir_of_env(());
+            let key = f.to_string();
             if crate::sla_def_cache::has_import(&src) {
-                let expand_prog = || {
+                let dir = dirname(f);
+                let expand_prog = |_: ()| {
                     crate::sla_import::expand_source(
                         Target::Native,
                         None,
@@ -140,34 +151,39 @@ pub fn compile_to_sa(
                         &src,
                     )
                 };
-                let compile_textual = |text: &str| -> String {
+                let compile_textual = |text: String| -> String {
                     crate::sla_lower::lower_program(
-                        crate::sla_parser::parse_source(text),
+                        crate::sla_parser::parse_source(
+                            None,
+                            None,
+                            None,
+                            text,
+                        ),
                     )
                 };
                 crate::sla_def_cache::compile_import_or_whole(
+                    expand_prog,
                     true,
-                    Some(&expand_prog),
-                    &crate::sla_def_cache::cache_dir_of_env(),
-                    &dirname(f),
-                    f,
+                    &cache_dir,
+                    &dir,
+                    &key,
                     &src,
-                    &compile_textual,
-                    &whole,
+                    compile_textual,
+                    whole,
                 )
                 .0
             } else {
                 crate::sla_def_cache::compile_cached_or_whole(
                     true,
-                    &crate::sla_def_cache::cache_dir_of_env(),
-                    f,
+                    &cache_dir,
+                    &key,
                     &src,
-                    &whole,
+                    whole,
                 )
                 .0
             }
         }
-        _ => whole(),
+        _ => whole(()),
     }
 }
 

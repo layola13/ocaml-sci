@@ -3,11 +3,18 @@
 // plus the SA-side support modules the frontend references
 // (sa_types/syntax/compile from lib/).  sla_lower is split into
 // 8 part modules re-exported by sla_lower.rt itself.
-// Build: rattle interface/bodies --crate-name rattle_sla with the
-// 7 precompiled std .rti/.rtc, --unproved, no proofs, no rustc.
+// Build: ./assemble.sh [real|diag] [interface|bodies] -- rattle
+// interface/bodies --crate-name rattle_sla with the 7 precompiled
+// std .rti/.rtc, --unproved, no proofs, no rustc.
 // Known missing modules referenced by siblings (BEAR question):
-// crate::interp (sla_frontend run_main) and the SA-side
-// util/sab/flattener/referee behind compile.rt.
+// crate::compiler_version + crate::duck_db (sla_def_cache; the
+// real tree's only 2 interface/bodies errors, 2027-01-01 batch 2),
+// crate::interp (sla_frontend run_main; bodies-only, behind the
+// def_cache wall in the real tree), and the SA-side
+// util/sab/flattener/referee behind compile.rt.  assemble.sh diag
+// injects signature-only placeholders for the first three into a
+// temp copy to expose the body-error count behind the wall; diag
+// numbers are not a real-tree pass.
 
 pub mod sa_types;
 pub mod syntax;
@@ -33,16 +40,10 @@ pub mod sla_parser;
 pub mod sla_rattle_mod;
 pub mod sla_sublanguage;
 
-// sla_lower's 8 parts, declared at crate root (flat src/ layout).
-// NOTE: sla_lower.rt also declares them as submodules
-// (pub mod sla_lower_part1..8), which resolves to
-// src/sla_lower/sla_lower_partN.rt -- files that do not exist in
-// the flat layout, so a plain `rattle interface src/main.rt`
-// fails to load.  Assembly currently symlinks src/sla_lower/*.rt
-// to the part files (duplicating each part as both
-// crate::sla_lower_partN and crate::sla_lower::sla_lower_partN).
-// Clean fix (sla_lower.rt owner): replace its pub mod decls with
-// pub use crate::sla_lower_partN::*; -- flagged for parent/BEAR.
+// sla_lower's 8 parts, declared at crate root (flat src/ layout);
+// sla_lower.rt is the re-export shim (pub use crate::sla_lower_partN::*;)
+// so crate::sla_lower::* and the parts' crate::sla_lower_partN paths
+// name the same modules, no symlinks.
 pub mod sla_lower_part1;
 pub mod sla_lower_part2;
 pub mod sla_lower_part3;

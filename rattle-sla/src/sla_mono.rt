@@ -3,8 +3,12 @@
 //! Transcribed mechanically from lib/sla/sla_mono.ml (13,599 lines,
 //! epoch115 base) by the T6 python converter, then spot-checked.
 //! Every type/function/branch/comment of the OCaml original is
-//! preserved; constructs with no direct Rattle form carry a
-//! TODO-RS marker with the OCaml source line.
+//! preserved.  Fix batch 2 (2027-01-01) cleared every transcription
+//! marker in this file: list patterns are fixed-length slice
+//! patterns (no tail bindings), local recursive fns thread their
+//! captures as explicit parameters, and top-level OCaml values are
+//! accessor fns.  The one semantic residual is the exception
+//! channel (see try_catch).
 //!
 //! Conventions (rattle-sla/README.md): variant -> enum, record ->
 //! struct, Hashtbl -> HashMap, Queue -> VecDeque, Buffer -> String,
@@ -13,24 +17,19 @@
 //! (owned Vec<T>, OCaml argument order), string -> String,
 //! int/Int64 -> i64. `err` diverges via sla_error::error (the
 //! OCaml Sla_error.Error exception); try/with sites go through the
-//! try_catch catch_unwind shim and are marked TODO-RS.
+//! try_catch catch_unwind shim (RESIDUAL at try_catch).
 //! Unannotated OCaml parameters are typed by name heuristic
 //! (ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, span: Span,
-//! name-like: String, args: Vec<Expr>/Vec<Ty>, ...); anything the
-//! heuristic cannot name is the Todo placeholder. Labeled arguments
+//! name-like: String, args: Vec<Expr>/Vec<Ty>, ...); every site is
+//! now concretely typed (bodies pass). Labeled arguments
 //! are reordered to declaration order; optional arguments become
 //! Option<T> (None when omitted, Some(..) for ~label:expr), with
 //! declared defaults unwrapped in a prelude. Partial applications
 //! become closures. Top-level OCaml values (dyn_pair_ty,
 //! chunk_bases) become accessor fns and call sites gain ().
-//! Ownership/clone placement is first-pass: phase 2 (compile-fix)
-//! owns borrow checking. String.sub is byte-indexed like OCaml
-//! (string_sub shim); cons/list patterns use slice patterns, so
-//! tail bindings are &[T] where OCaml binds Vec<T> (marked).
-//! String-literal patterns nested inside ctor/tuple patterns
-//! (Some(("Option", [p]))) still need an as_str() scrutinee
-//! rework in phase 2; top-level and tuple-top string patterns
-//! already match on as_str().
+//! String.sub is byte-indexed like OCaml (string_sub shim);
+//! list patterns are fixed-length slice patterns whose bindings
+//! are refs, cloned at use.  String patterns match on as_str().
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -47,12 +46,16 @@ use crate::sla_derive;
 use crate::sla_error;
 use crate::sla_error::Span;
 
-/// Placeholder for types the OCaml source leaves unannotated and
-/// the name heuristic cannot recover. Phase 2 replaces these.
-pub type Todo = ();
+/// Exception tag handed to try_catch handlers.  Every OCaml
+/// handler in this module is `with _ -> None/()` (payload unused),
+/// so the tag carries no data; see RESIDUAL at try_catch.
+pub type ExnTag = ();
 
-/// OCaml polymorphic variants (`Read/`Mut/`Plain f/`Ok t/...).
-/// TODO-RS: split into per-site enums once call-site types land.
+/// OCaml polymorphic variants (`Read/`Mut/`Plain f/`Ok t/...),
+/// kept as one enum: each call site is concretely typed
+/// (Poly<()> kind tags, Poly<Ty>, Poly<Expr>) and unexpected
+/// variants fall into loud `err` arms, so per-site splitting
+/// would be a pure refactor with no semantic gain.
 #[derive(Clone, Drop, PartialEq, Debug)]
 pub enum Poly<T> {
     Read,
@@ -392,11 +395,17 @@ fn int64_unsigned_compare(a: i64, b: i64) -> i64 {
     ocaml_compare(a as u64, b as u64)
 }
 
-/// TODO-RS: OCaml try/with over the Sla_error.Error/Exit exception
-/// channel. The handler receives a Todo placeholder, not the raised
-/// payload; phase 2 must decide the exception representation
-/// (panic payload type, catch_unwind support in Rattle).
-fn try_catch<T: Drop, F: FnOnce() -> T + Drop, H: FnOnce(Todo) -> T + Drop>(f: F, h: H) -> T {
+/// OCaml try/with over the Sla_error.Error/Exit exception channel.
+/// All handlers ignore the payload (`with _ -> None/()`), so the
+/// handler receives only an ExnTag.
+/// RESIDUAL (BEAR Q1, crate-wide): under rattle --unproved,
+/// catch_unwind does not catch panic_any (measured trap, see
+/// sla_error), so a raised Error currently traps instead of
+/// reaching the handler.  Fixing the channel (Result threading,
+/// setjmp shim, or error slot) is a crate-wide signature decision
+/// owned by sla_error/BEAR, not this module; the shape here is
+/// final once the channel works.
+fn try_catch<T: Drop, F: FnOnce() -> T + Drop, H: FnOnce(ExnTag) -> T + Drop>(f: F, h: H) -> T {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(v) => v,
         Err(_) => h(()),
@@ -488,6 +497,7 @@ pub struct ClosureBinding {
 
 pub type ClosureScope = Vec<(String, Option<ClosureBinding>)>;
 
+#[derive(Drop)]
 pub struct Ctx {
     pub gstructs: HashMap<String, StructDecl>,
     pub genums: HashMap<String, EnumDecl>,
@@ -682,7 +692,7 @@ pub fn dyn_storage_ty_early(ty: Ty) -> Ty {
     if !dyn_mentions_closure_early(ty.clone()) {
         ty
     } else {
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:275) */ fn go(__arg: Ty) -> Ty {
+        /* local recursive fn, captures threaded (sla_mono.ml:275) */ fn go(__arg: Ty) -> Ty {
             match __arg {
                 Closure_ty(_, _) => Struct_ty("__SlaDynFn".to_string()),
                 Ref_ty(t) | Mut_ref_ty(t) if matches!(*t, Closure_ty(_, _)) => Struct_ty("__SlaDynFn".to_string()),
@@ -945,7 +955,7 @@ pub fn slabob_user_method(ctx: &mut Ctx, tname: String, mname: String) -> Option
                 }
             }, &ctx.methods, vec![]);
             match (cands).as_slice() {
-                /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:559) */ [v] => Some(v.clone()),
+                /* list pattern (sla_mono.ml:559) */ [v] => Some(v.clone()),
                 _ => None,
             }
         }
@@ -1066,7 +1076,7 @@ pub fn derive_ctx(ctx: &mut Ctx) -> sla_derive::Ctx {
             concrete struct/enum fields (owning containers
             reject); unknown/opaque names reject. */
             let mut visiting: HashMap<String, ()> = HashMap::new();
-            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:653) */ fn go(plain_structs: &HashMap<String, StructDecl>, inst_structs: &HashMap<String, StructDecl>, plain_enums: &HashMap<String, EnumDecl>, inst_enums: &HashMap<String, EnumDecl>, inst_info: &HashMap<String, (String, Vec<Ty>)>, visiting: &mut HashMap<String, ()>, ty: Ty) -> bool {
+            /* local recursive fn, captures threaded (sla_mono.ml:653) */ fn go(plain_structs: &HashMap<String, StructDecl>, inst_structs: &HashMap<String, StructDecl>, plain_enums: &HashMap<String, EnumDecl>, inst_enums: &HashMap<String, EnumDecl>, inst_info: &HashMap<String, (String, Vec<Ty>)>, visiting: &mut HashMap<String, ()>, ty: Ty) -> bool {
                 match ty {
                     Prim(sa_types::PrimType::Void | sa_types::PrimType::Blob_handle | sa_types::PrimType::V128 | sa_types::PrimType::Ptr) => false,
                     Prim(_) | Raw_ptr | Ty_var(_) => true,
@@ -1263,7 +1273,7 @@ struct for every signature; the signature lives in the
 mono side tables ([dyn_subst], invoke wrappers), the
 SA value is two words: vtable pointer (fn at +0 of the
 vtable) and environment pointer (null for a fn item). */
-/* TODO-RS: top-level OCaml value transcribed as accessor fn; call sites gain () (sla_mono.ml:910) */ pub fn dyn_pair_ty() -> Ty {
+/* top-level OCaml value as accessor fn (sla_mono.ml:910) */ pub fn dyn_pair_ty() -> Ty {
     Struct_ty("__SlaDynFn".to_string())
 }
 
@@ -1342,7 +1352,7 @@ pub fn dyn_storage_enum(ctx: &mut Ctx, ed: EnumDecl) -> EnumDecl {
 }
 
 pub fn ty_var_names(ty: Ty) -> Vec<String> {
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:997) */ fn go(acc: Vec<String>, __arg: Ty) -> Vec<String> {
+    /* local recursive fn, captures threaded (sla_mono.ml:997) */ fn go(acc: Vec<String>, __arg: Ty) -> Vec<String> {
         match __arg {
             Ty_var(n) => if acc.contains(&n) {
                 acc
@@ -1373,7 +1383,7 @@ right-hand side fully resolves to declared types;
 otherwise the historic opaque-name reading stands and
 the downgrade is warned once per alias (file:line). */
 pub fn alias_rhs_resolvable(ctx: &mut Ctx, ad: AliasDecl) -> bool {
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:1030) */ fn go(ctx: &Ctx, tparams: Vec<String>, seen: Vec<String>, __arg: Ty) -> bool {
+    /* local recursive fn, captures threaded (sla_mono.ml:1030) */ fn go(ctx: &Ctx, tparams: Vec<String>, seen: Vec<String>, __arg: Ty) -> bool {
         match __arg {
             Prim(_) | Raw_ptr | Map_ty(_, _) | Set_ty(_, _) => true,
             Ty_var(n) => tparams.contains(&n),
@@ -1447,7 +1457,7 @@ pub fn resolve_ty(ctx: &mut Ctx, subst: &[(String, Ty)], span: Span, ty: Ty) -> 
             },
         },
         Generic_ty(name, args) if name == "Result" => match (args).as_slice() {
-            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:1132) */ [t, e] => {
+            /* list pattern (sla_mono.ml:1132) */ [t, e] => {
                 let mut ok_r = resolve_ty(ctx, subst, span, t.clone()); let mut ok_ty = container_elem_ty(ctx, ok_r);
                 let mut err_r = resolve_ty(ctx, subst, span, e.clone()); let mut err_ty = container_elem_ty(ctx, err_r);
                 if ctx.user_result {
@@ -1459,7 +1469,7 @@ pub fn resolve_ty(ctx: &mut Ctx, subst: &[(String, Ty)], span: Span, ty: Ty) -> 
             _ => err(span, format!("Result takes exactly two type arguments, got {}", args.len() as i64)),
         },
         Generic_ty(name, args) if name == "Option" => match (args).as_slice() {
-            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:1146) */ [t] => {
+            /* list pattern (sla_mono.ml:1146) */ [t] => {
                 let mut payload_r = resolve_ty(ctx, subst, span, t.clone()); let mut payload = container_elem_ty(ctx, payload_r);
                 if ctx.user_option {
                     Struct_ty(instantiate_struct(ctx, span, "Option".to_string(), vec![payload]))
@@ -1919,7 +1929,7 @@ pub fn contains_ov_marker(name: String) -> bool {
     let mut marker = "__ov_".to_string();
     let mut nl = name.len() as i64;
     let mut ml = marker.len() as i64;
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:1683) */ fn go(name: &String, marker: &String, nl: i64, ml: i64, i: i64) -> bool {
+    /* local recursive fn, captures threaded (sla_mono.ml:1683) */ fn go(name: &String, marker: &String, nl: i64, ml: i64, i: i64) -> bool {
         i + ml <= nl && (string_sub(name, i, ml) == *marker || go(name, marker, nl, ml, i + 1))
     }
     go(&name, &marker, nl, ml, 0)
@@ -2218,7 +2228,7 @@ pub fn try_into_turbofish_target(mname: String) -> Option<Ty> {
                 _ => None,
             }
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:2010) */ fn decode(s: String) -> Option<Ty> {
+        /* local recursive fn, captures threaded (sla_mono.ml:2010) */ fn decode(s: String) -> Option<Ty> {
             let mut strip = |prefix: String| {
                 let mut lp = prefix.len() as i64;
                 if s.len() as i64 > lp && string_sub(&s, 0, lp) == prefix {
@@ -2242,7 +2252,7 @@ pub fn try_into_turbofish_target(mname: String) -> Option<Ty> {
                                         /* [arr_<elem>_<n>]: the length is
                                         the trailing digit run */
                                         let mut lr = rest.len() as i64;
-                                        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:2040) */ fn digits(rest: &String, i: i64) -> i64 {
+                                        /* local recursive fn, captures threaded (sla_mono.ml:2040) */ fn digits(rest: &String, i: i64) -> i64 {
                                             if i > 0 && rest.as_bytes()[(i - 1) as usize] as char >= '0' && rest.as_bytes()[(i - 1) as usize] as char <= '9' {
                                                 digits(rest, i - 1)
                                             } else {
@@ -2415,7 +2425,7 @@ warning, native freeze unchanged.  A readonly receiver
 upgraded to a [_mut] chunk, an element mismatch, or an
 [N] nothing binds is loud.  A user [first_chunk] method
 still wins. */
-/* TODO-RS: top-level OCaml value transcribed as accessor fn; call sites gain () (sla_mono.ml:2226) */ pub fn chunk_bases() -> Vec<String> {
+/* top-level OCaml value as accessor fn (sla_mono.ml:2226) */ pub fn chunk_bases() -> Vec<String> {
     vec!["first_chunk".to_string(), "last_chunk".to_string(), "first_chunk_mut".to_string(), "last_chunk_mut".to_string()]
 }
 
@@ -2690,7 +2700,7 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
             Some(Enum_ty(instantiate_enum(ctx, e.espan, name.clone(), targs_.clone())))
         }
         Field(base, fname) => match {
-            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:2545) */ fn strip(__arg: Ty) -> Ty {
+            /* local recursive fn, captures threaded (sla_mono.ml:2545) */ fn strip(__arg: Ty) -> Ty {
                 match __arg {
                     Ref_ty(t) | Mut_ref_ty(t) | Rc_ty(_, t) | Box_ty(t) => strip(*t),
                     t => t,
@@ -2739,11 +2749,11 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                             }
                         }
                         match (args).as_slice() {
-                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2601) */ [place, x] => match infer_ty(ctx, subst, env, x.clone()) {
+                            /* list pattern (sla_mono.ml:2601) */ [place, x] => match infer_ty(ctx, subst, env, x.clone()) {
                                 t @ Some(_) => t.clone(),
                                 None => pointee(ctx, subst, env, place.clone()),
                             },
-                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2605) */ [place] => pointee(ctx, subst, env, place.clone()),
+                            /* list pattern (sla_mono.ml:2605) */ [place] => pointee(ctx, subst, env, place.clone()),
                             _ => None,
                         }
                     }
@@ -2781,11 +2791,11 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                     },
                     (("std::str" | "str" | "String"), ("from_utf8" | "from_utf8_unchecked")) => Some(Enum_ty(register_res(ctx, Prim(sa_types::PrimType::Ptr), Struct_ty("__SlaUtf8Error".to_string())))),
                     ("MaybeNan", "new") => match (args).as_slice() {
-                        /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2661) */ [a] => infer_ty(ctx, subst, env, (*a).clone()),
+                        /* list pattern (sla_mono.ml:2661) */ [a] => infer_ty(ctx, subst, env, (*a).clone()),
                         _ => None,
                     },
                     ("ManuallyDrop", ("new" | "into_inner")) => match (args).as_slice() {
-                        /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2665) */ [a] => infer_ty(ctx, subst, env, (*a).clone()),
+                        /* list pattern (sla_mono.ml:2665) */ [a] => infer_ty(ctx, subst, env, (*a).clone()),
                         _ => None,
                     },
                     (_, ("splat" | "from_array")) if simd_lane_ty(&tname) != None => Some(Struct_ty(tname)),
@@ -2813,16 +2823,16 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                         type named [Box] claims the name. */
                         tname == "Box".to_string() && !ctx.gstructs.contains_key(&"Box".to_string()) && !ctx.plain_structs.contains_key(&"Box".to_string()) && !ctx.plain_enums.contains_key(&"Box".to_string()) {
                             match (mname.as_str(), args.as_slice()) {
-                                ("new", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2711) */ [v]) => match infer_ty(ctx, subst, env, v.clone()) {
+                                ("new", /* list pattern (sla_mono.ml:2711) */ [v]) => match infer_ty(ctx, subst, env, v.clone()) {
                                     Some(elem) => Some(Box_ty(Box::new(elem.clone()))),
                                     None => None,
                                 },
-                                ("into_raw", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2715) */ [_]) => Some(Prim(sa_types::PrimType::U64)),
+                                ("into_raw", /* list pattern (sla_mono.ml:2715) */ [_]) => Some(Prim(sa_types::PrimType::U64)),
                                 _ => None,
                             }
                         } else if tname == "RefCell".to_string() && !ctx.gstructs.contains_key(&"RefCell".to_string()) && !ctx.plain_structs.contains_key(&"RefCell".to_string()) && !ctx.plain_enums.contains_key(&"RefCell".to_string()) {
                             match (mname.as_str(), args.as_slice()) {
-                                ("new", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2724) */ [v]) => match infer_ty(ctx, subst, env, v.clone()) {
+                                ("new", /* list pattern (sla_mono.ml:2724) */ [v]) => match infer_ty(ctx, subst, env, v.clone()) {
                                     Some(elem) => Some(Refcell_ty(Box::new(elem.clone()))),
                                     None => None,
                                 },
@@ -2830,7 +2840,7 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                             }
                         } else if (tname == "Rc".to_string() || tname == "Arc".to_string()) && !ctx.gstructs.contains_key(&tname) && !ctx.plain_structs.contains_key(&tname) && !ctx.plain_enums.contains_key(&tname) {
                             match (mname.as_str(), args.as_slice()) {
-                                ("new", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2736) */ [v]) => match infer_ty(ctx, subst, env, v.clone()) {
+                                ("new", /* list pattern (sla_mono.ml:2736) */ [v]) => match infer_ty(ctx, subst, env, v.clone()) {
                                     Some(elem) => Some(Rc_ty(if tname.clone() == "Rc".to_string() {
                                         Rc
                                     } else {
@@ -2838,7 +2848,7 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
                                     }, Box::new(elem.clone()))),
                                     None => None,
                                 },
-                                ("try_unwrap", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:2744) */ [v]) if sla_error::is_rattle_compat() => match infer_ty(ctx, subst, env, v.clone()) {
+                                ("try_unwrap", /* list pattern (sla_mono.ml:2744) */ [v]) if sla_error::is_rattle_compat() => match infer_ty(ctx, subst, env, v.clone()) {
                                     Some(ty) => match ty.clone() { Rc_ty(_, elem) => Some(Enum_ty(register_res(ctx, (*elem).clone(), ty.clone()))), _ => None },
                                     _ => None,
                                 },
@@ -3007,7 +3017,7 @@ pub fn infer_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr) -> Op
             None => None,
         },
         Index(target, idx) => match {
-            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:2934) */ fn strip(__arg: Ty) -> Ty {
+            /* local recursive fn, captures threaded (sla_mono.ml:2934) */ fn strip(__arg: Ty) -> Ty {
                 match __arg {
                     Ref_ty(t) | Mut_ref_ty(t) | Rc_ty(_, t) | Box_ty(t) => strip(*t),
                     t => t,
@@ -3254,7 +3264,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
         _ => {
             let mut at_mut_ty = match (mname.as_str(), rty.clone()) {
                 (("at_mut" | "far_mut" | "at" | "far"), Some(ty)) => {
-                    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:3193) */ fn elem_of(__arg: Ty) -> Option<Ty> {
+                    /* local recursive fn, captures threaded (sla_mono.ml:3193) */ fn elem_of(__arg: Ty) -> Option<Ty> {
                         match __arg {
                             Vec_ty(elem) | Array_ty(elem, _) | Slice_ty(elem) => Some(*elem),
                             Ref_ty(t) | Mut_ref_ty(t) | Box_ty(t) | Rc_ty(_, t) => elem_of(*t),
@@ -3271,7 +3281,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                     }
                 }
                 ("span_mut", Some(ty)) if sla_error::is_rattle_compat() && args.len() as i64 == 2 => {
-                    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:3218) */ fn elem_of(__arg: Ty) -> Option<Ty> {
+                    /* local recursive fn, captures threaded (sla_mono.ml:3218) */ fn elem_of(__arg: Ty) -> Option<Ty> {
                         match __arg {
                             Vec_ty(elem) | Array_ty(elem, _) | Slice_ty(elem) => Some(*elem),
                             Ref_ty(t) | Mut_ref_ty(t) => elem_of(*t),
@@ -3327,7 +3337,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                 None => {
                                     let mut inherent_ret = match rty.clone() {
                                         Some(ty) => {
-                                            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:3290) */ fn strip(__arg: Ty) -> Ty {
+                                            /* local recursive fn, captures threaded (sla_mono.ml:3290) */ fn strip(__arg: Ty) -> Ty {
                                                 match __arg {
                                                     Ref_ty(t) | Mut_ref_ty(t) | Rc_ty(_, t) | Box_ty(t) => strip(*t),
                                                     t => t,
@@ -3351,7 +3361,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                         None => {
                                             let mut chunks_ret = match (mname.as_str(), rty.clone()) {
                                                 (("chunks" | "chunks_exact" | "rchunks" | "windows" | "chunks_mut" | "chunks_exact_mut" | "rchunks_mut"), Some(ty)) if args.len() == 1 => {
-                                                    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:3323) */ fn elem_of(__arg: Ty) -> Option<Ty> {
+                                                    /* local recursive fn, captures threaded (sla_mono.ml:3323) */ fn elem_of(__arg: Ty) -> Option<Ty> {
                                                         match __arg {
                                                             Vec_ty(elem) | Array_ty(elem, _) | Slice_ty(elem) => Some(*elem),
                                                             Ref_ty(t) | Mut_ref_ty(t) => elem_of(*t),
@@ -3426,26 +3436,26 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                 "err" if sla_error::is_rattle_compat() => Some(Enum_ty(register_opt(ctx, err_ty))),
                                                                                 "as_ref" if sla_error::is_rattle_compat() => Some(Enum_ty(register_res(ctx, Ref_ty(Box::new(ok_ty.clone())), Ref_ty(Box::new(err_ty.clone()))))),
                                                                                 "map" if sla_error::is_rattle_compat() => match (args).as_slice() {
-                                                                                    /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3431) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), ok_ty) {
+                                                                                    /* list pattern (sla_mono.ml:3431) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), ok_ty) {
                                                                                         Some(u) => Some(Enum_ty(register_res(ctx, u, err_ty))),
                                                                                         None => None,
                                                                                     },
                                                                                     _ => None,
                                                                                 },
                                                                                 "map_err" if sla_error::is_rattle_compat() => match (args).as_slice() {
-                                                                                    /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3442) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), err_ty) {
+                                                                                    /* list pattern (sla_mono.ml:3442) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), err_ty) {
                                                                                         Some(f) => Some(Enum_ty(register_res(ctx, ok_ty, f))),
                                                                                         None => None,
                                                                                     },
                                                                                     _ => None,
                                                                                 },
                                                                                 "and_then" if sla_error::is_rattle_compat() => match (args).as_slice() {
-                                                                                    /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3453) */ [c] => closure_result_with(ctx, subst, env, c.clone(), ok_ty),
+                                                                                    /* list pattern (sla_mono.ml:3453) */ [c] => closure_result_with(ctx, subst, env, c.clone(), ok_ty),
                                                                                     _ => None,
                                                                                 },
                                                                                 "and" | "or" | "or_else" if sla_error::is_rattle_compat() => Some(ty.clone()),
                                                                                 "map_or" if sla_error::is_rattle_compat() => match (args).as_slice() {
-                                                                                    /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3461) */ [d, c] => match closure_result_with(ctx, subst, env, c.clone(), ok_ty) {
+                                                                                    /* list pattern (sla_mono.ml:3461) */ [d, c] => match closure_result_with(ctx, subst, env, c.clone(), ok_ty) {
                                                                                         t @ Some(_) => t,
                                                                                         None => infer_ty(ctx, subst, env, d.clone()),
                                                                                     },
@@ -3463,14 +3473,14 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                         _ => Some(ty.clone()),
                                                                                     },
                                                                                     "map" => match (args).as_slice() {
-                                                                                        /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3483) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), payload.clone()) {
+                                                                                        /* list pattern (sla_mono.ml:3483) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), payload.clone()) {
                                                                                             Some(u) => Some(Enum_ty(register_opt(ctx, u))),
                                                                                             None => None,
                                                                                         },
                                                                                         _ => None,
                                                                                     },
                                                                                     "and_then" => match (args).as_slice() {
-                                                                                        /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3490) */ [c] => closure_result_with(ctx, subst, env, c.clone(), payload.clone()),
+                                                                                        /* list pattern (sla_mono.ml:3490) */ [c] => closure_result_with(ctx, subst, env, c.clone(), payload.clone()),
                                                                                         _ => None,
                                                                                     },
                                                                                     "expect" if sla_error::is_rattle_compat() => Some(payload.clone()),
@@ -3486,21 +3496,21 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                     "or" | "and" | "xor" | "or_else" if sla_error::is_rattle_compat() => Some(ty.clone()),
                                                                                     "replace" if sla_error::is_rattle_compat() => Some(payload.clone()),
                                                                                     "map_or" if sla_error::is_rattle_compat() => match (args).as_slice() {
-                                                                                        /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3523) */ [d, c] => match closure_result_with(ctx, subst, env, c.clone(), payload.clone()) {
+                                                                                        /* list pattern (sla_mono.ml:3523) */ [d, c] => match closure_result_with(ctx, subst, env, c.clone(), payload.clone()) {
                                                                                             t @ Some(_) => t,
                                                                                             None => infer_ty(ctx, subst, env, d.clone()),
                                                                                         },
                                                                                         _ => None,
                                                                                     },
                                                                                     "ok_or" if sla_error::is_rattle_compat() => match (args).as_slice() {
-                                                                                        /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3532) */ [e] => match infer_ty(ctx, subst, env, e.clone()) {
+                                                                                        /* list pattern (sla_mono.ml:3532) */ [e] => match infer_ty(ctx, subst, env, e.clone()) {
                                                                                             Some(err_ty) => Some(Enum_ty(register_res(ctx, payload.clone(), err_ty.clone()))),
                                                                                             None => None,
                                                                                         },
                                                                                         _ => None,
                                                                                     },
                                                                                     "ok_or_else" if sla_error::is_rattle_compat() => match (args).as_slice() {
-                                                                                        /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3542) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), Prim(sa_types::PrimType::Void)) {
+                                                                                        /* list pattern (sla_mono.ml:3542) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), Prim(sa_types::PrimType::Void)) {
                                                                                             Some(err_ty) => Some(Enum_ty(register_res(ctx, payload.clone(), err_ty.clone()))),
                                                                                             None => None,
                                                                                         },
@@ -3577,7 +3587,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                         "count" => Some(Prim(sa_types::PrimType::U64)),
                                                                                         "max" | "min" if sla_error::is_rattle_compat() => Some(Enum_ty(register_opt(ctx, *elem))),
                                                                                         "fold" if sla_error::is_rattle_compat() => match (args).as_slice() {
-                                                                                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3707) */ [init, c] => fold_acc_ty(ctx, subst, env, init.clone(), c.clone(), *elem.clone()),
+                                                                                            /* list pattern (sla_mono.ml:3707) */ [init, c] => fold_acc_ty(ctx, subst, env, init.clone(), c.clone(), *elem.clone()),
                                                                                             _ => None,
                                                                                         },
                                                                                         "any" | "all" => Some(Prim(sa_types::PrimType::I1)),
@@ -3595,7 +3605,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                     Iter_ty(elem) => match (mname).as_str() {
                                                                                         "enumerate" => { let pr = register_pair(ctx, Prim(sa_types::PrimType::U64), *elem.clone()); Some(Iter_ty(Box::new(Struct_ty(pr)))) }
                                                                                         "zip" => match (args).as_slice() {
-                                                                                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3744) */ [other] => match infer_ty(ctx, subst, env, other.clone()) {
+                                                                                            /* list pattern (sla_mono.ml:3744) */ [other] => match infer_ty(ctx, subst, env, other.clone()) {
                                                                                                 Some(Iter_ty(elem2)) => { let pr = register_pair(ctx, *elem.clone(), *elem2); Some(Iter_ty(Box::new(Struct_ty(pr)))) }
                                                                                                 _ => Some(Iter_ty(elem.clone())),
                                                                                             },
@@ -3612,11 +3622,11 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                         "collect<ptr>" if *elem.clone() == Prim(sa_types::PrimType::U8) => Some(Prim(sa_types::PrimType::Ptr)),
                                                                                         _ if mname.len() as i64 > 12 && string_sub(&mname, 0, 12) == "collect<vec_".to_string() && mname == format!("{}{}{}", "collect<vec_".to_string(), sla_ast::ty_mangle(&elem), ">".to_string()) => { let c = container_elem_ty(ctx, *elem.clone()); Some(Vec_ty(Box::new(c))) }
                                                                                         "fold" => match (args).as_slice() {
-                                                                                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3781) */ [init, c] => fold_acc_ty(ctx, subst, env, init.clone(), c.clone(), *elem.clone()),
+                                                                                            /* list pattern (sla_mono.ml:3781) */ [init, c] => fold_acc_ty(ctx, subst, env, init.clone(), c.clone(), *elem.clone()),
                                                                                             _ => None,
                                                                                         },
                                                                                         "map" => match (args).as_slice() {
-                                                                                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3785) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), *elem.clone()) {
+                                                                                            /* list pattern (sla_mono.ml:3785) */ [c] => match closure_result_with(ctx, subst, env, c.clone(), *elem.clone()) {
                                                                                                 Some(u) => { let c = container_elem_ty(ctx, u); Some(Vec_ty(Box::new(c))) }
                                                                                                 None => None,
                                                                                             },
@@ -3641,7 +3651,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                         "is_empty" => Some(Prim(sa_types::PrimType::I1)),
                                                                                         "as_slice" | "as_mut_slice" => Some(Slice_ty(elem.clone())),
                                                                                         "get" | "get_mut" => match (args).as_slice() {
-                                                                                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3829) */ [range_e] if matches!(range_e.edesc, Call(ref n, _) if n == "__sla_range") => Some(Enum_ty(register_opt(ctx, Slice_ty(elem.clone())))),
+                                                                                            /* list pattern (sla_mono.ml:3829) */ [range_e] if matches!(range_e.edesc, Call(ref n, _) if n == "__sla_range") => Some(Enum_ty(register_opt(ctx, Slice_ty(elem.clone())))),
                                                                                             _ => Some(Enum_ty(register_opt(ctx, if mname == "get_mut".to_string() {
                                                                                                 Mut_ref_ty(elem)
                                                                                             } else {
@@ -3664,7 +3674,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                         "len" => Some(Prim(sa_types::PrimType::I32)),
                                                                                         "is_empty" => Some(Prim(sa_types::PrimType::I1)),
                                                                                         "get" | "get_mut" => match (args).as_slice() {
-                                                                                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3877) */ [range_e] if matches!(range_e.edesc, Call(ref n, _) if n == "__sla_range") => Some(Enum_ty(register_opt(ctx, Slice_ty(elem.clone())))),
+                                                                                            /* list pattern (sla_mono.ml:3877) */ [range_e] if matches!(range_e.edesc, Call(ref n, _) if n == "__sla_range") => Some(Enum_ty(register_opt(ctx, Slice_ty(elem.clone())))),
                                                                                             _ => Some(Enum_ty(register_opt(ctx, if mname == "get_mut".to_string() {
                                                                                                 Mut_ref_ty(elem)
                                                                                             } else {
@@ -3706,7 +3716,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
                                                                                         "into_bytes" if sla_error::is_rattle_compat() => Some(Vec_ty(Box::new(Prim(sa_types::PrimType::U8)))),
                                                                                         "chars" => Some(Iter_ty(Box::new(Prim(sa_types::PrimType::U32)))),
                                                                                         "get" => match (args).as_slice() {
-                                                                                            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:3961) */ [range_e] if matches!(range_e.edesc, Call(ref n, _) if n == "__sla_range") => Some(Enum_ty(register_opt(ctx, Prim(sa_types::PrimType::Ptr)))),
+                                                                                            /* list pattern (sla_mono.ml:3961) */ [range_e] if matches!(range_e.edesc, Call(ref n, _) if n == "__sla_range") => Some(Enum_ty(register_opt(ctx, Prim(sa_types::PrimType::Ptr)))),
                                                                                             _ => None,
                                                                                         },
                                                                                         _ => None,
@@ -3801,7 +3811,7 @@ pub fn infer_method_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, e: Expr
 pub fn closure_result_with(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, c: Expr, payload: Ty) -> Option<Ty> {
     match c.edesc.clone() {
         Closure(params, body) => match (params).as_slice() {
-            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:4064) */ [p] => {
+            /* list pattern (sla_mono.ml:4064) */ [p] => {
                 let mut env_ = cons((p.cpname.clone(), payload.clone()), env.clone());
                 infer_ty(ctx, subst, &env_, (*body).clone())
             }
@@ -3834,7 +3844,7 @@ pub fn unanchored_int_expr(e: Expr) -> bool {
 pub fn fold_acc_ty(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, init: Expr, c: Expr, elem: Ty) -> Option<Ty> {
     match c.edesc.clone() {
         Closure(params, body) => match (params).as_slice() {
-            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:4110) */ [pa, px] => match pa.cpty.clone() {
+            /* list pattern (sla_mono.ml:4110) */ [pa, px] => match pa.cpty.clone() {
                 Some(t) => Some(resolve_ty(ctx, subst, c.espan, t)),
                 None => {
                     let mut init_anchored = if unanchored_int_expr(init.clone()) {
@@ -4033,7 +4043,7 @@ pub fn infer_generic_targs(expected: Option<Option<Ty>>, ctx: &mut Ctx, subst: &
     /* slabob r8a: return-only type parameters ([room<T>(n)
     -> Vec<T>]) bind from the expected result type */
     match expected {
-        Some(Some(ety)) => /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:4319) */ try_catch(|| {
+        Some(Some(ety)) => /* try/with (sla_mono.ml:4319) */ try_catch(|| {
                 unify(ctx, e.espan, name.clone(), &subst_ref, template.ret_ty.clone(), ety, e.clone())
             }, |__exn| match __exn {
                 _ => (),
@@ -4189,7 +4199,7 @@ pub fn check_compat(ctx: &mut Ctx, span: Span, fname: String, bound: Ty, aty: Ty
             (Array_ty(_, _), Struct_ty(n)) if n.len() as i64 > 9 && (string_sub(&n, 0, 9) == "__SlaPair".to_string() || string_sub(&n, 0, 9) == "__SlaTupl".to_string() || string_sub(&n, 0, 8) == "__SlaArr".to_string()) => (),
             (Ref_ty(b), Ref_ty(a)) | (Ref_ty(b), Mut_ref_ty(a)) if *b.clone() == *a.clone() => (),
             (Ref_ty(b), aty) if {
-                /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:4538) */ fn derefs(__arg: Ty) -> Ty {
+                /* local recursive fn, captures threaded (sla_mono.ml:4538) */ fn derefs(__arg: Ty) -> Ty {
                     match __arg {
                         Rc_ty(_, t) | Box_ty(t) | Ref_ty(t) | Mut_ref_ty(t) => derefs(*t),
                         t => t,
@@ -4710,7 +4720,7 @@ pub fn dyn_coerce<F: FnMut(&mut Ctx, Expr) -> Expr + Drop>(ctx: &mut Ctx, subst:
         Ref(_) | Ref_mut(_) | Borrow(_) => true,
         _ => false,
     };
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:5174) */ fn strip(a: Expr) -> Expr {
+    /* local recursive fn, captures threaded (sla_mono.ml:5174) */ fn strip(a: Expr) -> Expr {
         match a.edesc.clone() {
             Ref(inner) | Ref_mut(inner) | Borrow(inner) => strip(*inner),
             _ => a,
@@ -4850,7 +4860,7 @@ pub fn instantiate_gmethod(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                     (Some(ety), ret) if match ret.clone() {
                         Ty_var(tp) => list_exists(|p: Param| ty_var_names(p.pty.clone()).contains(&tp), template.params.clone()),
                         _ => true,
-                    } => /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:5367) */ try_catch(|| {
+                    } => /* try/with (sla_mono.ml:5367) */ try_catch(|| {
                             unify(ctx, e.espan, mname.clone(), &subst_ref, ret.clone(), ety, e.clone())
                         }, |__exn| match __exn {
                             _ => (),
@@ -4891,7 +4901,7 @@ pub fn instantiate_gmethod(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                 Some((mangled.clone(), ret_ty.clone(), params.clone()))
             };
             if soft {
-                /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:5436) */ try_catch(|| {
+                /* try/with (sla_mono.ml:5436) */ try_catch(|| {
                         work(())
                     }, |__exn| match __exn {
                         _ => None,
@@ -5231,8 +5241,8 @@ pub fn binder_use_tys(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: 
                 _ => None,
             })
     }
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:5782) */ fn scan_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: &String, aliases: &RefCell<Vec<String>>, found: &RefCell<Vec<Ty>>, b: Block) {
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:5783) */ for s in b.stmts.clone() {
+    /* local recursive fn, captures threaded (sla_mono.ml:5782) */ fn scan_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: &String, aliases: &RefCell<Vec<String>>, found: &RefCell<Vec<Ty>>, b: Block) {
+        /* local recursive fn, captures threaded (sla_mono.ml:5783) */ for s in b.stmts.clone() {
             if !scan_stmt(ctx, subst, env, binder, aliases, found, s) {
                 return ();
             }
@@ -5242,11 +5252,11 @@ pub fn binder_use_tys(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: 
             None => (),
         }
     }
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:5789) */ fn scan_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: &String, aliases: &RefCell<Vec<String>>, found: &RefCell<Vec<Ty>>, s: Stmt) -> bool {
+    /* local recursive fn, captures threaded (sla_mono.ml:5789) */ fn scan_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: &String, aliases: &RefCell<Vec<String>>, found: &RefCell<Vec<Ty>>, s: Stmt) -> bool {
         match s.sdesc.clone() {
             Let(name, ann, v) | Let_const(name, ann, v) => {
                 match (ann.clone(), v.edesc.clone()) {
-                    (Some(t), Ident(n)) if (aliases.borrow().clone()).contains(&n) => match /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:5795) */ try_catch(|| {
+                    (Some(t), Ident(n)) if (aliases.borrow().clone()).contains(&n) => match /* try/with (sla_mono.ml:5795) */ try_catch(|| {
                             Some(resolve_ty(ctx, subst, s.sspan, t.clone()))
                         }, |__exn| match __exn {
                             _ => None,
@@ -5254,7 +5264,7 @@ pub fn binder_use_tys(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: 
                         Some(ty) => record(found, ty),
                         None => (),
                     },
-                    (Some(t), Deref(inner)) if matches!(inner.edesc.clone(), Ident(ref n) if (aliases.borrow().clone()).contains(n)) => match /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:5803) */ try_catch(|| {
+                    (Some(t), Deref(inner)) if matches!(inner.edesc.clone(), Ident(ref n) if (aliases.borrow().clone()).contains(n)) => match /* try/with (sla_mono.ml:5803) */ try_catch(|| {
                             Some(resolve_ty(ctx, subst, s.sspan, t.clone()))
                         }, |__exn| match __exn {
                             _ => None,
@@ -5336,7 +5346,7 @@ pub fn binder_use_tys(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: 
             _ => true,
         }
     }
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:5862) */ fn scan_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: &String, aliases: &RefCell<Vec<String>>, found: &RefCell<Vec<Ty>>, e: Expr) {
+    /* local recursive fn, captures threaded (sla_mono.ml:5862) */ fn scan_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: &String, aliases: &RefCell<Vec<String>>, found: &RefCell<Vec<Ty>>, e: Expr) {
         match e.edesc.clone() {
             Call(fname, args) => {
                 match ctx.fn_sigs.get(&fname).cloned() {
@@ -5374,7 +5384,7 @@ pub fn binder_use_tys(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, binder: 
             Method_call(recv, mname, args) => {
                 match safe_infer(ctx, subst, env, (*recv).clone()) {
                     Some(ty) => {
-                        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:5904) */ fn strip(__arg: Ty) -> Ty {
+                        /* local recursive fn, captures threaded (sla_mono.ml:5904) */ fn strip(__arg: Ty) -> Ty {
                             match __arg {
                                 Ref_ty(t) | Mut_ref_ty(t) | Box_ty(t) | Rc_ty(_, t) => strip(*t),
                                 t => t,
@@ -5608,7 +5618,7 @@ pub fn vec_spec_clone(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, f: FuncD
         }
     }, f.params.clone());
     let mut bad = RefCell::new(false);
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:6135) */ fn scan_expr(slice_params: &Vec<String>, slice_only: &Vec<String>, bad: &RefCell<bool>, e: Expr) {
+    /* local recursive fn, captures threaded (sla_mono.ml:6135) */ fn scan_expr(slice_params: &Vec<String>, slice_only: &Vec<String>, bad: &RefCell<bool>, e: Expr) {
         match e.edesc.clone() {
             Ident(n) => if slice_params.contains(&n) {
                 *bad.borrow_mut() = true
@@ -5675,7 +5685,7 @@ pub fn vec_spec_clone(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, f: FuncD
             Closure(_, _) | Int_lit(_, _) | Float_lit(_, _) | String_lit(_) | Bool_lit(_) | None_ctor => (),
         }
     }
-    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:6184) */ fn scan_block(slice_params: &Vec<String>, slice_only: &Vec<String>, bad: &RefCell<bool>, b: Block) {
+    /* local recursive fn, captures threaded (sla_mono.ml:6184) */ fn scan_block(slice_params: &Vec<String>, slice_only: &Vec<String>, bad: &RefCell<bool>, b: Block) {
         list_iter(|s: Stmt| {
             match s.sdesc.clone() {
                 Place_assign(p, _, v) | Nullish_assign(p, v) => {
@@ -5765,7 +5775,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
     would re-evaluate; those stay loud downstream.  Array
     literals already convert in the [Array_lit] arm below. */
     let mut arr_place = {
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:6265) */ fn go(__arg: ExprDesc) -> bool {
+        /* local recursive fn, captures threaded (sla_mono.ml:6265) */ fn go(__arg: ExprDesc) -> bool {
             match __arg.clone() {
                 Ident(_) => true,
                 Field(base, _) => go(base.edesc.clone()),
@@ -5780,7 +5790,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
         None
     } else {
         match expected.clone() {
-            Some(Struct_ty(name)) if is_arr_struct_name(name.clone()) => match (struct_fields_of(ctx, name.clone()), /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:6281) */ try_catch(|| {
+            Some(Struct_ty(name)) if is_arr_struct_name(name.clone()) => match (struct_fields_of(ctx, name.clone()), /* try/with (sla_mono.ml:6281) */ try_catch(|| {
                     infer_ty(ctx, subst, env, e.clone())
                 }, |__exn| match __exn {
                     _ => None,
@@ -5791,7 +5801,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                 }), fields.clone()) => { let mut out_fields = vec![]; for (i, (fname, fty)) in list_mapi(|i, x| (i, x), fields.clone()) { out_fields.push((fname.clone(), rewrite_expr(ctx, subst, env, Some(fty.clone()), mk(e.espan, Index(Box::new(e.clone()), Box::new(mk(span, Int_lit((i).to_string(), None)))))))); } Some(mk(span, Struct_lit(name.clone(), out_fields.clone(), None))) },
                 _ => None,
             },
-            Some(Array_ty(elem, n)) => match /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:6317) */ try_catch(|| {
+            Some(Array_ty(elem, n)) => match /* try/with (sla_mono.ml:6317) */ try_catch(|| {
                     infer_ty(ctx, subst, env, e.clone())
                 }, |__exn| match __exn {
                     _ => None,
@@ -5815,7 +5825,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
             only rejects the readonly-to-mutable upgrade the plain
             slice-pair lowering would otherwise perform silently. */
             match expected.clone() {
-                Some(Mut_ref_ty(inner)) if matches!((*inner).clone(), Slice_ty(_)) && !ty_mentions_ty_var(match (*inner).clone() { Slice_ty(el) => (*el).clone(), _ => Prim(sa_types::PrimType::Void) }) => match /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:6351) */ try_catch(|| {
+                Some(Mut_ref_ty(inner)) if matches!((*inner).clone(), Slice_ty(_)) && !ty_mentions_ty_var(match (*inner).clone() { Slice_ty(el) => (*el).clone(), _ => Prim(sa_types::PrimType::Void) }) => match /* try/with (sla_mono.ml:6351) */ try_catch(|| {
                         infer_ty(ctx, subst, env, e.clone())
                     }, |__exn| match __exn {
                         _ => None,
@@ -6018,7 +6028,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                             /* iter binder over [Vec<Box<dyn Fn>>]
                                             carries [&Box<dyn Fn>]: one deref for
                                             the borrow, one for the box */
-                                            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:6636) */ fn strip(n: i64, __arg: Ty) -> (i64, Ty) {
+                                            /* local recursive fn, captures threaded (sla_mono.ml:6636) */ fn strip(n: i64, __arg: Ty) -> (i64, Ty) {
                                                 match __arg {
                                                     Ref_ty(t) | Mut_ref_ty(t) => strip(n + 1, (*t).clone()),
                                                     t => (n, t),
@@ -6041,7 +6051,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                         err(e.espan, format!("dyn Fn value '{}' expects {} arguments, got {}", name.clone(), sig_ps.len() as i64, args.len() as i64))
                                     };
                                     let mut pair_arg = {
-                                        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:6656) */ fn wrap(n: i64, e: Expr) -> Expr {
+                                        /* local recursive fn, captures threaded (sla_mono.ml:6656) */ fn wrap(n: i64, e: Expr) -> Expr {
                                             if n <= 0 {
                                                 e
                                             } else {
@@ -6286,7 +6296,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                     }
                                 };
                                 match (tname.as_str(), mname.as_str(), args.as_slice()) {
-                                    (("Cell" | "RefCell" | "Box" | "Rc" | "Arc"), "new", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7018) */ [v]) => {
+                                    (("Cell" | "RefCell" | "Box" | "Rc" | "Arc"), "new", /* list pattern (sla_mono.ml:7018) */ [v]) => {
                                         let mut elem_expected = match expected.clone() {
                                             Some(Refcell_ty(t) | Box_ty(t) | Rc_ty(_, t)) => Some((*t).clone()),
                                             Some(Generic_ty(_, ts)) if ts.len() == 1 => Some(ts[0].clone()),
@@ -6298,7 +6308,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                             Box/Rc tuple handling for programs that
                                             skip it. */
                                             match v.edesc.clone() {
-                                                Array_lit(_) => match /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:7035) */ try_catch(|| {
+                                                Array_lit(_) => match /* try/with (sla_mono.ml:7035) */ try_catch(|| {
                                                         infer_ty(ctx, subst, env, (*v).clone())
                                                     }, |__exn| match __exn {
                                                         _ => None,
@@ -6329,7 +6339,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                         sla_error::warn(e.espan, ("std::env::args is materialised as a Vec<String> in the slabob subset (non-UTF-8 arguments become empty strings)".to_string()).as_str());
                                         mk(e.espan, Call("__sla_env_args".to_string(), vec![]))
                                     }
-                                    (("std::thread" | "thread"), "scope", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7098) */ [clo]) if sla_error::is_rattle_compat() => {
+                                    (("std::thread" | "thread"), "scope", /* list pattern (sla_mono.ml:7098) */ [clo]) if sla_error::is_rattle_compat() => {
                                         /* slabob r8c-b: [thread::scope] serial downgrade.
                                         The scope closure runs on the current thread;
                                         each [scope.spawn_with_stack(stack, move || f())]
@@ -6349,7 +6359,7 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                             _ => err(e.espan, "std::thread::scope takes a closure literal in the slabob subset (recorded blocker)".to_string()),
                                         }
                                     }
-                                    (("std::os::linux" | "os::linux" | "linux" | "std::os" | "os"), "fstat", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7133) */ [fd, buf]) if sla_error::is_rattle_compat() => {
+                                    (("std::os::linux" | "os::linux" | "linux" | "std::os" | "os"), "fstat", /* list pattern (sla_mono.ml:7133) */ [fd, buf]) if sla_error::is_rattle_compat() => {
                                         /* slabob r8c-b: [fstat(fd, &mut stat)] over the SA
                                         [sa_fstat] extern through the generated helper;
                                         the buffer place becomes its full slice view. */
@@ -6362,12 +6372,12 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                         };
                                         mk(e.espan, Call("__sla_fstat".to_string(), vec![rewrite_expr(ctx, subst, env, None, fd.clone()), rewrite_expr(ctx, subst, env, None, buf_.clone())]))
                                     }
-                                    (_, "span_mut", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7155) */ [recv, lo, hi]) if span_mut_recv_ok(ctx, subst, env, recv.clone()) => /* slabob r9f: qualified [SpanMut::span_mut(recv, lo,
+                                    (_, "span_mut", /* list pattern (sla_mono.ml:7155) */ [recv, lo, hi]) if span_mut_recv_ok(ctx, subst, env, recv.clone()) => /* slabob r9f: qualified [SpanMut::span_mut(recv, lo,
                                     hi)] inlines to the element-range place borrow,
                                     like the method form. */
                                     span_mut_place_expr(ctx, subst, env, e.clone(), recv.clone(), lo.clone(), hi.clone()),
-                                    (_, ("at_mut" | "far_mut" | "at" | "far"), /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7161) */ [recv, idx]) if {
-                                        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:7162) */ fn indexable(__arg: Ty) -> bool {
+                                    (_, ("at_mut" | "far_mut" | "at" | "far"), /* list pattern (sla_mono.ml:7161) */ [recv, idx]) if {
+                                        /* local recursive fn, captures threaded (sla_mono.ml:7162) */ fn indexable(__arg: Ty) -> bool {
                                             match __arg {
                                                 Vec_ty(_) | Array_ty(_, _) | Slice_ty(_) => true,
                                                 Ref_ty(t) | Mut_ref_ty(t) => indexable(*t),
@@ -6397,23 +6407,23 @@ pub fn rewrite_expr(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected: 
                                     string (capacity is not observable in the subset) */
                                     mk(span, String_lit("".to_string())),
                                     (("std::str" | "str" | "String"), ("from_utf8" | "from_utf8_unchecked"), _) => mk(e.espan, Call("__sla_from_utf8".to_string(), list_map(|__a0| rewrite_expr(ctx, subst, env, None, __a0), args.clone()))),
-                                    (("std::slice" | "slice"), ("from_ref" | "from_mut"), /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7206) */ [x]) if sla_error::is_rattle_compat() => /* slabob bob-feed: [std::slice::from_ref(only)]
+                                    (("std::slice" | "slice"), ("from_ref" | "from_mut"), /* list pattern (sla_mono.ml:7206) */ [x]) if sla_error::is_rattle_compat() => /* slabob bob-feed: [std::slice::from_ref(only)]
                                     one-element slice view (bob lang.rt bind). */
                                     mk(e.espan, Call("__sla_slice_from_ref".to_string(), vec![rewrite_expr(ctx, subst, env, None, x.clone())])),
-                                    ("String", "from", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7214) */ [x]) => /* Owned copy, not an alias of the source bytes:
+                                    ("String", "from", /* list pattern (sla_mono.ml:7214) */ [x]) => /* Owned copy, not an alias of the source bytes:
                                     [String::from("ab")] used to bind the [&SLA_STR]
                                     rodata pointer itself, so an in-place write
                                     through [get_mut(lo..hi)] segfaulted (and a
                                     write through a [from(&s)] view would have hit
                                     the source).  Lowering heap-copies. */
                                     mk(e.espan, Call("__sla_string_from".to_string(), vec![rewrite_expr(ctx, subst, env, Some(Prim(sa_types::PrimType::Ptr)), x.clone())])),
-                                    (("std::fs" | "fs"), member @ ("read" | "read_to_string"), /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7227) */ [path]) if sla_error::is_rattle_compat() => /* work-a 61/65: [std::fs::read]/[read_to_string]
+                                    (("std::fs" | "fs"), member @ ("read" | "read_to_string"), /* list pattern (sla_mono.ml:7227) */ [path]) if sla_error::is_rattle_compat() => /* work-a 61/65: [std::fs::read]/[read_to_string]
                                     over the generated io runtime (see sla_async
                                     [rw_assoc], which normally rewrites it first;
                                     this arm covers programs that reach mono with
                                     the qualified form intact). */
                                     mk(e.espan, Call(format!("{}{}", "__sla_fs_".to_string(), member.to_string()), vec![rewrite_expr(ctx, subst, env, None, path.clone())])),
-                                    (("std::fs" | "fs"), "write", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:7238) */ [path, contents]) if sla_error::is_rattle_compat() => {
+                                    (("std::fs" | "fs"), "write", /* list pattern (sla_mono.ml:7238) */ [path, contents]) if sla_error::is_rattle_compat() => {
                                         /* gapfix-a: [std::fs::write] free function over
                                         the generated io runtime (see sla_async
                                         [rw_assoc], which normally rewrites it first;
@@ -7883,7 +7893,7 @@ pub fn span_mut_recv_ok(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, recv: 
         _ => false,
     }) && (match infer_ty(ctx, subst, env, recv.clone()) {
         Some(ty) => {
-            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:9137) */ fn indexable(__arg: Ty) -> bool {
+            /* local recursive fn, captures threaded (sla_mono.ml:9137) */ fn indexable(__arg: Ty) -> bool {
                 match __arg {
                     Vec_ty(_) | Array_ty(_, _) | Slice_ty(_) => true,
                     Ref_ty(t) | Mut_ref_ty(t) => indexable(*t),
@@ -7949,14 +7959,14 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
             let mut chunk_desugar = match chunk_base_name(mname.clone()) {
                 None => None,
                 Some(base) => {
-                    let mut rty0 = /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:9218) */ try_catch(|| {
+                    let mut rty0 = /* try/with (sla_mono.ml:9218) */ try_catch(|| {
                             infer_ty(ctx, subst, env, recv.clone())
                         }, |__exn| match __exn {
                             _ => None,
                         });
                     let mut user_method = match rty0.clone() {
                         Some(ty) => {
-                            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:9223) */ fn strip(__arg: Ty) -> Ty {
+                            /* local recursive fn, captures threaded (sla_mono.ml:9223) */ fn strip(__arg: Ty) -> Ty {
                                 match __arg {
                                     Ref_ty(t) | Mut_ref_ty(t) | Box_ty(t) | Rc_ty(_, t) => strip(*t),
                                     t => t,
@@ -8245,14 +8255,14 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                                                     Some(e_) => e_,
                                                     None => {
                                                         let mut try_into_desugar = if try_into_is_name(mname.clone()) {
-                                                            let mut rty0 = /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:9630) */ try_catch(|| {
+                                                            let mut rty0 = /* try/with (sla_mono.ml:9630) */ try_catch(|| {
                                                                     infer_ty(ctx, subst, env, recv.clone())
                                                                 }, |__exn| match __exn {
                                                                     _ => None,
                                                                 });
                                                             let mut user_method = match rty0.clone() {
                                                                 Some(ty) => {
-                                                                    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:9635) */ fn strip(__arg: Ty) -> Ty {
+                                                                    /* local recursive fn, captures threaded (sla_mono.ml:9635) */ fn strip(__arg: Ty) -> Ty {
                                                                         match __arg {
                                                                             Ref_ty(t) | Mut_ref_ty(t) | Box_ty(t) | Rc_ty(_, t) => strip(*t),
                                                                             t => t,
@@ -8473,18 +8483,18 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                                                                                         Some(ty) => match res_payloads_of(ctx, ty.clone()) {
                                                                                             Some((ok_ty, err_ty)) => {
                                                                                                 let mut args_ = match (mname.as_str(), args.as_slice()) {
-                                                                                                    ("unwrap_or", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9938) */ [d]) => vec![rewrite_expr(ctx, subst, env, Some(ok_ty.clone()), d.clone())],
-                                                                                                    ("map", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9940) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_res_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::Map)],
-                                                                                                    ("map_or", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9943) */ [d, c]) if sla_error::is_rattle_compat() => {
+                                                                                                    ("unwrap_or", /* list pattern (sla_mono.ml:9938) */ [d]) => vec![rewrite_expr(ctx, subst, env, Some(ok_ty.clone()), d.clone())],
+                                                                                                    ("map", /* list pattern (sla_mono.ml:9940) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_res_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::Map)],
+                                                                                                    ("map_or", /* list pattern (sla_mono.ml:9943) */ [d, c]) if sla_error::is_rattle_compat() => {
                                                                                                         let mut result_ty = match closure_result_with(ctx, subst, env, c.clone(), ok_ty.clone()) {
                                                                                                             t @ Some(_) => t,
                                                                                                             None => infer_ty(ctx, subst, env, d.clone()),
                                                                                                         };
                                                                                                         vec![rewrite_expr(ctx, subst, env, result_ty.clone(), d.clone()), rewrite_res_closure(None, ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::Map)]
                                                                                                     }
-                                                                                                    ("and_then", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9955) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_res_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::And_then)],
-                                                                                                    ("map_err", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9959) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_res_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::Map_err)],
-                                                                                                    ("unwrap_or_else", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9963) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_res_closure(None, ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::Unwrap_or_else)],
+                                                                                                    ("and_then", /* list pattern (sla_mono.ml:9955) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_res_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::And_then)],
+                                                                                                    ("map_err", /* list pattern (sla_mono.ml:9959) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_res_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::Map_err)],
+                                                                                                    ("unwrap_or_else", /* list pattern (sla_mono.ml:9963) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_res_closure(None, ctx, subst, env, e.clone(), c.clone(), ok_ty.clone(), err_ty.clone(), Poly::Unwrap_or_else)],
                                                                                                     ("as_ref", []) if sla_error::is_rattle_compat() => {
                                                                                                         ignore(register_res(ctx, Ref_ty(Box::new(ok_ty.clone())), Ref_ty(Box::new(err_ty.clone()))));
                                                                                                         vec![]
@@ -8504,21 +8514,21 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                                                                                             None => match opt_payload_of(ctx, ty.clone()) {
                                                                                                 Some(payload) => {
                                                                                                     let mut args_ = match (mname.as_str(), args.as_slice()) {
-                                                                                                        ("unwrap_or", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9989) */ [d]) => vec![rewrite_expr(ctx, subst, env, Some(payload.clone()), d.clone())],
-                                                                                                        ("map", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9991) */ [c]) => vec![rewrite_opt_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Map)],
-                                                                                                        ("map_or", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:9993) */ [d, c]) if sla_error::is_rattle_compat() => {
+                                                                                                        ("unwrap_or", /* list pattern (sla_mono.ml:9989) */ [d]) => vec![rewrite_expr(ctx, subst, env, Some(payload.clone()), d.clone())],
+                                                                                                        ("map", /* list pattern (sla_mono.ml:9991) */ [c]) => vec![rewrite_opt_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Map)],
+                                                                                                        ("map_or", /* list pattern (sla_mono.ml:9993) */ [d, c]) if sla_error::is_rattle_compat() => {
                                                                                                             let mut result_ty = match closure_result_with(ctx, subst, env, c.clone(), payload.clone()) {
                                                                                                                 t @ Some(_) => t,
                                                                                                                 None => infer_ty(ctx, subst, env, d.clone()),
                                                                                                             };
                                                                                                             vec![rewrite_expr(ctx, subst, env, result_ty.clone(), d.clone()), rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Map)]
                                                                                                         }
-                                                                                                        ("and_then", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10005) */ [c]) => vec![rewrite_opt_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::And_then)],
-                                                                                                        ("unwrap_or_else", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10007) */ [c]) => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Unwrap_or_else)],
-                                                                                                        ("filter", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10010) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Filter)],
-                                                                                                        (("is_some_and" | "is_none_or"), /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10014) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Is_some_and)],
-                                                                                                        ("ok_or_else", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10018) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Ok_or_else)],
-                                                                                                        ("ok_or", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10022) */ [d]) if sla_error::is_rattle_compat() => match infer_ty(ctx, subst, env, d.clone()) {
+                                                                                                        ("and_then", /* list pattern (sla_mono.ml:10005) */ [c]) => vec![rewrite_opt_closure(expected.clone(), ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::And_then)],
+                                                                                                        ("unwrap_or_else", /* list pattern (sla_mono.ml:10007) */ [c]) => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Unwrap_or_else)],
+                                                                                                        ("filter", /* list pattern (sla_mono.ml:10010) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Filter)],
+                                                                                                        (("is_some_and" | "is_none_or"), /* list pattern (sla_mono.ml:10014) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Is_some_and)],
+                                                                                                        ("ok_or_else", /* list pattern (sla_mono.ml:10018) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), payload.clone(), Poly::Ok_or_else)],
+                                                                                                        ("ok_or", /* list pattern (sla_mono.ml:10022) */ [d]) if sla_error::is_rattle_compat() => match infer_ty(ctx, subst, env, d.clone()) {
                                                                                                             Some(err_ty) => {
                                                                                                                 ignore(register_res(ctx, payload.clone(), err_ty.clone()));
                                                                                                                 vec![rewrite_expr(ctx, subst, env, Some(err_ty.clone()), d.clone())]
@@ -8540,9 +8550,9 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                                                                                                 None => {
                                                                                                     let mut args_ = match ty.clone() {
                                                                                                         Iter_ty(elem) => match (mname.as_str(), args.as_slice()) {
-                                                                                                            ("find", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10050) */ [c]) => vec![rewrite_iter_closure(ctx, subst, env, e.clone(), c.clone(), (*elem).clone())],
-                                                                                                            ("map", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10052) */ [c]) => vec![rewrite_iter_map_closure(ctx, subst, env, e.clone(), c.clone(), (*elem).clone())],
-                                                                                                            ("fold", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10054) */ [init, c]) => {
+                                                                                                            ("find", /* list pattern (sla_mono.ml:10050) */ [c]) => vec![rewrite_iter_closure(ctx, subst, env, e.clone(), c.clone(), (*elem).clone())],
+                                                                                                            ("map", /* list pattern (sla_mono.ml:10052) */ [c]) => vec![rewrite_iter_map_closure(ctx, subst, env, e.clone(), c.clone(), (*elem).clone())],
+                                                                                                            ("fold", /* list pattern (sla_mono.ml:10054) */ [init, c]) => {
                                                                                                                 match c.edesc.clone() {
                                                                                                                     Closure(params, _) if params.len() as i64 != 2 => err(e.espan, "iterator fold takes a two-parameter closure in sla unit 20".to_string()),
                                                                                                                     _ => (),
@@ -8556,21 +8566,21 @@ pub fn rewrite_method_call(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                                                                                                             _ => list_map(|__a0| rewrite_expr(ctx, subst, env, None, __a0), args.clone()),
                                                                                                         },
                                                                                                         Vec_ty(elem) => match (mname.as_str(), args.as_slice()) {
-                                                                                                            (("push" | "put" | "push_within_capacity"), /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10083) */ [a]) => {
+                                                                                                            (("push" | "put" | "push_within_capacity"), /* list pattern (sla_mono.ml:10083) */ [a]) => {
                                                                                                                 if mname.clone() == "push_within_capacity".to_string() {
                                                                                                                     ignore(register_res(ctx, Prim(sa_types::PrimType::Void), (*elem).clone()))
                                                                                                                 };
                                                                                                                 vec![rewrite_expr(ctx, subst, env, Some((*elem).clone()), a.clone())]
                                                                                                             }
-                                                                                                            ("contains", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10090) */ [a]) => vec![rewrite_expr(ctx, subst, env, Some(Ref_ty(elem.clone())), a.clone())],
-                                                                                                            ("resize", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10093) */ [n, a]) => vec![rewrite_expr(ctx, subst, env, None, n.clone()), rewrite_expr(ctx, subst, env, Some((*elem).clone()), a.clone())],
-                                                                                                            ("insert", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10097) */ [i, a]) => vec![rewrite_expr(ctx, subst, env, None, i.clone()), rewrite_expr(ctx, subst, env, Some((*elem).clone()), a.clone())],
-                                                                                                            ("retain", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10101) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), Ref_ty(elem.clone()), Poly::Retain)],
-                                                                                                            ("binary_search", /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10106) */ [a]) if sla_error::is_rattle_compat() => {
+                                                                                                            ("contains", /* list pattern (sla_mono.ml:10090) */ [a]) => vec![rewrite_expr(ctx, subst, env, Some(Ref_ty(elem.clone())), a.clone())],
+                                                                                                            ("resize", /* list pattern (sla_mono.ml:10093) */ [n, a]) => vec![rewrite_expr(ctx, subst, env, None, n.clone()), rewrite_expr(ctx, subst, env, Some((*elem).clone()), a.clone())],
+                                                                                                            ("insert", /* list pattern (sla_mono.ml:10097) */ [i, a]) => vec![rewrite_expr(ctx, subst, env, None, i.clone()), rewrite_expr(ctx, subst, env, Some((*elem).clone()), a.clone())],
+                                                                                                            ("retain", /* list pattern (sla_mono.ml:10101) */ [c]) if sla_error::is_rattle_compat() => vec![rewrite_opt_closure(None, ctx, subst, env, e.clone(), c.clone(), Ref_ty(elem.clone()), Poly::Retain)],
+                                                                                                            ("binary_search", /* list pattern (sla_mono.ml:10106) */ [a]) if sla_error::is_rattle_compat() => {
                                                                                                                 ignore(register_res(ctx, Prim(sa_types::PrimType::U64), Prim(sa_types::PrimType::U64)));
                                                                                                                 vec![rewrite_expr(ctx, subst, env, None, a.clone())]
                                                                                                             }
-                                                                                                            (("try_reserve" | "try_reserve_exact"), /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:10112) */ [a]) if sla_error::is_rattle_compat() => {
+                                                                                                            (("try_reserve" | "try_reserve_exact"), /* list pattern (sla_mono.ml:10112) */ [a]) if sla_error::is_rattle_compat() => {
                                                                                                                 ignore(register_res(ctx, Prim(sa_types::PrimType::I64), Prim(sa_types::PrimType::U64)));
                                                                                                                 vec![rewrite_expr(ctx, subst, env, Some(Prim(sa_types::PrimType::U64)), a.clone())]
                                                                                                             }
@@ -8883,7 +8893,7 @@ pub fn rewrite_res_closure(expected: Option<Ty>, ctx: &mut Ctx, subst: &[(String
                             [opened().and_then(|f| Ok(..)).map_err(..)]
                             where the outer [map_err] rewrites its
                             receiver with no expected type. */
-                            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:10612) */ fn ok_payload(__arg: Expr) -> Option<Expr> {
+                            /* local recursive fn, captures threaded (sla_mono.ml:10612) */ fn ok_payload(__arg: Expr) -> Option<Expr> {
                                 match __arg.edesc.clone() {
                                     Ok_ctor(v) => Some(*v),
                                     Unsafe_expr(b) => match b.tail.clone() {
@@ -9080,13 +9090,13 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
     annotate-the-binding error. */
     let mut saved_none_anns = ctx.none_anns.borrow().clone();
     let mut has_none_let = {
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:10862) */ fn in_block(blk: Block) -> bool {
+        /* local recursive fn, captures threaded (sla_mono.ml:10862) */ fn in_block(blk: Block) -> bool {
             list_exists(in_stmt, blk.stmts.clone()) || (match blk.tail.clone() {
                 Some(e) => in_expr(*e),
                 None => false,
             })
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:10867) */ fn in_stmt(s: Stmt) -> bool {
+        /* local recursive fn, captures threaded (sla_mono.ml:10867) */ fn in_stmt(s: Stmt) -> bool {
             match s.sdesc.clone() {
                 Let(_, None, v) if matches!(v.edesc.clone(), None_ctor) => true,
                 Block_stmt(blk) | Arena_block(blk) => in_block(blk),
@@ -9098,7 +9108,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 _ => false,
             }
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:10879) */ fn in_expr(e: Expr) -> bool {
+        /* local recursive fn, captures threaded (sla_mono.ml:10879) */ fn in_expr(e: Expr) -> bool {
             match e.edesc.clone() {
                 If_expr(_, t, el) => in_block(t) || (match el {
                     Some(blk) => in_block(blk),
@@ -9129,11 +9139,11 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 },
             }
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:10913) */ fn scan_block(ctx: &mut Ctx, subst: &[(String, Ty)], scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, blk: Block) {
+        /* local recursive fn, captures threaded (sla_mono.ml:10913) */ fn scan_block(ctx: &mut Ctx, subst: &[(String, Ty)], scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, blk: Block) {
             list_iter(|s| scan_stmt(ctx, subst, scan_env, found, s), blk.stmts.clone());
             match blk.tail.clone() { Some(e) => scan_expr(ctx, subst, scan_env, found, *e), None => () }
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:10916) */ fn scan_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, s: Stmt) {
+        /* local recursive fn, captures threaded (sla_mono.ml:10916) */ fn scan_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, s: Stmt) {
             match s.sdesc.clone() {
                 Place_assign(place, None, v) if matches!(place.edesc.clone(), Ident(_)) => match payload_of_value(ctx, subst, scan_env, (*v).clone()) {
                     Some(payload) => record(ctx, found, match place.edesc.clone() { Ident(name) => name, _ => "".to_string() }, payload),
@@ -9145,12 +9155,12 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 Let(name, ann, v) | Let_const(name, ann, v) => {
                     scan_expr(ctx, subst, scan_env, found, (*v).clone());
                     let mut ty = match ann.clone() {
-                        Some(t) => /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:10932) */ try_catch(|| {
+                        Some(t) => /* try/with (sla_mono.ml:10932) */ try_catch(|| {
                                 Some(resolve_ty(ctx, subst, s.sspan, t.clone()))
                             }, |__exn| match __exn {
                                 _ => None,
                             }),
-                        None => /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:10935) */ try_catch(|| {
+                        None => /* try/with (sla_mono.ml:10935) */ try_catch(|| {
                                 infer_ty(ctx, subst, &scan_env.borrow().clone(), (*v).clone())
                             }, |__exn| match __exn {
                                 _ => None,
@@ -9167,7 +9177,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 _ => (),
             }
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:10945) */ fn scan_expr(ctx: &mut Ctx, subst: &[(String, Ty)], scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, e: Expr) {
+        /* local recursive fn, captures threaded (sla_mono.ml:10945) */ fn scan_expr(ctx: &mut Ctx, subst: &[(String, Ty)], scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, e: Expr) {
             match e.edesc.clone() {
                 Call(_, args) | Method_call(_, _, args) | Assoc_call(_, _, args) => {
                     list_iter(|a: Expr| {
@@ -9194,7 +9204,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                     match el.clone() { Some(blk) => scan_block(ctx, subst, scan_env, found, blk), None => () }
                 }
                 Match_expr(scrut, arms) => {
-                    let mut sty = /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:10970) */ try_catch(|| {
+                    let mut sty = /* try/with (sla_mono.ml:10970) */ try_catch(|| {
                             infer_ty(ctx, subst, &scan_env.borrow().clone(), (*scrut).clone())
                         }, |__exn| match __exn {
                             _ => None,
@@ -9314,7 +9324,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                     _ => None,
                 })
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:11133) */ fn scan_block(ctx: &mut Ctx, subst: &[(String, Ty)], expected: &Option<Ty>, outer: &Block, gen_lets: &Vec<String>, scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, links: &RefCell<Vec<(String, String, String)>>, assign_tys: &RefCell<Vec<(String, Ty)>>, try_into_lets: &RefCell<Vec<(String, Expr)>>, chunk_lets: &RefCell<Vec<String>>, blk: Block) {
+        /* local recursive fn, captures threaded (sla_mono.ml:11133) */ fn scan_block(ctx: &mut Ctx, subst: &[(String, Ty)], expected: &Option<Ty>, outer: &Block, gen_lets: &Vec<String>, scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, links: &RefCell<Vec<(String, String, String)>>, assign_tys: &RefCell<Vec<(String, Ty)>>, try_into_lets: &RefCell<Vec<(String, Expr)>>, chunk_lets: &RefCell<Vec<String>>, blk: Block) {
             list_iter(|s| scan_stmt(ctx, subst, expected, outer, gen_lets, scan_env, found, links, assign_tys, try_into_lets, chunk_lets, s), blk.stmts.clone());
             match blk.tail.clone() {
                 Some(tail_e) if matches!(tail_e.edesc.clone(), Ident(_)) => match expected.clone() {
@@ -9339,7 +9349,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 None => (),
             }
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:11164) */ fn scan_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], expected: &Option<Ty>, outer: &Block, gen_lets: &Vec<String>, scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, links: &RefCell<Vec<(String, String, String)>>, assign_tys: &RefCell<Vec<(String, Ty)>>, try_into_lets: &RefCell<Vec<(String, Expr)>>, chunk_lets: &RefCell<Vec<String>>, s: Stmt) {
+        /* local recursive fn, captures threaded (sla_mono.ml:11164) */ fn scan_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], expected: &Option<Ty>, outer: &Block, gen_lets: &Vec<String>, scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, links: &RefCell<Vec<(String, String, String)>>, assign_tys: &RefCell<Vec<(String, Ty)>>, try_into_lets: &RefCell<Vec<(String, Expr)>>, chunk_lets: &RefCell<Vec<String>>, s: Stmt) {
             match s.sdesc.clone() {
                 Let(name, None, v) if matches!(v.edesc.clone(), Index(ref ix, ref iy) if matches!(ix.edesc.clone(), Ident(ref tmp) if gen_lets.contains(tmp)) && matches!(iy.edesc.clone(), Int_lit(_, _))) => {
                     let (tmp, lex) = match v.edesc.clone() {
@@ -9357,7 +9367,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                             *chunk_lets.borrow_mut() = cons(name.clone(), chunk_lets.borrow().clone())
                         },
                         Ident(other) if ann.clone() != None => match ann.clone() {
-                            Some(t) => match /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:11191) */ try_catch(|| {
+                            Some(t) => match /* try/with (sla_mono.ml:11191) */ try_catch(|| {
                                     Some(resolve_ty(ctx, subst, s.sspan, t.clone()))
                                 }, |__exn| match __exn {
                                     _ => None,
@@ -9371,12 +9381,12 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                     };
                     scan_expr(ctx, subst, expected, outer, gen_lets, scan_env, found, links, assign_tys, try_into_lets, chunk_lets, (*v).clone());
                     let mut ty = match ann.clone() {
-                        Some(t) => /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:11202) */ try_catch(|| {
+                        Some(t) => /* try/with (sla_mono.ml:11202) */ try_catch(|| {
                                 Some(resolve_ty(ctx, subst, s.sspan, t.clone()))
                             }, |__exn| match __exn {
                                 _ => None,
                             }),
-                        None => /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:11205) */ try_catch(|| {
+                        None => /* try/with (sla_mono.ml:11205) */ try_catch(|| {
                                 safe_infer(ctx, subst, scan_env, (*v).clone())
                             }, |__exn| match __exn {
                                 _ => None,
@@ -9456,11 +9466,11 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 _ => (),
             }
         }
-        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:11277) */ fn scan_expr(ctx: &mut Ctx, subst: &[(String, Ty)], expected: &Option<Ty>, outer: &Block, gen_lets: &Vec<String>, scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, links: &RefCell<Vec<(String, String, String)>>, assign_tys: &RefCell<Vec<(String, Ty)>>, try_into_lets: &RefCell<Vec<(String, Expr)>>, chunk_lets: &RefCell<Vec<String>>, e: Expr) {
+        /* local recursive fn, captures threaded (sla_mono.ml:11277) */ fn scan_expr(ctx: &mut Ctx, subst: &[(String, Ty)], expected: &Option<Ty>, outer: &Block, gen_lets: &Vec<String>, scan_env: &RefCell<Env>, found: &RefCell<Vec<(String, Ty)>>, links: &RefCell<Vec<(String, String, String)>>, assign_tys: &RefCell<Vec<(String, Ty)>>, try_into_lets: &RefCell<Vec<(String, Expr)>>, chunk_lets: &RefCell<Vec<String>>, e: Expr) {
             match e.edesc.clone() {
                 Method_call(recv, mname, ma) if (mname.clone() == "push" || mname.clone() == "put" || mname.clone() == "push_within_capacity") && ma.len() == 1 => {
                     let v = ma[0].clone();
-                    /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:11283) */ fn recv_names(e: Expr) -> Vec<String> {
+                    /* local recursive fn, captures threaded (sla_mono.ml:11283) */ fn recv_names(e: Expr) -> Vec<String> {
                         match e.edesc.clone() {
                             Ident(name) => vec![name.clone()],
                             Ref(inner) | Ref_mut(inner) | Borrow(inner) => recv_names(*inner),
@@ -9485,7 +9495,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                     let mut sig_opt = match ctx.fn_sigs.get(&fname).cloned() {
                         Some(f) => Some(f),
                         None => if ctx.gfns.contains_key(&fname) {
-                            /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:11311) */ try_catch(|| {
+                            /* try/with (sla_mono.ml:11311) */ try_catch(|| {
                                     let mut targs = infer_generic_targs(None, ctx, subst, &scan_env.borrow().clone(), e.clone(), fname.clone(), args.clone());
                                     let mut mangled = instantiate_fn(ctx, e.espan, fname.clone(), targs);
                                     ctx.fn_sigs.get(&mangled).cloned()
@@ -9511,7 +9521,7 @@ pub fn rewrite_block(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, expected:
                 Method_call(recv, mname, args) => {
                     match safe_infer(ctx, subst, scan_env, (*recv).clone()) {
                         Some(ty) => {
-                            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:11341) */ fn strip(__arg: Ty) -> Ty {
+                            /* local recursive fn, captures threaded (sla_mono.ml:11341) */ fn strip(__arg: Ty) -> Ty {
                                 match __arg {
                                     Ref_ty(t) | Mut_ref_ty(t) | Box_ty(t) | Rc_ty(_, t) => strip(*t),
                                     t => t,
@@ -9696,7 +9706,7 @@ pub fn rewrite_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, s: Stmt) -
             closure surface and shadows any [dyn Fn] binding
             of the same name. */
             let mut closure_lit = {
-                /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:11561) */ fn strip(a: Expr) -> Expr {
+                /* local recursive fn, captures threaded (sla_mono.ml:11561) */ fn strip(a: Expr) -> Expr {
                     match a.edesc.clone() {
                         Ref(inner) | Ref_mut(inner) | Borrow(inner) => strip(*inner),
                         _ => a.clone(),
@@ -9731,7 +9741,7 @@ pub fn rewrite_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, s: Stmt) -
                         if !probe {
                             None
                         } else {
-                            /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:11600) */ try_catch(|| {
+                            /* try/with (sla_mono.ml:11600) */ try_catch(|| {
                                     infer_ty(ctx, subst, env, (*value).clone())
                                 }, |__exn| match __exn {
                                     _ => None,
@@ -9822,7 +9832,7 @@ pub fn rewrite_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, s: Stmt) -
                         [Box<Mesh>] in a branch (bob blend.rt:181) --
                         the zero placeholder is built at the
                         annotated type, recursively. */
-                        /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:11697) */ fn zero_of(ctx: &mut Ctx, span: Span, ty: Ty) -> Expr {
+                        /* local recursive fn, captures threaded (sla_mono.ml:11697) */ fn zero_of(ctx: &mut Ctx, span: Span, ty: Ty) -> Expr {
                             fn mk(span: Span, edesc: ExprDesc) -> Expr { Expr { edesc: edesc, espan: span } }
                             match ty.clone() {
                                 Vec_ty(_) => mk(span, Assoc_call("Vec".to_string(), "new".to_string(), vec![])),
@@ -9866,7 +9876,7 @@ pub fn rewrite_stmt(ctx: &mut Ctx, subst: &[(String, Ty)], env: &Env, s: Stmt) -
                     }
                     (None, Array_lit(elems)) if sla_error::is_rattle_compat() && elems.len() as i64 >= 2 && ({
                         let mut tys = list_map(|el| {
-                            /* TODO-RS: try/with: exception channel (Sla_error.Error/Exit) via catch_unwind shim; handler pattern must be reworked (sla_mono.ml:11767) */ try_catch(|| {
+                            /* try/with (sla_mono.ml:11767) */ try_catch(|| {
                                     infer_ty(ctx, subst, env, el.clone())
                                 }, |__exn| match __exn {
                                     _ => None,
@@ -10776,7 +10786,7 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
                     let mut rest = string_sub(&f.fname, 12, f.fname.len() as i64 - 12);
                     let mut shape_opt = {
                         let mut digits = {
-                            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:12807) */ fn go(rest: &String, i: i64) -> i64 {
+                            /* local recursive fn, captures threaded (sla_mono.ml:12807) */ fn go(rest: &String, i: i64) -> i64 {
                                 if i < rest.len() as i64 && rest.as_bytes()[(i) as usize] as char >= '0' && rest.as_bytes()[(i) as usize] as char <= '9' {
                                     go(rest, i + 1)
                                 } else {
@@ -10792,7 +10802,7 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
                             }
                         } else {
                             let mut named_shape = {
-                                /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:12838) */ fn named(__arg: Ty) -> Option<String> {
+                                /* local recursive fn, captures threaded (sla_mono.ml:12838) */ fn named(__arg: Ty) -> Option<String> {
                                     match __arg.clone() {
                                         Ref_ty(t) | Mut_ref_ty(t) => named(*t),
                                         Struct_ty(n) | Enum_ty(n) => Some(n),
@@ -10808,7 +10818,7 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
                                     None
                                 }
                             };
-                            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:12860) */ fn find(rest: &String, i: i64) -> Option<String> {
+                            /* local recursive fn, captures threaded (sla_mono.ml:12860) */ fn find(rest: &String, i: i64) -> Option<String> {
                                 if i + 1 >= rest.len() as i64 {
                                     None
                                 } else if rest.as_bytes()[(i) as usize] as char == '_' && rest.as_bytes()[(i + 1) as usize] as char == '_' {
@@ -10826,7 +10836,7 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
                     match shape_opt {
                         Some(shape) => {
                             let mut prefix = {
-                                /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:12874) */ fn go(rest: &String, i: i64) -> i64 {
+                                /* local recursive fn, captures threaded (sla_mono.ml:12874) */ fn go(rest: &String, i: i64) -> i64 {
                                     if i < rest.len() as i64 && rest.as_bytes()[(i) as usize] as char >= '0' && rest.as_bytes()[(i) as usize] as char <= '9' {
                                         go(rest, i + 1)
                                     } else {
@@ -10841,7 +10851,7 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
                                 }
                             };
                             let mut tm = string_sub(&rest, prefix + shape.len() as i64 + 2, rest.len() as i64 - prefix - shape.len() as i64 - 2);
-                            /* TODO-RS: local recursive fn: captures of enclosing locals must be threaded explicitly (sla_mono.ml:12896) */ fn last_sep(tm: &String, i: i64, acc: Option<i64>) -> Option<i64> {
+                            /* local recursive fn, captures threaded (sla_mono.ml:12896) */ fn last_sep(tm: &String, i: i64, acc: Option<i64>) -> Option<i64> {
                                 if i + 1 >= tm.len() as i64 {
                                     acc
                                 } else {
@@ -11047,7 +11057,7 @@ pub fn make_ctx(prog: Program, validate: bool) -> Ctx {
             (key, rep)
         }, classes);
         match (reps).as_slice() {
-            /* TODO-RS: list pattern on Vec via slice pattern; bindings are refs (sla_mono.ml:13216) */ [(_, single)] => {
+            /* list pattern (sla_mono.ml:13216) */ [(_, single)] => {
                 ignore(ctx.fn_sigs.insert(name.clone(), single.clone()));
 
                 ignore(ctx.fn_out.insert(fn_out_key(name.clone(), single.clone()), Some(name.clone())));
@@ -11148,7 +11158,7 @@ pub fn monomorphize(prog: Program) -> Program {
             });
         }, &gmethods);
         process_fn_queue(&mut vctx);
-        let mut _vctx_gone: () = unsafe { std::mem::transmute(vctx) };
+        // vctx drops here (Ctx derives Drop).
     };
     let mut ctx = make_ctx(prog.clone(), false);
     let mut decls_ = vec![];
@@ -11290,12 +11300,8 @@ pub fn monomorphize(prog: Program) -> Program {
     let mut inst_fns = ctx.inst_fns.clone();
     let mut inst_fn_decls = hashtbl_fold(|_, f, acc| cons(Func(f.clone()), acc.clone()), &inst_fns, vec![]);
     let mut inst_impl_decls = list_map(|im| Impl(im.clone()), list_rev(ctx.inst_impls.borrow().clone()));
-    /* Ctx is linear only through SelfKind in methods/gmethods
-    (sla_ast SelfKind has no Drop derive); the compiler context
-    is process-lifetime, so transmute it away like the OCaml GC
-    would collect it.  Recorded: derive Drop on SelfKind in
-    sla_ast and this line goes. */
-    let mut _ctx_gone: () = unsafe { std::mem::transmute(ctx) };
+    // ctx drops at scope exit (Ctx derives Drop; the earlier
+    // transmute-away is gone).
     Program {
         decls: list_append(opt_decls.clone(), list_append(res_decls.clone(), list_append(inst_struct_decls.clone(), list_append(inst_enum_decls.clone(), list_append(inst_impl_decls.clone(), list_append(decls_.clone(), inst_fn_decls.clone())))))),
         ..prog.clone()

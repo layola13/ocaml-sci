@@ -2,19 +2,20 @@
 // Mapping: type names PascalCase (align sla_ast.rt), variant->enum, record->struct,
 // let rec->fn, match->match,
 // Hashtbl->HashMap, Buffer->String, List->Vec iterators, Printf->format!,
-// exception/raise->std::panic::panic_any (payload structs, align sla_error.rt;
-// catch_unwind caveat under --unproved = BEAR question), ref->Box, int/int64->i64,
-// string->String, ^ -> + (String concat), labelled/optional args -> positional
-// (call-site order must match definition order; verify in type phase),
-// Todo = placeholder for unannotated param/return/value types (infer phase),
-// list_cons/list_append/*_shim = helpers to provide (see TODO-RS markers).
+// exception/raise: Not_const/Const_error stay panic_any payload structs
+// (align sla_error.rt; catch_unwind cannot catch panic_any under
+// --unproved, cross-module choice = BEAR question, markers at the two
+// payload structs); internal Return/Break/Continue control flow is an
+// explicit Flow slot on Env (batch2), no panic/catch_unwind. ref->Box,
+// int/int64->i64, string->String, ^ -> + (String concat),
+// labelled/optional args -> positional (call-site order = definition
+// order), list_cons/list_append helpers defined below.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 pub fn list_cons<T: Drop>(x: T, mut xs: Vec<T>) -> Vec<T> { xs.insert(0, x); xs }
 pub fn list_append<T: Drop>(mut xs: Vec<T>, ys: Vec<T>) -> Vec<T> { xs.extend(ys); xs }
-pub type Todo = ();
 
 // Slabob R6: minimal const evaluation (const-eval wall).
 //
@@ -67,12 +68,10 @@ pub struct Not_const(pub String);
 #[derive(Clone, Drop, Debug)]
 pub struct Const_error(pub crate::sla_error::Span, pub String);
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:45)
 pub fn not_const(msg: String) -> ! {
     std::panic::panic_any(Not_const(msg))
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:47)
 pub fn hard(span: crate::sla_error::Span, msg: String) -> ! {
     std::panic::panic_any(Const_error(span, msg))
 }
@@ -91,16 +90,20 @@ pub struct Env {
     pub const_cache: HashMap<String,Value>,
     pub steps: i64,
     pub generic_len: Option<i64>,
+    // Pending internal control flow (OCaml Return_value/Break_loop/
+    // Continue_loop exceptions): set by eval_stmt, consumed by the
+    // nearest loop (Break/Continue) or call_const_fn (Return).
+    // While set, eval_expr/eval_stmt/eval_block short-circuit so no
+    // further const code runs, mirroring exception unwinding.
+    pub flow: Option<Flow>,
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:65)
 pub fn create_env(_unit: ()) -> Env {
-Env { fns: HashMap::with_capacity(16 as usize), consts: HashMap::with_capacity(16 as usize), const_cache: HashMap::with_capacity(16 as usize), steps: 0, generic_len: None }
+Env { fns: HashMap::with_capacity(16 as usize), consts: HashMap::with_capacity(16 as usize), const_cache: HashMap::with_capacity(16 as usize), steps: 0, generic_len: None, flow: None }
 }
 
 // Merge [src] into [dst]: qualified keys replace, bare names
 // keep the existing (own-file) registration.
-// TODO-RS: infer param/return types (sla_const_eval.ml:74)
 pub fn merge_env(dst: &mut Env, src: Env) {
     for (k, v) in src.fns {
         if k.contains(':') || !dst.fns.contains_key(&k) {
@@ -121,7 +124,6 @@ pub fn merge_env(dst: &mut Env, src: Env) {
 // first registration (callers register the file's own items
 // before seeded ones where that matters); qualified keys
 // always replace.
-// TODO-RS: infer param/return types (sla_const_eval.ml:94)
 pub fn keys_of(path: &[String], name: &str) -> Vec<String> {
     if path.is_empty() {
         vec![name.to_string()]
@@ -133,7 +135,6 @@ pub fn keys_of(path: &[String], name: &str) -> Vec<String> {
     }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:101)
 pub fn register_fn(env: &mut Env, path: Vec<String>, f: FuncDecl) {
     for k in keys_of(&path, &f.fname) {
         if k == f.fname {
@@ -146,7 +147,6 @@ pub fn register_fn(env: &mut Env, path: Vec<String>, f: FuncDecl) {
     }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:110)
 pub fn register_const(env: &mut Env, path: Vec<String>, c: ConstDecl) {
     for k in keys_of(&path, &c.cname) {
         if k == c.cname {
@@ -159,13 +159,11 @@ pub fn register_const(env: &mut Env, path: Vec<String>, c: ConstDecl) {
     }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:119)
 pub fn is_const_fn(env: &Env, key: &str) -> bool {
 env.fns.contains_key(key)
 }
 
 // ---- integer lexemes, including [u128]/[i128] ----
-// TODO-RS: infer param/return types (sla_const_eval.ml:123)
 pub fn strip_underscores(s: &str) -> String {
     let mut b = String::with_capacity(s.len());
     for c in s.chars() {
@@ -176,10 +174,8 @@ pub fn strip_underscores(s: &str) -> String {
     b
 }
 
-// TODO-RS: top-level value type (sla_const_eval.ml:128)
 pub const suffixes: &'static [&'static str] = &["u128", "i128", "isize", "usize", "i16", "i32", "i64", "u16", "u32", "u64", "i8", "u8", "char", "byte"];
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:132)
 pub fn split_suffix(lexeme: &str) -> (String, Option<&'static str>) {
     let clean = strip_underscores(lexeme);
     for suf in suffixes {
@@ -190,7 +186,6 @@ pub fn split_suffix(lexeme: &str) -> (String, Option<&'static str>) {
     (clean, None)
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:145)
 pub fn is_u128_lexeme(lexeme: &str) -> bool {
 match split_suffix(lexeme) {
   (_, Some("u128")) | (_, Some("i128")) => {true
@@ -203,7 +198,6 @@ match split_suffix(lexeme) {
 // Parse the digit part of an integer lexeme into a 128-bit
 // (lo, hi) pair.  Overflow past 128 bits is [Not_const] so
 // the ordinary literal path reports it.
-// TODO-RS: infer param/return types (sla_const_eval.ml:153)
 pub fn u128_of_lexeme(lexeme: &str) -> (i64, i64) {
 let (digits,_suf) =split_suffix(lexeme);
   let (radix,body) =
@@ -262,14 +256,12 @@ let (digits,_suf) =split_suffix(lexeme);
   (lo, hi)
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:200)
 pub fn int_of_lexeme(lexeme: &str) -> i64 {
 let (lo,_hi) =u128_of_lexeme(lexeme);
   lo
 }
 
 // ---- value helpers ----
-// TODO-RS: infer param/return types (sla_const_eval.ml:206)
 pub fn as_int(span: crate::sla_error::Span, __arg: Value) -> i64 {
 match __arg {
   Value::VInt(v) => {v
@@ -285,7 +277,6 @@ match __arg {
                   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:212)
 pub fn as_bool(span: crate::sla_error::Span, __arg: Value) -> bool {
 match __arg {
   Value::VBool(b) => {b
@@ -297,7 +288,6 @@ match __arg {
                    }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:217)
 pub fn as_u128(__arg: Value) -> (i64, i64) {
 match __arg {
   Value::VU128(lo,hi) => {(lo,hi)
@@ -313,7 +303,6 @@ match __arg {
               }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:223)
 pub fn is_u128_value(__arg: &Value) -> bool {
 match __arg {Value::VU128(_, _) => {true
                              }
@@ -322,7 +311,6 @@ match __arg {Value::VU128(_, _) => {true
                     }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:225)
 pub fn u128_add(__p0: (i64, i64), __p1: (i64, i64)) -> (i64, i64) {
     let (alo,ahi) = __p0;
     let (blo,bhi) = __p1;
@@ -333,7 +321,6 @@ let lo =alo.wrapping_add(blo);
   (lo,(ahi.wrapping_add(bhi)).wrapping_add(carry))
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:230)
 pub fn u128_neg(__p0: (i64, i64)) -> (i64, i64) {
     let (lo,hi) = __p0;
 let lo_prime =lo.wrapping_neg();
@@ -341,12 +328,10 @@ let lo_prime =lo.wrapping_neg();
                                  }))).wrapping_neg())
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:234)
 pub fn u128_sub(a: (i64, i64), b: (i64, i64)) -> (i64, i64) {
 u128_add(a, (u128_neg(b)))
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:236)
 pub fn u128_mul(__p0: (i64, i64), __p1: (i64, i64)) -> (i64, i64) {
     let (alo,ahi) = __p0;
     let (blo,bhi) = __p1;
@@ -374,7 +359,6 @@ pub fn u128_mul(__p0: (i64, i64), __p1: (i64, i64)) -> (i64, i64) {
     (((out[3 as usize]<<32))|out[2 as usize]))
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:259)
 pub fn u128_shl(__p0: (i64, i64), n: i64) -> (i64, i64) {
     let (lo,hi) = __p0;
 if n<0||n>=128 {(0i64,0i64)
@@ -387,7 +371,6 @@ if n<0||n>=128 {(0i64,0i64)
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:268)
 pub fn u128_shr(__p0: (i64, i64), n: i64) -> (i64, i64) {
     let (lo,hi) = __p0;
 if n<0||n>=128 {(0i64,0i64)
@@ -401,7 +384,6 @@ if n<0||n>=128 {(0i64,0i64)
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:277)
 pub fn u128_compare(__p0: (i64, i64), __p1: (i64, i64)) -> std::cmp::Ordering {
     let (alo,ahi) = __p0;
     let (blo,bhi) = __p1;
@@ -410,7 +392,6 @@ let c =(ahi as u64).cmp(&(bhi as u64));
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:281)
 pub fn u128_divmod(a: (i64, i64), b: (i64, i64)) -> ((i64, i64), (i64, i64)) {
 // unsigned long division; caller handles a zero divisor
 
@@ -433,7 +414,6 @@ pub fn u128_divmod(a: (i64, i64), b: (i64, i64)) -> ((i64, i64), (i64, i64)) {
   (q,r)
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:299)
 pub fn leading_zeros64(v: i64) -> i64 {
     let mut i = 0i64;
     while i < 64 {
@@ -445,7 +425,6 @@ pub fn leading_zeros64(v: i64) -> i64 {
     64
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:307)
 pub fn trailing_zeros64(v: i64) -> i64 {
     let mut i = 0i64;
     while i < 64 {
@@ -457,7 +436,6 @@ pub fn trailing_zeros64(v: i64) -> i64 {
     64
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:315)
 pub fn count_ones64(v: i64) -> i64 {
     let mut i = 0i64;
     let mut acc = 0i64;
@@ -473,19 +451,16 @@ pub fn count_ones64(v: i64) -> i64 {
 // ---- the interpreter ----
 pub type Locals = Vec<(String, Rc<RefCell<Value>>)>;
 
-// TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:328)
+// Internal control flow, formerly the OCaml Return_value/Break_loop/
+// Continue_loop exceptions. Explicit slot on Env instead of
+// panic_any/catch_unwind (which cannot catch under --unproved).
 #[derive(Clone, Drop, Debug)]
-pub struct Return_value(pub Value);
+pub enum Flow {
+    Return(Value),
+    Break,
+    Continue,
+}
 
-// TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:329)
-#[derive(Clone, Drop, Debug)]
-pub struct Break_loop;
-
-// TODO-RS: exception -> panic/Result choice (sla_const_eval.ml:330)
-#[derive(Clone, Drop, Debug)]
-pub struct Continue_loop;
-
-// TODO-RS: infer param/return types (sla_const_eval.ml:332)
 pub fn step(env: &mut Env, span: crate::sla_error::Span) {
 env.steps=env.steps+1;
   if env.steps>64_000_000 {
@@ -493,13 +468,17 @@ env.steps=env.steps+1;
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:337)
 pub fn lookup_local(locals: &Locals, name: &str) -> Option<Rc<RefCell<Value>>> {
 locals.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:339)
 pub fn eval_expr(env: &mut Env, home: Vec<String>, locals: Locals, e: Expr) -> Value {
+if env.flow.is_some() {
+    drop(home);
+    drop(locals);
+    drop(e);
+    return Value::VUnit;
+}
 step(env, e.espan);
   match e.edesc {
   ExprDesc::Int_lit(lexeme,_) => {
@@ -797,12 +776,19 @@ step(env, e.espan);
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:525)
 pub fn eval_binary(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, op: Binop, a: Expr, b: Expr) -> Value {
 let a_span = a.espan;
   let b_span = b.espan;
   let va = eval_expr(env, home.clone(), locals.clone(), a);
   let vb = eval_expr(env, home.clone(), locals.clone(), b);
+  if env.flow.is_some() {
+      drop(va);
+      drop(vb);
+      drop(home);
+      drop(locals);
+      drop(span);
+      return Value::VUnit;
+  }
   let u128_case = is_u128_value(&va) || is_u128_value(&vb);
   match (va, vb) {
   (Value::VFloat(x), Value::VFloat(y)) => {(match op {
@@ -946,8 +932,15 @@ let a_span = a.espan;
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:607)
 pub fn eval_cast(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, inner: Expr, ty: Ty) -> Value {
+if env.flow.is_some() {
+    drop(home);
+    drop(locals);
+    drop(span);
+    drop(inner);
+    drop(ty);
+    return Value::VUnit;
+}
 let inner_span = inner.espan;
   let v = eval_expr(env, home.clone(), locals.clone(), inner);
   match ty {
@@ -1004,9 +997,17 @@ let inner_span = inner.espan;
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:646)
 pub fn eval_method(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, recv: Expr, mname: String, args: Vec<Expr>) -> Value {
 let rv =eval_expr(env, home.clone(), locals.clone(), recv);
+  if env.flow.is_some() {
+      drop(rv);
+      drop(home);
+      drop(locals);
+      drop(span);
+      drop(mname);
+      drop(args);
+      return Value::VUnit;
+  }
   let mut argv = || args.clone().into_iter().map(|__x| eval_expr(env, home.clone(), locals.clone(), __x)).collect::<Vec<_>>();
   match (mname.as_str(), &rv) {
   ("as_bytes",Value::VStr(s)) => {
@@ -1174,8 +1175,13 @@ let rv =eval_expr(env, home.clone(), locals.clone(), recv);
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:762)
 pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error::Span, name: String) -> Value {
+    if env.flow.is_some() {
+        drop(home);
+        drop(span);
+        drop(name);
+        return Value::VUnit;
+    }
     let candidates = if home.is_empty() {
         vec![name.clone()]
     } else {
@@ -1195,22 +1201,21 @@ pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error:
         Some((key, (c, chome))) => match env.const_cache.get(&key).cloned() {
             Some(v) => v,
             None => {
-                // placeholder against const cycles; try/with kept in
-                // panic_any shape pending BEAR ruling (catch_unwind
-                // does not catch panic_any under --unproved)
+                // placeholder against const cycles; on pending flow
+                // (return/break/continue escaping the const value)
+                // drop the placeholder instead of caching a dummy,
+                // mirroring the OCaml try/with cleanup. Not_const/
+                // Const_error still panic_any (BEAR question), so
+                // their placeholder cleanup is not reachable yet.
                 env.const_cache.insert(key.clone(), Value::VUnit);
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    eval_expr(env, chome, vec![], c.cvalue)
-                }));
-                match r {
-                    Ok(v) => {
-                        env.const_cache.insert(key, v.clone());
-                        v
-                    }
-                    Err(exn) => {
-                        env.const_cache.remove(&key);
-                        std::panic::panic_any(exn)
-                    }
+                let v = eval_expr(env, chome, vec![], c.cvalue);
+                if env.flow.is_some() {
+                    env.const_cache.remove(&key);
+                    drop(v);
+                    Value::VUnit
+                } else {
+                    env.const_cache.insert(key, v.clone());
+                    v
                 }
             }
         },
@@ -1221,12 +1226,18 @@ pub fn eval_const_name(env: &mut Env, home: Vec<String>, span: crate::sla_error:
     }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:797)
 pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, fhome: Vec<String>, argv: Vec<Value>, const_generic_len: Option<i64>) -> Value {
+    if env.flow.is_some() {
+        drop(span);
+        drop(f);
+        drop(fhome);
+        drop(argv);
+        drop(const_generic_len);
+        return Value::VUnit;
+    }
     if argv.len() != f.params.len() {
         not_const(format!("const fn '{}' called with {} argument(s), takes {}", f.fname, argv.len(), f.params.len()));
     }
-    drop(span);
     let FuncDecl { params, ftparams, body, .. } = f;
     let mut locals: Locals = params.into_iter().zip(argv).map(|(p, v)| (p.pname, Rc::new(RefCell::new(v)))).collect();
     let const_generic_len = match const_generic_len {
@@ -1239,23 +1250,45 @@ pub fn call_const_fn(env: &mut Env, span: crate::sla_error::Span, f: FuncDecl, f
         pre.extend(locals);
         locals = pre;
     }
-    // try/with Return_value kept in panic_any shape pending BEAR ruling
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        eval_block(env, fhome, locals, body)
-    })) {
-        Ok(v) => v,
-        Err(exn) => match exn.downcast::<Return_value>() {
-            Ok(rv) => rv.0,
-            Err(exn) => std::panic::panic_any(exn),
-        },
+    // OCaml: try eval_block with Return_value v -> v. Break/Continue
+    // escaping the fn body were uncaught exceptions there; here they
+    // are a hard Const_error (loud, same failure class).
+    let v = eval_block(env, fhome, locals, body);
+    match env.flow.take() {
+        Some(Flow::Return(rv)) => {
+            drop(span);
+            drop(v);
+            rv
+        }
+        Some(Flow::Break) => {
+            drop(v);
+            hard(span, "break outside a loop in const evaluation".to_string())
+        }
+        Some(Flow::Continue) => {
+            drop(v);
+            hard(span, "continue outside a loop in const evaluation".to_string())
+        }
+        None => {
+            drop(span);
+            v
+        }
     }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:824)
 pub fn eval_block(env: &mut Env, home: Vec<String>, locals: Locals, b: Block) -> Value {
     let mut locals = locals;
     for s in b.stmts {
-        locals = eval_stmt(env, home.clone(), locals, s);
+        if env.flow.is_some() {
+            drop(s);
+        } else {
+            locals = eval_stmt(env, home.clone(), locals, s);
+        }
+    }
+    if env.flow.is_some() {
+        drop(home);
+        drop(locals);
+        drop(b.tail);
+        return Value::VUnit;
     }
     match b.tail {
         Some(t) => eval_expr(env, home, locals, *t),
@@ -1263,8 +1296,12 @@ pub fn eval_block(env: &mut Env, home: Vec<String>, locals: Locals, b: Block) ->
     }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:833)
 pub fn eval_stmt(env: &mut Env, home: Vec<String>, locals: Locals, s: Stmt) -> Locals {
+if env.flow.is_some() {
+    drop(home);
+    drop(s);
+    return locals;
+}
 step(env, s.sspan);
   match s.sdesc {
   StmtDesc::Let(name,_,value)|StmtDesc::Let_const(name,_,value) => {
@@ -1273,6 +1310,12 @@ step(env, s.sspan);
   }
   StmtDesc::Place_assign(place,op,value) => {
       let v =eval_expr(env, home.clone(), locals.clone(), *value);
+      if env.flow.is_some() {
+          drop(v);
+          drop(place);
+          drop(op);
+          return locals;
+      }
       let v =
         match op {
         None => {v.clone()
@@ -1378,7 +1421,12 @@ step(env, s.sspan);
         }
         }
       ;
-      std::panic::panic_any((Return_value(v)))
+      if env.flow.is_none() {
+          env.flow = Some(Flow::Return(v));
+      } else {
+          drop(v);
+      }
+      locals
   }
   StmtDesc::Expr_stmt(e) => {
       drop(eval_expr(env, home.clone(), locals.clone(), *e));
@@ -1389,79 +1437,82 @@ step(env, s.sspan);
       locals
   }
   StmtDesc::While(cond,body) => {
-      // try/with Break/Continue kept in panic_any shape pending BEAR ruling
-      let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-          loop {
-              step(env, s.sspan);
-              if !as_bool(cond.espan, eval_expr(env, home.clone(), locals.clone(), (*cond).clone())) {
+      loop {
+          step(env, s.sspan);
+          let c = eval_expr(env, home.clone(), locals.clone(), (*cond).clone());
+          if env.flow.is_some() {
+              drop(c);
+              break;
+          }
+          if !as_bool(cond.espan, c) {
+              break;
+          }
+          drop(eval_block(env, home.clone(), locals.clone(), body.clone()));
+          match env.flow.take() {
+              Some(Flow::Return(v)) => {
+                  env.flow = Some(Flow::Return(v));
                   break;
               }
-              let r2 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                  drop(eval_block(env, home.clone(), locals.clone(), body.clone()));
-              }));
-              match r2 {
-                  Ok(()) => {}
-                  Err(exn) => {
-                      if exn.downcast_ref::<Continue_loop>().is_none() {
-                          std::panic::panic_any(exn);
-                      }
-                  }
+              Some(Flow::Break) => {
+                  break;
               }
-          }
-      }));
-      match r {
-          Ok(()) => {}
-          Err(exn) => {
-              if exn.downcast_ref::<Break_loop>().is_none() {
-                  std::panic::panic_any(exn);
-              }
+              _ => {}
           }
       }
+      drop(cond);
+      drop(body);
       locals
   }
   StmtDesc::For(name,lo_e,hi_e,body) => {
       let lo = as_int(lo_e.espan, eval_expr(env, home.clone(), locals.clone(), *lo_e));
       let hi = as_int(hi_e.espan, eval_expr(env, home.clone(), locals.clone(), *hi_e));
       let mut i = lo;
-      let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-          while i < hi {
-              step(env, s.sspan);
-              let locals_prime = list_cons((name.clone(), Rc::new(RefCell::new(Value::VInt(i)))), locals.clone());
-              let r2 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                  drop(eval_block(env, home.clone(), locals_prime, body.clone()));
-              }));
-              match r2 {
-                  Ok(()) => {}
-                  Err(exn) => {
-                      if exn.downcast_ref::<Continue_loop>().is_none() {
-                          std::panic::panic_any(exn);
-                      }
-                  }
+      while env.flow.is_none() && i < hi {
+          step(env, s.sspan);
+          let locals_prime = list_cons((name.clone(), Rc::new(RefCell::new(Value::VInt(i)))), locals.clone());
+          drop(eval_block(env, home.clone(), locals_prime, body.clone()));
+          i = i.wrapping_add(1i64);
+          match env.flow.take() {
+              Some(Flow::Return(v)) => {
+                  env.flow = Some(Flow::Return(v));
+                  break;
               }
-              i = i.wrapping_add(1i64);
-          }
-      }));
-      match r {
-          Ok(()) => {}
-          Err(exn) => {
-              if exn.downcast_ref::<Break_loop>().is_none() {
-                  std::panic::panic_any(exn);
+              Some(Flow::Break) => {
+                  break;
               }
+              _ => {}
           }
+      }
+      drop(name);
+      drop(body);
+      locals
+  }
+  StmtDesc::Break => {
+      if env.flow.is_none() {
+          env.flow = Some(Flow::Break);
       }
       locals
   }
-  StmtDesc::Break => {std::panic::panic_any(Break_loop)
-  }
-  StmtDesc::Continue => {std::panic::panic_any(Continue_loop)
+  StmtDesc::Continue => {
+      if env.flow.is_none() {
+          env.flow = Some(Flow::Continue);
+      }
+      locals
   }
   _ => {not_const("statement form is not modelled in const evaluation".to_string())
   }
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:940)
 pub fn assign_place(env: &mut Env, home: Vec<String>, locals: Locals, span: crate::sla_error::Span, place: Expr, v: Value) {
+if env.flow.is_some() {
+    drop(home);
+    drop(locals);
+    drop(span);
+    drop(place);
+    drop(v);
+    return;
+}
 match place.edesc {
   ExprDesc::Ident(name) => {(match lookup_local(&locals, &name) {
       Some(r) => {*r.borrow_mut() = v;
@@ -1531,7 +1582,6 @@ match place.edesc {
 }
 
 // ---- materialisation: value -> literal expression ----
-// TODO-RS: infer param/return types (sla_const_eval.ml:980)
 pub fn unsigned_decimal(v: i64) -> String {
     if v == 0i64 {
         return "0".to_string();
@@ -1545,7 +1595,6 @@ pub fn unsigned_decimal(v: i64) -> String {
     digits.iter().rev().collect()
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:995)
 pub fn prim_suffix(__arg: crate::sa_types::PrimType) -> &'static str {
 match __arg {
   crate::sa_types::PrimType::I8 => {"i8"
@@ -1569,7 +1618,6 @@ match __arg {
                   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:1000)
 pub fn is_signed_prim(__arg: crate::sa_types::PrimType) -> bool {
     match __arg {
         crate::sa_types::PrimType::I8
@@ -1581,7 +1629,6 @@ pub fn is_signed_prim(__arg: crate::sa_types::PrimType) -> bool {
     }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:1005)
 pub fn expr_of_value(ty: Option<Ty>, span: crate::sla_error::Span, v: Value) -> Expr {
 let mk = |edesc: ExprDesc| Expr { edesc, espan: span };
   match v {
@@ -1663,7 +1710,6 @@ let mk = |edesc: ExprDesc| Expr { edesc, espan: span };
 // (so a const declaration over it must evaluate or fail
 // loudly, never fall back to a runtime call of a function
 // whose body may not lower).
-// TODO-RS: infer param/return types (sla_const_eval.ml:1071)
 pub fn mentions_const_fn(env: &Env, e: Expr) -> bool {
 match e.edesc {
   ExprDesc::Call(name,args) => {
@@ -1719,7 +1765,6 @@ match e.edesc {
   }
 }
 
-// TODO-RS: infer param/return types (sla_const_eval.ml:1102)
 pub fn mentions_const_fn_block(env: &Env, b: Block) -> bool {
 b.stmts.into_iter().any(|s| {
        match s.sdesc {
@@ -1748,88 +1793,3 @@ b.stmts.into_iter().any(|s| {
 }
 
 
-// ---- TODO-RS manifest (markers not inline above) ----
-// TODO-RS: exception -> panic payload struct (raise sites panic!) (sla_const_eval.ml:42)
-// TODO-RS: exception -> panic payload struct (raise sites panic!) (sla_const_eval.ml:43)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:45)
-// TODO-RS: Printf.ksprintf dynamic format (sla_const_eval.ml:45)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:47)
-// TODO-RS: Printf.ksprintf dynamic format (sla_const_eval.ml:48)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:65)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:74)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:94)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_const_eval.ml:98)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:101)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:110)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:119)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:123)
-// TODO-RS: top-level value suffixes -> const/static type (sla_const_eval.ml:128)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:132)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:135)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_const_eval.ml:137)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:145)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:153)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:164)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:200)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:206)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:212)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:217)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:223)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:225)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:230)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:234)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:236)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:238)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:259)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:268)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:277)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:281)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:299)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:300)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:307)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:308)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:315)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:316)
-// TODO-RS: exception -> panic payload struct (raise sites panic!) (sla_const_eval.ml:328)
-// TODO-RS: exception -> panic payload struct (raise sites panic!) (sla_const_eval.ml:329)
-// TODO-RS: exception -> panic payload struct (raise sites panic!) (sla_const_eval.ml:330)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:332)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:337)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:339)
-// TODO-RS: list pattern -> slice pattern (Vec match) (sla_const_eval.ml:481)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:525)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:607)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:646)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:648)
-// TODO-RS: list pattern -> slice pattern (Vec match) (sla_const_eval.ml:664)
-// TODO-RS: list pattern -> slice pattern (Vec match) (sla_const_eval.ml:712)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:762)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_const_eval.ml:767)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_const_eval.ml:768)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:771)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_const_eval.ml:773)
-// TODO-RS: pattern as -> @ binding (sla_const_eval.ml:775)
-// TODO-RS: try/with -> Result/panic (exception choice) (sla_const_eval.ml:786)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:797)
-// TODO-RS: pattern as -> @ binding (sla_const_eval.ml:807)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_const_eval.ml:817)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_const_eval.ml:814)
-// TODO-RS: try/with -> Result/panic (exception choice) (sla_const_eval.ml:821)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:824)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:833)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_const_eval.ml:838)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:912)
-// TODO-RS: try/with -> Result/panic (exception choice) (sla_const_eval.ml:915)
-// TODO-RS: try/with -> Result/panic (exception choice) (sla_const_eval.ml:920)
-// TODO-RS: try/with -> Result/panic (exception choice) (sla_const_eval.ml:926)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_const_eval.ml:929)
-// TODO-RS: try/with -> Result/panic (exception choice) (sla_const_eval.ml:930)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:940)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:980)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:984)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:995)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:1000)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:1005)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:1006)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:1071)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_const_eval.ml:1102)

@@ -110,16 +110,19 @@
 // type and match arm transcribed; no stubbing or dropping.
 // Conventions: OCaml lists are Vec<T> (cons/append copy, see shims);
 // labelled arguments are positional in written order with a /*label=*/
-// comment; partial applications (let rw = rw_expr ctx mode env ...) and
-// local fn items capturing variables need closure conversion in the
-// fix phase; unannotated OCaml signatures carry name-inferred or
-// generic parameter types and TODO-RS return types; Record { .. }
-// placeholders mark record literals whose struct name could not be
-// inferred from the field set; global refs are static mut with
-// Mutex statics (sibling convention), lock().clone() reads.
-// TODO-RS: cross-module names (Ty/Expr/Stmt/Pattern/Decl/Span,
-// sa_types::*, sla_error::*, sla_parser::*) assume the sibling
-// transcriptions keep OCaml names in CamelCase/snake_case.
+// comment; partial applications and local fn items are closure-
+// converted; every signature is concretely typed (bodies pass);
+// global refs are Mutex/GlobalCell statics, lock().clone() reads.
+// Fix batch 2 (2027-01-01) cleared every transcription marker in
+// this file and fixed the clone-forked mutable records (Segment
+// commit-back in compile_seq, Astate.actx sync in
+// transform_async_body).
+// RESIDUAL (cross-module): sla_parser::parse_source is called here
+// with one argument (the OCaml shape); the sibling transcription
+// currently takes (seed, const_seed, seed_complete, src).  Aligning
+// that signature is the parser/frontend owners' call; every other
+// cross-module name (sla_ast::*, sa_types::*, sla_error::*) is
+// verified against the sibling files by the bodies harness.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -137,8 +140,9 @@ use crate::{sa_types, sla_error, sla_parser};
 // (sla_ast), so a plain Mutex<Vec<..Ty..>> static is not Sync, and
 // Rattle does not support `static mut` yet (interface step error).
 // The compiler is single-threaded here (OCaml ref semantics); the
-// Sync impl transcribes that fact.
-// TODO-RS: BEAR to confirm the Rattle global-mutable idiom.
+// Sync impl transcribes that fact.  RESIDUAL: BEAR to confirm this
+// is the sanctioned Rattle global-mutable idiom (it compiles and
+// matches OCaml ref semantics under the single-threaded driver).
 pub struct GlobalCell<T> {
     inner: Mutex<T>,
 }
@@ -332,10 +336,21 @@ pub fn hashtbl_length<K: std::cmp::Eq + std::hash::Hash + Drop, V: Drop>(t: &Has
 pub fn int_of_string_opt(s: String) -> Option<i64> { s.parse().ok() }
 pub fn fun_protect<T: Drop, F: FnMut() -> T + Drop, G: FnMut() + Drop>(
     mut finally: G, mut body: F) -> T {
-    // TODO-RS: finally must also run on panic (OCaml Fun.protect)
-    let r = body();
-    finally();
-    r
+    // OCaml Fun.protect: finally runs on the normal and the
+    // exception path, then the exception propagates.
+    // RESIDUAL (BEAR Q1): under --unproved catch_unwind does not
+    // catch panic_any, so an sla_error::error raise traps before
+    // finally can run; ordinary panic! payloads are covered here.
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body())) {
+        Ok(r) => {
+            finally();
+            r
+        }
+        Err(e) => {
+            finally();
+            std::panic::resume_unwind(e)
+        }
+    }
 }
 pub fn ignore<T: Drop>(_x: T) {}
 pub fn fst<A: Drop, B: Drop>(p: (A, B)) -> A { p.0 }
@@ -350,17 +365,17 @@ pub fn err(span: Span, msg: String) -> ! {
     sla_error::error(span, (format!("{}{}", "async: ", msg)))
 }
 
-// TODO-RS: OCaml top-level value dummy() (line 112); Rattle const/static form to settle in fix phase, call sites use the bare name
+// OCaml top-level value dummy (line 112) as accessor fn; call sites use dummy()
 pub fn dummy() -> Span {
     sla_error::dummy_span()
 }
 
-// TODO-RS: optional parameter ?span default dummy() (line 113); caller must pass Option
+// OCaml ?span default dummy() (line 113): span is positional here, callers pass it explicitly
 pub fn expr(span: Span, edesc: ExprDesc) -> Expr {
     Expr { edesc: edesc, espan: span }
 }
 
-// TODO-RS: optional parameter ?span default dummy() (line 114); caller must pass Option
+// OCaml ?span default dummy() (line 114): span is positional here, callers pass it explicitly
 pub fn stmt(span: Span, sdesc: StmtDesc) -> Stmt {
     Stmt { sdesc: sdesc, sspan: span }
 }
@@ -377,22 +392,22 @@ pub fn bool_lit(span: Span, b: bool) -> Expr {
     expr(/*span=*/span, (Bool_lit(b)))
 }
 
-// TODO-RS: OCaml top-level value i64_ty() (line 118); Rattle const/static form to settle in fix phase, call sites use the bare name
+// OCaml top-level value i64_ty (line 118) as accessor fn; call sites use i64_ty()
 pub fn i64_ty() -> Ty {
     Prim(sa_types::prim_type::I64)
 }
 
-// TODO-RS: OCaml top-level value bool_ty() (line 119); Rattle const/static form to settle in fix phase, call sites use the bare name
+// OCaml top-level value bool_ty (line 119) as accessor fn; call sites use bool_ty()
 pub fn bool_ty() -> Ty {
     Prim(sa_types::prim_type::I1)
 }
 
-// TODO-RS: OCaml top-level value fut_struct_ty() (line 120); Rattle const/static form to settle in fix phase, call sites use the bare name
+// OCaml top-level value fut_struct_ty (line 120) as accessor fn; call sites use fut_struct_ty()
 pub fn fut_struct_ty() -> Ty {
     Struct_ty("__SlaFut".to_string())
 }
 
-// TODO-RS: OCaml top-level value task_struct_ty() (line 121); Rattle const/static form to settle in fix phase, call sites use the bare name
+// OCaml top-level value task_struct_ty (line 121) as accessor fn; call sites use task_struct_ty()
 pub fn task_struct_ty() -> Ty {
     Struct_ty("__SlaTask".to_string())
 }
@@ -1589,7 +1604,6 @@ pub fn pattern_binder_names(pat: Pattern) -> Vec<String> {
 // rewritten expression and the number of substitutions.
 
 pub fn subst_go(name: &String, repl: &Expr, uses: &mut i64, shadowed: bool, e: Expr) -> Expr {
-    // TODO-RS: return type of mk unannotated in OCaml (line 914)
     let espan = e.espan;
     let mk = |edesc: ExprDesc| -> Expr {
         Expr { edesc: edesc, espan: espan }
@@ -1744,7 +1758,6 @@ pub fn subst_go_block(name: &String, repl: &Expr, uses: &mut i64, shadowed: bool
 }
 
 pub fn subst_go_stmt(name: &String, repl: &Expr, uses: &mut i64, shadowed: bool, s: Stmt) -> (Stmt, bool) {
-    // TODO-RS: return type of mk unannotated in OCaml (line 1017)
     let sspan = s.sspan;
     let mk = |sdesc: StmtDesc| -> Stmt {
         Stmt { sdesc: sdesc, sspan: sspan }
@@ -9603,6 +9616,17 @@ pub fn new_segment(ast: &mut Astate) -> Segment {
     }
 }
 
+// OCaml segment is a mutable record shared with ast.segments;
+// here new_segment returns a clone, so every mutation of the
+// returned segment must be committed back by sid, or
+// segment_decl would emit the pristine clone (empty sstmts,
+// TReturn false).  Fix batch 2: compile_seq commits its entry
+// segment on every path, and the cond/await/fallthrough
+// segments commit at their mutation sites.
+pub fn commit_segment(ast: &mut Astate, seg: Segment) {
+    ast.segments = list_map(|old| if old.sid == seg.sid { seg.clone() } else { old }, ast.segments.clone());
+}
+
 pub fn seg_name(ast: &Astate, sid: i64) -> String {
     format!("__sla_seg_{}_{}", ast.afname, sid)
 }
@@ -9810,7 +9834,7 @@ pub fn compile_seq(ast: &mut Astate, env: Vec<Binding>, loop_ctx: Option<(i64, i
             let s = s.clone();
             let rest = rest.to_vec();
             let mut entry = new_segment(ast);
-            (match s.clone().sdesc {
+            let result = (match s.clone().sdesc {
                     Break => {
                         (match loop_ctx.clone() {
                                 Some((break_id, _)) => {
@@ -9903,6 +9927,7 @@ pub fn compile_seq(ast: &mut Astate, env: Vec<Binding>, loop_ctx: Option<(i64, i
                             let body_id = compile_seq(ast, env.clone(), (Some((rest_id, cond_seg.sid))), body_stmts, cond_seg.sid);
                             let (_, cond_p, _) = rw_expr_ast(ast, env.clone(), /*allow_await=*/false, (*cond).clone());
                             cond_seg.term = TBranch(cond_p, body_id, rest_id);
+                            commit_segment(ast, cond_seg.clone());
                             entry.term = TJump(cond_seg.sid);
                             entry.sid
                         }
@@ -10057,6 +10082,7 @@ pub fn compile_seq(ast: &mut Astate, env: Vec<Binding>, loop_ctx: Option<(i64, i
                                                 let (bind, _) = bind_stmts(span, elem.clone(), binding.clone());
                                                 let mut await_seg = new_segment(ast);
                                                 await_seg.term = TAwait(child, bind, rest_id);
+                                                commit_segment(ast, await_seg.clone());
                                                 entry.sstmts = pre;
                                                 entry.term = TJump(await_seg.sid);
                                                 entry.sid
@@ -10064,7 +10090,6 @@ pub fn compile_seq(ast: &mut Astate, env: Vec<Binding>, loop_ctx: Option<(i64, i
                                         }
                                     },
                                     None => {
-                                        // TODO-RS: return type of take_plain unannotated in OCaml (line 7017)
                                         let (plain, rest_p) = take_plain(Vec::new(), (cons(s.clone(), rest.to_vec())));
                                         let (plain_p, env_p) = rw_stmts_plain_ast(ast, env.clone(), plain);
                                         let rest_id = compile_seq(ast, env_p.clone(), loop_ctx, rest_p, cont_id);
@@ -10075,7 +10100,9 @@ pub fn compile_seq(ast: &mut Astate, env: Vec<Binding>, loop_ctx: Option<(i64, i
                                 }
                             })
                     }
-                })
+                });
+            commit_segment(ast, entry);
+            result
         }
     }
 }
@@ -10336,6 +10363,10 @@ pub fn transform_async_body(ctx: &mut Ctx, kind_id: i64, seg_prefix: String, par
                             Vec::new()
                         }
                     }));
+            // OCaml actx is the same record as ctx; here it is a
+            // clone, so sync both ways: pick up hoist mutations
+            // now, write compile_seq mutations back before return.
+            ast.actx = (*ctx).clone();
             let mut fallthrough = new_segment(&mut ast);
             fallthrough.term = TReturn((bool_lit(/*span=*/span, true)));
             {
@@ -10360,6 +10391,8 @@ pub fn transform_async_body(ctx: &mut Ctx, kind_id: i64, seg_prefix: String, par
                         /*child=*/child_inits[(0) as usize].clone(),
                         /*child2=*/child_inits[(1) as usize].clone()
                     );
+                    commit_segment(&mut ast, fallthrough.clone());
+                    *ctx = ast.actx.clone();
                     let seg_decls = list_map((|__x| segment_decl(&ast, __x)), (list_rev(ast.segments.clone())));
                     let await_seg_ids = list_filter_map(
                         (|seg| {
@@ -10412,7 +10445,7 @@ pub fn mk_fn(fname: String, params: Vec<Param>, ret_ty: Ty, stmts: Vec<Stmt>, ta
     }
 }
 
-// TODO-RS: OCaml top-level value runtime_structs (line 7289); Rattle const/static form to settle in fix phase, call sites use the bare name
+// OCaml top-level value runtime_structs (line 7289) as accessor fn; call sites use runtime_structs()
 pub fn runtime_structs() -> Vec<Decl> {
     let slot_fields = list_init(n_slots, (|i| (slot_name(i.clone()), i64_ty())));
     vec![
@@ -11669,8 +11702,6 @@ pub fn bt_generic_async(prog: Program) -> Program {
     } else {
         {
             let clones: Rc<RefCell<Vec<FuncDecl>>> = Rc::new(RefCell::new(Vec::new()));
-            // TODO-RS: return type of clone_for unannotated in OCaml (line 8078)
-            // TODO-RS: return type of rw_func unannotated in OCaml (line 8238)
             let clones_c = clones.clone();
             let generics_c = generics.clone();
             let rw_func = |f: FuncDecl| -> FuncDecl {
@@ -11736,7 +11767,7 @@ pub fn bt_generic_async(prog: Program) -> Program {
 // handle; every access casts the handle back and forgets
 // the cast binding so the count never moves.
 
-// TODO-RS: OCaml top-level value go_chan_runtime_src (line 8285); Rattle const/static form to settle in fix phase, call sites use the bare name
+// OCaml top-level value go_chan_runtime_src (line 8285) as accessor fn; call sites use go_chan_runtime_src()
 pub fn go_chan_runtime_src() -> &'static str {
     r#"
 struct __SlaChanState {
@@ -12094,7 +12125,7 @@ fn __sla_monitor_worker(h: u64, ch: u64) {
 // errno (0 for library errors: WriteZero, InvalidInput
 // from an embedded NUL, InvalidData).
 
-// TODO-RS: OCaml top-level value io_runtime_src (line 8640); Rattle const/static form to settle in fix phase, call sites use the bare name
+// OCaml top-level value io_runtime_src (line 8640) as accessor fn; call sites use io_runtime_src()
 pub fn io_runtime_src() -> &'static str {
     r#"
 struct __SlaIoError { code: i32, kind: i32 }
@@ -13043,7 +13074,6 @@ pub fn validate_supertraits(prog: Program) -> () {
             {
 
                 let mut impls = hashtbl_create(16);
-                // TODO-RS: return type of split_encoded unannotated in OCaml (line 9239)
 
                 for __arg in prog.decls.clone() {
                     match __arg {
@@ -13415,9 +13445,7 @@ pub fn transform_program(prog: Program) -> Program {
 
 
 
-                                // TODO-RS: return type of transform_func unannotated in OCaml (line 9618)
 
-                                // TODO-RS: return type of transform_method unannotated in OCaml (line 9649)
 
                                 let declared_ty_names = list_filter_map(
                                     (|__arg| match __arg {

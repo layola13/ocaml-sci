@@ -2,12 +2,13 @@
 // Mapping: type names PascalCase (align sla_ast.rt), variant->enum, record->struct,
 // let rec->fn, match->match,
 // Hashtbl->HashMap, Buffer->String, List->Vec iterators, Printf->format!,
-// exception/raise->std::panic::panic_any (payload structs, align sla_error.rt;
-// catch_unwind caveat under --unproved = BEAR question), ref->Box, int/int64->i64,
-// string->String, ^ -> + (String concat), labelled/optional args -> positional
-// (call-site order must match definition order; verify in type phase),
-// Todo = placeholder for unannotated param/return/value types (infer phase),
-// list_cons/list_append/*_shim = helpers to provide (see TODO-RS markers).
+// exception/raise: Unsupported stays a panic_any payload struct
+// (align sla_error.rt; cross-module choice = BEAR question, marker at
+// the payload struct); Lint_read_failed is an explicit bool return
+// from lint_walk_file (batch2), no panic/catch_unwind. ref->Box,
+// int/int64->i64, string->String, ^ -> + (String concat),
+// labelled/optional args -> positional (call-site order = definition
+// order), list_cons/list_append helpers defined below.
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -60,7 +61,6 @@ use crate::sla_ast::*;
 #[derive(Clone, Drop, Debug)]
 pub struct Unsupported(pub String);
 
-// TODO-RS: infer param/return types (sla_cli.ml:37)
 pub fn unsupported(msg: String) -> ! {
     std::panic::panic_any(Unsupported(msg))
 }
@@ -78,7 +78,6 @@ pub enum Target {
     Wasm,
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:42)
 pub fn target_name(t: Target) -> &'static str {
     match t {
         Target::Js(_) => "JS",
@@ -100,7 +99,6 @@ pub enum Sty {
     SArray(Box<Sty>, i64),
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:56)
 pub fn sty_name(sty: &Sty) -> String {
     match sty {
         Sty::SVoid => "void".to_string(),
@@ -152,13 +150,11 @@ pub struct Ctx {
     pub ret_sty: RefCell<Sty>,
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:84)
 pub fn fresh_id(ctx: &Ctx) -> i64 {
 ctx.fresh.set(ctx.fresh.get() + 1);
   ctx.fresh.get()
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:88)
 pub fn sty_of_ty(ctx: &Ctx, ty: Ty) -> Sty {
     match ty {
         Ty::Prim(crate::sa_types::PrimType::Void) => Sty::SVoid,
@@ -277,7 +273,6 @@ pub fn sty_of_ty(ctx: &Ctx, ty: Ty) -> Sty {
 
 // Per-target placement rules, checked on signatures and lets so
 // the rejection names the construct instead of emitting junk.
-// TODO-RS: infer param/return types (sla_cli.ml:145)
 pub fn check_placeable(ctx: &Ctx, what: &str, sty: &Sty) -> () {
     match (ctx.target, sty) {
         (Target::Wasm, Sty::SString | Sty::SStruct(_) | Sty::SArray(_, _)) => {
@@ -409,7 +404,6 @@ pub fn check_func_signature(ctx: &Ctx, f: &FuncDecl) -> () {
 // ---- type inference over the subset ----
 pub type Env = Vec<(String, (String, Sty))>;
 
-// TODO-RS: infer param/return types (sla_cli.ml:231)
 pub fn env_lookup(env: &Env, name: &str) -> Option<(String, Sty)> {
     env.iter()
         .find(|(k, _)| k == name)
@@ -687,7 +681,6 @@ match e.edesc.clone() {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:395)
 pub fn infer_block_tail(ctx: &Ctx, env: &Env, b: &Block) -> Sty {
     // Lets inside the block extend the env for the tail; other
     // statements do not bind.  Shadowing order matches emission.
@@ -777,7 +770,6 @@ match name {
 // first argument, mirroring the native frontend.  Returns the
 // literal segments (n_args+1 of them) or [None] when the first
 // argument is a plain string value with no format arguments.
-// TODO-RS: infer param/return types (sla_cli.ml:460)
 pub fn split_format(fmt: &str) -> Vec<String> {
     let mut segs: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -859,7 +851,6 @@ pub fn format_parts(
 
 // Integer literal lexeme -> (decimal/hex text without underscores
 // or suffix).
-// TODO-RS: infer param/return types (sla_cli.ml:507)
 pub fn int_lexeme(raw: &str) -> String {
     let s: String = raw.split('_').collect();
     let n = s.len() as i64;
@@ -894,7 +885,6 @@ if v!=v {unsupported("NaN float literal is outside the CLI subset".to_string());
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:552)
 pub fn escape_string(s: &str) -> String {
     let mut b = String::with_capacity(s.len() + 8);
     for c in s.chars() {
@@ -929,7 +919,6 @@ pub fn sanitize(name: &str) -> String {
 // Numbers are IEEE doubles: 32-bit and narrower integers wrap
 // exactly (|0 / >>>0 / shift pairs), i64/u64 are exact only
 // within 2^53 (documented subset limit), division truncates.
-// TODO-RS: infer param/return types (sla_cli.ml:581)
 pub fn js_wrap(sty: &Sty, s: String) -> String {
 match sty {
   Sty::SInt(crate::sa_types::PrimType::I32) => {format!("(({:}) | 0)", s)
@@ -953,12 +942,10 @@ match sty {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:593)
 pub fn js_convert(ctx: &Ctx, sty: &Sty, s: String) -> String {
 js_wrap(&sty, s)
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:595)
 pub fn js_expr(ctx: &Ctx, env: &Env, e: &Expr) -> String {
 let sty =infer(ctx, env, e);
   match e.edesc.clone() {
@@ -1299,7 +1286,6 @@ let sty =infer(ctx, env, e);
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:803)
 pub fn stmt_escape(s: &Stmt) -> bool {
     // While/For escapes bind to the loop, not outward.
     match &s.sdesc {
@@ -1467,7 +1453,6 @@ match name {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:891)
 pub fn js_block(
     ctx: &Ctx,
     env: &Env,
@@ -1692,7 +1677,6 @@ let pad = " ".repeat((indent*2) as usize);
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1053)
 pub fn js_place(ctx: &Ctx, env: &Env, place: &Expr) -> String {
 match place.edesc.clone() {
   ExprDesc::Ident(name) => {
@@ -1715,7 +1699,6 @@ match place.edesc.clone() {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1065)
 pub fn js_function(
     ctx: &Ctx,
     buf: &RefCell<String>,
@@ -1799,7 +1782,6 @@ pub fn js_body(
 // expression (gcc/clang), the tail-only form a plain ternary.
 // Signed narrow arithmetic goes through the unsigned type of
 // the same width so overflow wraps instead of invoking UB.
-// TODO-RS: infer param/return types (sla_cli.ml:1119)
 pub fn c_type(sty: &Sty) -> String {
 match sty {
   Sty::SVoid => {"void".to_string()
@@ -1837,7 +1819,6 @@ match sty {
                  }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1137)
 pub fn c_unsigned_type(p: crate::sa_types::PrimType) -> String {
 match p {
   crate::sa_types::PrimType::I8|crate::sa_types::PrimType::U8 => {"uint8_t".to_string()
@@ -1851,7 +1832,6 @@ match p {
                       }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1143)
 pub fn c_convert(sty: &Sty, s: String) -> String {
 match sty {
   Sty::SVoid|Sty::SStruct(_)|Sty::SArray(_, _) => {s
@@ -1863,7 +1843,6 @@ match sty {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1149)
 pub fn c_int_literal(raw: &str, sty: &Sty) -> String {
 let lex =int_lexeme(raw);
   match sty {
@@ -1886,7 +1865,6 @@ let lex =int_lexeme(raw);
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1161)
 pub fn c_expr(ctx: &Ctx, env: &Env, e: &Expr) -> String {
 let sty =infer(ctx, env, e);
   match e.edesc.clone() {
@@ -2229,7 +2207,6 @@ let sty =infer(ctx, env, e);
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1374)
 pub fn c_block_value(ctx: &Ctx, env: &Env, b: &Block) -> String {
     match &b.tail {
         Some(e) => c_expr(ctx, env, e),
@@ -2375,12 +2352,10 @@ match name {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1470)
 pub fn c_escape_percent(s: &str) -> String {
 (s.split('%').map(|__s| __s.to_string()).collect::<Vec<_>>()).join(&"%%")
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1473)
 pub fn c_block(
     ctx: &Ctx,
     env: &Env,
@@ -2621,7 +2596,6 @@ let pad = " ".repeat((indent*2) as usize);
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1639)
 pub fn c_place(ctx: &Ctx, env: &Env, place: &Expr) -> String {
 match place.edesc.clone() {
   ExprDesc::Ident(name) => {
@@ -2644,7 +2618,6 @@ match place.edesc.clone() {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1651)
 pub fn c_signature(
     ctx: &Ctx,
     name: &str,
@@ -2754,7 +2727,6 @@ pub fn c_function(
 // over the exported memory, env.sla_print_i64/u64/f64/bool and
 // env.sla_print_newline.  Modules without println import
 // nothing and export every function by its SLA name.
-// TODO-RS: infer param/return types (sla_cli.ml:1720)
 pub fn leb_u(buf: &RefCell<String>, n: i64) -> () {
 fn go(buf: &RefCell<String>, n: i64) -> () {
     let byte =n&0x7f;
@@ -2769,7 +2741,6 @@ fn go(buf: &RefCell<String>, n: i64) -> () {
   go(buf, n)
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1732)
 pub fn leb_s64(buf: &RefCell<String>, v: i64) -> () {
 fn go(buf: &RefCell<String>, v: i64) -> () {
     let byte =(((v&0x7fi64)) as i64);
@@ -2786,13 +2757,11 @@ fn go(buf: &RefCell<String>, v: i64) -> () {
   go(buf, v)
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1746)
 pub fn wasm_name(buf: &RefCell<String>, s: &str) -> () {
 leb_u(buf, ((s.len() as i64)));
   buf.borrow_mut().push_str(&s)
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1750)
 pub fn wasm_valtype(sty: &Sty) -> char {
 match sty {
   Sty::SBool|Sty::SInt((crate::sa_types::PrimType::I8|crate::sa_types::PrimType::I16|crate::sa_types::PrimType::I32|crate::sa_types::PrimType::U8|crate::sa_types::PrimType::U16|crate::sa_types::PrimType::U32)) => {char::from_u32(0x7f).unwrap()
@@ -2808,7 +2777,6 @@ match sty {
                    }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1758)
 pub fn parse_i64_mod(lex: &str) -> i64 {
 let n =(lex.len() as i64);
   let (base,start) =
@@ -2852,24 +2820,20 @@ pub struct WasmState {
     pub whas_print: bool,
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1796)
 pub fn wbyte(st: &WasmState, c: char) -> () {
 st.wbuf.borrow_mut().push(c)
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1797)
 pub fn wleb(st: &WasmState, n: i64) -> () {
 leb_u(&st.wbuf, n)
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1799)
 pub fn wasm_alloc_local(st: &WasmState, sty: Sty) -> i64 {
 let idx =st.wnparams.get()+(st.wlocals.borrow().len() as i64);
   st.wlocals.borrow_mut().push(sty);
   idx
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1804)
 pub fn wasm_wrap_small(st: &WasmState, sty: &Sty) -> () {
 match sty {
   Sty::SInt(crate::sa_types::PrimType::I8) => {wbyte(st, char::from_u32(0xc0).unwrap())
@@ -2890,7 +2854,6 @@ match sty {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1816)
 pub fn wasm_is_i64(sty: &Sty) -> bool {
 match sty {
   Sty::SInt(crate::sa_types::PrimType::I64|crate::sa_types::PrimType::U64) => {true
@@ -2900,7 +2863,6 @@ match sty {
                   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1820)
 pub fn wasm_convert(st: &WasmState, from_sty: &Sty, to_sty: &Sty) -> () {
 match (from_sty,to_sty) {
   (Sty::SVoid,_)|(_,Sty::SVoid) => {()
@@ -3006,7 +2968,6 @@ match (from_sty,to_sty) {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1883)
 pub fn wasm_binary_opcode(st: &WasmState, op: Binop, sty: &Sty) -> () {
 let unsigned =
     match sty {Sty::SInt(p) => {is_unsigned(*p)
@@ -3096,7 +3057,6 @@ let unsigned =
   wbyte(st, opcode)
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1922)
 pub fn wasm_compare_opcode(st: &WasmState, op: Binop, sty: &Sty) -> () {
 let unsigned =
     match sty {Sty::SInt(p) => {is_unsigned(*p)
@@ -3174,7 +3134,6 @@ let unsigned =
   wbyte(st, opcode)
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:1958)
 pub fn wasm_data_segment(st: &WasmState, s: &str) -> i64 {
     let off = st.wdata_off.get();
     st.wdata.borrow_mut().insert(0, (off, s.to_string()));
@@ -3530,7 +3489,6 @@ let ctx = &st.wctx;
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:2220)
 pub fn wasm_zero(st: &WasmState, sty: &Sty) -> () {
 match sty {
   Sty::SFloat(crate::sa_types::PrimType::F32) => {
@@ -3550,7 +3508,6 @@ match sty {
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:2233)
 pub fn wasm_block_value(
     st: &WasmState,
     env: &Env,
@@ -3686,7 +3643,6 @@ let ctx = &st.wctx;
   }
 }
 
-// TODO-RS: infer param/return types (sla_cli.ml:2317)
 pub fn wasm_stmt(st: &WasmState, env: &Env, stmt: &Stmt) -> Env {
     let ctx = &st.wctx;
     match stmt.sdesc.clone() {
@@ -4864,11 +4820,9 @@ pub struct LintState {
     pub lerr: RefCell<String>,
 }
 
-// Exception Lint_read_failed: kept in panic_any shape pending the
-// BEAR exceptions ruling (catch_unwind cannot catch panic_any under
-// --unproved; see STATUS).
-#[derive(Clone, Copy, Debug)]
-pub struct Lint_read_failed;
+// OCaml Lint_read_failed exception: explicit bool return from
+// lint_walk_file (false = read failed, abort the walk), since
+// catch_unwind cannot catch panic_any under --unproved.
 
 pub fn canonical_key(path: &str) -> String {
     match std::fs::canonicalize(path) {
@@ -4940,10 +4894,10 @@ pub fn lint_resolve_imports(
     }
 }
 
-pub fn lint_walk_file(st: &LintState, path: &str, depth: i64) -> () {
+pub fn lint_walk_file(st: &LintState, path: &str, depth: i64) -> bool {
     let key = canonical_key(path);
     if st.lseen.borrow().contains_key(&key) {
-        return;
+        return true;
     }
     st.lseen.borrow_mut().insert(key.clone(), ());
     if depth > lint_max_walk_depth {
@@ -4951,7 +4905,7 @@ pub fn lint_walk_file(st: &LintState, path: &str, depth: i64) -> () {
             "SLA File Lint Warning: import depth cap reached at {}; deeper imports not scanned\n",
             key
         ));
-        return;
+        return true;
     }
     let source = match read_whole_file(&key) {
         Ok(s) => s,
@@ -4961,7 +4915,7 @@ pub fn lint_walk_file(st: &LintState, path: &str, depth: i64) -> () {
                 key,
                 zig_error_name(e.kind())
             ));
-            std::panic::panic_any(Lint_read_failed);
+            return false;
         }
     };
     st.lscanned.set(st.lscanned.get() + 1);
@@ -4988,12 +4942,15 @@ pub fn lint_walk_file(st: &LintState, path: &str, depth: i64) -> () {
             } else {
                 for p in resolved {
                     if is_sla_source_path(&p) {
-                        lint_walk_file(st, &p, depth + 1);
+                        if !lint_walk_file(st, &p, depth + 1) {
+                            return false;
+                        }
                     }
                 }
             }
         }
     }
+    true
 }
 
 pub fn lint_collect_dir(
@@ -5206,23 +5163,13 @@ pub fn run_lint(
         if aborted {
             break;
         }
-        // try/with Lint_read_failed: panic_any shape pending the
-        // BEAR exceptions ruling; catch_unwind cannot catch it
-        // under --unproved, so an abort propagates as a trap for
-        // now (same as const_eval / rattle_mod).
-        let result = std::panic::catch_unwind(
-            std::panic::AssertUnwindSafe(|| lint_walk_file(&st, path, 0)),
-        );
-        if let Err(exn) = result {
-            if exn.downcast_ref::<Lint_read_failed>().is_some() {
-                err.borrow_mut().push_str(&format!(
-                    "SLA File Lint Error: aborted on {}: LintReadFailed\n",
-                    path
-                ));
-                aborted = true;
-            } else {
-                std::panic::panic_any(exn);
-            }
+        // OCaml try/with Lint_read_failed: bool return instead.
+        if !lint_walk_file(&st, path, 0) {
+            err.borrow_mut().push_str(&format!(
+                "SLA File Lint Error: aborted on {}: LintReadFailed\n",
+                path
+            ));
+            aborted = true;
         }
     }
     // flush walk diagnostics collected in the state channel buffer

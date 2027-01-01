@@ -6,11 +6,26 @@
 // catch_unwind caveat under --unproved = BEAR question), ref->Box, int/int64->i64,
 // string->String, ^ -> + (String concat), labelled/optional args -> positional
 // (call-site order must match definition order; verify in type phase),
-// Todo = placeholder for unannotated param/return/value types (infer phase),
-// list_cons/list_append/*_shim = helpers to provide (see TODO-RS markers).
+// Batch2 audit: all signatures concrete (no Todo placeholder);
+// list_cons/list_append below implement OCaml cons/@.
+// CANONICAL Ctx (uncurried, callers must match): every field is a
+// plain multi-arg Fn -- opt_payload(Ty)->Option<Ty>,
+// res_payloads(Ty)->Option<(Ty,Ty)>, opt_ty(Ty)->Ty,
+// res_ty(Ty,Ty)->Ty, some_pat(Ty,String)->PatternDesc,
+// none_pat(Ty)->PatternDesc, ok_pat(Ty,Ty,String)->PatternDesc,
+// err_pat(Ty,Ty,String)->PatternDesc, copy_field_ok(Ty)->bool,
+// some_ctor(Ty,Expr)->ExprDesc, none_ctor(Ty)->ExprDesc,
+// ok_ctor(Ty,Ty,Expr)->ExprDesc, err_ctor(Ty,Ty,Expr)->ExprDesc.
+// Curried closures (mono derive_ctx res_ty/pat/ctor fields) and
+// supported(owned Ctx,String,..) call sites (canonical:
+// supported(&Ctx,&str,Ty); subset_note is a &'static str const) in
+// sla_mono.rt are caller-side debt, not this file's shape.
+// synthesize_enum is plain 7-arg (Ctx,bool,String,String,Ty,
+// EnumDecl,Vec<String>) like synthesize_struct/mono; parser's
+// (..,true,None,None,None,ed,names) call must pass
+// (ed.ename.clone(), ed.ename.clone(), Enum_ty(ed.ename.clone())).
 pub fn list_cons<T: Drop>(x: T, mut xs: Vec<T>) -> Vec<T> { xs.insert(0, x); xs }
 pub fn list_append<T: Drop>(mut xs: Vec<T>, ys: Vec<T>) -> Vec<T> { xs.extend(ys); xs }
-pub type Todo = ();
 
 // [@derive(...)] synthesis (unit 21 S4d), shared by the
 // parser (plain structs/enums, generic-struct validation)
@@ -82,7 +97,6 @@ pub struct Ctx {
 
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:70)
 pub fn is_float_prim(__arg: crate::sa_types::PrimType) -> bool {
 match __arg {crate::sa_types::PrimType::F32|crate::sa_types::PrimType::F64 => {true
                              }
@@ -91,7 +105,6 @@ match __arg {crate::sa_types::PrimType::F32|crate::sa_types::PrimType::F64 => {t
                     }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:72)
 pub fn supported(ctx: &Ctx, derive: &str, ty: Ty) -> bool {
 if derive=="PartialOrd" {
     // slabob P0-B: derived ordering synthesizes
@@ -217,7 +230,6 @@ if derive=="PartialOrd" {
 // The collection key type of a map/set field type;
 // [supported] has already rejected unresolved and B-tree
 // [i32] keys before synthesis.
-// TODO-RS: infer param/return types (sla_derive.ml:154)
 pub fn coll_key_of(__arg: &Ty) -> CollKey {
 match __arg {
   Ty::Map_ty(_,key)|Ty::Set_ty(_,key) => {(match key.get() {Some(k) => {k
@@ -232,7 +244,6 @@ match __arg {
                   }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:159)
 pub fn coll_name(__arg: &Ty) -> &'static str {
 match __arg {
   Ty::Map_ty(CollKind::Hash,_) => {"HashMap"
@@ -248,7 +259,6 @@ match __arg {
                 }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:166)
 pub fn is_map_ty(__arg: &Ty) -> bool {
 match __arg {Ty::Map_ty(_, _) => {true
                          }
@@ -269,34 +279,28 @@ pub struct Gen {
     pub helpers: Vec<(FuncDecl, SelfKind)>,
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:179)
 pub fn expr(span: crate::sla_error::Span, edesc: ExprDesc) -> Expr {
 Expr { edesc, espan: span }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:180)
 pub fn stmt(span: crate::sla_error::Span, sdesc: StmtDesc) -> Stmt {
 Stmt { sdesc, sspan: span }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:181)
 pub fn ident(span: crate::sla_error::Span, name: &str) -> Expr {
 expr(span, ExprDesc::Ident(name.to_string()))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:182)
 pub fn int_lit(span: crate::sla_error::Span, n: i64) -> Expr {
 expr(span, (ExprDesc::Int_lit(n.to_string(),None)))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:184)
 pub fn fresh(g: &mut Gen, prefix: &str) -> String {
 let n = g.counter;
   g.counter = n + 1;
   format!("__derive_{:}{:}", prefix, n)
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:189)
 pub fn mk_method(_g: &Gen, fname: &str, params: Vec<Param>, ret_ty: Ty, body: Block, has_self: SelfKind) -> (FuncDecl, SelfKind) {
 (FuncDecl { fname: fname.to_string(), ftparams: vec![], params, ret_ty, ret_borrow_origin: None, body, fpub: false, is_extern: false, is_proto: false, fno_mangle: false, is_variadic: false, va_name: None, fcaps: None, ffails: None, is_async: false, fspan: _g.span }
 
@@ -304,47 +308,38 @@ pub fn mk_method(_g: &Gen, fname: &str, params: Vec<Param>, ret_ty: Ty, body: Bl
     has_self)
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:198)
 pub fn param(pname: &str, pty: Ty) -> Param {
 Param { pname: pname.to_string(), pty, pborrow: false, pref: false, pmut: false, pstr: false }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:200)
 pub fn if_stmt(span: crate::sla_error::Span, cond: Expr, body_stmts: Vec<Stmt>) -> Stmt {
 stmt(span, (StmtDesc::Expr_stmt(Box::new((expr(span, (ExprDesc::If_expr(Box::new(cond),Block { stmts: body_stmts, tail: None },None))))))))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:206)
 pub fn assign(span: crate::sla_error::Span, name: &str, value: Expr) -> Stmt {
 stmt(span, StmtDesc::Place_assign(Box::new(ident(span, &name)), None, Box::new(value)))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:209)
 pub fn return_stmt(span: crate::sla_error::Span, value: Expr) -> Stmt {
 stmt(span, StmtDesc::Return(Some(Box::new(value))))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:211)
 pub fn format_call(span: crate::sla_error::Span, fmt: &str, args: Vec<Expr>) -> Expr {
 expr(span, ExprDesc::Call("format".to_string().to_string(), list_cons(expr(span, ExprDesc::String_lit(fmt.to_string())), args)))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:214)
 pub fn len_call(span: crate::sla_error::Span, v: Expr) -> Expr {
 expr(span, (ExprDesc::Call("len".to_string(),vec![v])))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:216)
 pub fn lt_len(span: crate::sla_error::Span, i: &str, v: Expr) -> Expr {
 expr(span, (ExprDesc::Binary(Binop::Lt,Box::new(ident(span, &i)),Box::new(expr(span, (ExprDesc::Cast(Box::new(len_call(span, v)),Ty::Prim(crate::sa_types::PrimType::I32))))))))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:221)
 pub fn combine(span: crate::sla_error::Span, acc: Expr, mul: i64, h: Expr) -> Expr {
 expr(span, (ExprDesc::Binary(Binop::Add,Box::new(expr(span, (ExprDesc::Binary(Binop::Mul,Box::new(acc),Box::new(int_lit(span, mul)))))),Box::new(h))))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:226)
 pub fn incr(span: crate::sla_error::Span, i: &str) -> Stmt {
 assign(span, &i, expr(span, ExprDesc::Binary(Binop::Add, Box::new(ident(span, &i)), Box::new(int_lit(span, 1)))))
 }
@@ -353,7 +348,6 @@ assign(span, &i, expr(span, ExprDesc::Binary(Binop::Add, Box::new(ident(span, &i
 fn mk_arm(pat: Pattern, body: Block) -> MatchArm { MatchArm { pat, guard: None, body } }
 fn mk_pat(span: crate::sla_error::Span, desc: PatternDesc) -> Pattern { Pattern { pdesc: desc, pspan: span } }
 
-// TODO-RS: infer param/return types (sla_derive.ml:231)
 pub fn gen_eq(g: &mut Gen, ty: Ty, a: Expr, b: Expr) -> (Vec<Stmt>, Expr) {
 match ty {
   Ty::Prim(crate::sa_types::PrimType::Ptr) => {(vec![],expr(g.span, (ExprDesc::Call("str_eq".to_string(),vec![a, b]))))
@@ -464,7 +458,6 @@ match ty {
   }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:340)
 pub fn gen_eq_opt(g: &mut Gen, payload: Ty, a: Expr, b: Expr) -> (Vec<Stmt>, Expr) {
     let x = fresh(g, "e");
     let y = fresh(g, "e");
@@ -508,7 +501,6 @@ pub fn gen_eq_res(g: &mut Gen, t: Ty, e: Ty, a: Expr, b: Expr) -> (Vec<Stmt>, Ex
 // [Vec]/[Option]/[Result] go through generated assoc helper
 // methods (collected in [g.helpers], named pre-order,
 // listed post-order).
-// TODO-RS: infer param/return types (sla_derive.ml:430)
 fn gen_debug_vec(g: &mut Gen, ty_clone: Ty, elem: Ty, a: Expr) -> Expr {
       let helper =fresh(g, "debug_");
       let elem_debug =
@@ -636,7 +628,6 @@ match ty {
 // Debug rendering in a [format] hole: primitives and strings
 // pass through directly (the pre-container shape), aggregates
 // render through [gen_debug].
-// TODO-RS: infer param/return types (sla_derive.ml:559)
 pub fn gen_debug_arg(g: &mut Gen, ty: Ty, a: Expr) -> Expr {
 match ty {
   Ty::Prim(_)|Ty::Raw_ptr => {a
@@ -646,7 +637,6 @@ match ty {
   }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:564)
 pub fn gen_debug_opt(g: &mut Gen, payload: Ty, a: Expr) -> Expr {
     let helper = fresh(g, "debug_");
     let span = g.span;
@@ -683,7 +673,6 @@ pub fn gen_debug_res(g: &mut Gen, t: Ty, e: Ty, a: Expr) -> Expr {
 }
 
 // ---- hash ----
-// TODO-RS: infer param/return types (sla_derive.ml:636)
 pub fn gen_hash(g: &mut Gen, ty: Ty, a: Expr) -> (Vec<Stmt>, Expr) {
 match ty {
   Ty::Prim(crate::sa_types::PrimType::Ptr) => {
@@ -831,7 +820,6 @@ match ty {
 }
 
 // ---- default ----
-// TODO-RS: infer param/return types (sla_derive.ml:813)
 pub fn gen_default(g: &mut Gen, ty: Ty) -> Expr {
 match ty.clone() {
   Ty::Prim(crate::sa_types::PrimType::I1) => {expr(g.span, (ExprDesc::Bool_lit(false)))
@@ -900,10 +888,8 @@ match ty.clone() {
 }
 
 // ---- struct / enum synthesis ----
-// TODO-RS: top-level value type (sla_derive.ml:855)
 pub const subset_note: &'static str = "(primitive, string, raw ptr, struct, enum, Vec, array, Box, RefCell, Rc, Arc, Weak, Option, Result, slice, map or set fields only; Eq/Hash exclude float fields, Copy excludes owning fields)";
 
-// TODO-RS: infer param/return types (sla_derive.ml:861)
 pub fn validate_fields(ctx: &Ctx, span: crate::sla_error::Span, kind: &str, type_name: &str, variant: Option<&str>, fields: &[(String, Ty)], names: &[String]) {
     for derive in names {
         if derive != "Clone" {
@@ -919,7 +905,6 @@ pub fn validate_fields(ctx: &Ctx, span: crate::sla_error::Span, kind: &str, type
     }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:881)
 pub fn wants_eq(names: &[String]) -> bool {
     names.iter().any(|n| n == "PartialEq" || n == "Eq")
 }
@@ -933,7 +918,6 @@ pub fn wants_eq(names: &[String]) -> bool {
 // PartialOrd-supported field types never emits statements
 // (only Vec/map/set eq does, and those fields are rejected
 // by [supported]), so the fold is expression-only.
-// TODO-RS: infer param/return types (sla_derive.ml:892)
 pub fn ord_method_name(__arg: Binop) -> &'static str {
 match __arg {
   Binop::Lt => {"lt"
@@ -949,7 +933,6 @@ match __arg {
                       }
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:896)
 pub fn gen_ord(g: &mut Gen, op: Binop, ty: Ty, a: Expr, b: Expr) -> Expr {
     match ty {
         Ty::Array_ty(elem, n) => {
@@ -988,7 +971,6 @@ pub fn gen_ord_fields(g: &mut Gen, op: Binop, fields: Vec<(Ty, Expr, Expr)>) -> 
         Box::new(expr(g.span, ExprDesc::Binary(Binop::And, Box::new(field_eq), Box::new(rest_e))))))
 }
 
-// TODO-RS: infer param/return types (sla_derive.ml:922)
 pub fn synthesize_struct(ctx: Ctx, span: crate::sla_error::Span, validate: bool, display: String, self_name: String, self_ty: Ty, fields: Vec<(String, Ty)>, names: Vec<String>) -> Vec<(FuncDecl, SelfKind)> {
     if validate {
         validate_fields(&ctx, span, "struct", &display, None, &fields, &names);
@@ -1078,12 +1060,8 @@ pub fn synthesize_struct(ctx: Ctx, span: crate::sla_error::Span, validate: bool,
 // plain [let] would move it.  [debug] returns from each arm
 // because string-valued [match] arms may not end in a
 // [format] call.
-// TODO-RS: infer param/return types (sla_derive.ml:1052)
-pub fn synthesize_enum(ctx: Ctx, validate: bool, display: Option<String>, self_name: Option<String>, self_ty: Option<Ty>, ed: EnumDecl, names: Vec<String>) -> Vec<(FuncDecl, SelfKind)> {
+pub fn synthesize_enum(ctx: Ctx, validate: bool, display: String, self_name: String, self_ty: Ty, ed: EnumDecl, names: Vec<String>) -> Vec<(FuncDecl, SelfKind)> {
     let span = ed.espan;
-    let display = display.unwrap_or_else(|| ed.ename.clone());
-    let self_name = self_name.unwrap_or_else(|| ed.ename.clone());
-    let self_ty = self_ty.unwrap_or_else(|| Ty::Enum_ty(ed.ename.clone()));
     for v in &ed.evariants {
         for (fname, _) in &v.vfields {
             if fname == "__derive_other" && (wants_eq(&names) || names.iter().any(|n| n == "PartialOrd")) {
@@ -1277,106 +1255,3 @@ fn fold_and(span: crate::sla_error::Span, eqs: Vec<Expr>) -> Expr {
 }
 
 
-// ---- TODO-RS manifest (markers not inline above) ----
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:70)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:72)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:154)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:159)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:166)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:179)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:180)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:181)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:182)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:184)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:189)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:198)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:200)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:206)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:209)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:211)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:212)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:214)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:216)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:221)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:226)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:231)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:246)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:254)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_derive.ml:278)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:287)
-// TODO-RS: pattern as -> @ binding (sla_derive.ml:291)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:315)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:327)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:340)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:344)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:345)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:384)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:389)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:390)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:430)
-// TODO-RS: pattern as -> @ binding (sla_derive.ml:441)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:476)
-// TODO-RS: pattern as -> @ binding (sla_derive.ml:493)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:551)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:559)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:564)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:566)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:567)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:596)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:599)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:601)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:602)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:631)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:636)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:680)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:681)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:706)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:707)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:708)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:737)
-// TODO-RS: pattern as -> @ binding (sla_derive.ml:770)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:795)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:813)
-// TODO-RS: pattern as -> @ binding (sla_derive.ml:843)
-// TODO-RS: pattern as -> @ binding (sla_derive.ml:848)
-// TODO-RS: top-level value subset_note -> const/static type (sla_derive.ml:855)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:861)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:881)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:892)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:896)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:908)
-// TODO-RS: list pattern -> slice pattern (Vec match) (sla_derive.ml:911)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_derive.ml:912)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:922)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_derive.ml:928)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:930)
-// TODO-RS: infix @ after complex expr -> shim (sla_derive.ml:940)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:941)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:951)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:969)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:991)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:993)
-// TODO-RS: infix @ after complex expr -> shim (sla_derive.ml:1009)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:1010)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:1023)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:1039)
-// TODO-RS: optional arg ?(validate=default) -> Option/default at call site (sla_derive.ml:1052)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1052)
-// TODO-RS: record literal/pattern needs struct name (inference) (sla_derive.ml:1084)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1086)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1093)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1096)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1102)
-// TODO-RS: cons pattern x::xs -> slice pattern (sla_derive.ml:1132)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:1163)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1178)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1198)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:1250)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1253)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:1290)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:1291)
-// TODO-RS: infer param/return types (Todo placeholder) (sla_derive.ml:1295)
-// TODO-RS: infix @ after complex expr -> shim (sla_derive.ml:1307)
-// TODO-RS: list append @ -> list_append shim (Vec concat) (sla_derive.ml:1308)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:1332)
-// TODO-RS: cons x::xs -> Vec push_front/list_cons shim (sla_derive.ml:1348)

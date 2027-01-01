@@ -7,7 +7,7 @@
 // string->String, ^ -> + (String concat), labelled/optional args -> positional
 // (call-site order must match definition order; verify in type phase),
 // Todo = placeholder for unannotated param/return/value types (infer phase),
-// list_cons/list_append/*_shim = helpers to provide (see TODO-RS markers).
+// list_cons/list_append/*_shim = helpers to provide (see NOTE-RS markers).
 
 // Slabob R5-B: whole-program Rattle module loading.
 //

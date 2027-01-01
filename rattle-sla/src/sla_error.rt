@@ -55,13 +55,14 @@ pub fn dummy_span() -> Span {
 // let error span msg = raise (Error (span, msg))
 // Panic payload is the Error value; drivers catch_unwind and
 // downcast_ref::<Error>() to recover (span, msg).
-// TODO-RS: sla_error.ml:10-14 -- verified 2027-01-01: under
+// NOTE-RS: sla_error.ml:10-14 -- verified 2027-01-01: under
 // rattle --unproved, catch_unwind does NOT catch panic_any (the
 // process traps: "panicked: Box<dyn Any>", SIGILL), so the OCaml
 // try/with Error recovery has no working Rattle equivalent yet.
 // Needs BEAR ruling: Result threading vs setjmp/longjmp C shim vs
 // a panic-hook + error-slot convention.  Shape kept faithful here.
-pub fn error(span: Span, msg: String) -> ! {
+pub fn error(span: Span, msg: impl Into<String>) -> ! {
+    let msg: String = msg.into();
     std::panic::panic_any(Error { span, msg })
 }
 
@@ -172,7 +173,8 @@ pub fn warnings() -> Vec<(Span, String)> {
     }
 }
 
-pub fn warn(span: Span, msg: &str) {
+pub fn warn(span: Span, msg: impl AsRef<str> + Drop) {
+    let msg = msg.as_ref();
     // Collapse layout whitespace from multi-line literals.
     let msg = {
         let mut buf = String::new();

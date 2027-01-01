@@ -114,7 +114,7 @@ fn read_file(path: &str) -> String {
     // OCaml: open_in_bin + really_input_string; an IO failure raises
     // Sys_error, here it panics with the path. OCaml strings are bytes;
     // SLA sources are UTF-8 text.
-    // TODO-RS: byte-string sources that are not valid UTF-8 would need a
+    // NOTE-RS: byte-string sources that are not valid UTF-8 would need a
     // Vec<u8> pipeline end to end (lexer included).
     let bytes = std::fs::read(path)
         .unwrap_or_else(|e| panic!("read_file {path}: {e}"));
@@ -258,7 +258,7 @@ fn extern_decl_of_line(span: Span, line: &str) -> Option<Decl> {
     };
     let src = format!("extern fn {name}({params}) -> {ret_s};");
     // try Some (Sla_parser.parse_source src) with Sla_error.Error _ -> None
-    // TODO-RS: sla_parser::parse_source raises via panic_any and
+    // NOTE-RS: sla_parser::parse_source raises via panic_any and
     // catch_unwind does not catch it under --unproved (measured,
     // sla_error.rt note / STATUS Q1), so a malformed seeded extern
     // or modelled macro traps instead of yielding None until BEAR
