@@ -258448,6 +258448,472 @@ SA_CORE_LINK uint64_t sa_std_dtls_buffer_free(void) {
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* stream205 (user release 2026-12-31 18:30):
+     merged small families
+     sa_std_dtls_buffer_len/
+     sa_std_dtls_status_json/
+     sa_std_fs_dir_entries_get/
+     sa_std_fs_exists/
+     sa_std_fs_file_from_raw_fd/
+     sa_std_fs_file_read/
+     sa_std_fs_file_read_at/
+     sa_std_fs_file_read_exact_at/
+     sa_std_fs_file_seek/
+     sa_std_fs_file_write
+     (10 names, residual order after
+     sa_std_fs_file_write)
+     registration arms.  10 single-helper
+     value arms, no empty-ref, no
+     conditional ref, no status, guards
+     mirror emit_core: per-name minim
+     uncovered 1 -> 0, combined minim
+     aligned 832 -> 842, generated C
+     bytes unchanged (md5 pinned in
+     RESULT). *)
+
+  let blocklist205_src =
+    {|@extern sa_std_dtls_buffer_len(p0: u64) -> i32
+@extern sa_std_dtls_status_json(p0: u64) -> i32
+@extern sa_std_fs_dir_entries_get(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_std_fs_exists(p0: u64, p1: u64) -> i32
+@extern sa_std_fs_file_from_raw_fd(p0: u64, p1: u64) -> i32
+@extern sa_std_fs_file_read(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_std_fs_file_read_at(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@extern sa_std_fs_file_read_exact_at(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@extern sa_std_fs_file_seek(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_std_fs_file_write(p0: u64, p1: u64, p2: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    v0 = call @sa_std_dtls_buffer_len(0)
+    !v0
+    v1 = call @sa_std_dtls_status_json(0)
+    !v1
+    v2 = call @sa_std_fs_dir_entries_get(0, 0, 0)
+    !v2
+    v3 = call @sa_std_fs_exists(0, 0)
+    !v3
+    v4 = call @sa_std_fs_file_from_raw_fd(0, 0)
+    !v4
+    v5 = call @sa_std_fs_file_read(0, 0, 0)
+    !v5
+    v6 = call @sa_std_fs_file_read_at(0, 0, 0, 0)
+    !v6
+    v7 = call @sa_std_fs_file_read_exact_at(0, 0, 0, 0)
+    !v7
+    v8 = call @sa_std_fs_file_seek(0, 0, 0)
+    !v8
+    v9 = call @sa_std_fs_file_write(0, 0, 0)
+    !v9
+    return 0
+|}
+  in
+  check "blocklist205 merged10_family_covers"
+    (let m = shrink76_load blocklist205_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.for_all (fun f -> f.Emit_c.fs_cut) families
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           List.mem n
+                             [ "sa_std_dtls_buffer_len"; "sa_std_dtls_status_json"; "sa_std_fs_dir_entries_get"; "sa_std_fs_exists"; "sa_std_fs_file_from_raw_fd"; "sa_std_fs_file_read"; "sa_std_fs_file_read_at"; "sa_std_fs_file_read_exact_at"; "sa_std_fs_file_seek"; "sa_std_fs_file_write" ])
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [
+            ( [ "sa_std_dtls_buffer_len" ], [], false,
+              [ ( "sa_std_dtls_buffer_len",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_probe_len";
+                    "sa_p0";
+                    "sa_std_dtls_buffer_len" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_dtls_status_json" ], [], false,
+              [ ( "sa_std_dtls_status_json",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_probe_const";
+                    "sa_p0";
+                    "sa_std_dtls_status_json" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_fs_dir_entries_get" ], [], false,
+              [ ( "sa_std_fs_dir_entries_get",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_dir_get";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_std_fs_dir_entries_get" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_fs_exists" ], [], false,
+              [ ( "sa_std_fs_exists",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_exists";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_std_fs_exists" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_fs_file_from_raw_fd" ], [], false,
+              [ ( "sa_std_fs_file_from_raw_fd",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_from_raw_fd";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_std_fs_file_from_raw_fd" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_fs_file_read" ], [], false,
+              [ ( "sa_std_fs_file_read",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_std_file_read";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_std_fs_file_read" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_fs_file_read_at" ], [], false,
+              [ ( "sa_std_fs_file_read_at",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_std_file_read_at";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_std_fs_file_read_at" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_fs_file_read_exact_at" ], [], false,
+              [ ( "sa_std_fs_file_read_exact_at",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_std_file_read_exact_at";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_std_fs_file_read_exact_at" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_fs_file_seek" ], [], false,
+              [ ( "sa_std_fs_file_seek",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_std_file_seek";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_std_fs_file_seek" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_fs_file_write" ], [], false,
+              [ ( "sa_std_fs_file_write",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_std_file_write";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_std_fs_file_write" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 842
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_uncovered_list = []
+     && fam.Emit_c.fr_named_aligned = 521
+     && fam.Emit_c.fr_unnamed_aligned = 321
+     && fam.Emit_c.fr_families = 25
+     && fam.Emit_c.fr_declared_names = 501
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 842
+     && a.Emit_c.bla_span_exact = 842
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 842
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist205 merged10_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+               then
+                 List.filter
+                   (fun n ->
+                      List.mem n
+                        [ "sa_std_dtls_buffer_len";
+                          "sa_std_dtls_status_json";
+                          "sa_std_fs_dir_entries_get";
+                          "sa_std_fs_exists";
+                          "sa_std_fs_file_from_raw_fd";
+                          "sa_std_fs_file_read";
+                          "sa_std_fs_file_read_at";
+                          "sa_std_fs_file_read_exact_at";
+                          "sa_std_fs_file_seek";
+                          "sa_std_fs_file_write"])
+                   d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     let decl name params =
+       "@extern " ^ name ^ "(" ^ params ^ ") -> i32\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots (decl "sa_std_dtls_buffer_len" "")
+        = []
+     && roots (decl "sa_std_dtls_buffer_len" "a: u64")
+        = [ "sa_std_dtls_buffer_len" ]
+     && roots (decl "sa_std_dtls_status_json" "")
+        = []
+     && roots (decl "sa_std_dtls_status_json" "a: u64")
+        = [ "sa_std_dtls_status_json" ]
+     && roots (decl "sa_std_fs_dir_entries_get" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_std_fs_dir_entries_get" "a: u64, b: u64, c: u64")
+        = [ "sa_std_fs_dir_entries_get" ]
+     && roots (decl "sa_std_fs_exists" "a: u64")
+        = []
+     && roots (decl "sa_std_fs_exists" "a: u64, b: u64")
+        = [ "sa_std_fs_exists" ]
+     && roots (decl "sa_std_fs_file_from_raw_fd" "a: u64")
+        = []
+     && roots (decl "sa_std_fs_file_from_raw_fd" "a: u64, b: u64")
+        = [ "sa_std_fs_file_from_raw_fd" ]
+     && roots (decl "sa_std_fs_file_read" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_std_fs_file_read" "a: u64, b: u64, c: u64")
+        = [ "sa_std_fs_file_read" ]
+     && roots (decl "sa_std_fs_file_read_at" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "sa_std_fs_file_read_at" "a: u64, b: u64, c: u64, d: u64")
+        = [ "sa_std_fs_file_read_at" ]
+     && roots (decl "sa_std_fs_file_read_exact_at" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "sa_std_fs_file_read_exact_at" "a: u64, b: u64, c: u64, d: u64")
+        = [ "sa_std_fs_file_read_exact_at" ]
+     && roots (decl "sa_std_fs_file_seek" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_std_fs_file_seek" "a: u64, b: u64, c: u64")
+        = [ "sa_std_fs_file_seek" ]
+     && roots (decl "sa_std_fs_file_write" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_std_fs_file_write" "a: u64, b: u64, c: u64")
+        = [ "sa_std_fs_file_write" ]
+     && roots
+          (decl "sa_std_fs_file_read_at"
+             "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64")
+        = [ "sa_std_fs_file_read_at" ]
+     && roots blocklist205_src
+        = [ "sa_std_dtls_buffer_len";
+            "sa_std_dtls_status_json";
+            "sa_std_fs_dir_entries_get";
+            "sa_std_fs_exists";
+            "sa_std_fs_file_from_raw_fd";
+            "sa_std_fs_file_read";
+            "sa_std_fs_file_read_at";
+            "sa_std_fs_file_read_exact_at";
+            "sa_std_fs_file_seek";
+            "sa_std_fs_file_write"]);
+  check "blocklist205 synthetic_shadow_uncut"
+    (let text =
+       "
+SA_CORE_LINK uint64_t sa_std_fs_file_write(void) {
+"
+       ^ "  return (uint64_t)(0);
+}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_std_fs_file_write";
+         bnames = [ "sa_std_fs_file_write" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_std_fs_file_write" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_std_fs_file_write",
+                     [ "SA_CORE_LINK";
+                       "sa_std_fs_file_write" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist205 verdict_registration_only"
+    (let m = shrink76_load blocklist205_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist205 accounting_identities"
+    (let m = shrink76_load blocklist205_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist205 escapes_independent"
+    (let m = shrink76_load blocklist205_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_escape =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_default = by_escape
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist205 report_fields_byte_eq"
+    (let m = shrink76_load blocklist205_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist205_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":842"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":842"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* stream130 (103535): streaming read-in over a
      separate-units chunk directory, cap not raised.
      Foreign colon-less @export declarations reference
