@@ -18219,6 +18219,58 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_process_spawn_bidi_cwd"
         when n >= 8 ->
           Some ([ "sa_cx_proc_arm" ], false)
+      (* segment229 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_process_spawn_command_ext/
+         sa_std_process_spawn_command_ext_chroot/
+         sa_std_process_spawn_command_ext_groups/
+         sa_std_process_spawn_command_ext_pidfd/
+         sa_std_process_spawn_command_ext_uid_gid/
+         sa_std_process_spawn_cwd/
+         sa_std_process_spawn_stream/
+         sa_std_process_spawn_stream_command_ext/
+         sa_std_process_spawn_stream_command_ext_chroot/
+         sa_std_process_spawn_stream_command_ext_groups
+         (10 names, residual order after
+         sa_std_process_spawn_bidi_cwd),
+         the segment164-228 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core /
+         proc_ext_call generic arm. *)
+      | "sa_std_process_spawn_command_ext"
+        when n >= 12 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_command_ext_chroot"
+        when n >= 15 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_command_ext_groups"
+        when n >= 15 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_command_ext_pidfd"
+        when n >= 13 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_command_ext_uid_gid"
+        when n >= 16 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_cwd"
+        when n >= 5 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_stream"
+        when n >= 5 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_stream_command_ext"
+        when n >= 12 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_stream_command_ext_chroot"
+        when n >= 15 ->
+          Some ([ "sa_cx_proc_arm" ], false)
+      | "sa_std_process_spawn_stream_command_ext_groups"
+        when n >= 15 ->
+          Some ([ "sa_cx_proc_arm" ], false)
       | _ -> None
     in
     match arm with
