@@ -16992,6 +16992,47 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_rx_list_at" ], false)
       | "sa_regex_match_list_count" when n >= 1 ->
           Some ([ "sa_cx_rx_list_count" ], false)
+      (* segment204 (user release 2026-12-31 18:30):
+         merged small families
+         sa_regex_match_list_free/
+         sa_regex_replace/
+         sa_regex_replace_all/
+         sa_regex_split/
+         sa_regex_split_count/
+         sa_regex_split_free/
+         sa_regex_split_len/
+         sa_regex_split_ptr/
+         sa_std_dtls_buffer_data/
+         sa_std_dtls_buffer_free
+         (10 names, residual order after
+         sa_regex_match_list_count), the
+         segment164-203 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no empty-ref, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core *)
+      | "sa_regex_match_list_free" when n >= 1 ->
+          Some ([ "sa_cx_rx_free_list" ], false)
+      | "sa_regex_replace" when n >= 5 ->
+          Some ([ "sa_cx_rx_replace" ], false)
+      | "sa_regex_replace_all" when n >= 5 ->
+          Some ([ "sa_cx_rx_replace" ], false)
+      | "sa_regex_split" when n >= 4 ->
+          Some ([ "sa_cx_rx_do_split" ], false)
+      | "sa_regex_split_count" when n >= 1 ->
+          Some ([ "sa_cx_rx_split_count" ], false)
+      | "sa_regex_split_free" when n >= 1 ->
+          Some ([ "sa_cx_rx_free_split" ], false)
+      | "sa_regex_split_len" when n >= 2 ->
+          Some ([ "sa_cx_rx_split_len" ], false)
+      | "sa_regex_split_ptr" when n >= 2 ->
+          Some ([ "sa_cx_rx_split_ptr" ], false)
+      | "sa_std_dtls_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false)
+      | "sa_std_dtls_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false)
       | _ -> None
     in
     match arm with
