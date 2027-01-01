@@ -17860,6 +17860,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_udp_set_ttl"
         when n >= 2 ->
           Some ([ "sa_cx_net_opt_set_arm" ], false)
+      (* segment222 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_udp_set_write_timeout/
+         sa_std_net_udp_take_error/
+         sa_std_net_udp_try_clone/
+         sa_std_net_udp_ttl/
+         sa_std_net_udp_write_timeout/
+         sa_std_net_unix_accept/
+         sa_std_net_unix_accept_addr/
+         sa_std_net_unix_addr_from_abstract_name/
+         sa_std_net_unix_addr_from_pathname/
+         sa_std_net_unix_connect_addr
+         (10 names, residual order after
+         sa_std_net_udp_set_ttl),
+         the segment164-221 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_udp_set_write_timeout"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
+      | "sa_std_net_udp_take_error"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_take_error" ], false)
+      | "sa_std_net_udp_try_clone"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_try_clone" ], false)
+      | "sa_std_net_udp_ttl"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_udp_write_timeout"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_unix_accept"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_accept" ], false)
+      | "sa_std_net_unix_accept_addr"
+        when n >= 3 ->
+          Some ([ "sa_cx_net_unix_accept" ], false)
+      | "sa_std_net_unix_addr_from_abstract_name"
+        when n >= 3 ->
+          Some ([ "sa_cx_net_unix_addr_from" ], false)
+      | "sa_std_net_unix_addr_from_pathname"
+        when n >= 3 ->
+          Some ([ "sa_cx_net_unix_addr_from" ], false)
+      | "sa_std_net_unix_connect_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_connect_addr" ], false)
       | _ -> None
     in
     match arm with
