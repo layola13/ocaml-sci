@@ -16666,6 +16666,42 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_json_array_push" ], false)
       | "sa_json_as_bool" when n >= 2 ->
           Some ([ "sa_cx_json_get_bool" ], false)
+      (* segment197 (user release 2026-12-31 18:30):
+         merged small families
+         sa_json_as_f64/sa_json_as_i64/
+         sa_json_buffer_data/sa_json_buffer_free/
+         sa_json_buffer_len/sa_json_free/
+         sa_json_kind/sa_json_object_get/
+         sa_json_object_get_bool/
+         sa_json_object_get_f64
+         (10 names, residual order after
+         sa_json_as_bool), the segment164-196
+         residual shape (core bodies with no
+         extern_core registration, fam_uncovered=1
+         each off-corpus); 10 single-helper value
+         arms, no conditional ref, no empty-ref,
+         no status (no real sa_fr), arity guards
+         mirror emit_core *)
+      | "sa_json_as_f64" when n >= 2 ->
+          Some ([ "sa_cx_json_get_f64" ], false)
+      | "sa_json_as_i64" when n >= 2 ->
+          Some ([ "sa_cx_json_get_i64" ], false)
+      | "sa_json_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_json_buffer_data" ], false)
+      | "sa_json_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_json_buffer_free" ], false)
+      | "sa_json_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_json_buffer_len" ], false)
+      | "sa_json_free" when n >= 1 ->
+          Some ([ "sa_cx_json_free_node" ], false)
+      | "sa_json_kind" when n >= 1 ->
+          Some ([ "sa_cx_json_kind" ], false)
+      | "sa_json_object_get" when n >= 4 ->
+          Some ([ "sa_cx_json_object_get" ], false)
+      | "sa_json_object_get_bool" when n >= 4 ->
+          Some ([ "sa_cx_json_get_bool" ], false)
+      | "sa_json_object_get_f64" when n >= 4 ->
+          Some ([ "sa_cx_json_get_f64" ], false)
       | _ -> None
     in
     match arm with
