@@ -22142,9 +22142,9 @@ function __tls_config_add_ca_file(h, ptr, len) {
   return __tls_cfg_text(h, ptr, len, function (cfg, ptr, len) {
     if (len === 0 || ptr === 0 || len < 0) return -22;
     let path;
-    try { path = __latin1(__bytes(ptr, len)); }
+    try { path = __fs_path(ptr, len); }
     catch (e) { return -22; }
-    if (path.length === 0 || path[0] !== "/") return -22;
+    if (path.length === 0 || path[0] !== 47) return -22;
     cfg.caFiles.push(path);
     return 0;
   });
@@ -22189,7 +22189,10 @@ function __tls_effective(host, cfgH) {
 function __tls_wire_args(eff) {
   return __pty_b64(__encoder.encode(eff.sni)) + " " + eff.mode + " "
     + (eff.caFiles.length > 0
-        ? __pty_b64(__encoder.encode(eff.caFiles.join("\n"))) : "-")
+        ? __pty_b64(Buffer.concat(eff.caFiles.flatMap(
+            function (f, i) {
+              return i === 0 ? [f] : [Buffer.from([10]), f];
+            }))) : "-")
     + " " + (eff.caPem !== ""
         ? __pty_b64(__encoder.encode(eff.caPem)) : "-");
 }
@@ -22322,9 +22325,9 @@ function __tls_add_ca_file(ptr, len) {
   len = $t(len);
   if (ptr === 0 || len <= 0) return -22;
   let path;
-  try { path = __latin1(__bytes(ptr, len)); }
+  try { path = __fs_path(ptr, len); }
   catch (e) { return -22; }
-  if (path.length === 0 || path[0] !== "/") return -22;
+  if (path.length === 0 || path[0] !== 47) return -22;
   const fs = __node_fs();
   if (!fs) return -5;
   let pem;
@@ -23386,8 +23389,8 @@ function __tlssrv_ctx_create(aPtr, aLen, bPtr, bLen, out, files) {
     const fs = __node_fs();
     if (!fs) return -5;
     try {
-      certPem = new Uint8Array(fs.readFileSync(__latin1(a)));
-      keyPem = new Uint8Array(fs.readFileSync(__latin1(b)));
+      certPem = new Uint8Array(fs.readFileSync(Buffer.from(a)));
+      keyPem = new Uint8Array(fs.readFileSync(Buffer.from(b)));
     } catch (e) { return -5; }
   }
   const resp = __net_cmd("tlsctxcheck " + (files ? 1 : 0) + " "
@@ -23458,7 +23461,7 @@ function __tlssrv_ctx_require_client_cert(h, ptr, len) {
   ptr = $t(ptr);
   if (ptr === 0 || len >= 4096) return -22;
   let path;
-  try { path = __latin1(__bytes(ptr, len)); }
+  try { path = __fs_path(ptr, len); }
   catch (e) { return -22; }
   if (!fs) return -5;
   let pem;
@@ -23958,8 +23961,8 @@ function __dtls_ctx_create(certPtr, certLen, keyPtr, keyLen, out) {
   if (!fs) return -5;
   let certPem, keyPem;
   try {
-    certPem = new Uint8Array(fs.readFileSync(__latin1(certPath)));
-    keyPem = new Uint8Array(fs.readFileSync(__latin1(keyPath)));
+    certPem = new Uint8Array(fs.readFileSync(Buffer.from(certPath)));
+    keyPem = new Uint8Array(fs.readFileSync(Buffer.from(keyPath)));
   } catch (e) { return -5; }
   const resp = __net_cmd("tlsctxcheck 1 "
     + __pty_b64(certPem) + " " + __pty_b64(keyPem));
@@ -27747,7 +27750,7 @@ function __ws_client_add_ca_file(ptr, len) {
   len = $t(len);
   if (len <= 0 || ptr === 0) return -22;
   let path;
-  try { path = __latin1(__bytes(ptr, len)); }
+  try { path = __fs_path(ptr, len); }
   catch (e) { return -22; }
   const fs = __node_fs();
   if (!fs || !fs.existsSync(path)) return -22;
