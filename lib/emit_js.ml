@@ -30781,15 +30781,33 @@ function __net_hostname(buf, cap, outLen) {
   if (!__out_ok(outLen, 8)) return 1;
   outLen = $t(outLen);
   $w(outLen, "u64", 0);
-  let name = "";
+  /* js255: os.hostname() Unicode-decodes lossily, so a
+     non-UTF-8 hostname byte came back as U+FFFD (EF BF
+     BD, three bytes) where the interpreter's
+     Unix.gethostname returns the raw bytes; read
+     /proc/sys/kernel/hostname raw (one trailing newline
+     is the proc file's, stripped), os.hostname()
+     fallback where /proc is unavailable. */
+  let enc = null;
   try {
-    let os = null;
-    if (typeof process !== "undefined" && process.getBuiltinModule)
-      os = process.getBuiltinModule("node:os");
-    else if (typeof require !== "undefined") os = require("node:os");
-    if (os) name = os.hostname();
-  } catch (e) { name = ""; }
-  const enc = __encoder.encode(name);
+    const fs = __node_fs();
+    if (fs) {
+      enc = fs.readFileSync("/proc/sys/kernel/hostname");
+      if (enc.length > 0 && enc[enc.length - 1] === 10)
+        enc = enc.subarray(0, enc.length - 1);
+    }
+  } catch (e) { enc = null; }
+  if (enc === null) {
+    let name = "";
+    try {
+      let os = null;
+      if (typeof process !== "undefined" && process.getBuiltinModule)
+        os = process.getBuiltinModule("node:os");
+      else if (typeof require !== "undefined") os = require("node:os");
+      if (os) name = os.hostname();
+    } catch (e) { name = ""; }
+    enc = __encoder.encode(name);
+  }
   if (enc.length > $t(cap)) return 9;
   if ($t(buf) !== 0 && enc.length > 0
       && !__io_dest_ok($t(buf), enc.length)) return 1;
