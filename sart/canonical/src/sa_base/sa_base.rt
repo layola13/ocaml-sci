@@ -21,6 +21,7 @@ pub mod util {
     pub mod p15;
     pub mod p16;
     pub mod p17;
+    pub mod p18;
     pub use p01::*;
     pub use p02::*;
     pub use p03::*;
@@ -38,6 +39,7 @@ pub mod util {
     pub use p15::*;
     pub use p16::*;
     pub use p17::*;
+    pub use p18::*;
 }
 pub mod trap {
     pub mod p01;

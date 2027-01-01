@@ -146,7 +146,7 @@ def compile_crate(name, tag, pre, full=True):
     return 0, total, per, cpu
 
 
-def link_app(out, tag, pre, prep=True):
+def link_app(out, tag, pre, prep=True, threads=None):
     objs = [str(PRE_STD / f"{d}.o") for d in STD] + \
            [str(pre / f"{n}.o") for n, _ in CRATES]
     total, cpu = 0.0, 0.0
@@ -168,7 +168,9 @@ def link_app(out, tag, pre, prep=True):
     rc, dt, c = run([RATTLE, "link"] + objs
                     + ["--crate-name", "app", "--output", out,
                        "--unproved", "--image", str(pre / "image"),
-                       "--library-crates", LIB] + TH,
+                       "--library-crates", LIB]
+                    + (["--threads", str(threads)]
+                       if threads else TH),
                     f"{tag}_link.log")
     return rc, total + dt, cpu + c
 
@@ -181,8 +183,10 @@ def hot_phase(result, key, crate, full, runs=1):
         rc, dt, steps, cpu = compile_crate(
             crate, f"{key}{i}", pre, full=full)
         if rc == 0:
+            # hotlink 2027-01-01: link t2 wall -13% at same
+            # CPU vs t1 (compile stays t1); t4 CPU +26%
             rc, dt2, cpu2 = link_app(f"bin/sa-{key}", f"{key}{i}",
-                                     pre, prep=False)
+                                     pre, prep=False, threads=2)
             dt, cpu = dt + dt2, cpu + cpu2
         outs.append({"rc": rc, "s": round(time.perf_counter() - t0, 3),
                      "cpu_s": round(cpu, 3), "steps": steps,

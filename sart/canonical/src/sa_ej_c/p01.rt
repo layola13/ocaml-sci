@@ -550,7 +550,7 @@ pub fn ej_split_chunks(text: &str, shard: i64,
 }
 
 pub fn ej_select_runtime(m: &syntax::Module) -> String {
-    let shards: Vec<String> = vec![sa_base::util::expand_t(1414), sa_base::util::expand_t(1415), sa_base::util::expand_t(1416), sa_base::util::expand_t(1417), sa_base::util::expand_t(1418), sa_base::util::expand_t(1419), sa_base::util::expand_t(1420), sa_base::util::expand_t(1421), sa_base::util::expand_t(1422), sa_base::util::expand_t(1423), sa_base::util::expand_t(1424)];
+    let shards: Vec<String> = vec![sa_base::util::expand_t(1414), sa_base::util::expand_t(1415), sa_base::util::expand_t(1416), sa_base::util::expand_t(1417), sa_base::util::expand_t(1418), sa_base::util::expand_t(1419), sa_base::util::expand_t(1420), sa_base::util::expand_t(1421), sa_base::util::expand_t(1422), sa_base::util::expand_t(1423), sa_base::util::expand_t(1424), sa_base::util::expand_t(1425), sa_base::util::expand_t(1426), sa_base::util::expand_t(1427), sa_base::util::expand_t(1428), sa_base::util::expand_t(1429)];
     let mut chunks: Vec<EjChunk> = Vec::new();
     let mut si: usize = 0;
     while si < shards.len() {
