@@ -17911,6 +17911,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_unix_connect_addr"
         when n >= 2 ->
           Some ([ "sa_cx_net_unix_connect_addr" ], false)
+      (* segment223 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_net_unix_datagram_bind/
+         sa_std_net_unix_datagram_bind_addr/
+         sa_std_net_unix_datagram_connect/
+         sa_std_net_unix_datagram_connect_addr/
+         sa_std_net_unix_datagram_from_raw_fd/
+         sa_std_net_unix_datagram_local_addr/
+         sa_std_net_unix_datagram_pair/
+         sa_std_net_unix_datagram_passcred/
+         sa_std_net_unix_datagram_peek_from/
+         sa_std_net_unix_datagram_peer_addr
+         (10 names, residual order after
+         sa_std_net_unix_connect_addr),
+         the segment164-222 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_net_unix_datagram_bind"
+        when n >= 3 ->
+          Some ([ "sa_cx_net_unix_datagram_bind_path" ], false)
+      | "sa_std_net_unix_datagram_bind_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_datagram_bind_addr" ], false)
+      | "sa_std_net_unix_datagram_connect"
+        when n >= 3 ->
+          Some ([ "sa_cx_net_unix_datagram_connect" ], false)
+      | "sa_std_net_unix_datagram_connect_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_datagram_connect_addr" ], false)
+      | "sa_std_net_unix_datagram_from_raw_fd"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_from_raw_fd" ], false)
+      | "sa_std_net_unix_datagram_local_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_local_addr" ], false)
+      | "sa_std_net_unix_datagram_pair"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_pair" ], false)
+      | "sa_std_net_unix_datagram_passcred"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
+      | "sa_std_net_unix_datagram_peek_from"
+        when n >= 5 ->
+          Some ([ "sa_cx_net_unix_datagram_recv_from" ], false)
+      | "sa_std_net_unix_datagram_peer_addr"
+        when n >= 2 ->
+          Some ([ "sa_cx_net_unix_peer_addr" ], false)
       | _ -> None
     in
     match arm with
